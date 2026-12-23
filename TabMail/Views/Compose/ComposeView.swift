@@ -92,11 +92,14 @@ enum ComposeDraftGuards {
     /// suggestion is signed as the email's own account, and an email is signed as the account it is
     /// sent from (#1902). A caller passes the stored suggestion only to a card sending from the email's own
     /// account (`ChatReplyField.shown`, `EmailReplyTool.reply`); one the chat's field writes
-    /// (`ChatFieldCompose`) is written for the card's own sender.
+    /// (`ChatFieldCompose`) is written for the card's own sender. A card whose email's account is gone
+    /// (no sending account, #1622) shows none, a given one included: it is signed as the account that
+    /// is gone, and the card goes out from the one the user picks.
     static func suggestionToShow(
         given: ReplyResult?, isReply: Bool, onlyToChosen: Bool, sendingAccountId: String?, replyAccountId: String?,
         freshSuggestion: () -> ReplyResult?
     ) -> ReplyResult? {
+        if sendingAccountId == nil, replyAccountId != nil { return nil }
         if let given { return given }
         return isReply && !onlyToChosen && sendingAccountId == replyAccountId ? freshSuggestion() : nil
     }
@@ -728,31 +731,39 @@ enum ComposeDraftGuards {
     ///
     /// `AccountManager.queueDraftSave` mints the visible Drafts-folder
     /// `MessageHeader`, the `MessageBody` AND the durable `.saveDraft`
-    /// `PendingOperation` in ONE write transaction, so `false` (a thrown
-    /// transaction, or a missing draft / empty `instanceEpoch`) means the user's
+    /// `PendingOperation` in ONE write transaction, so any result but `.queued` (a thrown
+    /// transaction, a missing draft / empty `instanceEpoch`, or no Drafts folder) means the user's
     /// authored text committed to `Draft` but gained NO route back to it: drafts
     /// open header-led, and `DraftStore.loadAll()` has zero production callers, so a
     /// header-less row is unreachable by the user and is then evicted outright once
     /// `SyncEngineMaintenance` trims to `SyncConfig.maxComposeDraftSessions`.
     /// **Retained is not reachable** — the row surviving is not recovery.
     ///
-    /// So `dismiss` runs ONLY on `true`; on `false` `onAdmissionFailure` surfaces the
+    /// So `dismiss` runs ONLY on `.queued`; otherwise `onAdmissionFailure` surfaces the
     /// error and the compose is KEPT OPEN, which is the user's last chance to retry
     /// with the text still on screen (`../CLAUDE.md` § *Never Drop User Intention*
     /// point 1 — *"If persistence fails, the UI shows an error and does NOT
     /// dismiss."*).
     @MainActor
     static func runCheckedDurableSaveThenDismiss(
-        save: () async -> Bool,
+        save: () async -> AccountManager.DraftQueueing,
         dismiss: () -> Void,
-        onAdmissionFailure: () -> Void
+        onAdmissionFailure: (_ message: String) -> Void
     ) async {
-        if await save() {
-            dismiss()
-        } else {
-            onAdmissionFailure()
+        switch await save() {
+        case .queued: dismiss()
+        case .noDraftsFolder: onAdmissionFailure(noDraftsFolderMessage)
+        case .refused: onAdmissionFailure(draftNotQueuedMessage)
         }
     }
+
+    /// Save queued nothing because the account has no Drafts folder (#1201). Saving again does not
+    /// help until the user picks one, so it says where.
+    static let noDraftsFolderMessage =
+        "This account has no Drafts folder, so the draft can't be saved there. "
+        + "Choose one in the account's settings, under Folder Roles. Your message is still here."
+    static let draftNotQueuedMessage =
+        "This draft couldn't be saved to your Drafts folder. Your message is still here — tap Save to try again."
 
     /// ⚑ NO REFERENCE — INVENTED **shape**; the CONTRACT is the sibling
     /// `runCheckedDurableSaveThenDismiss`'s (directly above), applied to the one
@@ -768,7 +779,7 @@ enum ComposeDraftGuards {
     /// 🚨 WHAT IS ACTUALLY AT STAKE HERE IS VISIBILITY, NOT DISMISSAL.
     /// `AccountManager.queueDraftSave` mints the visible Drafts-folder
     /// `MessageHeader`, the `MessageBody` AND the durable `.saveDraft`
-    /// `PendingOperation` in ONE write transaction, so `false` means the user's
+    /// `PendingOperation` in ONE write transaction, so any other result means the user's
     /// authored text committed to `Draft` but gained NO route back to it — drafts
     /// open header-led, `DraftStore.loadAll()` has zero production callers, and
     /// `SyncEngineMaintenance` later trims the row outright once it exceeds
@@ -790,11 +801,13 @@ enum ComposeDraftGuards {
     /// `runCheckedDurableSaveThenDismiss` above — retry it.
     @MainActor
     static func runCheckedDurableAutoSave(
-        save: () async -> Bool,
-        onAdmissionFailure: () -> Void
+        save: () async -> AccountManager.DraftQueueing,
+        onAdmissionFailure: (AutoSaveExit) -> Void
     ) async {
-        if await save() == false {
-            onAdmissionFailure()
+        switch await save() {
+        case .queued: break
+        case .noDraftsFolder: onAdmissionFailure(.noDraftsFolder)
+        case .refused: onAdmissionFailure(.durableAdmissionRefused)
         }
     }
 
@@ -843,6 +856,8 @@ enum ComposeDraftGuards {
         case attachmentCarryIncomplete
         /// `AccountManager.queueDraftSave` refused the durable admission (R14-F3).
         case durableAdmissionRefused
+        /// The account has no Drafts folder, so nothing was queued (#1201).
+        case noDraftsFolder
     }
 
     /// Whether an `AutoSaveExit` must produce a user-visible warning.
@@ -871,7 +886,8 @@ enum ComposeDraftGuards {
              .noAccountForFirstSave,
              .firstSaveFailed,
              .attachmentCarryIncomplete,
-             .durableAdmissionRefused:
+             .durableAdmissionRefused,
+             .noDraftsFolder:
             return true
         }
     }
@@ -904,7 +920,8 @@ enum ComposeDraftGuards {
              .noAccountForFirstSave,
              .firstSaveFailed,
              .attachmentCarryIncomplete,
-             .durableAdmissionRefused:
+             .durableAdmissionRefused,
+             .noDraftsFolder:
             return false
         }
     }
@@ -1092,6 +1109,23 @@ enum ComposeDraftGuards {
         return email
     }
 
+    /// The email a send names as its original, after the re-keys posted while the card is open that
+    /// a send's link follows (`HeaderRekeyRecord.sendsFollow`): the ones a queued send and a saved
+    /// draft follow in the database. Past any other re-key it stays where it is, so the send marks no
+    /// email that only a Message-ID match names (#1577).
+    static func sendOriginal(_ email: MessageHeader, rekeys: [HeaderRekeyRecord]) -> MessageHeader {
+        following(email, rekeys: rekeys.filter(\.sendsFollow))
+    }
+
+    /// The account a card opens on when it was given none and picked none. A new email: the first
+    /// account. A reply or forward (`replyAccountId`): only the account of the email it answers, never
+    /// another one; nil when that account is gone, and the user chooses (#1622).
+    static func openingAccount(resolved: Account?, replyAccountId: String?, accounts: [Account]) -> Account? {
+        if let resolved { return resolved }
+        guard let replyAccountId else { return accounts.first }
+        return accounts.first { $0.id == replyAccountId }
+    }
+
     /// ⚑ NO REFERENCE — INVENTED **shape**; the BEHAVIOUR is a PORT of
     /// `v2final:ComposeView.saveDraftAndDismiss`'s post-commit `switch saveResult`
     /// (F0d), which consumed `v2final:DraftStore.SaveResult.applied(previousDir:)`.
@@ -1229,6 +1263,9 @@ struct ComposeView: View {
     @State private var quotedAttribution: String?
     @State private var quotedHTML: String?
     @State private var selectedAccount: Account?
+    /// The replied email's account is gone, so nothing is in From until the user picks: the From row
+    /// shows even with one account left (#1622).
+    @State private var asksForFrom = false
     @State private var currentSignature = ""
     @State private var attachments: [DraftAttachment] = []
     @State private var photoPickerItems: [PhotosPickerItem] = []
@@ -1367,8 +1404,8 @@ struct ComposeView: View {
     /// (PendingSendService.undo) to restore attachments the user had when
     /// they tapped Send.
     var prefillAttachments: [DraftAttachment]?
-    /// Picked before the card opened (the chat's paperclip): added once the draft has loaded,
-    /// after the fields' starting state is recorded, so Close asks before losing it.
+    /// Picked before the card opened (the chat's paperclip), on a card with a draft key of its own:
+    /// added after the fields' starting state is recorded, so Close asks before losing it.
     var attachmentPick: ComposeAttachmentPick?
     /// When true, the initial-state snapshot is taken BEFORE prefill values
     /// are applied, so any prefilled content counts as "unsaved changes" in
@@ -1396,11 +1433,14 @@ struct ComposeView: View {
     /// bringing in or taking out the email it answers) never changes it: the first value stays. Read
     /// at Send to decide who offers the send's Undo (`PendingSendService.sendHasBubbleUndo`).
     @State private var openedOn: ComposeScreen?
-    /// Fires when the user either sends, fails to persist, or dismisses —
+    /// Fires when the user sends (a Send that could not be queued is no outcome: the card stays
+    /// open), saves, discards or dismisses —
     /// exactly once per compose session, via `ComposeOutcomeState.tryResolve`
     /// upstream. Non-agent compose entry points leave this `nil` and the
     /// calls below become no-ops.
     var onAgentOutcome: (@MainActor (ComposeOutcome) -> Void)? = nil
+    /// The chat whose field asked for this card (`ComposeOutcomeState.fieldWordsKey`); nil: none.
+    var fieldWordsKey: String?
 
     /// Custom init purely to log struct construction (diagnostic for the
     /// black-screen-on-second-edit bug — distinguishes "SwiftUI reconstructed the
@@ -1530,8 +1570,13 @@ struct ComposeView: View {
     /// against. States the block and, crucially, that the text is still here —
     /// the compose stays open, which is the user's only remaining copy of it.
     private static let noSaveAccountMessage =
-        "There's no account available to save this draft to. "
-        + "Your text is still here — add an account, or copy it out before closing."
+        "There's no account chosen to save this draft to. "
+        + "Your text is still here — choose or add an account, or copy it out before closing."
+
+    /// Shown as a reply or forward opens when the account of the email it answers is gone (#1622).
+    private static let replyAccountGoneMessage =
+        "The account that received this email is no longer in TabMail. "
+        + "Choose the account to send from."
 
     // MARK: - Recipient cap
     /// Total recipients across To + Cc + Bcc. Tokens only; pending input text
@@ -1616,13 +1661,16 @@ struct ComposeView: View {
 
                     ScrollView {
                         VStack(alignment: .leading, spacing: 0) {
-                            // From field (only when multiple accounts)
-                            if navigationStore.accounts.count > 1 {
+                            // From field (only when multiple accounts, or when the user must pick one)
+                            if navigationStore.accounts.count > 1 || asksForFrom {
                                 HStack(spacing: 4) {
                                     Text("From:")
                                         .font(.subheadline)
                                         .foregroundStyle(.secondary)
+                                    // No From change while the AI writes: its answer is for the account
+                                    // it was asked from, and would land signed as that one (#1904).
                                     fromPickerButton
+                                        .disabled(aiWorking || isRecomputing)
                                 }
                                 .padding(.horizontal, 12)
                                 .padding(.vertical, 6)
@@ -1696,7 +1744,7 @@ struct ComposeView: View {
                                     .onDisappear { logSuggestionBubble("disappeared") }
                             } else {
                                 TextEditor(text: $messageBody)
-                                    .scrollDisabled(true)
+                                    .growsWithText(messageBody)
                                     .scrollContentBackground(.hidden)
                                     .frame(minHeight: 60)
                                     .padding(.horizontal, 12)
@@ -1914,13 +1962,13 @@ struct ComposeView: View {
                         composeContext: buildComposeEditContext(related: aiReplyEmail, relatedBodyText: nil),
                         composeEditContext: { await composeEditContextForRequest() },
                         draftId: draftId,
-                        draftReplyToId: replyTo?.id,
+                        draftReplyToId: draftOriginal?.id,
                         draftIsReplyAll: isReplyAll,
                         // T5.8 — the reply target's ADDRESS travels with its PK, from
                         // the SAME header, so a Draft row first created by the agent's
                         // auto-save is stamped exactly like one created by Save/Send.
-                        draftReplyToProviderMessageId: replyTo?.messageId,
-                        draftReplyToUidValidity: replyTo?.observedUidValidity,
+                        draftReplyToProviderMessageId: draftOriginal?.messageId,
+                        draftReplyToUidValidity: draftOriginal?.observedUidValidity,
                         composeGenerationCursor: admissionCursor,
                         composeAgentSendFence: agentSendFence,
                         composeAttachments: $attachments,
@@ -2239,7 +2287,7 @@ struct ComposeView: View {
         lifecycleTracker.markDisappearedNormally()
         AgentToolRouter.shared.composePresentationDidEnd()
         // Default outcome for agent-initiated compose. No-op if
-        // `.sent` or `.failed(...)` already fired inside `send()` —
+        // `.sent` already fired inside `send()` —
         // `ComposeOutcomeState.tryResolve` guards against re-entry.
         onAgentOutcome?(.cancelled)
     }
@@ -2486,17 +2534,24 @@ struct ComposeView: View {
     ///
     /// The email's row as it is now: a re-key posted while the card is open (a provider move's
     /// finish, the sync's UID repair after a renumbering) moves the AI with the email to its new row
-    /// (`aiReplyEmailRekeys`), as every other holder of a shown email follows it. The Send keeps the
-    /// row it resolved; this is the same email, at its new address. Each read and write still checks
-    /// the row it names is that email (`AIWriteTarget.stillHolds`), so an email that took the old
+    /// (`aiReplyEmailRekeys`), as every other holder of a shown email follows it. The Send follows only
+    /// the re-keys a send's link follows (`ComposeDraftGuards.sendOriginal`); this is the same email.
+    /// Each read and write still checks the row it names is that email (`AIWriteTarget.stillHolds`), so an email that took the old
     /// number is never read or written.
     private var aiReplyEmail: MessageHeader? {
         guard case .send(let email?) = sendReplyTarget else { return nil }
         return ComposeDraftGuards.following(email, rekeys: aiReplyEmailRekeys)
     }
 
+    /// The email this compose was opened to reply to or forward, as its draft and its send store it:
+    /// at its row now, when a send's link follows the move (`ComposeDraftGuards.sendOriginal`).
+    private var draftOriginal: MessageHeader? {
+        replyTo.map { ComposeDraftGuards.sendOriginal($0, rekeys: aiReplyEmailRekeys) }
+    }
+
     /// A posted pointer move (`.mailPointersMoved`) that re-keys the AI email's row is kept, so
-    /// `aiReplyEmail` follows it. Moves of other rows are ignored.
+    /// `aiReplyEmail`, and the Send's original (`draftOriginal`), follow it. Moves of other rows are
+    /// ignored.
     private func followAIReplyEmail(_ notification: Notification) {
         guard let moves = MailPointerMoves.posted(in: notification), let email = aiReplyEmail,
               let record = moves.row(movedFrom: email.id) else { return }
@@ -2828,7 +2883,7 @@ struct ComposeView: View {
     private var fromPickerButton: some View {
         AccountFromPicker(accounts: navigationStore.accounts, selection: $selectedAccount) {
             HStack {
-                Text(selectedAccount?.emailAddress ?? "")
+                Text(selectedAccount?.emailAddress ?? (asksForFrom ? "Choose an account" : ""))
                     .lineLimit(1)
                     .truncationMode(.middle)
                 Spacer()
@@ -2910,6 +2965,14 @@ struct ComposeView: View {
         // Every exit below has bound the row or failed closed (`draftReadState`).
         defer { isHydratingPreparedDraft = false }
         defer { isLoadingSavedDraft = false }
+
+        // A card opened with a pick has a draft key of its own (`Draft.separateReplyKey`), so no row
+        // can be there: nothing is read, and no failed read can lose the pick (#1240).
+        if attachmentPick != nil {
+            prepopulate()
+            addAttachmentPick()
+            return
+        }
 
         // Try loading persisted draft
         BackgroundSyncLogger.logDebug("[ComposeView] loadDraftOrPrepopulate: draftId=\(draftId) prefillDraftId=\(prefillDraftId ?? "nil")")
@@ -3152,7 +3215,6 @@ struct ComposeView: View {
 
             BackgroundSyncLogger.logDebug("[ComposeView] Loaded draft: id=\(draftId) subjectLen=\(subject.count)")
             snapshotInitialState()
-            addAttachmentPick()
             return
         }
 
@@ -3164,7 +3226,6 @@ struct ComposeView: View {
         }
         BackgroundSyncLogger.logDebug("[ComposeView] No draft found for draftId=\(draftId), falling back to prepopulate")
         prepopulate()
-        addAttachmentPick()
     }
 
     /// Record the fields as loaded or prefilled, for Close to compare against
@@ -3393,6 +3454,7 @@ struct ComposeView: View {
         let (capTo, capCc, capBcc) = recipients.stored
         let capSubject = subject
         let capBody = messageBody
+        let original = draftOriginal
 
         // The write itself, in compose's order (fail-closed read, staging, the save
         // through this compose's generation, cleanup after commit), is
@@ -3402,7 +3464,7 @@ struct ComposeView: View {
             fields: { _ in
                 ComposeDraftSave.Fields(
                     to: capTo, cc: capCc, bcc: capBcc,
-                    subject: capSubject, body: capBody, replyTo: replyTo,
+                    subject: capSubject, body: capBody, replyTo: original,
                     isForward: isForward, isReplyAll: isReplyAll)
             },
             admit: { draft in try await saveThroughGeneration(draft) })
@@ -3432,7 +3494,7 @@ struct ComposeView: View {
         // Drafts-folder MessageHeader's snippet so the row preview reflects the body.
         //
         // CONSUME THE VERDICT — never dismiss on failure. `queueDraftSave` returns
-        // `false` when the durable producer did not admit the save, which leaves the
+        // `.queued` only when the durable producer admitted the save; any other result leaves the
         // authored text committed to `Draft` but unreachable (see
         // `ComposeDraftGuards.runCheckedDurableSaveThenDismiss` for why retained is
         // not reachable here). Same disposition as this function's three sibling
@@ -3451,9 +3513,7 @@ struct ComposeView: View {
                 onAgentOutcome?(.savedDraft)
                 dismiss()
             },
-            onAdmissionFailure: {
-                sendError = "This draft couldn't be saved to your Drafts folder. Your message is still here — tap Save to try again."
-            })
+            onAdmissionFailure: { sendError = $0 })
     }
 
     private func discardDraftAndDismiss(_ scope: ComposeDraftGuards.DiscardScope) async {
@@ -3490,7 +3550,12 @@ struct ComposeView: View {
     private func prepopulate() {
         // Set initial From account
         if selectedAccount == nil {
-            selectedAccount = resolvedAccount ?? navigationStore.accounts.first
+            selectedAccount = ComposeDraftGuards.openingAccount(
+                resolved: resolvedAccount, replyAccountId: replyTo?.accountId, accounts: navigationStore.accounts)
+            if selectedAccount == nil, replyTo != nil {
+                asksForFrom = true
+                sendError = Self.replyAccountGoneMessage
+            }
         }
 
         // Apply prefill overrides (from agent tools)
@@ -3791,8 +3856,8 @@ struct ComposeView: View {
     }
 
     /// What was picked before the card opened (`attachmentPick`), added as the card's own
-    /// Photos, Camera or Files button adds it. Called once, after the draft loaded and the
-    /// fields' starting state was recorded.
+    /// Photos, Camera or Files button adds it. Called once, after the fields' starting state was
+    /// recorded, so Close asks before losing it.
     private func addAttachmentPick() {
         guard let attachmentPick else { return }
         if DebugModeManager.isLoggingEnabled() {
@@ -3930,7 +3995,7 @@ struct ComposeView: View {
             sendError = Self.unresolvedReplyTargetMessage
             return
         case .send(let header):
-            sendTarget = header
+            sendTarget = header.map { ComposeDraftGuards.sendOriginal($0, rekeys: aiReplyEmailRekeys) }
         }
         guard let account = resolvedAccount else {
             sendError = "No account available to send from."
@@ -4000,6 +4065,7 @@ struct ComposeView: View {
             attachments: settledAttachments,
             threadId: threadHeaders.threadId
         )
+        let original = draftOriginal
         let snapshot = AuthoredSendSnapshot(
             account: account,
             draftId: draftId,
@@ -4010,9 +4076,9 @@ struct ComposeView: View {
             subject: subject,
             authoredBody: messageBody,
             attachments: settledAttachments,
-            replyToHeaderId: replyTo?.id,
-            replyToProviderMessageId: replyTo?.messageId,
-            replyToUidValidity: replyTo?.observedUidValidity,
+            replyToHeaderId: original?.id,
+            replyToProviderMessageId: original?.messageId,
+            replyToUidValidity: original?.observedUidValidity,
             resolvedReplyTarget: sendTarget,
             isForward: isForward,
             isReplyAll: isReplyAll,
@@ -4161,6 +4227,11 @@ struct ComposeView: View {
             return
         }
 
+        // The field's kept words go in the write that queues the email: whenever the app ends, exactly
+        // one of the two is there (ADR-IOS-117 decision 3).
+        var sentWordsKey: String?
+        if let fieldWordsKey, await ChatFieldWords.shared.keepsSentWords(in: fieldWordsKey) { sentWordsKey = fieldWordsKey }
+
         // Queue to outbox (persists to GRDB + disk, then drains async).
         // If persistence fails, show error — do NOT dismiss or the message is lost.
         let queued: (outboxId: String, holdUntil: Date?)
@@ -4190,7 +4261,8 @@ struct ComposeView: View {
                 instanceEpoch: snapshot.instanceEpoch,
                 // The tutorial's practice reply goes out at once (owner 2026-10-21).
                 holdsForUndo: !snapshot.isTutorialPracticeReply,
-                textVersion: textVersion
+                textVersion: textVersion,
+                sentWordsKey: sentWordsKey
             )
         } catch {
             // Persistence failed — the message is NOT queued. Re-enable Send so the
@@ -4198,10 +4270,8 @@ struct ComposeView: View {
             // dismiss on failure — Outbox Reliability Rule 1).
             isSending = false
             sendError = "Failed to save message to outbox: \(error.localizedDescription)"
-            // Report to the agent tool (if any) before returning so the LLM
-            // sees the structured failure instead of the eventual `.cancelled`
-            // that `.onDisappear` would fire when the user eventually closes.
-            onAgentOutcome?(.failed("queueSend: \(error.localizedDescription)"))
+            // Not the card's outcome: it is still open, and what the user does next is
+            // (Send again, Discard, Save or close). The refused write left its words kept.
             return
         }
         // Present the Gmail-style undo-send toast. Shown at RootView scope, so
@@ -4583,7 +4653,7 @@ struct TokenField: View {
 
 // MARK: - Smart UIScrollView auto-scroll override
 
-/// UIScrollView subclass that rewrites `scrollRectToVisible(_:animated:)` to be
+/// Rewrites `scrollRectToVisible(_:animated:)` of one scroll view to be
 /// caret-aware, keyboard-aware, and smoothly animated.
 ///
 /// **Problem:** When a UIKit `UITextView` (the backing view for SwiftUI `TextEditor`) has
@@ -4604,15 +4674,44 @@ struct TokenField: View {
 /// 5. Otherwise, pad the caret rect with comfortable breathing room and animate the
 ///    scroll with a `UIViewPropertyAnimator` for a smoother feel than the default.
 ///
-/// No stored properties are added because `object_setClass` cannot change instance
-/// size. State is held in `static` members.
-final class CaretAwareUIScrollView: UIScrollView {
+/// **Only that one method changes** (`install(on:)`): the scroll view gets a runtime subclass
+/// of the class it already has. SwiftUI's own scroll view class builds the accessibility tree
+/// of the rows inside it, so replacing that class took every row, the AI Suggestion box
+/// included, away from VoiceOver (ios#1124).
+@MainActor
+enum CaretAwareScroll {
     /// Current on-screen keyboard frame (in screen coordinates), or `.zero` if hidden.
     /// Exposed as `internal` so tests can simulate keyboard frames without
     /// posting real UIKit notifications.
     static var currentKeyboardFrame: CGRect = .zero
     private static var keyboardObservers: [NSObjectProtocol] = []
     private static var scrollAnimator: UIViewPropertyAnimator?
+
+    private static let selector = #selector(UIScrollView.scrollRectToVisible(_:animated:))
+    private static let implementation: IMP = {
+        let block: @convention(block) @MainActor (UIScrollView, CGRect, Bool) -> Void = { scrollView, rect, _ in
+            scroll(scrollView, toShow: rect)
+        }
+        return imp_implementationWithBlock(block)
+    }()
+
+    /// Makes `scrollView` scroll to the caret, and changes nothing else about it. The subclass is
+    /// made once for each class and adds no storage, as `object_setClass` requires. A scroll view
+    /// that already has it is left alone, also when a class was put on top of it since (KVO).
+    static func install(on scrollView: UIScrollView) {
+        guard let current = object_getClass(scrollView),
+              class_getMethodImplementation(current, selector) != implementation else { return }
+        let name = "TabMailCaretAware_" + NSStringFromClass(current)
+        if let made = objc_lookUpClass(name) {
+            object_setClass(scrollView, made)
+            return
+        }
+        guard let method = class_getInstanceMethod(current, selector),
+              let made = objc_allocateClassPair(current, name, 0) else { return }
+        class_addMethod(made, selector, implementation, method_getTypeEncoding(method))
+        objc_registerClassPair(made)
+        object_setClass(scrollView, made)
+    }
 
     private static func ensureKeyboardObservation() {
         guard keyboardObservers.isEmpty else { return }
@@ -4648,11 +4747,11 @@ final class CaretAwareUIScrollView: UIScrollView {
         )
     }
 
-    override func scrollRectToVisible(_ rect: CGRect, animated: Bool) {
-        Self.ensureKeyboardObservation()
+    private static func scroll(_ scrollView: UIScrollView, toShow rect: CGRect) {
+        ensureKeyboardObservation()
 
-        let visibleRect = visibleAreaAboveKeyboard()
-        let firstResponderTextView = Self.findFirstResponderTextView(in: self)
+        let visibleRect = visibleAreaAboveKeyboard(of: scrollView)
+        let firstResponderTextView = findFirstResponderTextView(in: scrollView)
 
         // If the incoming rect is taller than the visible area, it's the whole TextEditor
         // frame rather than a caret. Substitute the caret rect of the first-responder
@@ -4662,7 +4761,7 @@ final class CaretAwareUIScrollView: UIScrollView {
             let position = textView.selectedTextRange?.start ?? textView.beginningOfDocument
             let caretRect = textView.caretRect(for: position)
             if !caretRect.isNull && !caretRect.isInfinite {
-                focusRect = convert(caretRect, from: textView)
+                focusRect = scrollView.convert(caretRect, from: textView)
             } else {
                 focusRect = rect
             }
@@ -4682,34 +4781,34 @@ final class CaretAwareUIScrollView: UIScrollView {
 
         // Compute the target content offset manually so we can drive the animation
         // ourselves via a UIViewPropertyAnimator (smoother than UIKit's default curve).
-        let targetOffset = Self.contentOffsetThatShows(
+        let targetOffset = contentOffsetThatShows(
             target: paddedRect,
             within: visibleRect,
-            currentOffset: contentOffset,
-            contentSize: contentSize,
-            boundsHeight: bounds.height,
-            insets: adjustedContentInset
+            currentOffset: scrollView.contentOffset,
+            contentSize: scrollView.contentSize,
+            boundsHeight: scrollView.bounds.height,
+            insets: scrollView.adjustedContentInset
         )
 
-        Self.scrollAnimator?.stopAnimation(true)
-        let animator = UIViewPropertyAnimator(duration: 0.28, dampingRatio: 0.9) { [weak self] in
-            self?.contentOffset = targetOffset
+        scrollAnimator?.stopAnimation(true)
+        let animator = UIViewPropertyAnimator(duration: 0.28, dampingRatio: 0.9) { [weak scrollView] in
+            scrollView?.contentOffset = targetOffset
         }
         animator.startAnimation()
-        Self.scrollAnimator = animator
+        scrollAnimator = animator
     }
 
     /// Computes the scroll view's visible content area, subtracting any intersecting
     /// keyboard (tracked via `currentKeyboardFrame`). `internal` for testability.
-    func visibleAreaAboveKeyboard() -> CGRect {
-        var rect = bounds.inset(by: adjustedContentInset)
-        guard Self.currentKeyboardFrame != .zero, window != nil else {
+    static func visibleAreaAboveKeyboard(of scrollView: UIScrollView) -> CGRect {
+        var rect = scrollView.bounds.inset(by: scrollView.adjustedContentInset)
+        guard currentKeyboardFrame != .zero, scrollView.window != nil else {
             return rect
         }
-        // Keyboard frame is in window/screen coordinates; convert into our own.
-        let keyboardInSelf = convert(Self.currentKeyboardFrame, from: nil)
-        if keyboardInSelf.minY > rect.minY && keyboardInSelf.minY < rect.maxY {
-            rect.size.height = keyboardInSelf.minY - rect.minY
+        // Keyboard frame is in window/screen coordinates; convert into the scroll view's.
+        let keyboard = scrollView.convert(currentKeyboardFrame, from: nil)
+        if keyboard.minY > rect.minY && keyboard.minY < rect.maxY {
+            rect.size.height = keyboard.minY - rect.minY
         }
         return rect
     }
@@ -4752,7 +4851,7 @@ final class CaretAwareUIScrollView: UIScrollView {
 }
 
 /// Invisible SwiftUI view that walks the UIKit view hierarchy to find the enclosing
-/// `UIScrollView` and swaps its class to `CaretAwareUIScrollView` at runtime.
+/// `UIScrollView` and makes it scroll to the caret (`CaretAwareScroll.install`).
 /// Use as a `.background` on the content of a SwiftUI `ScrollView`.
 private struct DisableAutoScrollToVisible: UIViewRepresentable {
     func makeUIView(context: Context) -> UIView {
@@ -4765,9 +4864,7 @@ private struct DisableAutoScrollToVisible: UIViewRepresentable {
     func updateUIView(_ uiView: UIView, context: Context) {
         DispatchQueue.main.async {
             guard let scrollView = uiView.enclosingUIScrollView() else { return }
-            if !scrollView.isKind(of: CaretAwareUIScrollView.self) {
-                object_setClass(scrollView, CaretAwareUIScrollView.self)
-            }
+            CaretAwareScroll.install(on: scrollView)
         }
     }
 }

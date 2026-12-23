@@ -89,7 +89,7 @@ struct DraftsAdmissionAndOutboxCancelBehaviorTests {
         let epoch = UUID().uuidString
         let draft = try insertDraft(fixture, epoch: epoch)
 
-        #expect(await AccountManager.shared.queueDraftSave(draftId: draft.id, accountId: fixture.accountId))
+        #expect(await AccountManager.shared.queueDraftSave(draftId: draft.id, accountId: fixture.accountId) == .queued)
 
         let headerId = PendingOperation.draftPlaceholderHeaderPK(
             accountId: fixture.accountId, draftsFolderPath: "Drafts", draftId: draft.id, instanceEpoch: epoch)
@@ -118,8 +118,8 @@ struct DraftsAdmissionAndOutboxCancelBehaviorTests {
         defer { finish(fixture) }
         let unstamped = try insertDraft(fixture, epoch: nil)
 
-        #expect(!(await AccountManager.shared.queueDraftSave(draftId: "draft-absent", accountId: fixture.accountId)))
-        #expect(!(await AccountManager.shared.queueDraftSave(draftId: unstamped.id, accountId: fixture.accountId)))
+        #expect(await AccountManager.shared.queueDraftSave(draftId: "draft-absent", accountId: fixture.accountId) == .refused)
+        #expect(await AccountManager.shared.queueDraftSave(draftId: unstamped.id, accountId: fixture.accountId) == .refused)
         let (headers, ops) = try await fixture.pool.read { db in
             (try MessageHeader.fetchCount(db), try PendingOperation.fetchCount(db))
         }
@@ -132,8 +132,32 @@ struct DraftsAdmissionAndOutboxCancelBehaviorTests {
         let fixture = try makeFixture()
         defer { finish(fixture) }
         let draft = try insertDraft(fixture, epoch: UUID().uuidString)
-        #expect(!(await AccountManager.shared.queueDraftSave(draftId: draft.id, accountId: "other-account")))
+        #expect(await AccountManager.shared.queueDraftSave(draftId: draft.id, accountId: "other-account") == .refused)
         #expect(try await fixture.pool.read { db in try PendingOperation.fetchCount(db) } == 0)
+    }
+
+    /// #1201: the entry used to go into a folder named "Drafts" that the account does not have, so the
+    /// draft was in no list and Save looked as if it had worked.
+    @Test("queueDraftSave on an account with no Drafts folder says so, writes nothing and keeps the draft",
+          arguments: [false, true])
+    func queueDraftSaveNeedsADraftsFolder(folderWithoutRole: Bool) async throws {
+        let fixture = try makeFixture()
+        defer { finish(fixture) }
+        try await fixture.pool.write { db in
+            _ = try Folder.filter(Column("role") == FolderRole.drafts.rawValue).deleteAll(db)
+            // Drafts set to None in Folder Roles: the folder is there, without the role.
+            if folderWithoutRole { try Folder(name: "Drafts", path: "Drafts", role: .custom, accountId: fixture.accountId).insert(db) }
+        }
+        let draft = try insertDraft(fixture, epoch: UUID().uuidString)
+
+        #expect(await AccountManager.shared.queueDraftSave(draftId: draft.id, accountId: fixture.accountId) == .noDraftsFolder)
+
+        let (headers, bodies, ops, kept) = try await fixture.pool.read { db in
+            (try MessageHeader.fetchCount(db), try MessageBody.fetchCount(db),
+             try PendingOperation.fetchCount(db), try Draft.fetchOne(db, key: draft.id))
+        }
+        #expect(headers == 0 && bodies == 0 && ops == 0, "nothing is written")
+        #expect(kept?.body == "The status for this week.", "the draft itself is kept")
     }
 
     @Test("discardOutboxMessageConfirmed deletes a held row and refuses a sending, sent or absent one")

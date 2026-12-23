@@ -166,7 +166,7 @@ struct IMAPChangeFuzzTests {
         }
     }
 
-    /// One read of the inbox, checked (I1, I2) and applied to the mirror.
+    /// One pass's reads of the inbox, checked (I1, I2, I4) and applied to the mirror.
     static func readAndApply(
         _ w: R.World, _ mirror: inout Mirror, mode: Mode, cut: Bool, budget: ChangeContext?, label: String
     ) async throws {
@@ -174,10 +174,20 @@ struct IMAPChangeFuzzTests {
         let context = budget ?? (cut
             ? ChangeContext(deadline: Date.distantPast, onProgress: { _ in })
             : ChangeContext(onProgress: { _ in }))
-        let set = try await R.read(
-            w, cursors: [w.inboxId: mirror.cursor],
-            recheck: mirror.recheck.isEmpty ? [:] : [w.inboxId: mirror.recheck], context: context)
-        let changes = try R.inbox(w, set)
+        let read = try R.inbox(w, try await R.read(w, cursors: [w.inboxId: mirror.cursor], context: context))
+        try apply(read, w, &mirror, mode: mode, label: label)
+        // The engine reads the listed messages again after the pass's own read.
+        guard !mirror.recheck.isEmpty else { return }
+        let again = try R.inbox(w, try await R.read(
+            w, cursors: [w.inboxId: mirror.cursor], scope: .rereads,
+            recheck: [w.inboxId: mirror.recheck], context: context))
+        #expect(again.cursor == nil, "I4 a re-read moves no bookmark, \(label)")
+        try apply(again, w, &mirror, mode: mode, label: label)
+    }
+
+    private static func apply(
+        _ changes: FolderChanges, _ w: R.World, _ mirror: inout Mirror, mode: Mode, label: String
+    ) throws {
         let settled = Set(changes.removals).union(changes.records.filter { $0.header != nil }.map(\.messageId))
         mirror.recheck = mirror.recheck.filter { !settled.contains($0) && !changes.rereadLater.contains($0) }
             + changes.rereadLater.filter { !settled.contains($0) }

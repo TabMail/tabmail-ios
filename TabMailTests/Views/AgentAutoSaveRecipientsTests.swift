@@ -122,6 +122,33 @@ struct AgentAutoSaveRecipientsTests {
         #expect(replyAll.cc.isEmpty)
     }
 
+    /// #1201: after an AI edit the chat says the draft is in no Drafts folder, and keeps its row.
+    @Test("An agent autosave on an account with no Drafts folder says so")
+    func autosaveSaysThereIsNoDraftsFolder() async throws {
+        let (pool, directory, previous) = try FolderEpochTestFixture.makeAppDB()
+        defer { InstalledTestDatabaseLifetime.finish(previous: previous, pool: pool, directory: directory) }
+        _ = try FolderEpochTestFixture.makeAccount(id: "acct-no-drafts", provider: .imap, pool: pool)
+        let sender = try #require(try await pool.read { try Account.fetchOne($0, key: "acct-no-drafts") }).emailAddress
+        let ctx = ComposeEditContext(
+            recipients: ["to@example.com"],
+            toRecipients: ["to@example.com"], ccRecipients: [], bccRecipients: [],
+            toDisplayNames: [:], ccDisplayNames: [:], bccDisplayNames: [:],
+            senderName: "Sender", senderEmail: sender, mode: "edit_new",
+            compositionPrompt: "", kbText: "", relatedDate: "", relatedSubject: "",
+            relatedFrom: "", relatedTo: "", relatedCc: "", bodyText: "")
+        let draftKey = "draft-\(UUID().uuidString)"
+        let chat = DynamicIslandChat(
+            composeContext: ctx, draftId: draftKey,
+            composeGenerationCursor: ComposeGenerationCursor(newEpoch: UUID().uuidString, initialExpectedPredecessor: nil),
+            composeRecipients: { (["to@example.com"], [], []) },
+            composeMutationAllowed: true, isExpanded: .constant(false))
+        #expect(await chat.autoSaveDraft(draftKey: draftKey, subject: "Subject", body: "Edited words") == .noDraftsFolder)
+        let row = try await pool.read { db in try Draft.fetchOne(db, key: draftKey) }
+        #expect(row?.body == "Edited words", "the draft's row is kept")
+        #expect(DynamicIslandChat.autoSaveWarning(.noDraftsFolder) == ComposeDraftGuards.noDraftsFolderMessage)
+        #expect(DynamicIslandChat.autoSaveWarning(.updateSaveFailed) != ComposeDraftGuards.noDraftsFolderMessage)
+    }
+
     /// #915: the agent's first autosave creates the row; it must carry the
     /// compose's reply-all kind so a draft reopened after the app ends sends 103.
     @Test("The agent's first autosave stores the compose's reply-all kind")

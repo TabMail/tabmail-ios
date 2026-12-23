@@ -85,8 +85,8 @@ extension MailTransportEncryptionTests {
     /// Stands in for a certificate that does not verify, which needs a real
     /// certificate to reproduce: the same `handshakeFailed(...)` failure from the
     /// TLS layer, with a different reason.
-    @Test("A STARTTLS handshake that fails for another reason takes the strikes and ends Failed with the generic error, as on port 465")
-    func failedSTARTTLSHandshakeEndsFailedWithTheGenericError() async throws {
+    @Test("A STARTTLS handshake that fails for another reason takes the strikes and ends Failed with the plain encryption line, as on port 465")
+    func failedSTARTTLSHandshakeEndsFailedWithTheEncryptionLine() async throws {
         let smtp = FakeSMTPServer(startTLSAnswer: .acceptThenAnswerHandshake(Array("250 not a TLS record\r\n".utf8)))
         try smtp.start()
         defer { smtp.stop() }
@@ -94,9 +94,7 @@ extension MailTransportEncryptionTests {
         let (states, last) = try await Self.drainSend(smtpPort: smtp.port, drains: 3)
 
         #expect(states == ["\(Self.queued) 1", "\(Self.queued) 2", "\(Self.failed) 3"], "\(states)")
-        let message = try #require(last?.errorMessage)
-        #expect(message.hasPrefix(Self.stored("handshakeFailed(")), "\(message)")
-        #expect(message.contains("WRONG_VERSION_NUMBER"), "\(message)")
+        #expect(last?.errorMessage == InboxErrorBanner.encryptionMessage, "\(String(describing: last?.errorMessage))")
         #expect(last?.sentAt == nil)
         #expect(!Self.signedInOrSent(smtp.receivedLines()))
         await Self.expectOnlyTLSAfterUpgrade(smtp, connections: 3)

@@ -98,8 +98,10 @@ struct AccountDetailView: View {
                     TextField("Email", text: Binding(
                         get: { account.emailAddress },
                         set: { newValue in
-                            applyAccountField(.emailAddress, value: .text(newValue)) {
-                                account.emailAddress = newValue
+                            // A pasted address can bring spaces or a line break around it.
+                            let address = newValue.trimmingCharacters(in: .whitespacesAndNewlines)
+                            applyAccountField(.emailAddress, value: .text(address)) {
+                                account.emailAddress = address
                             }
                         }
                     ))
@@ -207,8 +209,8 @@ struct AccountDetailView: View {
                 // every keystroke (DB write + navigationStore mutation) invalidates
                 // the view mid-edit and resets the TextEditor caret to the end.
                 TextEditor(text: $signatureText)
+                    .growsWithText(signatureText)
                     .focused($signatureFocused)
-                    .scrollDisabled(true)
                     .frame(minHeight: 40)
 
                 Toggle("Place below quote", isOn: Binding(

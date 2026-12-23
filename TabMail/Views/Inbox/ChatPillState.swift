@@ -146,7 +146,7 @@ final class ChatPillState {
         }
         var chatMessages: [ChatMessage] = []
         var lastChatActivity: Date?
-        /// The send that failed outright, for the retry button: its words.
+        /// The send that failed outright, for the retry button: its words and its turn.
         var lastFailedSend: FailedSend?
         /// Saved checkpoint for a turn that was cut off in transit (connection lost
         /// mid-stream). Holds the failed round's request with its preserved
@@ -158,6 +158,9 @@ final class ChatPillState {
 
         struct FailedSend {
             let text: String
+            /// The send's own turn. It is saved before the request goes out, so it is in this
+            /// chat's history when the request fails.
+            let turn: ChatTurn
         }
 
         /// The cut-off turn's request, with the turn's `ComposeOrigin` as the send started: a
@@ -324,7 +327,7 @@ final class ChatPillState {
         }
 
         /// The pill's one way to delete turns it has already removed from the
-        /// screen (resend, rewind). A failure is shown in this chat as a warning.
+        /// screen (resend, rewind, retry). A failure is shown in this chat as a warning.
         func deleteTurns(ids: [String]) async {
             do {
                 try await ChatStore.shared.deleteTurns(ids: ids)
@@ -335,16 +338,20 @@ final class ChatPillState {
             }
         }
 
-        /// Takes the failed send for the retry button: returns its text and removes
-        /// that send from the chat, from its user message down, so the re-send shows
-        /// it once. The send is found by its user message, not by counting from the
-        /// end, because a warning can sit between the user message and the error.
+        /// Takes the failed send for the retry button: returns it and removes it from
+        /// the chat, from its user message down, and from this chat's history, so the
+        /// re-send shows, sends and saves it once (#829). The message is found by its
+        /// role, not by counting from the end, because a warning can sit between the
+        /// user message and the error.
         func takeFailedSendForRetry() -> FailedSend? {
             guard let failed = lastFailedSend else { return nil }
             lastFailedSend = nil
             if let userIndex = chatMessages.lastIndex(where: { $0.role == .user }) {
                 chatMessages.removeSubrange(userIndex...)
             }
+            // The re-send reads its history from `sessionTurns`, so it need not wait for the delete.
+            sessionTurns.removeAll { $0.id == failed.turn.id }
+            Task { await deleteTurns(ids: [failed.turn.id]) }
             return failed
         }
 

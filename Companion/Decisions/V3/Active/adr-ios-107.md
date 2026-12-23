@@ -468,7 +468,8 @@ The owner's rulings of 2026-11-09:
      catch-up is the safety net for the gaps above.
      *Amended 2026-11-12 (ADR-IOS-111):* the Gmail delta and the Gmail capture are deleted. The gaps
      are now a change-bookmark refusal (history expired or too long, `applyChangeRefusal`) and a
-     re-read list over `changeRecheckLimit`; a message whose GET fails is put on the folder's re-read
+     re-read list over `changeRecheckLimit` (*superseded by #917:* the list has no limit and opens no gap,
+     ADR-IOS-111); a message whose GET fails is put on the folder's re-read
      list and read again on later passes, so it opens no gap.
      *Amended 2026-11-19 (#1066, #726):* the same rule makes Trash and Spam exclusive: a message
      carrying TRASH or SPAM is a member of the Trash or Spam folder only, never of Sent, Drafts,
@@ -1051,7 +1052,7 @@ The owner's rulings of 2026-11-09:
   lists a folder only on its first listing, a listing in progress, or after a lapse, so a tracked folder
   gets no scheduled check. A change-bookmark refusal marks ONE lapse per folder (`applyChangeRefusal`,
   which calls `lapseDeltaCursor`); a re-read list over `SyncConfig.changeRecheckLimit` marks one folder
-  (`markCatchUpLapse`). No separate `catchUpArmed` flag or `completedFullCheck` result was added: the lapse
+  (`markCatchUpLapse`; *superseded by #917:* the list has no limit, ADR-IOS-111). No separate `catchUpArmed` flag or `completedFullCheck` result was added: the lapse
   counter already says "one more full check is due" and the listing records when it was done.
 - **No lapse at a new bookmark (#783).** The Gmail cursor is no longer captured after the full sync (the
   deleted Gmail arm of `captureSyncCursors` marked a lapse on every capture that replaced an unreached

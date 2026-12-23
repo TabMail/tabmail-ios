@@ -7,7 +7,7 @@ import Foundation
 @testable import TabMail
 
 /// `searchFTSOnly` computes `snippet()` in a second pass, over the rows that
-/// survived `ORDER BY dateMs DESC, rank ASC LIMIT ?`, instead of over every
+/// survived the search's `ORDER BY … LIMIT ?`, instead of over every
 /// candidate the `MATCH` produced. That is a pure cost change, so what these
 /// tests pin is the SYSTEM PROPERTY the rewrite must not disturb:
 ///

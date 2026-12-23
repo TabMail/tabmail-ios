@@ -114,7 +114,7 @@ struct DraftPlaceholderStaleWindowTests {
         draft.instanceEpoch = instanceEpoch
         let firstVersion = draft
         try await pool.write { db in _ = try DraftStore.applySave(firstVersion, db: db) }
-        #expect(await AccountManager.shared.queueDraftSave(draftId: draftId, accountId: accountId))
+        #expect(await AccountManager.shared.queueDraftSave(draftId: draftId, accountId: accountId) == .queued)
 
         // That save landed with no message id: the draft has its server id, its
         // op is gone and the placeholder row stays.
@@ -125,7 +125,7 @@ struct DraftPlaceholderStaleWindowTests {
         draft.updatedAt = latestSave.timeIntervalSince1970
         let secondVersion = draft
         try await pool.write { db in _ = try DraftStore.applySave(secondVersion, db: db) }
-        #expect(await AccountManager.shared.queueDraftSave(draftId: draftId, accountId: accountId))
+        #expect(await AccountManager.shared.queueDraftSave(draftId: draftId, accountId: accountId) == .queued)
         if !keepLatestSaveQueued {
             try await landSave(draftId: draftId, instanceEpoch: instanceEpoch, pool: pool)
         }

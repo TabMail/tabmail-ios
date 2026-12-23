@@ -265,10 +265,8 @@ final class DeviceSyncService: NSObject, URLSessionWebSocketDelegate {
         connect()
     }
 
-    /// Tear down the current WebSocket and reconnect immediately.
-    /// Called by NetworkMonitor when the network interface changes (WiFi ↔ cellular)
-    /// — the old TCP connection is bound to the previous interface and is dead.
-    func forceReconnect() {
+    /// Tear down the current WebSocket and reconnect immediately. `reason` is for the log.
+    func forceReconnect(reason: String) {
         guard isAutoEnabled else { return }
         // Tear down old connection without setting intentionalDisconnect
         connectTask?.cancel()
@@ -296,16 +294,16 @@ final class DeviceSyncService: NSObject, URLSessionWebSocketDelegate {
         isConnecting = false
         connectionEnded()
         reconnectAttempts = 0 // fresh network, reset backoff
-        BackgroundSyncLogger.logDebug("[DeviceSync] Force reconnect — network interface changed")
+        BackgroundSyncLogger.logDebug("[DeviceSync] Force reconnect — \(reason)")
         connect()
     }
 
     /// Mark as dirty — forces reconnect on next use.
     /// Called by AccountManager.markAllProvidersDirty() on session start
-    /// (foreground return, BGAppRefresh, push wakeup).
-    func markDirty() {
+    /// (foreground return, BGAppRefresh, push wakeup) and when the network interface changes.
+    func markDirty(reason: String) {
         guard isAutoEnabled, isConnected || isConnecting else { return }
-        forceReconnect()
+        forceReconnect(reason: reason)
     }
 
     private func connectWithFreshToken() async {
@@ -789,7 +787,7 @@ final class DeviceSyncService: NSObject, URLSessionWebSocketDelegate {
         guard waitingReceives + heldParts < BulletSyncConfig.maxWaitingReceives else {
             BackgroundSyncLogger.logDebug("[DeviceSync] \(waitingReceives) received messages wait for the prompt store and \(heldParts) parts of incomplete snapshots are held: the connection is renewed")
             connectionEnded()
-            forceReconnect()
+            forceReconnect(reason: "too many received messages waiting")
             return
         }
         waitingReceives += 1

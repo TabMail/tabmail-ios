@@ -1803,6 +1803,12 @@ actor ActiveAIQueue {
                     try? await dbPool.write { db in
                         var effective = action
                         let outcome = try AccountManager.aiGuardedHeaderWrite(db, target: target) { updMsg, db in
+                            // An AI answer only fills an empty tag: one set during the model call
+                            // (the user's, a notification's) stays, in the row and in the cache.
+                            if let kept = updMsg.actionTag {
+                                effective = kept
+                                return
+                            }
                             let resolved = (action == .reply && updMsg.isReplied) ? ActionTag.none : action
                             effective = resolved
                             updMsg.actionTag = resolved

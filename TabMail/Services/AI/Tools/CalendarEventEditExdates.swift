@@ -284,7 +284,7 @@ enum CalendarEventEditExdates {
                 allDeleted = false
             }
         }
-        BackgroundSyncLogger.logDebug("[CalendarEventEditExdates] Outcomes: \(lines.joined(separator: " "))")
+        BackgroundSyncLogger.logDebug("[CalendarEventEditExdates] Outcomes: found=\(found.count) notDeleted=\(failures.count) allDeleted=\(allDeleted)")
 
         if !failures.isEmpty {
             let failed = failures.joined(separator: "; ")

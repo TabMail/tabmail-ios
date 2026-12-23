@@ -85,12 +85,12 @@ struct PrivacyValuesWriteProofTests {
             summaryBlurb = excluded.summaryBlurb,
             summaryTodos = excluded.summaryTodos,
             summaryTextMessage = excluded.summaryTextMessage,
-            actionTag = excluded.actionTag,
+            actionTag = COALESCE(messageAICache.actionTag, excluded.actionTag),
             updatedAt = excluded.updatedAt
         WHERE summaryBlurb IS NOT excluded.summaryBlurb
            OR summaryTodos IS NOT excluded.summaryTodos
            OR summaryTextMessage IS NOT excluded.summaryTextMessage
-           OR actionTag IS NOT excluded.actionTag
+           OR (messageAICache.actionTag IS NULL AND excluded.actionTag IS NOT NULL)
            OR (NULLIF(messageAICache.rfc822MessageId, '') IS NULL
                AND NULLIF(excluded.rfc822MessageId, '') IS NOT NULL)
         """

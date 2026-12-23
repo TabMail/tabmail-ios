@@ -655,7 +655,7 @@ struct AppReleaseBoundaryAdmissionTests {
 
         // THE ADMISSION — the production Save path.
         let admittedFirst = await AccountManager.shared.queueDraftSave(
-            draftId: stored.id, accountId: f.accountId)
+            draftId: stored.id, accountId: f.accountId) == .queued
         #expect(admittedFirst, "the fixture must actually admit a save, or there is nothing to retire")
         await settle()
 

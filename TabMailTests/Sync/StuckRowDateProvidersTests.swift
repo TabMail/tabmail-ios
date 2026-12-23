@@ -201,6 +201,47 @@ struct StuckRowDateProvidersTests {
                 "the user's queued move was undone: \(held.map(\.folderPath))")
     }
 
+    // MARK: - Gmail: the listing
+
+    /// The same newer move, read by the folder's own listing. The row stays in
+    /// Archive while the move is queued. With no move of this account's queued,
+    /// the same listing takes it back into INBOX.
+    @Test("Gmail: a listing leaves a stuck row where a queued move from another folder put it, and takes it back once no move is queued")
+    func gmailListingLeavesARowANewerMoveNames() async throws {
+        let (pool, dir, previous) = try FolderEpochTestFixture.makeAppDB()
+        defer { AppDatabase.shared.withLock { $0 = previous }; TestDatabaseTeardown.retire(pool: pool, directory: dir) }
+        await AccountManager.shared.clearRecentlyCompletedForTesting()
+        let accountId = "gm-stuck-listing"
+        let (server, _) = try Self.gmailInbox(accountId, pool: pool)
+        defer { server.close() }
+        try Self.insertStuckRow(
+            "m2", keyPath: "INBOX", in: "Archive", accountId: accountId, rfc822: "m2@example.com", pool: pool)
+        try ReleaseBoundaryRecheckTests.queue(
+            pool, .move, ids: ["m2"], accountId: accountId, from: "Receipts", to: "Archive")
+        let inbox = try #require(try F.folder(accountId, "INBOX", pool: pool))
+
+        _ = try await SyncEngine.runListing(
+            for: inbox, provider: server.provider(), limit: 50, dbPool: PrioritizedDatabase(pool: pool)).requireResult()
+
+        let listed = try F.messageIds(accountId, "INBOX", pool: pool)
+        // The server's first page is m1 and m2 (`F.pageSize`).
+        #expect(listed == ["m1"], "the rest of the page did not land: \(listed.sorted())")
+        let waiting = try Self.rows("m2", accountId: accountId, pool: pool)
+        #expect(waiting.count == 1 && waiting.first?.folderPath == "Archive",
+                "the user's queued move was undone: \(waiting.map(\.folderPath))")
+
+        // Another account's queued move of the same id does not hold the row.
+        _ = try await pool.write { db in try PendingOperation.deleteAll(db) }
+        try ReleaseBoundaryRecheckTests.queue(
+            pool, .move, ids: ["m2"], accountId: "another-account", from: "Receipts", to: "Archive")
+        _ = try await SyncEngine.runListing(
+            for: inbox, provider: server.provider(), limit: 50, dbPool: PrioritizedDatabase(pool: pool)).requireResult()
+
+        let settled = try Self.rows("m2", accountId: accountId, pool: pool)
+        #expect(settled.count == 1 && settled.first?.folderPath == "INBOX",
+                "with no move of this account queued, m2 is not held once, in INBOX: \(settled.map(\.folderPath))")
+    }
+
     // MARK: - Outlook: the catch-up's direct load
 
     /// The user moved o-1 from Archive to Inbox; the server refused it (Graph

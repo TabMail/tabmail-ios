@@ -12,8 +12,9 @@ import Testing
 /// exported with a bug report, so text there leaves the device.
 ///
 /// This fence reads the sources of the code that handles that text (the AI
-/// services and tools, search, the providers, the views) and checks every
-/// interpolation in every log call:
+/// services and tools, search, the providers, the views, the view models, and
+/// the outbox, sync, calendar-import and HTTP files in `scopeFiles`) and checks
+/// every interpolation in every log call:
 ///
 /// 1. A preview (`.prefix(n)` / `.suffix(n)`) is refused unless it shortens an id.
 /// 2. A value named like text (`subject`, `query`, `body` …) is refused unless it
@@ -43,13 +44,22 @@ struct DebugLogsNoUserTextFenceTests {
         "TabMail/Services/Search/",
         "TabMail/Providers/",
         "TabMail/Views/",
+        "TabMail/ViewModels/",
     ]
     static let scopeFiles: Set<String> = [
         "TabMail/Services/BackendClient.swift",
         "TabMail/Services/TabMailAuthService.swift",
         "TabMail/Services/ActionPatchApplier.swift",
         "TabMail/Services/Account/AccountManagerAI.swift",
+        "TabMail/Services/Account/AccountManagerOutbox.swift",
+        "TabMail/Services/ICSCalendarImporter.swift",
+        "TabMail/Services/StuckMessageDiagnostics.swift",
+        "TabMail/Services/Sync/BodyFetchProcessor.swift",
+        "TabMail/Services/Sync/SyncEngineFullSync.swift",
+        sharedHTTPClient,
     ]
+    /// Compiled into the app and the notification service, so outside the app's own folder.
+    static let sharedHTTPClient = "Shared/HTTP/HTTPClient.swift"
 
     /// Every log sink a line can reach.
     static let callPattern = try! NSRegularExpression(
@@ -66,11 +76,15 @@ struct DebugLogsNoUserTextFenceTests {
         "instruction", "instructions", "compositionPrompt",
         "reply", "assistant", "assistantText", "output", "patchText",
         "summary", "blurb", "todos", "summaryBlurb", "summaryTodos",
-        "title", "description", "location", "entry", "matches", "replacement",
+        "title", "description", "displayname", "location", "entry", "matches", "replacement",
         "to", "cc", "bcc", "from", "recipients", "recipientsFormatted",
         "relatedFrom", "relatedTo", "relatedCc", "givenName", "familyName", "fromAddress",
         "head", "removedLine", "args",
         "processed", "replyText", "newSubject", "newBody", "editHistoryJSON", "html", "chunk", "bodyTag",
+        // A thread id without the provider's own id is built from the subject
+        // (`ThreadUtils.computeSubjectThreadId`), so it counts as text. `computedThreadId` never is:
+        // it is a provider's thread id, a Message-ID or a row id.
+        "threadId", "tid",
     ]
 
     /// Script variables that hold page text: the quote detector's text and lines.
@@ -80,9 +94,10 @@ struct DebugLogsNoUserTextFenceTests {
     static let binding = try! NSRegularExpression(
         pattern: #"\b(?:let|var)\s+(\w+)\s*(?::[^=\n]+)?=\s*([^\n]+)"#)
 
-    /// An interpolation whose name says it is an id is not text.
+    /// An interpolation whose name says it is an id is not text; `threadId` is
+    /// (see `textNames`).
     static let idName = try! NSRegularExpression(
-        pattern: #"^(?:\w*(?:Id|ID|Ids|IDs|Uid|UID|Sid)|id|ids|uid|uuid|sid|identifier|compoundKey|contentKey|oldKey|newKey)$"#)
+        pattern: #"^(?!threadId$)(?:\w*(?:Id|ID|Ids|IDs|Uid|UID|Sid)|id|ids|uid|uuid|sid|rid|identifier|compoundKey|contentKey|oldKey|newKey)$"#)
 
     /// The parts of an expression reduced to a length, a count, an emptiness or
     /// a nil check. Only these parts are set aside: what is left must hold no
@@ -120,6 +135,16 @@ struct DebugLogsNoUserTextFenceTests {
          "the inbox's title: a folder or account name"),
         ("TabMail/Views/Account/PlanPickerView.swift", "verify-purchase returned",
          "the backend's error reply to a purchase check: server text, no mail or chat"),
+        ("TabMail/Providers/GmailProvider.swift", "saveDraft REQUEST:",
+         "`draft.threadId` here is Gmail's own thread id: Gmail returns one for every message"),
+        ("TabMail/Services/StuckMessageDiagnostics.swift", "(showing \\(rows.count)",
+         "`title` is the sample's own label, a literal at each call"),
+        ("TabMail/Services/StuckMessageDiagnostics.swift", "c.minD.prefix(10)",
+         "a folder path and dates"),
+        ("TabMail/Services/StuckMessageDiagnostics.swift", "c.path.prefix(30)",
+         "a folder path"),
+        ("TabMail/Services/Sync/SyncEngineFullSync.swift", "stale-check: local=",
+         "up to five message ids from each side"),
     ]
 
     struct Finding: CustomStringConvertible {
@@ -459,9 +484,11 @@ struct DebugLogsNoUserTextFenceTests {
 
     // MARK: - The fence
 
-    @Test("No log call in the AI, search, provider or view code interpolates user or model text")
+    @Test("No log call in the code that handles mail, chat or model text interpolates that text")
     func noLogCallCarriesText() throws {
-        let files = try DiagnosticPrintGateTests.appTargetSources().filter { Self.inScope($0.relativePath) }
+        var files = try DiagnosticPrintGateTests.appTargetSources().filter { Self.inScope($0.relativePath) }
+        let shared = DiagnosticPrintGateTests.repositoryRoot().appendingPathComponent(Self.sharedHTTPClient)
+        files.append(.init(relativePath: Self.sharedHTTPClient, source: try String(contentsOf: shared, encoding: .utf8)))
         // Non-vacuous: the scope resolved and its log calls were read.
         #expect(files.count > 100, "only \(files.count) files in scope; the paths moved")
         let callCount = files.reduce(0) { $0 + Self.calls(in: $1.source).count }
@@ -502,6 +529,42 @@ struct DebugLogsNoUserTextFenceTests {
         }
     }
 
+    /// A failed send's error names the refused recipient, so its log lines read `textFreeSummary`.
+    @Test("Every log line of a failed send uses the error's log form, never the error itself")
+    func failedSendsLogTheSummary() throws {
+        let files = try DiagnosticPrintGateTests.appTargetSources()
+        for (path, wording, count) in [
+            ("TabMail/Services/Account/AccountManagerOutbox.swift", "Send failed for", 5),
+            ("TabMail/Providers/IMAPProvider.swift", "SMTP send failed", 1),
+        ] {
+            let source = try #require(files.first { $0.relativePath == path }).source
+            let lines = Self.calls(in: source).filter { $0.text.contains(wording) }
+            #expect(lines.count == count, "\(path): \(lines.count) `\(wording)` log calls, not \(count)")
+            for line in lines {
+                #expect(line.interpolations.contains("error.textFreeSummary") && !line.interpolations.contains("error"),
+                        "\(path) logs the error itself: \(line.text)")
+            }
+        }
+    }
+
+    /// The extension's system log is written in every build, so it gets the address shortened (`NSELog.step`).
+    @Test("Every extension log line with an account address names it to the log writer")
+    func extensionLinesNameTheirAddress() throws {
+        let folder = DiagnosticPrintGateTests.repositoryRoot().appendingPathComponent("TabMailNotificationService")
+        let names = try FileManager.default.contentsOfDirectory(atPath: folder.path).filter { $0.hasSuffix(".swift") }
+        var withAddress = 0
+        for name in names {
+            let source = try String(contentsOf: folder.appendingPathComponent(name), encoding: .utf8)
+            for line in source.components(separatedBy: "\n") where line.contains("NSELog.") {
+                let lowered = line.lowercased()
+                guard ["\\(accountemail", "\\(email", "\\(username", "\\(useremail"].contains(where: lowered.contains) else { continue }
+                withAddress += 1
+                #expect(line.contains("NSELog.step(") && line.contains(", account: accountEmail)"), "\(name): \(line)")
+            }
+        }
+        #expect(withAddress == 3, "\(withAddress) extension log lines carry an account address, not 3")
+    }
+
     // MARK: - Controls: the rules catch what they must and pass what they may
 
     @Test("The fence flags text, previews and text-bearing names", arguments: [
@@ -518,6 +581,8 @@ struct DebugLogsNoUserTextFenceTests {
         #"BackgroundSyncLogger.logDebug("[X] tail=\(jsonStr.suffix(500))")"#,
         #"BackgroundSyncLogger.logDebug("[X] related_cc=\(relatedCc.isEmpty ? "(empty)" : relatedCc)")"#,
         #"BackgroundSyncLogger.logDebug("[X] fromAddress=\(fromAddress)")"#,
+        #"BackgroundSyncLogger.logDebug("[X] threadId=\(msg.threadId ?? "nil")")"#,
+        #"BackgroundSyncLogger.logDebug("[X] probe(\(tid))")"#,
         #"BackgroundSyncLogger.logDebug("[X] \(subject.count > 0 ? subject : "none")")"#,
         "let opening = String(text.prefix(80))\nBackgroundSyncLogger.logDebug(\"[X] head=\\(opening)\")",
         "let line = reply.trimmingCharacters(in: .whitespaces)\nBackgroundSyncLogger.logDebug(\"[X] \\(line)\")",
@@ -545,6 +610,7 @@ struct DebugLogsNoUserTextFenceTests {
         "gl('[X] ' + JSON.stringify(t));",
         "il('[X] ' + el.innerText);",
         #"BackgroundSyncLogger.logDebug("[X] bodyTag='\(bodyTag)'")"#,
+        #"BackgroundSyncLogger.logDebug("[X] Skipping: \(resp.properties["displayname"] ?? resp.href)")"#,
     ])
     func flagsText(line: String) {
         #expect(!Self.scan(source: line, file: "control.swift").isEmpty, "not flagged: \(line)")
@@ -561,6 +627,7 @@ struct DebugLogsNoUserTextFenceTests {
         "let limit = Int(desc.prefix(while: \\.isNumber))\nBackgroundSyncLogger.logDebug(\"[X] \\(limit)\")",
         "let n = subject.count\nBackgroundSyncLogger.logDebug(\"[X] \\(n)\")",
         #"BackgroundSyncLogger.logDebug("[X] attachments=\(content.attachmentCount)")"#,
+        #"BackgroundSyncLogger.logDebug("[X] adopt id=\(rid.prefix(40)) threadIdLen=\(tid.count) ctid=\(r.computedThreadId)")"#,
         #"BackgroundSyncLogger.logDebug("[X] raw=\((messagePayload["raw"] as? String)?.count ?? 0) n=\(contact.givenName.count + contact.familyName.count)")"#,
         #"BackgroundSyncLogger.logDebug("[X] subjectLen=\((newSubject?.count).map(String.init) ?? "nil")")"#,
         "_log('[X] len=' + (el.innerText || '').length + ' html=' + body.innerHTML.length);",

@@ -62,6 +62,8 @@ struct ExecutedOperation: Sendable {
     /// `MoveOutcome.copiedNothing`: the move retired without moving anything,
     /// so `finishMove` keeps the local rows.
     let copiedNothing: Bool
+    /// `MoveOutcome.refusedByServer`: the retirement warns the user (`warnRefused`).
+    let refusedByServer: Bool
 
     init(
         provenMembers: [String]?,
@@ -69,9 +71,11 @@ struct ExecutedOperation: Sendable {
         addressChangesOnMove: Bool = false,
         reconcileMoveSource: Bool = false,
         confirmedGoneMembers: [String] = [],
-        copiedNothing: Bool = false
+        copiedNothing: Bool = false,
+        refusedByServer: Bool = false
     ) {
         self.copiedNothing = copiedNothing
+        self.refusedByServer = refusedByServer
         self.provenMembers = provenMembers
         self.provenDestinations = provenDestinations
         self.addressChangesOnMove = addressChangesOnMove
@@ -238,7 +242,8 @@ final class AccountOperationExecutor {
             let result: MoveFinishResult
             let gone: [String]
             let reconcileSource: Bool
-            var refused = false
+            var copiedNothing = false
+            var refusedByServer = false
             switch settlement {
             case .providerFailure:
                 let disposition = await settleProviderFailure(op, using: manager)
@@ -251,7 +256,8 @@ final class AccountOperationExecutor {
                 }
                 gone = executed.confirmedGoneMembers
                 reconcileSource = executed.reconcileMoveSource
-                refused = executed.copiedNothing
+                copiedNothing = executed.copiedNothing
+                refusedByServer = executed.refusedByServer
             case .partial(_, let proven, let remaining, let destinations, let changesAddress, let copiedNothing, let confirmedGone):
                 var subset = op
                 subset.messageIds = proven
@@ -268,7 +274,8 @@ final class AccountOperationExecutor {
             queueLog("[Queue] retirement replay — committed retained settlement of \(op.id.prefix(8)) \(op.type.rawValue)")
             await publishCommittedEffects(retired, result: result, confirmedGoneMembers: gone,
                 reconcileMoveSource: reconcileSource, context: context, using: manager)
-            if refused {
+            if refusedByServer { await Self.warnRefused(op, using: manager) }
+            if copiedNothing {
                 await AccountManager.announceMovesRefused(AccountManager.movedHeaderIds(of: op))
             }
             return true
@@ -493,7 +500,8 @@ final class AccountOperationExecutor {
     /// After a change it would attach this row's body, AI results and chats to
     /// whatever message now holds that UID (C3), so the row is kept as
     /// `deleteRetiringOperation` leaves it. Gmail and Outlook record no epoch
-    /// and recover through their date listings; they are never put back. If
+    /// and are never put back: they recover through their date listings, or through the
+    /// re-read lists in a folder read through changes (`settleProviderFailure`). If
     /// the server did run the move (a reply lost before the boundary), the
     /// source's next listing removes the row and the destination's inserts the
     /// real copy.
@@ -828,6 +836,9 @@ final class AccountOperationExecutor {
                 confirmedGoneMembers: executed.confirmedGoneMembers,
                 reconcileMoveSource: executed.reconcileMoveSource,
                 context: context, using: manager)
+            // A move the server refused for good leaves the queue here, not at the retry
+            // limit: the user is told the same way (ios#2089).
+            if executed.refusedByServer { await Self.warnRefused(currentOp, using: manager) }
             // A refused move moved nothing: release the rows its gesture hid.
             if executed.copiedNothing {
                 await AccountManager.announceMovesRefused(AccountManager.movedHeaderIds(of: currentOp))
@@ -1232,16 +1243,23 @@ final class AccountOperationExecutor {
         }
     }
 
-    /// The kinds whose retirement for a refused change puts their ids on the re-read
-    /// lists: the read, flag and label changes of the app-update recheck
-    /// (`SyncEngine.retiredActionKindsReadAgain`) without the moves, which are left to
-    /// `retireMoveWithoutResult` (put back on IMAP while the source's numbering holds).
-    nonisolated static let readAgainWhenRetired = SyncEngine.retiredActionKindsReadAgain
-        .subtracting(PendingOperationSnapshot.destructiveTypes)
+    /// Whether a change retired at the retry limit puts its ids on the re-read lists: the
+    /// kinds of the app-update recheck (`SyncEngine.retiredActionKindsReadAgain`). On IMAP a
+    /// move is left out: `retireMoveWithoutResult` puts its rows back while the source's
+    /// numbering holds and drops the bookmarks of the folders it left possibly wrong.
+    nonisolated static func readsAgainWhenRetired(_ op: PendingOperation, db: Database) throws -> Bool {
+        guard SyncEngine.retiredActionKindsReadAgain.contains(op.type) else { return false }
+        guard PendingOperationSnapshot.destructiveTypes.contains(op.type) else { return true }
+        return try accountScopedIdAccountIds(db).contains(op.accountId)
+    }
 
     /// Tells the user, in an inbox banner, that the change was given up (owner ruling on
     /// ios#946): its emails' subjects, read by primary key after the retirement (a retired
     /// move's rows are put back under these ids). A read that fails warns without subjects.
+    /// A change made while an earlier move of the email waited names the folder that move was
+    /// going to, so once that move is refused too, no row has this key. Where an id names one
+    /// email in every folder (Gmail, Outlook: they record no epoch), the store then uses the
+    /// earlier warning's subject.
     private static func warnRefused(_ op: PendingOperation, using manager: isolated AccountManager) async {
         guard let action = RefusedMailChangeStore.action(for: op.type) else { return }
         let ids = op.messageIds.map {
@@ -1251,7 +1269,8 @@ final class AccountOperationExecutor {
             try String.fetchAll(db, MessageHeader.filter(ids.contains(Column("id"))).select(Column("subject")))
         }) ?? []
         await RefusedMailChangeStore.shared.record(
-            accountId: op.accountId, action: action, subjects: subjects, emailCount: op.messageIds.count)
+            accountId: op.accountId, action: action, subjects: subjects, emailCount: op.messageIds.count,
+            emailId: op.observedUidValidity == nil ? op.messageIds.first : nil)
     }
 
     /// Consume one eligible failure against the LIVE durable count. Accounting
@@ -1265,12 +1284,13 @@ final class AccountOperationExecutor {
                       live.status != PendingStatus.cancelled.rawValue else { return nil }
                 if live.retryCount >= SyncConfig.pendingOperationServerRefusalRetryLimit - 1 {
                     let retired = try Self.retireMoveWithoutResult(live, db: db)
-                    // A read, flag or label change the server refused for good left
-                    // its optimistic state on the stored row, which a folder read
-                    // through changes never reads again (the server copy did not
-                    // change): its ids go on the re-read lists, as at an app update's
-                    // retirement (ios#946). A move keeps the put-back above.
-                    if retired, Self.readAgainWhenRetired.contains(live.type) {
+                    // A read, flag or label change the server refused for good, and a
+                    // Gmail or Outlook move, left its optimistic state on the stored
+                    // row, which a folder read through changes never reads again (the
+                    // server copy did not change): its ids go on the re-read lists, a
+                    // move's in both its folders, as at an app update's retirement
+                    // (ios#946, ios#2019). An IMAP move keeps the put-back above.
+                    if retired, try Self.readsAgainWhenRetired(live, db: db) {
                         _ = try SyncEngine.recheckRetired(operationRows: [Row([
                             "accountId": live.accountId, "folderPath": live.folderPath,
                             "destinationPath": live.destinationPath, "type": live.type.rawValue,
@@ -1675,7 +1695,8 @@ final class AccountOperationExecutor {
             addressChangesOnMove: outcome.addressChangesOnMove,
             reconcileMoveSource: outcome.requiresSourceReconciliation,
             confirmedGoneMembers: outcome.confirmedGoneMemberIds,
-            copiedNothing: outcome.copiedNothing)
+            copiedNothing: outcome.copiedNothing,
+            refusedByServer: outcome.refusedByServer)
     }
 }
 

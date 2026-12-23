@@ -48,6 +48,17 @@ struct ChatPrivacyRuntimeTests {
     /// Opens the inbox pill, its requests going to `http`, and runs `body` with its view and session.
     func withInboxPill(_ http: FakeHTTP.Scenario,
                        _ body: @MainActor (UIView, ChatPillState.Session) async throws -> Void) async throws {
+        try await withPillRequests(to: http) {
+            try await ThreadChatTests.withPill(nil) { host, view in
+                host.expanded = true
+                try await Task.sleep(for: .milliseconds(600))
+                try await body(view, ChatPillState.shared.session(for: "inbox"))
+            }
+        }
+    }
+
+    /// Runs `body` with a fresh database and every pill's requests going to `http`.
+    func withPillRequests(to http: FakeHTTP.Scenario, _ body: @MainActor () async throws -> Void) async throws {
         let (pool, directory, previous) = try FolderEpochTestFixture.makeAppDB()
         ChatPillState.shared.removeAllSessions()
         ChatPillState.shared.aiService = AIService(
@@ -64,11 +75,7 @@ struct ChatPrivacyRuntimeTests {
             InstalledTestDatabaseLifetime.finish(previous: previous, pool: pool, directory: directory)
         }
         try await HostedAccessibility.withAutomation {
-            try await ThreadChatTests.withPill(nil) { host, view in
-                host.expanded = true
-                try await Task.sleep(for: .milliseconds(600))
-                try await body(view, ChatPillState.shared.session(for: "inbox"))
-            }
+            try await body()
         }
     }
 

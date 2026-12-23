@@ -1713,6 +1713,50 @@ struct FinishTheMoveLocallyTests {
         await finish(f)
     }
 
+    @Test("Undo after an archive that marked the email read brings it back to the server's inbox unread; an email already read comes back read", arguments: [true, false])
+    @MainActor
+    func undoAfterTheDrainGivesBackTheReadState(unread: Bool) async throws {
+        let target = "undo-read-state@example.com"
+        let server = FakeIMAPServer(mailboxes: [
+            "INBOX": [Self.message(uid: 88, id: target)], "Archive": [], "Trash": [],
+        ])
+        for mailbox in ["INBOX", "Archive", "Trash"] { server.setUidValidity(10, for: mailbox) }
+        server.expectMutation(rfc822MessageId: target)
+        try server.start()
+        defer { server.stop() }
+        UserDefaults.standard.set(true, forKey: AccountManager.markReadOnArchiveDeleteKey)
+        defer { UserDefaults.standard.removeObject(forKey: AccountManager.markReadOnArchiveDeleteKey) }
+        UndoService.shared.dismissAll()
+
+        let f = try fixture(accountId: "address-undo-read-state")
+        let provider = try await registeredIMAPProvider(server: server, fixture: f)
+        let seeded = try seedHeader(f, uid: 88, rfc: target)
+        if !unread {
+            await AccountManager.shared.markRead([seeded])
+            try await drainToQuiescence(f)
+        }
+        let inbox = try await f.pool.read { db in try #require(try Folder.fetchOne(db, key: seeded.folderId)) }
+        let list = InboxViewModel(folders: [inbox])
+        #expect(list.archive(seeded.id, stamp: list.displayStamp))
+        await AccountManager.shared.awaitWriteQueueDrain()
+        try await drainToQuiescence(f)
+        #expect(server.flags(in: "Archive", rfc822MessageId: target)?.contains("\\Seen") == true,
+                "setup: the archived copy is read on the server")
+
+        await UndoService.shared.undo()
+        try await settleUndo(f)
+
+        #expect(server.messageIDs(in: "Archive").isEmpty)
+        #expect(server.flags(in: "INBOX", rfc822MessageId: target)?.contains("\\Seen") == !unread,
+                "the email is back in the server's inbox with the wrong read state")
+        let rows = try await f.pool.read { db in try MessageHeader.fetchAll(db) }
+        #expect(rows.map(\.folderPath) == ["INBOX"])
+        #expect(rows.map(\.isRead) == [!unread])
+        #expect(server.wrongMessageViolations().isEmpty)
+        try? await provider.disconnect()
+        await finish(f)
+    }
+
     /// **THE PROPERTY: a member the server never named is never named by us
     /// either — undo of it changes nothing, locally or on the wire.**
     ///

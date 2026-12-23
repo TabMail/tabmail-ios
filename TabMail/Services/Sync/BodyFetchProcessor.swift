@@ -400,12 +400,10 @@ enum BodyFetchProcessor {
             // Diagnostic: parser dropped raw content. If we got bytes from the
             // provider but extractPlainText returned nil/empty, the renderer or
             // EmailFilter is eating real content (e.g., unusual MIME shape, charset
-            // decode failure, all-tags HTML). Log a sample so we can reproduce.
+            // decode failure, all-tags HTML). The log carries the lengths only, never the content.
             if (rawHtmlLen > 0 || rawTextLen > 0) && (plainText?.isEmpty ?? true) && DebugModeManager.isLoggingEnabled() {
                 let renderedLen = renderedBody.htmlContent?.count ?? 0
-                let htmlSample = String((fullMessage.htmlBody ?? "").prefix(200))
-                let textSample = String((fullMessage.textBody ?? "").prefix(200))
-                BackgroundSyncLogger.logDebug("[BodyFetch] PARSER DROPPED \(item.messageId) folder=\(item.folderPath) rawHtmlLen=\(rawHtmlLen) rawTextLen=\(rawTextLen) renderedHtmlLen=\(renderedLen) htmlSample=\(htmlSample.debugDescription) textSample=\(textSample.debugDescription)")
+                BackgroundSyncLogger.logDebug("[BodyFetch] PARSER DROPPED \(item.messageId) folder=\(item.folderPath) rawHtmlLen=\(rawHtmlLen) rawTextLen=\(rawTextLen) renderedHtmlLen=\(renderedLen)")
             }
 
             return .success(FetchResult(
@@ -669,8 +667,8 @@ enum BodyFetchProcessor {
                                     emptyFetchCount = emptyFetchCount + 1,
                                     summaryBlurb = ?,
                                     summaryTextMessage = NULL,
-                                    actionTag = ?,
-                                    tagSortOrder = ?,
+                                    actionTag = COALESCE(actionTag, ?),
+                                    tagSortOrder = CASE WHEN actionTag IS NULL THEN ? ELSE tagSortOrder END,
                                     embeddingComplete = 1
                                 WHERE id = ?
                             """,

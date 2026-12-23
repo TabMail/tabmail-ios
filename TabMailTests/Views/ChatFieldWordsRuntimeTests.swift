@@ -67,10 +67,17 @@ struct ChatFieldWordsRuntimeTests {
     struct PillView: View {
         @Bindable var host: Host
         let replyField: Bool
+        /// What the chat does once a field Send's email is written (`ToolInvocation.fieldWritten`).
+        var onFieldWritten: (@MainActor @Sendable () async -> Void)?
+        /// The pill shows its working state, so Stop: the chat gives it one.
+        var showsWorking = false
+        @State private var working = false
         var body: some View {
             DynamicIslandChat(
                 message: host.message, isExpanded: $host.expanded,
+                isWorking: showsWorking ? $working : .constant(false),
                 replyField: replyField ? ChatReplyField() : nil,
+                onFieldWritten: onFieldWritten,
                 // The field's pill stands for the chat view, which takes no card here: the closed
                 // field's compose card waits on the app's router, where the test ends it
                 // (`finishFieldCompose`).
@@ -659,7 +666,7 @@ struct ChatFieldWordsRuntimeTests {
                 try await ThreadChatTests.ask(sent, in: pill.view, backend: backend, answered: false)
                 let asked = await Task.detached { ThreadChatTests.waited(for: backend.asked) }.value
                 #expect(asked, "control: the request reached the backend")
-                #expect(ChatFieldWords.shared.fill(for: key).unsent == "", "control: sent words are not kept")
+                #expect(ChatFieldWords.shared.fill(for: key).holdsSentWords, "control: the words are the send's")
                 if retyped {
                     // The user opens the chat, clears the field and types the same words again.
                     host.expanded = true
@@ -670,7 +677,8 @@ struct ChatFieldWordsRuntimeTests {
                     try await Self.settle()
                     host.expanded = false
                     try await Task.sleep(for: .milliseconds(600))
-                    #expect(ChatFieldWords.shared.fill(for: key).unsent == sent, "the retyped words are kept")
+                    let fill = ChatFieldWords.shared.fill(for: key)
+                    #expect(fill.words == sent && !fill.holdsSentWords, "the retyped words are the user's: \(fill)")
                 }
                 backend.proceed.signal()
                 try await Self.finishFieldCompose(.sent)
@@ -689,6 +697,79 @@ struct ChatFieldWordsRuntimeTests {
             await ChatFieldWords.shared.load(key)
             #expect(ChatFieldWords.shared.fill(for: key).words == expected,
                     "a fresh store: \(ChatFieldWords.shared.fill(for: key).words)")
+        }
+    }
+
+    /// Holds the first written email's hold until the test ends it, whatever cancels its send;
+    /// the ones after it pass.
+    @MainActor
+    final class FirstWrittenHold {
+        private(set) var waiting = false
+        private var used = false
+        private var continuation: CheckedContinuation<Void, Never>?
+        func pass() async {
+            guard !used else { return }
+            used = true
+            waiting = true
+            await withCheckedContinuation { continuation = $0 }
+            waiting = false
+        }
+        func end() {
+            continuation?.resume()
+            continuation = nil
+        }
+    }
+
+    @Test("A field Send stopped and finishing late: alone, it hands its words back; after a newer Send, that one's words stay its own, and go as its card sends them",
+          arguments: [false, true])
+    func stoppedSendFinishingLateEndsOnlyItself(newerSend: Bool) async throws {
+        #expect(HostedAccessibility.isAvailable, "control: the test can press the hosted Send")
+        try await HostedAccessibility.withAutomation { try await stoppedSendBody(newerSend: newerSend) }
+    }
+
+    private func stoppedSendBody(newerSend: Bool) async throws {
+        try await Self.withDatabase { pool in
+            try FolderEpochTestFixture.insertFolder(accountId: "words", path: "INBOX", role: .inbox, pool: pool)
+            let email = Self.header("late-stop-\(newerSend)", thread: "late-stop-thread-\(newerSend)")
+            try await pool.write { try email.insert($0) }
+            let key = ChatFieldWords.key(for: email)
+            let backend = ThreadChatTests.Backend()
+            let hold = FirstWrittenHold()
+            // A card left waiting on the app's router would be taken for the next test's.
+            defer { hold.end(); AgentToolRouter.shared.resetComposeQueueForTesting() }
+            try await ThreadChatTests.withBackend(backend, chatView: true) {
+                let pill = try await Self.mount(PillView(host: Host(email), replyField: true, onFieldWritten: { await hold.pass() }, showsWorking: true))
+                defer { pill.close() }
+                try await ThreadChatTests.ask("Friday works", in: pill.view, backend: backend, answered: false)
+                try await ThreadChatTests.wait { hold.waiting }
+                #expect(hold.waiting, "control: the first email is written and held")
+                try await Self.settle()
+                #expect(HostedAccessibility.activate("chatStop", in: pill.view),
+                        "control: Stop takes a tap: \(HostedAccessibility.identifiers(in: pill.view))")
+                try await ThreadChatTests.wait { !ActiveAgentTracker.shared.anyWorking }
+                try await Self.settle()
+                if newerSend {
+                    try await ThreadChatTests.ask("Monday works better", in: pill.view, backend: backend, answered: false)
+                    try await ThreadChatTests.wait { AgentToolRouter.shared.firstQueuedRequestForTesting != nil }
+                }
+                // The stopped send finishes only now.
+                hold.end()
+                try await ThreadChatTests.wait { !hold.waiting }
+                try await Self.settle()
+                let fill = ChatFieldWords.shared.fill(for: key)
+                if newerSend {
+                    #expect(fill.words == "Monday works better" && fill.holdsSentWords && fill.composing,
+                            "the newer send still holds its words: \(fill)")
+                    try await Self.finishFieldCompose(.sent)
+                    try await Self.settle()
+                    #expect(ChatFieldWords.shared.fill(for: key).words == "", "and they go as its card sends them")
+                } else {
+                    #expect(fill.words == "Friday works" && !fill.holdsSentWords, "the words are the user's again: \(fill)")
+                }
+            }
+            await ChatFieldWords.shared.written()
+            let stored = try Self.stored(pool)
+            #expect(stored == (newerSend ? [:] : [key: "Friday works"]), "\(stored)")
         }
     }
 

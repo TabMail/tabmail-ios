@@ -203,7 +203,8 @@ extension AccountManager {
 
         // Step 3: the purge transaction.
         guard let purgeResult = await uidValidityResetPurgeTxn(
-            accountId: accountId, folderPath: folderPath, folderId: folderId
+            accountId: accountId, folderPath: folderPath, folderId: folderId,
+            inboxObserver: isInboxRole ? AppDatabase.shared.withLock { $0?.inboxNotificationObserver } : nil
         ) else {
             releaseUidValidityReaction(accountId: accountId, folderPath: folderPath, folderId: folderId)
             return
@@ -295,7 +296,11 @@ extension AccountManager {
             releaseUidValidityReaction(accountId: accountId, folderPath: folderPath, folderId: folderId)
             return
         }
-        clearDeliveredNotificationsForPurgedMessages(accountId: accountId, messageIds: purgeResult.purgedMessageIds)
+        // Only inbox emails have banners, and another folder's UIDs can equal unrelated inbox emails' ids.
+        if isInboxRole {
+            clearDeliveredNotificationsForPurgedInbox(
+                accountId: accountId, messageIds: purgeResult.purgedMessageIds, discardedEpoch: folder.lastKnownUidValidity)
+        }
         // LAST — a manifest-QUERY delete, never the captured id list: recomputable
         // on a crash re-drive even though the headers are already gone.
         purgeBodyAssetsForFolder(accountId: accountId, folderPath: folderPath)
@@ -689,8 +694,12 @@ extension AccountManager {
     /// ⚑ `pendingOperation` and `outboxMessage` rows are NEVER touched (Law 5).
     /// ⚑ `messageAICache` is NEVER touched (hard requirement — resynced rows
     ///   re-associate through their existing cache key).
+    ///
+    /// `inboxObserver` is given when the folder is the account's inbox: it forgets the account's rows, so
+    /// these deletes clear no banner by an id the new numbering reuses. The banners go by their epoch
+    /// (`clearDeliveredNotificationsForPurgedInbox`).
     func uidValidityResetPurgeTxn(
-        accountId: String, folderPath: String, folderId: String
+        accountId: String, folderPath: String, folderId: String, inboxObserver: InboxNotificationObserver? = nil
     ) async -> UidValidityResetPurgeResult? {
         do {
             return try await dbPool.write { db -> UidValidityResetPurgeResult in
@@ -787,6 +796,7 @@ extension AccountManager {
                         Folder.filter(Column("id") == folderId), resettingCount: true, db: db)
                 }
 
+                inboxObserver?.forgetInboxRows(accountId: accountId)
                 return UidValidityResetPurgeResult(purgedMessageIds: purgedMessageIds)
             }
         } catch {
@@ -809,11 +819,14 @@ extension AccountManager {
         }
     }
 
-    /// Delivered-notification clears for the captured purged message ids.
-    func clearDeliveredNotificationsForPurgedMessages(accountId: String, messageIds: [String]) {
-        guard !messageIds.isEmpty else { return }
+    /// Delivered-notification clears for a purged inbox: the app's own banners by the captured message ids, and the
+    /// extension's, which keep the push's system identifier, by the epoch the server discarded (#1996).
+    func clearDeliveredNotificationsForPurgedInbox(accountId: String, messageIds: [String], discardedEpoch: Int?) {
         let identifiers = messageIds.map { EmailNotificationBuilder.identifier(accountId: accountId, messageId: $0) }
         UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: identifiers)
+        if let discardedEpoch {
+            Task { await NotificationCleanupService.removeEmailBanners(accountId: accountId, observedUnder: discardedEpoch) }
+        }
     }
 
     /// Step 5 — the ONE write that stamps the new epoch, exits reset state, and

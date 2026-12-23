@@ -1042,7 +1042,8 @@ actor AccountManager {
         // whole-chat actions (`recordChatMove`, on the stored or staged row,
         // with an overlay snapshot taken before that read). That view
         // model's single-email pushes — `archiveMessage` / `deleteMessage` /
-        // `moveMessage` — do NOT call it: they hand the `MessageHeader`s held in
+        // `moveMessage` — do NOT take the tag pair from it (archive and delete
+        // take the read state only): they hand the `MessageHeader`s held in
         // `message` / `threadMessages` straight to `UndoableAction(messages:)`,
         // so the pairing there is enforced at ITS four writers instead
         // (`applyOverlay` ×2, `updateThreadMessageFolder`, `applyManualTag`). Fixing one place
@@ -1616,6 +1617,12 @@ actor AccountManager {
         providers[accountId]
     }
 
+    /// Every account's mail provider, by account id. An account whose password cannot be read, one just
+    /// removed and one not connected yet are not in it: the body queues pass over their emails (#1174).
+    var connectedMailProviders: [String: any EmailProvider] {
+        workQueues.mapValues(\.provider)
+    }
+
     /// IDLE follows the provider (#1331): every place that makes a connected mail
     /// provider the account's live one calls this (`connectAccount`, the IMAP and
     /// iCloud adds, a password update), and `connectAccount` also after a connect
@@ -1624,8 +1631,15 @@ actor AccountManager {
     /// scheduler starts that provider's IDLE now, so a provider that goes live
     /// after the foreground start does not wait for the next return. Not
     /// awaited: installing a provider never waits for the main actor.
+    ///
+    /// Both body queues look once for the same reason (#1174): a queue that looked before the account had
+    /// its provider passed over the account's emails, and nothing else makes it look again.
     func liveProviderConnected(_ account: Account) {
         Task { @MainActor in await SyncScheduler.shared.accountConnected(account) }
+        Task {
+            await ActiveBodyQueue.shared.accountConnected()
+            await BackfillBodyQueue.shared.accountConnected()
+        }
     }
 
     func connectAccount(_ account: Account) async throws {
@@ -1931,15 +1945,16 @@ actor AccountManager {
     /// Mark all providers as dirty. Called on session start (foreground return, BGAppRefresh,
     /// push wakeup, BGProcessingTask). IMAP providers will drain and reseed their connection pool
     /// on the next checkout. HTTP providers (Gmail/Exchange) are no-ops (ephemeral sessions).
-    func markAllProvidersDirty() async {
+    /// `reason` is for the log.
+    func markAllProvidersDirty(reason: String) async {
         let snapshot = providers
         for (_, provider) in snapshot {
             await provider.markDirty()
         }
         // DeviceSync WebSocket — same lifecycle as providers.
         // Force reconnect clears stale TCP, creates fresh session.
-        await MainActor.run { DeviceSyncService.shared.markDirty() }
-        BackgroundSyncLogger.log("[AccountManager] marked \(snapshot.count) providers + DeviceSync dirty")
+        await MainActor.run { DeviceSyncService.shared.markDirty(reason: reason) }
+        BackgroundSyncLogger.log("[AccountManager] marked \(snapshot.count) providers + DeviceSync dirty (\(reason))")
     }
 
     // MARK: - Token Access

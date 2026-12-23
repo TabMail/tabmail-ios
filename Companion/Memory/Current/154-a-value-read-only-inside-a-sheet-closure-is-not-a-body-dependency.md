@@ -32,3 +32,9 @@ address is added like anyone's (ADR-IOS-114 decision 11, amendment of 2026-11-28
 `ownAddresses` still matter: the Add recipient sheet's Recent section leaves them out
 (`ChatRecentPeople.load`), and a stale empty capture would list the user there. The rule of thumb
 above is unchanged.
+
+**Update 2026-12-22 (tabmail-ios#1260, #1245):** `loadOwnAddresses` and the captured `ownAddresses` are gone.
+`ChatRecentPeople.load` reads the accounts in the same raw-pool read as the sent emails, as the sheet opens, so
+Recent never lists the user while a separate, later read is under way. The account's Email field in Settings
+now stores a pasted address without the spaces around it. The sheet still captures `navigationStore.accounts`
+for its From choice, by the rule of thumb above.

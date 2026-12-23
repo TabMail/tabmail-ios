@@ -761,7 +761,7 @@ struct ForegroundStartEffectTests {
     }
 
     /// A plain message for the fake server's inbox, dated relative to now.
-    private static func message(uid: Int) -> FakeIMAPServer.Message {
+    static func message(uid: Int) -> FakeIMAPServer.Message {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.dateFormat = "EEE, dd MMM yyyy HH:mm:ss Z"
@@ -830,7 +830,7 @@ struct ForegroundStartEffectTests {
 
     // MARK: - Harness
 
-    private func withWorld(realIdle: Bool = false, _ body: (World) async throws -> Void) async throws {
+    func withWorld(realIdle: Bool = false, _ body: (World) async throws -> Void) async throws {
         let (pool, dir, previous) = try FolderEpochTestFixture.makeAppDB()
         let server = FakeIMAPServer(mailboxes: ["INBOX": []])
         try server.start()
@@ -838,6 +838,7 @@ struct ForegroundStartEffectTests {
         manager.setIMAPUseTLSOverrideForTesting(false)
         let world = World(pool: pool, dir: dir, previous: previous, server: server, realIdle: realIdle)
         let scheduler = world.scheduler
+        let savedLaunch = DatabaseSuspension.setFreshLaunchForTesting(.init())
         let saved = (scheduler.applicationStateForTesting, scheduler.foregroundReadinessHook,
                      scheduler.stageTwoHook, scheduler.foregroundWorkHook, scheduler.idleAccountsReadHook,
                      scheduler.idleProviderFoundHook)
@@ -869,6 +870,7 @@ struct ForegroundStartEffectTests {
             scheduler.foregroundWorkHook = saved.3
             scheduler.idleAccountsReadHook = saved.4
             scheduler.idleProviderFoundHook = saved.5
+            DatabaseSuspension.setFreshLaunchForTesting(savedLaunch)
             manager.setIMAPUseTLSOverrideForTesting(nil)
             server.stop()
             InstalledTestDatabaseLifetime.finish(previous: previous, pool: pool, directory: dir)
@@ -901,11 +903,11 @@ struct ForegroundStartEffectTests {
     }
 
     /// Long enough for SwiftUI to apply a state change and for a hand-off to land.
-    private func settle() async {
+    func settle() async {
         try? await Task.sleep(for: .milliseconds(300))
     }
 
-    private func eventually(seconds: Double = 3, _ condition: () -> Bool) async -> Bool {
+    func eventually(seconds: Double = 3, _ condition: () -> Bool) async -> Bool {
         let deadline = ContinuousClock.now + .seconds(seconds)
         while ContinuousClock.now < deadline {
             if condition() { return true }
