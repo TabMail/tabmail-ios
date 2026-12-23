@@ -138,7 +138,7 @@ actor KBRefinementService {
     /// visible ASCII one: white space, characters that show nothing, letters of other scripts. Same rule on TB: `CHAT_MARK` in `knowledgebase.js`.
     private static let chatMark: NSRegularExpression = {
         // One set with a plain star: on a long run, a repeated group and `*+` overflow the matcher's stack, and it finds nothing.
-        // U+017F and U+212A are an s and a k in any case: without them named, the set would hold those letters too.
+        // U+017F and U+212A are an s and a k in any case, so they are not in the set, named or not.
         let gap = #"[^\x21-\x7E\u017F\u212A]*"#
         let words = ["USER", "AGENT"].map { $0.map(String.init).joined(separator: gap) }.joined(separator: "|")
         // Built once from a constant pattern; it cannot fail.
