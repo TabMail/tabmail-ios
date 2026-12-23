@@ -220,7 +220,7 @@ extension SyncEngine {
     }
 
     /// Apply the provider's folder list: upsert names and roles, bootstrap epochs,
-    /// insert new folders, remove vanished ones, and (a provider with a label
+    /// insert new folders, find vanished ones, and (a provider with a label
     /// catalog in its folder list) sync the user-label rows. Runs inside one write
     /// transaction. It writes no folder counters (count, UIDNEXT, MODSEQ): their
     /// one writer is the folder's own listing (`writeListingCounters`).
@@ -233,9 +233,9 @@ extension SyncEngine {
     /// reconcile this pass: that runs only on a count this pass's listing proved.
     ///
     /// - Returns: the paths whose fetch the full sync may skip (MODSEQ-unchanged),
-    ///   and the folders the list no longer holds, whose rows it deleted. Their
-    ///   mail is purged by the caller after its pass's reads
-    ///   (`purgeVanishedFolders`, #1067).
+    ///   and the folders the list no longer holds. The caller removes their rows
+    ///   right after this write (`removeVanishedFolders`) and their mail after its
+    ///   pass's reads (`purgeVanishedFolders`, #1067).
     nonisolated static func applyFolderList(_ remoteFolders: [FolderInfo], account: Account, db: Database) throws -> FolderListApplied {
         var skippable: Set<String> = []
         var vanished: [VanishedFolder] = []
@@ -327,7 +327,7 @@ extension SyncEngine {
             }
         }
 
-        // Remove local folders that no longer exist remotely
+        // Find local folders that no longer exist remotely
         let remotePaths = Set(remoteFolders.map(\.path))
         for folder in localFolders where !remotePaths.contains(folder.path) {
             // NOTE: this used to say "CASCADE handles messageHeader deletion
@@ -344,14 +344,10 @@ extension SyncEngine {
             // headers after its pass's reads (`purgeVanishedFolders`); only a row a
             // protection keeps, or one a failed purge leaves, stays orphaned, and the
             // `recreatedHoldsRows` guard above still covers it.
-            try folder.delete(db)
+            //
+            // Only named here: the caller deletes the row right after this write, once the
+            // chat's links into the folder are gone (`removeVanishedFolders`).
             vanished.append(VanishedFolder(id: folder.id, path: folder.path, role: folder.role))
-            // A re-created path numbers its mail afresh, so a different email can
-            // take either end of an address link into or out of this folder, the
-            // same reason a UIDVALIDITY reset forgets them (#1139, #1513). A
-            // rolled-back write leaves them forgotten, which only drops a
-            // short-lived bridge.
-            MessageHeaderRekey.forgetAddressHandoffs(accountId: account.id, folderPath: folder.path)
         }
 
         // Sync user labels from the provider's label catalog in the folder list
@@ -413,6 +409,7 @@ extension SyncEngine {
         let folderList = try await pool.write { db in
             try Self.applyFolderList(remoteFolders, account: account, db: db)
         }
+        try await removeVanishedFolders(folderList.vanished, accountId: account.id)
         let skippablePaths = folderList.skippable
 
         if !skippablePaths.isEmpty {
