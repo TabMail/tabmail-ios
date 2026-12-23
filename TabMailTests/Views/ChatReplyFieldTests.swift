@@ -1551,9 +1551,12 @@ struct ChatReplyFieldTests {
         // the tip waits for room and keeps its one showing.
         // A refused card leaves the view, so VoiceOver finds no tip nobody sees (#1255;
         // `ChatSwipeUITests.testFieldDragTipWaitingForRoomKeepsItsOneShowing`).
-        #expect(Self.count("if refused == space { Color.clear.frame(height: 0) } else { ViewThatFits(in: .vertical) { TipView(ChatFieldDragTip(), arrowEdge: .bottom) .fixedSize(horizontal: false, vertical: true)", in: place) == 1)
+        #expect(Self.count("if ended || refused == space { Color.clear.frame(height: 0) } else { ViewThatFits(in: .vertical) { TipView(ChatFieldDragTip(), arrowEdge: .bottom) .fixedSize(horizontal: false, vertical: true)", in: place) == 1)
         #expect(Self.count("Color.clear.frame(height: 0) .onAppear { refused = space } .id(space)", in: place) == 1)
         #expect(Self.count(".frame(height: room, alignment: .bottom)", in: place) == 1)
+        // An ended card leaves by this view's own state: `TipView` alone kept it up after a tap on the
+        // field (#2092; `ChatSwipeUITests.testFieldDragTipStaysGoneAfterATap`).
+        #expect(Self.count("for await status in ChatFieldDragTip().statusUpdates { if case .invalidated = status { withAnimation { ended = true } } }", in: place) == 1)
         let room = try Self.body(of: "private var room: CGFloat {", in: place)
         #expect(Self.count("let room = roomBottom - roomTop return room.isFinite ? max(0, room) : 0", in: room) == 1,
                 "the measured space between the header's bottom and the stack's top; none until measured")

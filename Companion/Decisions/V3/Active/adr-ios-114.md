@@ -2666,7 +2666,9 @@ by `ChatSwipeTests.bubbleSwipeWiring` and `ChatReplyFieldTests.recipientsWiring`
    without showing it, but keeps a refused card in the accessibility tree, where VoiceOver read a
    tip nobody sees, and hiding it there did not take. So a refused card leaves the view, and is
    offered again when the room's height or width or the text size changes (amended 2026-12-22,
-   #1255). Tests:
+   #1255). An ended card leaves by the place's own state, read from the tip's status updates: after a
+   tap on the field, the tip ended while the keyboard was changing the room, and `TipView` alone left
+   its card on screen (amended 2026-12-22, #2092). Tests:
    `ChatReplyFieldTests.fieldDragTip`, `ChatFieldDragTests.firstDragWithTheTipOpens`,
    `ChatSwipeUITests.testFieldDragTipShowsAndLeavesTheFieldItsTouches` (launched with
    `--chat-field-drag-tip`, which resets the TipKit datastore and forces the tip on),

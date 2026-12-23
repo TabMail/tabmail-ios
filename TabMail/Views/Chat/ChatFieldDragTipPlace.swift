@@ -28,6 +28,8 @@ struct ChatFieldDragTipPlace: View {
     @State private var width: CGFloat = 0
     /// The space the card was last refused in.
     @State private var refused: Space?
+    /// The tip ended, whatever ended it.
+    @State private var ended = false
 
     /// None until both ends are measured.
     private var room: CGFloat {
@@ -46,7 +48,7 @@ struct ChatFieldDragTipPlace: View {
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
             .overlay(alignment: .bottom) {
                 Group {
-                    if refused == space {
+                    if ended || refused == space {
                         Color.clear.frame(height: 0)
                     } else {
                         ViewThatFits(in: .vertical) {
@@ -64,6 +66,14 @@ struct ChatFieldDragTipPlace: View {
                     }
                 }
                 .frame(height: room, alignment: .bottom)
+            }
+            // The card leaves by this view's own state. Left to `TipView`, it stayed up after a tap on
+            // the field (#2092): the tip ends while the keyboard changes the room, and the card on
+            // screen missed it.
+            .task {
+                for await status in ChatFieldDragTip().statusUpdates {
+                    if case .invalidated = status { withAnimation { ended = true } }
+                }
             }
             // Debug UI tests only: the tip waits for room (`ChatFieldDragMarker`).
             .modifier(ChatFieldDragMarker.TipWait(isWaiting: refused == space))
