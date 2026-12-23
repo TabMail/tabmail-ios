@@ -797,7 +797,7 @@ struct ChatNewThreadScreenTests {
             backend.http.close()
             AgentToolRouter.shared.resetComposeQueueForTesting()
         }
-        let model = ChatNewThreadModel(account: fixture.account, queueDraftSave: { _, _ in true })
+        let model = ChatNewThreadModel(account: fixture.account, queueDraftSave: { _, _ in .queued })
         model.setPeople([ChatThread.Person(address: "maria@example.com", name: "Maria")])
         let words = "Lunch on Friday?"
         try await withScreen(model) { screen in
