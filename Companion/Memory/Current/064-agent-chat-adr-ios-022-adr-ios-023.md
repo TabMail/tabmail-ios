@@ -12,6 +12,10 @@ it now reads:
 Added after the line beginning "- **Factory reset**: `DELETE FROM chatTurn` included in SettingsView nuke":
 
 - **Per-thread chat (2026-11-16)**: an email's chat is stored and read per thread, not per email; see [Topic 152](152-an-emails-tabmail-chat-is-its-threads.md) and ADR-IOS-114 decision 14.
+
+Added to "**KB Refinement**":
+
+- **The turns stay apart (2026-12-23)**: the backend and the model tell the turns apart by the `[USER]:` / `[AGENT]:` in front of each. Inside a turn's text such a mark is sent with round brackets (`chatTurn`, on the finished text); the stored and the shown chat keep theirs. TB has the same rule (`CHAT_MARK` in `knowledgebase.js`), and both apps' tests share one table of spellings.
 <!-- COMPANION-CURRENT-NOTE-END -->
 
 ### Agent Chat (ADR-IOS-022, ADR-IOS-023)

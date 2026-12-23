@@ -134,6 +134,23 @@ actor KBRefinementService {
 
     // MARK: - Private
 
+    /// `[USER]:` or `[AGENT]:` as a reader could take it: any case, and white space or characters that show nothing anywhere
+    /// in it (the four letters named are blank ones). Same rule on TB: `CHAT_MARK` in `knowledgebase.js`.
+    private static let chatMark: NSRegularExpression = {
+        // One set with a plain star: on a long run, a repeated group and `*+` overflow the matcher's stack, and it finds nothing.
+        let gap = #"[[^\p{L}\p{N}\p{P}\p{S}]\u115F\u1160\u3164\uFFA0]*"#
+        let words = ["USER", "AGENT"].map { $0.map(String.init).joined(separator: gap) }.joined(separator: "|")
+        // Built once from a constant pattern; it cannot fail.
+        // swiftlint:disable:next force_try
+        return try! NSRegularExpression(pattern: #"\[(\#(gap)(?:\#(words))\#(gap))\](?=\#(gap):)"#, options: .caseInsensitive)
+    }()
+
+    /// One turn of the chat the refine reads. The backend and the model tell the turns apart by the mark in front of each,
+    /// so inside a turn that mark is written with round brackets. Only this copy changes, never the stored or shown chat.
+    private static func chatTurn(_ role: String, _ text: String) -> String {
+        "[\(role)]: " + chatMark.stringByReplacingMatches(in: text, range: NSRange(text.startIndex..., in: text), withTemplate: "($1)")
+    }
+
     /// Build [USER]/[AGENT] chat history text from session turns.
     /// Matches TB's format in `_kbUpdateImpl`.
     /// The turns as the refine's chat history: a user's words fresh, each answer an encoded part with its own entries,
@@ -145,11 +162,11 @@ actor KBRefinementService {
             switch turn.role {
             case "user":
                 if let userMessage = turn.userMessage, !userMessage.isEmpty {
-                    parts.append(.fresh("[USER]: \(userMessage)"))
+                    parts.append(.fresh(chatTurn("USER", userMessage)))
                 }
             case "assistant":
                 if turn.isSentToModel, !turn.content.isEmpty {
-                    parts.append(.encoded(PrivacyEncodedText(text: "[AGENT]: \(turn.content)", values: PrivacyValues(json: turn.privacyValues))))
+                    parts.append(.encoded(PrivacyEncodedText(text: chatTurn("AGENT", turn.content), values: PrivacyValues(json: turn.privacyValues))))
                 }
             default:
                 break
