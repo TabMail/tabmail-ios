@@ -118,6 +118,35 @@ struct ComposeScrollContentTests {
         }
     }
 
+    @Test("New lines at the end of the body keep the cursor above the keyboard, also once they pass it")
+    func newLinesKeepTheCursorVisible() async throws {
+        let keyboard = KeyboardFrame()
+        try await withCompose(prefillBody: "First line") { window in
+            _ = await Self.waitUntil { Self.textViews(in: window).contains { $0.text == "First line" } }
+            let editor = try #require(Self.textViews(in: window).first { $0.text == "First line" }, "control: the body editor holds the text")
+            try await Task.sleep(for: .seconds(1))
+            let focused = editor.becomeFirstResponder()
+            #expect(focused, "control: the body takes the keyboard")
+            _ = await Self.waitUntil { keyboard.frame.height > 100 }
+            #expect(keyboard.frame.height > 100, "control: the keyboard is on screen: \(keyboard.frame)")
+            try await Task.sleep(for: .milliseconds(500))
+            editor.selectedRange = NSRange(location: (editor.text as NSString).length, length: 0)
+            let top = editor.convert(editor.bounds, to: nil).minY
+            var lost: [String] = []
+            for line in 2...40 {
+                editor.insertText("\nLine \(line)")
+                // Long enough for the scroll to end; a cursor that is lost for good is still lost then.
+                try await Task.sleep(for: .milliseconds(400))
+                guard let position = editor.selectedTextRange?.start else { lost.append("line \(line): no cursor"); continue }
+                let caret = editor.convert(editor.caretRect(for: position), to: nil)
+                if caret.maxY > keyboard.frame.minY + 1 || caret.minY < 0 { lost.append("line \(line): \(caret)") }
+            }
+            #expect(lost.isEmpty, "the cursor was out of view (keyboard \(keyboard.frame)): \(lost)")
+            #expect(top + editor.frame.height > keyboard.frame.minY, "control: the lines pass the keyboard")
+            editor.resignFirstResponder()
+        }
+    }
+
     // MARK: - Harness
 
     /// The keyboard's frame as the system announces it, apart from anything the app computes.
