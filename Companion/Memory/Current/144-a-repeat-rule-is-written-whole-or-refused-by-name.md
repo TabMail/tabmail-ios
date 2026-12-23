@@ -1,5 +1,9 @@
 # A repeat rule is written whole, or refused by name before the card
 
+> **Superseded in part 2026-12-23 (ADR-IOS-128, `CalendarSeriesRefusal`):** the edit tool refuses every `recurrence` before anything
+> is read, so the rule writer below serves `calendar_event_create` and edits an earlier version queued.
+> Where this file says `edit_scope`, the tool now takes `which_ones` (`exdates_add` allows any value of it).
+
 Found 2026-11-10 (#513).
 
 ## What happened

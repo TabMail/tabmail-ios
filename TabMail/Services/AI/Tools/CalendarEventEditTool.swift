@@ -85,6 +85,12 @@ struct CalendarEventEditTool: AgentTool, Sendable {
             provider = await CalendarProviderDispatch.resolve(db: ctx.db)?.provider
         }
 
+        // A repeat rule can't be set on any calendar: refused before anything is read.
+        if CalendarSeriesRefusal.givesRepeatRule(arguments) {
+            return await CalendarSeriesRefusal.repeatPattern.refuse(
+                tool: name, eventId: compoundId, provider: provider, invocation: invocation)
+        }
+
         // `exdates_add` deletes occurrences, in a call of its own (#694): its own checks come
         // first, and once the event is read it goes its own way (`CalendarEventEditExdates`).
         var exdates: (dates: [String], zone: TimeZone)?
@@ -168,28 +174,6 @@ struct CalendarEventEditTool: AgentTool, Sendable {
         // The edit names the zone its times are in from here on (`stampingZone`): every check below
         // that reads the arguments, the card, and the queued edit, which the drain reads in it.
         arguments = CalendarToolHelpers.stampingZone(arguments, tz)
-        // `recurrence_id` is copied from read output, which prints it in the device's zone: it is
-        // read there, whatever `timezone` names for the new times (#794, as the Thunderbird add-on).
-        // Queued with the edit, so the drain reads it in the same zone.
-        let ridZone = deviceZone
-        arguments = CalendarToolHelpers.stampingRecurrenceIdZone(arguments, ridZone)
-        // Resolve the recurring-edit scope up front — it drives both the
-        // confirmation-card date math (which occurrence to show) and the
-        // scope clause appended to `changes`. Resolved here, before the API
-        // fetch, so a missing recurrence_id fails fast.
-        // (calendar_event_edit-v1.5.21+.)
-        let scopeRaw = CalendarToolHelpers.stringArgOpt(arguments, "edit_scope")?.lowercased()
-        var recurrenceIdArg = CalendarToolHelpers.stringArgOpt(arguments, "recurrence_id")
-        var resolvedScope: String = scopeRaw
-            ?? (recurrenceIdArg != nil ? "this_only" : "all")
-        if resolvedScope == "this_only" || resolvedScope == "this_and_following" {
-            guard recurrenceIdArg != nil else {
-                throw ToolDeclinedError(output: ToolJSON.string(from: [
-                    "error": "edit_scope='\(resolvedScope)' requires recurrence_id (the start_iso of the target occurrence). Use calendar_event_read or calendar_read to find it, then retry.",
-                ] as [String: Any]))
-            }
-        }
-
         // Fetch current event details from API for confirmation card: the event, and when it names
         // an occurrence of a series, its series and that occurrence (`CalendarSeriesScope.read`), as
         // the queue reads them again before the write. calendarId unknown — the default calendar.
@@ -232,6 +216,16 @@ struct CalendarEventEditTool: AgentTool, Sendable {
             ] as [String: Any])
         }
 
+        // Which occurrences the user means, for an event that has any (`CalendarWhichOnes`). From one
+        // date on is refused; when they did not say, the assistant is sent back to ask them.
+        let whichOnes = CalendarWhichOnes(arguments)
+        let question = CalendarSeriesQuestion(event: fetchedEvent, eventId: eventId, accountId: resolvedAccountId)
+        let repeats = question != nil
+        if repeats, whichOnes == .fromADateOn {
+            return await CalendarSeriesRefusal.fromOneDateOn.refuse(
+                tool: name, eventId: compoundId, provider: provider, invocation: invocation)
+        }
+
         if let exdates {
             return try await CalendarEventEditExdates.execute(
                 dates: exdates.dates, zone: exdates.zone,
@@ -241,6 +235,27 @@ struct CalendarEventEditTool: AgentTool, Sendable {
                     calendarId: calendarId, calendarName: calendarName),
                 provider: provider, translator: ctx.translator, invocation: invocation)
         }
+
+        if let question, whichOnes == .notSaid {
+            return await question.hold(tool: name, eventId: compoundId, invocation: invocation)
+        }
+        if repeats, whichOnes == .one, (CalendarToolHelpers.stringArgOpt(arguments, "recurrence_id") ?? "").isEmpty {
+            return ToolJSON.string(from: [
+                "ok": false,
+                "error": "calendar_event_edit failed: \(CalendarWhichOnes.needsOccurrence). The event was NOT changed.",
+                "event_id": compoundId,
+            ] as [String: Any])
+        }
+        // From here on the edit says its scope as the queue and the calendars read it.
+        arguments = whichOnes.scoping(arguments, key: "edit_scope", repeats: repeats)
+        // `recurrence_id` is copied from read output, which prints it in the device's zone: it is
+        // read there, whatever `timezone` names for the new times (#794, as the Thunderbird add-on).
+        // Queued with the edit, so the drain reads it in the same zone.
+        let ridZone = deviceZone
+        arguments = CalendarToolHelpers.stampingRecurrenceIdZone(arguments, ridZone)
+        // The scope drives the card's dates (which occurrence it shows) and its scope line.
+        var recurrenceIdArg = CalendarToolHelpers.stringArgOpt(arguments, "recurrence_id")
+        var resolvedScope = CalendarToolHelpers.stringArgOpt(arguments, "edit_scope") ?? "all"
 
         // The occurrence the edit names, found by the provider's own lookup (the one its write
         // makes), and refused here, before the card, when none starts there, it was deleted, the
@@ -274,8 +289,8 @@ struct CalendarEventEditTool: AgentTool, Sendable {
 
         // An edit of a series goes where Google Calendar takes it, before the card
         // (`CalendarSeriesScope.route`), so the card, the queued edit and the result all say where:
-        // named at the first occurrence it is the whole series; a new date named from a later
-        // occurrence is a change of it and the following ones; a new time of day named from one is
+        // named at the first occurrence it is the whole series; a new date for all of them is
+        // refused (`movesSeriesToAnotherDate`); a new time of day named from one is
         // the whole series' new time, its start and end moved to the first occurrence's date. When
         // the assistant must ask the user which occurrences, it is refused here. A move to another
         // date of a series whose rule names its days turns those days with it
@@ -289,7 +304,19 @@ struct CalendarEventEditTool: AgentTool, Sendable {
         var pastEnd = false
         do {
             let given = arguments
+            // A new date for every occurrence changes when the series repeats, so it never gets
+            // to `route`, which would make it a split.
+            if try CalendarSeriesScope.movesSeriesToAnotherDate(arguments, scope: resolvedScope, named: named, zone: tz) {
+                return await CalendarSeriesRefusal.repeatPattern.refuse(
+                    tool: name, eventId: compoundId, provider: provider, invocation: invocation)
+            }
             let routed = try CalendarSeriesScope.route(arguments, scope: resolvedScope, named: named, zone: tz, recurrenceIdZone: ridZone)
+            // No answer to `which_ones` that gets here means from one date on. `route` still falls
+            // back to it when it can't carry the new time over to the series' first occurrence, an
+            // end it can't read for one.
+            guard routed.scope != "this_and_following" else {
+                throw CalendarProviderError.notSupported(CalendarSeriesScope.unreadableTimeForAll)
+            }
             arguments = routed.args
             resolvedScope = routed.scope
             recurrenceIdArg = routed.recurrenceId
@@ -353,6 +380,9 @@ struct CalendarEventEditTool: AgentTool, Sendable {
             } else if resolvedScope == "this_and_following" {
                 changes.append("scope → this and all future occurrences (starting \(rid))")
             }
+        }
+        if resolvedScope == "all", !(try named.readSeries().recurrence ?? []).isEmpty {
+            changes.append(CalendarToolHelpers.everyOccurrenceNote)
         }
         // The event the card shows and the checks below read: the series on an edit of every
         // occurrence, which is what the queue writes; otherwise the event named.
@@ -562,6 +592,12 @@ struct CalendarEventEditTool: AgentTool, Sendable {
             changes.append(contentsOf: change.cardLines)
         }
 
+        // Every occurrence, past ones too: only after the user answered the question in this chat.
+        // Asked last, so nothing is asked for an edit that is refused anyway.
+        if let question, resolvedScope == "all", await !question.isAnswered(invocation) {
+            return await question.hold(tool: name, eventId: compoundId, invocation: invocation)
+        }
+
         // ADR-IOS-024: Show confirmation card. Title/start/end/all-day
         // intentionally reflect the event's CURRENT state — the changes
         // list below enumerates every patched field. `proposedTitle` is
@@ -580,7 +616,8 @@ struct CalendarEventEditTool: AgentTool, Sendable {
                 changes: changes,
                 attendees: [],
                 timeZoneId: tz.identifier,
-                notes: CalendarToolHelpers.stringArgOpt(arguments, "description")
+                notes: CalendarToolHelpers.stringArgOpt(arguments, "description"),
+                series: question?.series
             )],
             via: invocation.uiSink
         )
@@ -645,11 +682,8 @@ struct CalendarEventEditTool: AgentTool, Sendable {
             ] as [String: Any])
         }
 
-        // Echo the RESOLVED edit_scope back to the LLM so it can accurately tell
-        // the user what slice of the series changed. Critical for the inferred
-        // case: when the LLM passes recurrence_id without edit_scope, the scope
-        // is silently inferred as 'this_only' — without this line the model
-        // would have no way to know only one occurrence was affected.
+        // Echo which occurrences changed back to the LLM so it can accurately tell
+        // the user what slice of the series changed.
         let confirmed: Bool
         let newSeriesId: String?
         if case .success(let nsId, _) = outcome {
@@ -704,11 +738,11 @@ struct CalendarEventEditTool: AgentTool, Sendable {
         let scopeLine: String
         switch resolvedScope {
         case "this_only":
-            scopeLine = "edit_scope: this_only — only the occurrence on \(recurrenceId ?? "?") \(scopeVerb); other occurrences are untouched"
+            scopeLine = "which_ones: one — only the occurrence on \(recurrenceId ?? "?") \(scopeVerb); other occurrences are untouched"
         case "this_and_following":
-            scopeLine = "edit_scope: this_and_following — this occurrence and all later ones (from \(recurrenceId ?? "?")) \(scopeVerbPlural); earlier occurrences are untouched"
+            scopeLine = "which_ones: from_a_date_on — this occurrence and all later ones (from \(recurrenceId ?? "?")) \(scopeVerbPlural); earlier occurrences are untouched"
         default:
-            scopeLine = "edit_scope: all — the change applies to the entire event/series"
+            scopeLine = "the change applies to the whole event, every occurrence if it repeats"
         }
         // For a `this_and_following` split, the SERVER created a brand-new
         // series for the second half. The master is now truncated to before

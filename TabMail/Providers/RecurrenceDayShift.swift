@@ -125,6 +125,6 @@ enum RecurrenceDayShift {
 
     private static func unmovable(_ part: String) -> CalendarProviderError {
         .notSupported(
-            "this repeating event repeats on days its rule names in a way a move to another day can't carry (\(part)); give the new repeat rule (recurrence) with the move, or change just that date (edit_scope 'this_only' with recurrence_id)")
+            "this repeating event repeats on days its rule names in a way a move to another day can't carry (\(part)); change just that date (which_ones 'one' with recurrence_id)")
     }
 }

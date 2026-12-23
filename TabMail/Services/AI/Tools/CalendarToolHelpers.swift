@@ -443,7 +443,7 @@ enum CalendarToolHelpers {
             // partial data ever leaks through we don't want "Busy — X (↻) [free]".
             // Show the rule on recurring entries, in the fields the create and
             // edit tools take (`CalendarRecurrenceFormat`, #552), so the LLM can
-            // see its end and reason about edit_scope. Two sources, in priority:
+            // see its end and reason about which_ones. Two sources, in priority:
             //   1. `entry.event.recurrence` — populated when the API returned the
             //      master directly (e.g. singleEvents=false), or on a CalDAV
             //      occurrence row, which carries its series' rule.
@@ -1288,7 +1288,10 @@ enum CalendarToolHelpers {
 
     /// The confirmation card's line for a delete that removes a repeating series, every occurrence
     /// of it, in Google Calendar's words (#639).
-    static let seriesDeleteNote = "Repeating event: every occurrence will be deleted"
+    static let seriesDeleteNote = "Repeating event: every occurrence will be deleted, past ones too"
+
+    /// The edit card's line for a change of every occurrence of a series.
+    static let everyOccurrenceNote = "scope → every occurrence, past ones too"
 
     /// The delete card's line for one occurrence of a repeating event (#639). True on every
     /// provider: Google, Outlook and CalDAV delete only that occurrence (CalDAV with an `EXDATE`

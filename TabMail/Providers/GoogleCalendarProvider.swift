@@ -8,6 +8,9 @@ import CryptoKit
 /// Protocol for calendar providers (Google Calendar, Microsoft Graph Calendar).
 /// Both providers return shared `GCalEvent`/`GCalCalendar` model types to keep calendar tools provider-agnostic.
 protocol CalendarProvider: Sendable {
+    /// What the user calls this calendar, for "You can do it in …". Default: "your calendar app".
+    nonisolated var calendarAppName: String { get }
+
     func listCalendars() async throws -> [GCalCalendar]
     func primaryCalendarId() async throws -> String
     func listEvents(calendarId: String, timeMin: Date?, timeMax: Date?, query: String?, singleEvents: Bool, maxResults: Int, orderBy: String) async throws -> [GCalEvent]
@@ -240,7 +243,7 @@ enum CalendarProviderError: Error {
 
     /// What an edit is told for `seriesNotInThisCalendar` (#729's wording).
     static let seriesNotInThisCalendarReason =
-        "The series of this repeating event is not in this calendar, which holds only changed occurrences of it (an invitation to single occurrences of someone else's series), so it can't be changed as a whole or split here. One of those occurrences can be changed on its own: edit_scope this_only, with the event_id listed for it and its start_iso as recurrence_id"
+        "The series of this repeating event is not in this calendar, which holds only changed occurrences of it (an invitation to single occurrences of someone else's series), so it can't be changed as a whole or split here. One of those occurrences can be changed on its own: which_ones 'one', with the event_id listed for it and its start_iso as recurrence_id"
 
     /// The refusal as an edit words it: `notSupported`'s own reason, or the edit wording of a
     /// neutral case.
@@ -267,6 +270,8 @@ enum CalendarProviderError: Error {
 // implemented the recurring-aware paths yet. These keep existing callers
 // compiling while letting newly-aware providers override.
 extension CalendarProvider {
+    nonisolated var calendarAppName: String { CalendarSeriesRefusal.unnamedCalendar }
+
     func updateSeries(calendarId: String, eventId: String, event: GCalEventInput, sendUpdates: String, record: SeriesEditRecorder) async throws -> GCalEvent {
         try await updateEvent(calendarId: calendarId, eventId: eventId, event: event, sendUpdates: sendUpdates)
     }
@@ -528,6 +533,8 @@ enum RecurrenceOccurrenceResolver {
 /// Mirrors `GmailProvider` actor pattern — same `accessToken` closure, same retry logic.
 /// Google handles invitations natively via `sendUpdates=all` — no ICS generation needed.
 actor GoogleCalendarProvider: CalendarProvider {
+    nonisolated var calendarAppName: String { "Google Calendar" }
+
     /// `CalendarProvider.movesAddedDatesWithSeries`: no. `splitNewPartJSON` and `patchEvent`
     /// re-anchor only the start and end; the new part's `RDATE` values stay where they were (#894).
     static let movesAddedDatesWithSeries = false

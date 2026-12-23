@@ -1,5 +1,8 @@
 # A copy of a repeating series keeps the series' properties
 
+> **Superseded in part 2026-12-23 (ADR-IOS-128, `CalendarSeriesRefusal`):** the assistant can no longer start a split. What is said
+> below holds for one an earlier version queued.
+
 **Keywords:** `splitSeries`, this-and-following, new part, capped series, occurrence override,
 `seriesSplitResources`, `occurrenceOverrideResource`, `CalDAVEventCopies`, `splitNewPartJSON`,
 `serverOwnedEventKeys`, `splitCopiedKeys`, `splitSelect`, `splitReschedules`, `applyAttendeeRule`, `insertEventJSON`,

@@ -998,7 +998,7 @@ actor ChatIdTranslator {
                             // Strip the recurrence marker — both the bare `(↻)`
                             // and the richer `(↻ {...})` form (the rule in the
                             // tools' fields, #552; `(↻ RRULE:…)` from v1.5.21)
-                            // so the LLM can reason about edit_scope. The chip
+                            // so the LLM can reason about which_ones. The chip
                             // title shown to the USER should never carry the
                             // rule's text.
                             title = title

@@ -933,8 +933,7 @@ still saves an all-day event stored with its end on its start. The queue suite c
 nothing and stays queued. `calendar_event_edit` applies the same rule (`allDayEditRefusal`, one function for
 the tool and the queue) to the event it reads before its confirmation card: an all-day event given a time of
 day without `all_day`, and a stated `all_day: true` with a same-day end, are refused there with nothing
-queued and no card shown, also for a scoped end on the occurrence's own day (`this_only`,
-`this_and_following`), so the assistant asks the user before any card; an allowed move of an all-day or a timed
+queued and no card shown, also for an end on the occurrence's own day when one occurrence is changed, so the assistant asks the user before any card; an allowed move of an all-day or a timed
 event reaches the card and is written. Controls on the shared rule: a timed event given a
 time, an event that was not read, a stated conversion, midnight dates and an edit giving no times are not
 refused.
@@ -956,6 +955,24 @@ the stored one, when the edit gives times, or when the event was not read. Throu
 the event as Google's, Outlook's and CalDAV's own `getEvent` read it from their fakes, it is refused before the
 card, reported as not changed, and nothing is queued.
 
+## The assistant's calendar tools: which occurrences, and what they refuse
+
+`which_ones` names the occurrences the user means (ADR-IOS-128). `CalendarWhichOnesTests` covers the field alone: each
+value, a missing or unknown one read as not said, the other arguments kept, and no answer needed for an event that does
+not repeat. `CalendarSeriesRefusalTests` (`CalendarSeriesScopeTests.swift`) runs both tools against Google, Outlook and
+CalDAV: from one date on, a repeat rule and a new date for every occurrence are refused before the card, with nothing
+queued or sent, "Nothing was changed." in the chat and the calendar's name in the answer; not said is answered with the
+question; every occurrence is held back until the user answered that question in the chat, then shown on one card, and
+held back again for the next change; one occurrence needs no question, and without its `recurrence_id` is told so; controls that still work, single events included.
+
+`CalendarSeriesQuestionTests` pins what counts as that answer, read from the chat's rows: each part missing or out of
+order, another series, two series in one chat, a card since, the newest line, a rewind at every row, a new chat. The
+tools' other tests stand for a chat in which the user has answered (`seriesQuestionAnswered` of their card sinks).
+
+What these tools refuse now is still finished when an earlier version queued it, so the tests of a split, of a new repeat
+rule and of a series moved to another date put the edit straight into the queue (`queuedRun`, `runQueued`), with no card.
+Tool tests written in the queue's words give them through `WhichOnesArguments`, which turns them into `which_ones`.
+
 ## An edit of every occurrence reaches the series
 
 `CalendarSeriesScopeTests.swift` pins the system properties of a series edit (`CalendarSeriesScope`). An
@@ -963,15 +980,15 @@ edit of every occurrence changes the series, whichever occurrence the event id n
 every occurrence goes where Google Calendar takes it (#559):
 - named from the first occurrence, the whole series moves;
 - named from a later one, a new time of day on the date it is on now is the whole series' new time (moved to
-  the first occurrence's date); a new date changes that occurrence and the ones after it, through the split;
+  the first occurrence's date); a new date is refused by the tool, and in the queue changes that occurrence and
+  the ones after it, through the split;
 - with no occurrence named and a new date other than the series' own, nothing is written and the assistant
   is told to ask the user (`askWhichOccurrences`);
-- an explicit `this_and_following` at the first occurrence is the whole series, a plain move.
+- a queued `this_and_following` at the first occurrence is the whole series, a plain move.
 
 An occurrence is named where it is now (its current start, the #613 contract), found by the provider's own
 lookup (`CalendarProvider.occurrence`) before the card. A split at an occurrence moved from its place in the
-series is not supported (#563, #687): the split's card is shown, then `splitSeries`' own check throws a plain
-error with nothing written. `this_and_following` at a moved FIRST occurrence is an edit of the whole series. Whether a new start keeps an occurrence's date
+series is not supported (#563, #687): `splitSeries`' own check throws a plain error with nothing written. `this_and_following` at a moved FIRST occurrence is an edit of the whole series. Whether a new start keeps an occurrence's date
 is judged in the series' own zone (`GCalEvent.seriesZone`); a series whose zone is not known takes the
 refusing side.
 
@@ -983,11 +1000,11 @@ than a day; moved onto another occurrence's time, Google only since Graph refuse
 moved; deleted), naming forms (own id; own id and current start; series id and current start), scopes
 (all, `this_and_following`, `this_only`) and changes (rename; a new time of day; another date on a named-day
 rule; another date on a rule naming no days; another date with a new rule). The oracle is Google Calendar's
-behaviour; the card's scope line is the extent checked (whole series, one occurrence, from here on). One
-exception: a split at a later occurrence moved from its place (`this_and_following` there, and an "all" new
-date from it) is not supported (#563, #687); its rows expect the split's card, then an error at the write
-with nothing written and the row left failed. `this_and_following` at a moved first occurrence expects a
-written whole-series edit (named-day date moves excepted, refused before the card).
+behaviour; the card's scope line is the extent checked (whole series or one occurrence). From one date on, a new
+rule and another date for every occurrence expect the refusal (ADR-IOS-128). The changes from an occurrence on run
+again through the queue (`queuedChangeFromHereOnIsWritten`): a split at a later occurrence moved from its place is
+not supported (#563, #687) and is left failed with nothing written, and at a moved first occurrence the whole
+series is written.
 
 The Google and Outlook queue suites (`GoogleCalendarSeriesScopeTests`, `ExchangeCalendarSeriesScopeTests`)
 drain real `.edit` rows against `FakeGoogleCalendar` and `FakeGraphCalendar`, whose occurrences carry their
@@ -1016,14 +1033,12 @@ another date refused, another time on the date moves (rule kept) or splits, a ne
 are the series' own (Asia/Tokyo); Outlook weekly refused; CalDAV `BYDAY` refused with no `PUT`, a rule naming
 no days moves (control).
 
-`CalendarEditToolSeriesScopeTests` runs `calendar_event_edit` against the real providers: a later occurrence
-to another date becomes a split on Google and Outlook; a new time of day on its date moves the whole series;
-`this_and_following` at the first occurrence moves the series; the question and named-day refusals come
-before any card with nothing queued; the card names an occurrence by one time, where it is now (no
-"originally"). A split at a later occurrence moved from its place (#563) shows its card, then errors at the
-write with nothing written and the row failed: `this_and_following` named there (Google) and an "all" new date
-named there (Outlook), one test per path. `this_and_following` at a moved FIRST occurrence is shown and
-written as an edit of the whole series (Google; red before the moved check left the occurrence lookup).
+`CalendarEditToolSeriesScopeTests` runs `calendar_event_edit` against the real providers: a new time of day on a
+later occurrence's date moves the whole series; the question and named-day refusals come before any card with
+nothing queued; the card names an occurrence by one time, where it is now (no "originally"). Through the queue: a
+later occurrence to another date becomes a split on Google and Outlook; `this_and_following` at the first
+occurrence, a moved one too, writes the whole series; a split at a later occurrence moved from its place (#563)
+leaves the row failed with nothing written.
 
 `CalendarSeriesScopeResetNoteTests` (PROOF P2, red-first against asking the occurrence with the edit as
 given): an "all" time edit named by a later occurrence's id, or a shift from the first occurrence's id, shows
@@ -1099,9 +1114,7 @@ from the split on, nothing queued or failed. `FakeGraphCalendar` and `FakeGoogle
 occurrences past a range's `endDate` in its `recurrenceTimeZone` (measured); `drainEdit(..., drains:)` drains
 once per attempt.
 `CalDAVOccurrenceEditToolToWireTests`: "all" and no `edit_scope` by a CalDAV occurrence id write the series
-(#560); a moved later occurrence's `this_and_following`, by either id, shows the split's card, then errors at
-the write with nothing `PUT` or deleted and the row left failed (#563; CalDAV's #613 check in its
-`splitSeries`); `this_and_following` at a moved FIRST occurrence, by either id, is shown and written as an
+(#560); a queued `this_and_following` at a moved FIRST occurrence, by either id, is written as an
 edit of the whole series, one `PUT` of the series (`followingAtAMovedFirstOccurrenceEditsTheSeries`, red
 while CalDAV's lookup took the split's scope).
 
@@ -1243,14 +1256,13 @@ naming the field and the value, with nothing sent.
   create and edit through the calendar queue against the fakes write the whole rule; Google and
   CalDAV keep EXDATE and RDATE; Outlook's create, edit and this-and-following writers each refuse a
   rule Graph can't hold with no POST or PATCH.
-- `RecurrenceDaysToolTests`: the cards name the days; every invalid field, and an invalid `until`
-  on Google, Outlook and CalDAV, is refused before both cards with nothing sent; a rule Outlook
-  can't hold is refused before both cards. The read rule given back (#552): an Outlook "second
-  Tuesday" series, read through `formatDetailedEvent`, restated through the edit tool and drained,
-  keeps its stored recurrence with no exception reset; "second Tuesday or Thursday" shows BYSETPOS in
-  `other` and a whole-series edit giving a rule is refused before the card, nothing sent (control: no
-  rule, a card); the refusal covers `all` and `this_and_following`; `other` passed as a field is
-  refused by name (`InvalidRecurrenceCase`).
+- `RecurrenceDaysToolTests`: the create card names the days; every invalid field, and an invalid `until`
+  on Google, Outlook and CalDAV, is refused before the create card with nothing sent; so is a rule Outlook
+  can't hold. (The edit tool refuses every rule, ADR-IOS-128.) The read rule given back (#552): an Outlook
+  "second Tuesday" series, read through `formatDetailedEvent`, restated by a queued edit, keeps its stored
+  recurrence with no exception reset; "second Tuesday or Thursday" shows BYSETPOS in `other`, a rule given
+  for it is refused (`storedOtherRefusal`), and an edit without a rule gets its card; `other` passed as a
+  field is refused by name (`InvalidRecurrenceCase`).
 
 `TabMailTests/Tools/CalendarRecurrenceFormatTests.swift` pins #552's read format
 (`CalendarRecurrenceFormat`): each stored part in its field and order, the rest in `other` (a FREQ
@@ -1278,7 +1290,7 @@ host's zone, and compares the write on the fake with the card.
 
 - `CalendarWriteZoneSnapshotTests`: timed create on Google, Outlook and CalDAV (start and end); a
   whole-series time change on Google, Outlook and CalDAV; one occurrence (`this_only`) on Google,
-  Outlook and CalDAV; Google `this_and_following` (the new part starts at the card's start, the old
+  Outlook and CalDAV; Google `this_and_following`, queued (the new part starts at the new time, the old
   part is capped); a zone change between two creates applies to the second; a CalDAV event with
   floating times is written at the card's wall clock. Controls: an assistant-named zone (IANA or
   Windows) is shown on the card and written in that zone; an all-day create keeps its date; a row queued with no zone (before
@@ -1309,22 +1321,22 @@ host's zone, and compares the write on the fake with the card.
   floating time at the wall clock of the zone the patch names, and refuses an unlabelled one
   (`floatingWriteNeedsZoneMessage`).
 - `CalendarScopedDeleteTests` (same file, ADR-IOS-112, #695): a delete of a repeating event deletes
-  exactly the occurrences its `delete_scope` names, at the `recurrence_id` the read tools printed, with
+  exactly the occurrences its `which_ones` means, at the `recurrence_id` the read tools printed, with
   the device, the read's `timezone` and the delete's `timezone` all different and the drain in the
   host's zone. Google `this_only` (that instance cancelled, the series and the other instance as
   they were, guests told); Google `this_and_following` by an occurrence id (the series' `UNTIL` just
   before the occurrence, after the earlier one, the series kept, the `PATCH` sent with
-  `sendUpdates=all`); from the first occurrence (the series deleted, its card the whole-series
-  card); a moved occurrence (cut at its original place, the card "from X, originally Y"); no
-  `delete_scope` (refused before any card, the assistant told to ask, nothing written); Outlook
+  `sendUpdates=all`); no
+  `which_ones` (refused before any card, the assistant told to ask, nothing written); Outlook
   `this_and_following` (the range ends before the occurrence's day, the first stays); CalDAV
   `this_only` by the series id (one `EXDATE`) and `this_and_following` (the `UNTIL` between the
   previous occurrence and the named one). `all` named by one occurrence's id deletes the series on
   Google (one `DELETE` of the series) and CalDAV (one `DELETE`, no `PUT`), with the whole-series card.
-  Refused before the card, nothing written or queued (parameterized): an unknown `delete_scope`, and
-  `this_only` / `this_and_following` on the series' id with no `recurrence_id`. A queued
+  The `this_and_following` cases are queued as an earlier version did; the tool refuses them now.
+  Refused before the card, nothing written or queued (parameterized): an unknown `which_ones`, and
+  one occurrence on the series' id with no `recurrence_id`. A queued
   `this_and_following` delete with no cut or no zone is retired as failed with nothing sent. An event
-  that does not repeat, given any `delete_scope`, is deleted as it is (the scope dropped).
+  that does not repeat, given any `which_ones`, is deleted as it is (the scope dropped).
 
 ## Assistant-written emails — signed as the account they are sent from
 
