@@ -8,6 +8,7 @@ import Foundation
 /// Allows the agent to toggle user-facing settings (e.g., web search, notifications).
 /// Persists changes to UserDefaults. Settings are NOT stored in KB (they sync
 /// via UserDefaults/device settings, not KB which syncs across devices).
+/// Turning web search on asks the user on a card first (ADR-IOS-024).
 /// Registered in `ToolRegistry` at app startup.
 struct ChangeSettingTool: AgentTool, Sendable {
     let name = "change_setting"
@@ -58,6 +59,10 @@ struct ChangeSettingTool: AgentTool, Sendable {
     ]
 
     func execute(arguments: [String: JSONValue]) async throws -> String {
+        try await execute(arguments: arguments, invocation: .noninteractive)
+    }
+
+    func execute(arguments: [String: JSONValue], invocation: ToolInvocation) async throws -> String {
         // Demo boundary (ADR-IOS-038): device contacts / real app settings
         // are outside the demo sandbox — block with a relayable error.
         if DemoModeStore.isDemoActive { return DemoToolGuard.blockedMessage }
@@ -86,6 +91,24 @@ struct ChangeSettingTool: AgentTool, Sendable {
                 return ToolJSON.string(from: ["error": "Setting '\(settingKey)' requires a boolean value (true/false)."])
             }
             let prev = await MainActor.run { UserDefaults.standard.bool(forKey: key) }
+            if key == AIService.webSearchEnabledKey, boolVal, !prev {
+                let (confirmed, card) = await AgentToolRouter.ActionConfirmation.awaitConfirmation(
+                    action: .settingTurnOn,
+                    text: .init(title: "Web Search", text: "Allow AI to search the web when answering"),
+                    via: invocation.uiSink)
+                guard confirmed else {
+                    BackgroundSyncLogger.logDebug("[ChangeSettingTool] User declined")
+                    throw ToolDeclinedError(output: ToolJSON.string(from: [
+                        "cancelled": true,
+                        "message": "User declined to turn on web search.",
+                    ] as [String: Any]))
+                }
+                // The demo may have started while the card waited.
+                if DemoModeStore.isDemoActive {
+                    await MainActor.run { card.failureReason = "Web search was not turned on." }
+                    return DemoToolGuard.blockedMessage
+                }
+            }
             await MainActor.run {
                 UserDefaults.standard.set(boolVal, forKey: key)
                 UserDefaults.standard.synchronize()

@@ -73,7 +73,7 @@ struct ContactEditTool: AgentTool, Sendable {
         }
         if case .array(let arr) = arguments["other_emails"] {
             let emails = arr.compactMap { v -> String? in
-                if case .string(let s) = v { return s.trimmingCharacters(in: .whitespaces) }
+                if case .string(let s) = v { return PatchApplierUtils.oneLine(s) }
                 return nil
             }.filter { !$0.isEmpty }
             if !emails.isEmpty {
@@ -144,7 +144,7 @@ struct ContactEditTool: AgentTool, Sendable {
                 seen.insert(primaryLower)
             }
             let others = arr.compactMap { v -> String? in
-                if case .string(let s) = v { return s.trimmingCharacters(in: .whitespaces) }
+                if case .string(let s) = v { return PatchApplierUtils.oneLine(s) }
                 return nil
             }.filter {
                 let lower = $0.lowercased()
@@ -178,7 +178,7 @@ struct ContactEditTool: AgentTool, Sendable {
     }
 
     private func stringArgOpt(_ args: [String: JSONValue], _ key: String) -> String? {
-        if case .string(let s) = args[key] { return s.trimmingCharacters(in: .whitespaces) }
+        if case .string(let s) = args[key] { return PatchApplierUtils.oneLine(s) }
         return nil
     }
 }

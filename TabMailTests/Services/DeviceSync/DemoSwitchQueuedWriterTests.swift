@@ -164,7 +164,7 @@ struct DemoSwitchQueuedWriterTests {
         let holder = await PromptStoreHolder(store)
         let edit = store.gesture("ahead") { try $0.addBullet(tag + " ahead", to: .knowledgeBase) }
         try await Task.sleep(for: .milliseconds(50))
-        let pending = Task { try await KBAddTool().execute(arguments: ["statement": .string(tag + " tool")]) }
+        let pending = Task { try await KBAddTool().execute(arguments: ["statement": .string(tag + " tool")], invocation: AnsweringSink(accept: true).invocation) }
         try await Task.sleep(for: .milliseconds(100))
         try await holder.end()
         #expect(await edit.value == .saved)

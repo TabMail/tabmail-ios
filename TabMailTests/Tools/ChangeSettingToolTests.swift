@@ -46,7 +46,7 @@ struct ChangeSettingToolTests {
         let result = try await tool.execute(arguments: [
             "setting": .string("privacy.web_search_enabled"),
             "value": .string("true"),
-        ])
+        ], invocation: AnsweringSink(accept: true).invocation)
         #expect(result.contains("ok"))
     }
 
@@ -195,7 +195,7 @@ struct ChangeSettingToolTests {
         let result = try await tool.execute(arguments: [
             "setting": .string("privacy.web_search_enabled"),
             "value": .bool(true),
-        ])
+        ], invocation: AnsweringSink(accept: true).invocation)
         #expect(result.contains("ok"))
         #expect(!result.contains("Unknown"))
     }

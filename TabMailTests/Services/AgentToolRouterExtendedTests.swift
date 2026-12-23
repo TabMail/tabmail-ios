@@ -345,19 +345,21 @@ struct ActionConfirmationEdgeCaseTests {
     @Test("ActionType exhaustive switch")
     func exhaustiveActionType() {
         let allTypes: [AgentToolRouter.ActionConfirmation.ActionType] = [
-            .archive, .delete, .contactEdit, .contactDelete,
+            .archive, .delete, .contactCreate, .contactEdit, .contactDelete,
             .calendarEventCreate, .calendarEventEdit, .calendarEventDelete,
             .templateCreate, .templateEdit, .templateDelete, .templateShare, .templateDownload,
+            .knowledgeAdd, .knowledgeRemove, .settingTurnOn,
         ]
         for t in allTypes {
             switch t {
-            case .archive, .delete, .contactEdit, .contactDelete,
+            case .archive, .delete, .contactCreate, .contactEdit, .contactDelete,
                  .calendarEventCreate, .calendarEventEdit, .calendarEventDelete,
-                 .templateCreate, .templateEdit, .templateDelete, .templateShare, .templateDownload:
+                 .templateCreate, .templateEdit, .templateDelete, .templateShare, .templateDownload,
+                 .knowledgeAdd, .knowledgeRemove, .settingTurnOn:
                 break
             }
         }
-        #expect(allTypes.count == 12)
+        #expect(allTypes.count == 16)
     }
 
     @Test("ContactDetail with empty changes array")

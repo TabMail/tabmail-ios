@@ -15,19 +15,19 @@ struct PrivacyStoredToolTextTests {
 
     @Test("A delete given the decoded words removes the stored line that reads that way")
     func deleteMatchesDecoded() {
-        let updated = KBPatchApplier.deleteDecoded(content: Self.kb.text, values: Self.kb.values, patchText: "DEL\nDoor code 482193")
+        let updated = KBPatchApplier.entry(in: Self.kb, matching: "Door code 482193").flatMap { KBPatchApplier.removing($0, from: Self.kb)?.text }
         #expect(updated == "- Prefers short replies")
     }
 
     @Test("A delete given the stored id form matches nothing: lines are compared as they read")
     func deleteNeverMatchesTheIdForm() {
-        let updated = KBPatchApplier.deleteDecoded(content: Self.kb.text, values: Self.kb.values, patchText: "DEL\nDoor code [CODE_a1b2c3d4e5]")
+        let updated = KBPatchApplier.entry(in: Self.kb, matching: "Door code [CODE_a1b2c3d4e5]").flatMap { KBPatchApplier.removing($0, from: Self.kb)?.text }
         #expect(updated == nil)
     }
 
     @Test("A delete of a line with no ids leaves every stored id in place")
     func deleteKeepsOtherLinesStored() {
-        let updated = KBPatchApplier.deleteDecoded(content: Self.kb.text, values: Self.kb.values, patchText: "DEL\nPrefers short replies")
+        let updated = KBPatchApplier.entry(in: Self.kb, matching: "Prefers short replies").flatMap { KBPatchApplier.removing($0, from: Self.kb)?.text }
         #expect(updated == "- Door code [CODE_a1b2c3d4e5]")
     }
 

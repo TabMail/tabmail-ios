@@ -446,6 +446,8 @@ final class AgentToolRouter {
         let contacts: [ContactDetail]
         let calendarEvents: [CalendarEventDetail]
         let templates: [TemplateDetail]
+        /// What a card about neither shows: the knowledge base entry, or the setting.
+        let text: TextDetail?
         /// Resume the tool's continuation. `true` = accept, `false` = decline.
         /// Safe to call multiple times — only the first call takes effect.
         let onRespond: @MainActor (Bool) -> Void
@@ -461,6 +463,7 @@ final class AgentToolRouter {
             contacts: [ContactDetail],
             calendarEvents: [CalendarEventDetail],
             templates: [TemplateDetail],
+            text: TextDetail? = nil,
             onRespond: @escaping @MainActor (Bool) -> Void,
             responseState: ResponseState = ResponseState()
         ) {
@@ -469,6 +472,7 @@ final class AgentToolRouter {
             self.contacts = contacts
             self.calendarEvents = calendarEvents
             self.templates = templates
+            self.text = text
             self.onRespond = onRespond
             self.responseState = responseState
         }
@@ -490,6 +494,7 @@ final class AgentToolRouter {
         enum ActionType {
             case archive
             case delete
+            case contactCreate
             case contactEdit
             case contactDelete
             case calendarEventCreate
@@ -500,6 +505,15 @@ final class AgentToolRouter {
             case templateDelete
             case templateShare
             case templateDownload
+            case knowledgeAdd
+            case knowledgeRemove
+            case settingTurnOn
+        }
+
+        struct TextDetail: Sendable {
+            var title: String?
+            /// Shown whole: the user confirms what the card shows.
+            let text: String
         }
 
         struct EmailDetail: Sendable {
@@ -513,7 +527,8 @@ final class AgentToolRouter {
             let contactId: String
             let name: String
             let email: String
-            /// Human-readable change descriptions for edit confirmations (e.g., "name: John → Jane").
+            /// Human-readable change descriptions for edit confirmations (e.g., "name: John → Jane"), and a new
+            /// contact's other fields (e.g., "nickname: Jo").
             var changes: [String] = []
         }
 
@@ -591,12 +606,22 @@ final class AgentToolRouter {
             await awaitConfirmationInternal(action: action, emails: [], contacts: [], calendarEvents: [], templates: templates, via: sink)
         }
 
+        /// Suspends the calling tool until the user accepts or declines (a knowledge base entry, a setting).
+        static func awaitConfirmation(
+            action: ActionType,
+            text: TextDetail,
+            via sink: (any AgentUISink)?
+        ) async -> (accepted: Bool, state: ResponseState) {
+            await awaitConfirmationInternal(action: action, emails: [], contacts: [], calendarEvents: [], templates: [], text: text, via: sink)
+        }
+
         private static func awaitConfirmationInternal(
             action: ActionType,
             emails: [EmailDetail],
             contacts: [ContactDetail],
             calendarEvents: [CalendarEventDetail],
             templates: [TemplateDetail],
+            text: TextDetail? = nil,
             via sink: (any AgentUISink)?
         ) async -> (accepted: Bool, state: ResponseState) {
             // Build the state up front so the caller's tuple carries the same
@@ -629,6 +654,7 @@ final class AgentToolRouter {
                         contacts: contacts,
                         calendarEvents: calendarEvents,
                         templates: templates,
+                        text: text,
                         onRespond: { accepted in
                             guard_.resume(returning: accepted)
                         },
@@ -644,6 +670,13 @@ final class AgentToolRouter {
                 }
             } onCancel: {
                 guard_.resume(returning: false)
+            }
+            // A card whose wait ended without a yes is answered, also when the turn was stopped: it takes no tap after.
+            if !accepted {
+                await MainActor.run {
+                    state.responded = true
+                    state.accepted = false
+                }
             }
             return (accepted, state)
         }

@@ -18,7 +18,7 @@ struct ReminderStoredTextTests {
 
     /// Runs `body` with an installed database holding one inbox row whose reminder reads "Pay `token` for `tag`", with
     /// the row's entries, and an empty disabled-reminders map.
-    private func withReminder(_ body: @MainActor (_ tag: String, _ defaults: UserDefaults) async throws -> Void) async throws {
+    private func withReminder(due: String? = nil, _ body: @MainActor (_ tag: String, _ defaults: UserDefaults) async throws -> Void) async throws {
         UserDefaults.standard.set(false, forKey: "device_sync_auto_enabled")
         DeviceSyncService.shared.disconnect()
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("reminder-stored-" + UUID().uuidString)
@@ -43,6 +43,8 @@ struct ReminderStoredTextTests {
                                        to: "user@example.com", date: Date(), snippet: "", folderId: folder.id,
                                        accountId: account.id, folderPath: "INBOX", isInInbox: true)
             header.reminderContent = "Pay \(Self.token) for \(tag)"
+            header.reminderDate = due
+            header.reminderTime = due == nil ? nil : "09:30"
             header.privacyValues = Self.entries.json
             header.rfc822MessageId = "<" + tag + "@example.com>"
             try header.save(db)
@@ -69,12 +71,15 @@ struct ReminderStoredTextTests {
         }
     }
 
-    @Test("reminder_del matches the decoded text and gives the reminder back with its id carried, never its value")
-    func deleteMatchesDecodedAndGivesStored() async throws {
-        try await withReminder { tag, defaults in
+    @Test("reminder_del matches the decoded text and gives the reminder back with its id carried, never its value", arguments: [false, true])
+    func deleteMatchesDecodedAndGivesStored(dated: Bool) async throws {
+        let due = dated ? Date(timeIntervalSinceNow: 5 * 86_400).formatted(.iso8601.year().month().day()) : nil
+        try await withReminder(due: due) { tag, defaults in
+            let sink = AnsweringSink(accept: false)
             let output = try await DisabledRemindersStore.withTestDefaults(defaults) {
-                Task { try await PrivacyToolHarness.output(of: ReminderDelTool(), arguments: ["text": .string("482913 for \(tag)")]) }
+                Task { try await PrivacyToolHarness.output(of: ReminderDelTool(), arguments: ["text": .string("482913 for \(tag)")], sink: sink) }
             }.value
+            #expect(sink.notices == ["Reminder turned off: \(due.map { "Due \($0) 09:30, " } ?? "")Pay 482913 for \(tag)"], "the chat shows it as the user reads it")
             #expect(output.contains("snoozed"), "the decoded text matched: \(output)")
             #expect(output.contains(Self.token), "the id is sent as written: \(output)")
             #expect(!output.contains("482913"))

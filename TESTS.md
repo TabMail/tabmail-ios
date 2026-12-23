@@ -323,6 +323,15 @@ the PATCH body the fake calendar received:
 - an edit that names no attendee change sends no attendee list;
 - an occurrence edit keeps that occurrence's own stored attendees.
 
+## The assistant asks before it saves
+
+`AskBeforeSavingTests` pins ADR-IOS-024's 2026-12-23 amendment: `contacts_add`, `kb_add`, `kb_del` and turning web search on save
+only after an accepting tap, with nothing changed before it, on a decline or with no chat; the card shows every field and
+the whole entry as stored; what changed while the card was up stays; a reminder shows its saved text and date as a line
+in the chat; an entry is one line whatever line break its text holds, and ordinary text stays as written;
+a card whose turn was stopped takes no tap.
+`AnsweringSink` is the chat that answers each card.
+
 ## A guest change reaches every item it covers, each from its own guests (#620)
 
 An edit carries the guest change itself (`AttendeeChange`), and each write applies it to the stored

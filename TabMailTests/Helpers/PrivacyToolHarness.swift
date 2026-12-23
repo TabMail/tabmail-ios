@@ -10,22 +10,22 @@ import Foundation
 /// the round's one call. Returns the output as the model reads it.
 enum PrivacyToolHarness {
     static func output(of tool: any AgentTool, arguments: [String: JSONValue], forwarded: [String: JSONValue]? = nil,
-                       request: String = "Look this up for me.") async throws -> String {
-        try await round(of: tool, arguments: arguments, forwarded: forwarded, request: request).output
+                       request: String = "Look this up for me.", sink: (any AgentUISink)? = nil) async throws -> String {
+        try await round(of: tool, arguments: arguments, forwarded: forwarded, request: request, sink: sink).output
     }
 
     /// The loop's round for `tool`'s call, and the output as the model reads it: a later call in the same chain
     /// (`BackendClient.preparedCall(_:arguments:privacy:)` with `loop`) gets the placeholders in it restored.
     /// `forwarded` is the model's form of the arguments a restored call forwards (`ToolInvocation.forwardedArguments`).
     static func round(of tool: any AgentTool, arguments: [String: JSONValue], forwarded: [String: JSONValue]? = nil,
-                      request: String = "Look this up for me.") async throws -> (loop: PrivacyToolLoop, output: String) {
+                      request: String = "Look this up for me.", sink: (any AgentUISink)? = nil) async throws -> (loop: PrivacyToolLoop, output: String) {
         let loop = try PrivacyToolLoop(.text, scope: .single())
         _ = try loop.first(CompletionsRequest(messages: [
             CompletionsMessage(role: "user", content: "chat_converse", vars: ["user_message": .string(request)]),
         ], client_timezone: "UTC", disable_tools: nil))
         let recorder = loop.recorder()
         let raw = try await tool.execute(arguments: arguments,
-                                         invocation: ToolInvocation.noninteractive.with(privacyRound: loop.roundScope(recorder))
+                                         invocation: ToolInvocation(uiSink: sink).with(privacyRound: loop.roundScope(recorder))
                                              .with(forwardedArguments: forwarded, stored: nil))
         let outputs = try loop.round(outputs: [raw], recorder: recorder)
         return (loop, outputs[0])

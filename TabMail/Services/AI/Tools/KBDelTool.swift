@@ -6,11 +6,16 @@ import Foundation
 
 /// Client-side `kb_del` tool matching TB addon's `kb_del.js`.
 /// Removes a single knowledge statement from user_kb.md via KBPatchApplier.
+/// The user confirms on a card that shows the entry itself, not the model's words for it (ADR-IOS-024).
 /// Registered in `ToolRegistry` at app startup.
 struct KBDelTool: AgentTool, Sendable {
     let name = "kb_del"
 
     func execute(arguments: [String: JSONValue]) async throws -> String {
+        try await execute(arguments: arguments, invocation: .noninteractive)
+    }
+
+    func execute(arguments: [String: JSONValue], invocation: ToolInvocation) async throws -> String {
         // The call belongs to the mode it started in (DS-DEMO): the demo-switch count is taken before anything
         // awaits and the prompt store compares it when the call's turn comes.
         let entered = PromptStore.switchesSeen
@@ -27,50 +32,45 @@ struct KBDelTool: AgentTool, Sendable {
 
         BackgroundSyncLogger.logDebug("[KBDelTool] Starting (statement len=\(statement.count))")
 
-        let patchText = "DEL\n\(statement)"
-
-        // One read-change-save of the KB through the prompt store (DS-CAPTURE); the commit sends it
-        // (Device Sync).
-        let edit = await { @MainActor () async -> (empty: Bool, edit: KBToolEdit) in
-            var empty = false
-            var patched = false
-            let outcome = await PromptStore.shared.edit("kb_del tool", entered: entered) { hold in
-                try hold.editText(.kb) { current in
-                    guard !current.text.isEmpty else {
-                        empty = true
-                        return nil
-                    }
-                    // The statement (restored words) is matched against the decoded lines.
-                    guard let updated = KBPatchApplier.deleteDecoded(content: current.text, values: current.values, patchText: patchText) else { return nil }
-                    patched = true
-                    return PrivacyEncodedText(text: updated, values: current.values)
-                }
+        // The entry the statement names, as it reads now.
+        let entry: String
+        switch await PromptStore.shared.readBeforeAI(.kb, "kb_del tool", entered: entered) {
+        case .refused(let outcome):
+            return KBToolEdit.refusal(outcome) ?? #"{"error": "failed to delete from knowledge base"}"#
+        case .read(let kb):
+            guard !kb.text.isEmpty else {
+                BackgroundSyncLogger.logDebug("[KBDelTool] Knowledge base is empty")
+                return #"{"error": "knowledge base is empty"}"#
             }
-            return (empty, KBToolEdit(patched: patched, outcome: outcome))
-        }()
-
-        // Refused before the patch ran: the model is told why.
-        if let refusal = KBToolEdit.refusal(edit.edit.outcome) { return refusal }
-
-        if edit.empty {
-            BackgroundSyncLogger.logDebug("[KBDelTool] Knowledge base is empty")
-            return #"{"error": "knowledge base is empty"}"#
+            guard let found = KBPatchApplier.entry(in: PrivacyEncodedText(text: kb.text, values: kb.values), matching: statement) else {
+                BackgroundSyncLogger.logDebug("[KBDelTool] No matching entry")
+                return #"{"error": "failed to delete from knowledge base (statement not found)"}"#
+            }
+            entry = found
         }
 
-        guard edit.edit.patched else {
-            BackgroundSyncLogger.logDebug("[KBDelTool] applyKBPatch returned nil")
-            return #"{"error": "failed to delete from knowledge base (statement not found)"}"#
+        let (confirmed, card) = await AgentToolRouter.ActionConfirmation.awaitConfirmation(
+            action: .knowledgeRemove, text: .init(text: KBPatchApplier.shown(entry)), via: invocation.uiSink)
+        guard confirmed else {
+            BackgroundSyncLogger.logDebug("[KBDelTool] User declined")
+            throw ToolDeclinedError(output: ToolJSON.string(from: [
+                "cancelled": true,
+                "message": "User declined to remove this from the knowledge base.",
+            ] as [String: Any]))
         }
 
-        switch edit.edit.outcome {
-        case .saved:
-            BackgroundSyncLogger.logDebug("[KBDelTool] Persisted user_kb.md")
-        case .unchanged:
-            BackgroundSyncLogger.logDebug("[KBDelTool] No-op (statement not found)")
-            return #"{"error": "statement not found in knowledge base"}"#
-        case .unsaved, .dropped, .busy:
-            BackgroundSyncLogger.logDebug("[KBDelTool] Not saved (\(edit.edit.outcome))")
-            return #"{"error": "failed to delete from knowledge base"}"#
+        // One read-change-save of the KB through the prompt store (DS-CAPTURE); the commit sends it (Device Sync).
+        // Exactly the entry the card showed: one changed meanwhile stays.
+        let outcome = await PromptStore.shared.edit("kb_del tool", entered: entered) { hold in
+            try hold.editText(.kb) { KBPatchApplier.removing(entry, from: $0) }
+        }
+        guard outcome == .saved else {
+            BackgroundSyncLogger.logDebug("[KBDelTool] Not saved (\(outcome))")
+            await KBToolEdit.showUnsaved(on: card)
+            if let refusal = KBToolEdit.refusal(outcome) { return refusal }
+            return outcome == .unchanged
+                ? #"{"error": "failed to delete from knowledge base (statement not found)"}"#
+                : #"{"error": "failed to delete from knowledge base"}"#
         }
 
         BackgroundSyncLogger.logDebug("[KBDelTool] Success")

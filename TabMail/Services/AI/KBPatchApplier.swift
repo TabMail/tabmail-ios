@@ -37,20 +37,50 @@ enum KBPatchApplier {
         return currentContent
     }
 
-    /// `applyKBPatch` of a DEL patch on stored AI text: `patchText`'s statements, the user's or the model's
-    /// restored words, are matched against `content`'s lines decoded with `values`, and the stored lines they matched
-    /// are removed. Nil when one is not found. With no entries it is `applyKBPatch`.
-    static func deleteDecoded(content: String, values: PrivacyValues, patchText: String) -> String? {
-        var lines = content.components(separatedBy: "\n")
-        var decoded = lines.map { PrivacyStoredText.decode($0, values: values) }
-        for op in PatchApplierUtils.parseOperations(patchText, hasActionType: false) {
-            guard let after = applyKBPatch(content: decoded.joined(separator: "\n"), patchText: "\(op.operation)\n\(op.content)") else { return nil }
-            let kept = after.components(separatedBy: "\n")
-            guard let index = decoded.indices.first(where: { $0 >= kept.count || kept[$0] != decoded[$0] }) else { continue }
-            lines.remove(at: index)
-            decoded.remove(at: index)
+    /// The line of `kb` that `statement` names, decoded, as `kb_del`'s card shows it and `removing` takes it. The
+    /// statement is the user's or the model's restored words, so the lines are compared decoded.
+    static func entry(in kb: PrivacyEncodedText, matching statement: String) -> String? {
+        let decoded = kb.text.components(separatedBy: "\n").map { PrivacyStoredText.decode($0, values: kb.values) }
+        return entryIndex(in: decoded, matching: statement).map { decoded[$0] }
+    }
+
+    /// `kb` without the line that reads exactly `entry`; nil when it holds none.
+    static func removing(_ entry: String, from kb: PrivacyEncodedText) -> PrivacyEncodedText? {
+        var lines = kb.text.components(separatedBy: "\n")
+        guard let index = lines.firstIndex(where: { PrivacyStoredText.decode($0, values: kb.values) == entry }) else { return nil }
+        lines.remove(at: index)
+        return PrivacyEncodedText(text: lines.joined(separator: "\n"), values: kb.values)
+    }
+
+    /// A tool's finished entry as it is stored: one line, also once its ids are decoded. A hidden value that spans lines
+    /// or holds an unseen character is written out on the line in place of its id, so that the entry reads as its card
+    /// shows it; the request filter hides it again when the entry is sent.
+    static func entryLine(_ text: String, values: PrivacyValues) -> PrivacyEncodedText {
+        let writtenOut = { (entry: PrivacyValue) in
+            entry.value.unicodeScalars.contains { PatchApplierUtils.breaksLine($0) || PatchApplierUtils.isUnseen($0) }
         }
-        return lines.joined(separator: "\n")
+        let decoded = PrivacyStoredText.decode(text, values: PrivacyValues(values.entries.filter(writtenOut)))
+        return PrivacyEncodedText(text: PatchApplierUtils.oneLine(decoded), values: PrivacyValues(values.entries.filter { !writtenOut($0) }))
+    }
+
+    /// An entry as a card or a chat line shows it: without its bullet, and a reminder without its `[Reminder]`.
+    static func shown(_ line: String, reminder: Bool = false) -> String {
+        let text = PatchApplierUtils.oneLine(line).replacingOccurrences(of: "^-\\s*", with: "", options: .regularExpression)
+        return reminder ? withoutReminderTag(text) : text
+    }
+
+    static func withoutReminderTag(_ statement: String) -> String {
+        statement.replacingOccurrences(of: "^(?:Reminder:\\s*|\\[Reminder\\]\\s*)", with: "", options: [.regularExpression, .caseInsensitive])
+    }
+
+    /// The first bullet of `lines` that reads as `statement`: case, Unicode form and a last period aside.
+    private static func entryIndex(in lines: [String], matching statement: String) -> Int? {
+        func comparable(_ line: String) -> String {
+            AIService.normalizeUnicode(line).trimmingCharacters(in: .whitespaces).lowercased()
+                .replacingOccurrences(of: "\\.$", with: "", options: .regularExpression)
+        }
+        let wanted = comparable(PatchApplierUtils.normalizeContent(statement))
+        return lines.firstIndex { $0.trimmingCharacters(in: .whitespaces).hasPrefix("- ") && comparable($0) == wanted }
     }
 
     // MARK: - Single Operation
@@ -77,38 +107,12 @@ enum KBPatchApplier {
             contentLines.append(normalizedContent)
 
         } else if operation == "DEL" {
-            // Find and remove the specific content (case-insensitive with Unicode normalization)
-            // Normalize by removing trailing periods from both sides for comparison
-            let normalizedContentForComparison = AIService.normalizeUnicode(normalizedContent)
-                .trimmingCharacters(in: .whitespaces)
-                .lowercased()
-                .replacingOccurrences(of: "\\.$", with: "", options: .regularExpression)
-
-            BackgroundSyncLogger.logDebug("[KBPatchApplier] DEL: looking for an entry (len=\(normalizedContentForComparison.count))")
-
-            var contentRemoved = false
-            for i in 0..<contentLines.count {
-                var lineForComparison = AIService.normalizeUnicode(contentLines[i])
-                    .trimmingCharacters(in: .whitespaces)
-                    .lowercased()
-                // Strip trailing period for consistent comparison
-                lineForComparison = lineForComparison.replacingOccurrences(of: "\\.$", with: "", options: .regularExpression)
-
-                if contentLines[i].trimmingCharacters(in: .whitespaces).hasPrefix("- ") {
-                    if lineForComparison == normalizedContentForComparison {
-                        let removedLine = contentLines[i]
-                        contentLines.remove(at: i)
-                        contentRemoved = true
-                        BackgroundSyncLogger.logDebug("[KBPatchApplier] Successfully removed content (len=\(removedLine.count))")
-                        break
-                    }
-                }
-            }
-
-            if !contentRemoved {
+            guard let index = entryIndex(in: contentLines, matching: contentText) else {
                 BackgroundSyncLogger.logDebug("[KBPatchApplier] Content not found for deletion (len=\(normalizedContent.count))")
                 return nil
             }
+            let removedLine = contentLines.remove(at: index)
+            BackgroundSyncLogger.logDebug("[KBPatchApplier] Successfully removed content (len=\(removedLine.count))")
         }
 
         return contentLines.joined(separator: "\n")
@@ -129,5 +133,10 @@ struct KBToolEdit: Sendable {
         case .dropped: return #"{"error": "could not save the change; try again"}"#
         case .saved, .unchanged, .unsaved: return nil
         }
+    }
+
+    /// The card of an accepted change that was not made says so.
+    static func showUnsaved(on card: AgentToolRouter.ActionConfirmation.ResponseState) async {
+        await MainActor.run { card.failureReason = "The knowledge base was not changed." }
     }
 }

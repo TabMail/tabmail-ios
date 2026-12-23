@@ -17,6 +17,8 @@ struct ChatMessage: Identifiable {
         case user
         case agent
         case warning
+        /// The app's own line, never the assistant's words: what a tool saved or removed without a card.
+        case notice
     }
 }
 
@@ -34,6 +36,18 @@ struct ChatBubble: View {
             } else if message.role == .warning {
                 // Warning messages: orange-styled banner (e.g. subscription required)
                 WarningBubble(content: message.content)
+            } else if message.role == .notice {
+                // As written: no markdown, so nothing in the saved text is hidden or becomes a link.
+                Label {
+                    Text(verbatim: message.content)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .textSelection(.enabled)
+                } icon: {
+                    Image(systemName: "bell")
+                }
+                .font(.caption)
+                .foregroundStyle(Theme.textSecondary)
+                Spacer(minLength: 20)
             } else if message.role == .agent {
                 // Agent messages: flat/transparent, left-aligned, wide
                 // NOTE: Do NOT apply .foregroundStyle here — it overrides link/pill colors.
@@ -100,8 +114,9 @@ struct WarningBubble: View {
 // MARK: - Action Confirmation Card
 
 /// Inline confirmation card for actions requiring user approval (ADR-IOS-024).
-/// Supports email actions (archive/delete), contact actions (edit/delete),
-/// and calendar event actions (create/edit/delete).
+/// Supports email actions (archive/delete), contact actions (create/edit/delete),
+/// calendar event actions (create/edit/delete), templates, a knowledge base entry
+/// (save/remove) and a setting (turn on).
 /// Matches ComposeView's `suggestionBubble` styling with detail rows.
 struct ActionConfirmationCard: View {
     let confirmation: AgentToolRouter.ActionConfirmation
@@ -115,7 +130,7 @@ struct ActionConfirmationCard: View {
     private var failed: Bool { accepted && failureReason != nil }
 
     private var isContactAction: Bool {
-        confirmation.action == .contactEdit || confirmation.action == .contactDelete
+        confirmation.action == .contactCreate || confirmation.action == .contactEdit || confirmation.action == .contactDelete
     }
 
     private var isCalendarAction: Bool {
@@ -131,8 +146,9 @@ struct ActionConfirmationCard: View {
         // card didn't go through.
         if failed { return .orange }
         switch confirmation.action {
-        case .archive, .contactEdit, .calendarEventCreate, .calendarEventEdit, .templateCreate, .templateEdit, .templateShare, .templateDownload: return Theme.accent
-        case .delete, .contactDelete, .calendarEventDelete, .templateDelete: return .red
+        case .archive, .contactCreate, .contactEdit, .calendarEventCreate, .calendarEventEdit, .templateCreate, .templateEdit, .templateShare, .templateDownload,
+             .knowledgeAdd, .settingTurnOn: return Theme.accent
+        case .delete, .contactDelete, .calendarEventDelete, .templateDelete, .knowledgeRemove: return .red
         }
     }
 
@@ -141,11 +157,14 @@ struct ActionConfirmationCard: View {
         case .archive: return "Archive"
         case .delete, .contactDelete, .calendarEventDelete: return "Delete"
         case .contactEdit, .calendarEventEdit: return "Edit"
-        case .calendarEventCreate, .templateCreate: return "Create"
+        case .contactCreate, .calendarEventCreate, .templateCreate: return "Create"
         case .templateEdit: return "Edit"
         case .templateDelete: return "Delete"
         case .templateShare: return "Share"
         case .templateDownload: return "Download"
+        case .knowledgeAdd: return "Save"
+        case .knowledgeRemove: return "Remove"
+        case .settingTurnOn: return "Turn on"
         }
     }
 
@@ -154,9 +173,12 @@ struct ActionConfirmationCard: View {
         case .archive: return "Archived"
         case .delete, .contactDelete, .calendarEventDelete, .templateDelete: return "Deleted"
         case .contactEdit, .calendarEventEdit, .templateEdit: return "Edited"
-        case .calendarEventCreate, .templateCreate: return "Created"
+        case .contactCreate, .calendarEventCreate, .templateCreate: return "Created"
         case .templateShare: return "Shared"
         case .templateDownload: return "Downloaded"
+        case .knowledgeAdd: return "Saved"
+        case .knowledgeRemove: return "Removed"
+        case .settingTurnOn: return "Turned on"
         }
     }
 
@@ -164,6 +186,7 @@ struct ActionConfirmationCard: View {
         switch confirmation.action {
         case .archive: return "archivebox"
         case .delete: return "trash"
+        case .contactCreate: return "person.badge.plus"
         case .contactEdit: return "pencil"
         case .contactDelete: return "person.badge.minus"
         case .calendarEventCreate: return "calendar.badge.plus"
@@ -174,10 +197,15 @@ struct ActionConfirmationCard: View {
         case .templateDelete: return "doc.badge.minus"
         case .templateShare: return "square.and.arrow.up"
         case .templateDownload: return "arrow.down.circle"
+        case .knowledgeAdd: return "brain"
+        case .knowledgeRemove: return "minus.circle"
+        case .settingTurnOn: return "globe"
         }
     }
 
     private var itemNoun: String {
+        if confirmation.action == .settingTurnOn { return "setting" }
+        if confirmation.text != nil { return "knowledge base entry" }
         if isTemplateAction { return "template" }
         if isCalendarAction { return "event" }
         if isContactAction { return "contact" }
@@ -185,6 +213,7 @@ struct ActionConfirmationCard: View {
     }
 
     private var itemCount: Int {
+        if confirmation.text != nil { return 1 }
         if isTemplateAction { return confirmation.templates.count }
         if isCalendarAction { return confirmation.calendarEvents.count }
         if isContactAction { return confirmation.contacts.count }
@@ -205,7 +234,9 @@ struct ActionConfirmationCard: View {
             }
 
             // Detail rows
-            if isCalendarAction {
+            if let text = confirmation.text {
+                textRow(text)
+            } else if isCalendarAction {
                 VStack(spacing: 0) {
                     ForEach(Array(confirmation.calendarEvents.enumerated()), id: \.offset) { index, event in
                         if index > 0 { Divider() }
@@ -371,6 +402,27 @@ struct ActionConfirmationCard: View {
     }
 
     @ViewBuilder
+    private func textRow(_ detail: AgentToolRouter.ActionConfirmation.TextDetail) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            if let title = detail.title {
+                Text(title)
+                    .font(.caption)
+                    .fontWeight(.medium)
+                    .foregroundStyle(responded ? Theme.textSecondary : Theme.textPrimary)
+            }
+            // Whole, however many lines it takes, and as written.
+            Text(verbatim: detail.text)
+                .font(.caption)
+                .foregroundStyle(responded || detail.title != nil ? Theme.textSecondary : Theme.textPrimary)
+                .fixedSize(horizontal: false, vertical: true)
+                .textSelection(.enabled)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.vertical, 6)
+        .padding(.horizontal, 8)
+    }
+
+    @ViewBuilder
     private func contactRow(_ contact: AgentToolRouter.ActionConfirmation.ContactDetail) -> some View {
         HStack(spacing: 8) {
             Image(systemName: "person.fill")
@@ -378,23 +430,21 @@ struct ActionConfirmationCard: View {
                 .foregroundStyle(accentColor.opacity(0.6))
                 .frame(width: 14)
             VStack(alignment: .leading, spacing: 2) {
-                Text(contact.name)
+                // Every field whole: the user confirms what the card shows.
+                Text(CalendarToolHelpers.cardLine(contact.name))
                     .font(.caption)
                     .fontWeight(.medium)
-                    .lineLimit(1)
                     .foregroundStyle(responded ? Theme.textSecondary : Theme.textPrimary)
                 if !contact.email.isEmpty {
-                    Text(contact.email)
+                    Text(CalendarToolHelpers.cardLine(contact.email))
                         .font(.caption2)
                         .foregroundStyle(Theme.textSecondary)
-                        .lineLimit(1)
                 }
                 if !contact.changes.isEmpty {
-                    ForEach(contact.changes, id: \.self) { change in
-                        Text(change)
+                    ForEach(Array(contact.changes.enumerated()), id: \.offset) { _, change in
+                        Text(CalendarToolHelpers.cardLine(change))
                             .font(.caption2)
                             .foregroundStyle(accentColor.opacity(0.8))
-                            .lineLimit(1)
                     }
                 }
             }

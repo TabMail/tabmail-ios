@@ -164,6 +164,8 @@ struct ComposeOrigin: Hashable, Sendable {
 /// `.onChange`. See ADR-IOS-053.
 protocol AgentUISink: Sendable {
     @MainActor func deliverConfirmation(_ confirmation: AgentToolRouter.ActionConfirmation)
+    /// Shows a line of the app's own in the session's chat: what a tool saved or removed without a card.
+    @MainActor func deliverNotice(_ text: String)
 }
 
 /// Production `AgentUISink` bound to a `ChatPillState.Session`. Holds the session
@@ -187,5 +189,9 @@ struct SessionUISink: AgentUISink {
         session.chatMessages.append(
             ChatMessage(role: .agent, content: "", timestamp: Date(), actionConfirmation: confirmation)
         )
+    }
+
+    @MainActor func deliverNotice(_ text: String) {
+        session.chatMessages.append(ChatMessage(role: .notice, content: text, timestamp: Date()))
     }
 }
