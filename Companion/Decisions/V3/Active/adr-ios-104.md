@@ -230,8 +230,8 @@ account gets one follow-up stage 2.** The design, its reasons and its history ar
    change read, `SyncConfig.backgroundPerAccountTimeoutSeconds` for stage 1) and the deadline its change
    read is measured against (the 2026-11-12 amendment) start before at most its own connection check
    (`AccountManager.ensureConnected`, unchanged). Inside the turn, a wait for a provider connection slot
-   does count against them (#1333). The follow-up waits, so it takes its change read's
-   deadline (`perAccountSyncTimeoutSeconds` from its turn) when it gets the turn. It has no outer timeout,
+   does count against them (#1333, accepted: the 2026-12-22 amendment). The follow-up waits, so it takes its
+   change read's deadline (`perAccountSyncTimeoutSeconds` from its turn) when it gets the turn. It has no outer timeout,
    like `sync(account:)` from Settings: a waiter cancelled by a timeout would still take the turn and clear
    the flag without reading. Its deadline bounds its change read and the deadline-bounded steps of a due
    full sync (`FullSyncPlan`), as for the poll's stage 2; what a full sync could not finish in time, such as
@@ -494,3 +494,23 @@ waiting slice (a debug-only counter, `syncTurnOvertakesForTesting`). `OneSyncAtA
 pins arrival order for every other pass. `ListingRouteFenceTests.turnPlacesHaveTheirOwnCallers` fences the places: only
 `followUpPass` and `AccountManager.syncFolders` pass `.aheadOfBackgroundChunks`, only `runCatchUpRun` passes
 `.backgroundChunk`.
+
+**Amended 2026-12-22 (tabmail-ios #1311, #2098, #1323, #1325, #1333, #1913): new mail may wait for the next
+read when the app had no working connection in time.** Accepted by the owner; no code. The next return to the
+app, push, IDLE event or 5-minute poll reads the account. What is shown meanwhile is correct and nothing is
+lost. The cases, so that no later check files them again:
+1. A trigger that finds no network ends without a read, and the network coming back starts none (#1311).
+2. Mail that arrives between a dropped IDLE connection and the moment the new one listens starts no read
+   (#2098).
+3. A trigger's connection check runs inside its time limit and before its busy check, so a slow one can end
+   the trigger with no read and no follow-up flag (#1323).
+4. A stage 2 that fails or is cancelled before its change read has already cleared the follow-up flag (#1325).
+5. A stage 2 can spend its read budget waiting for a provider connection slot (#1333).
+6. A Gmail history read that loses its connection is not retried in the same pass (#1913).
+
+Sync timing promise 1 is unchanged for a signal that reaches the app while it can read: it leads to a read
+within seconds, and a busy account gets its follow-up. No clock, gate or skip may lean on this limit. A pull
+to refresh is not part of it (#1539 stays open): there the user asks for new mail inside the app.
+**Rejected:** a read of every account when the network returns, a read after each reopened IDLE connection, and
+a retry or a second flag for cases 3 to 6 (more triggers and state in the sync path for a wait that ends at the
+next read).
