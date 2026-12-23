@@ -72,9 +72,8 @@ struct HTTPRequestResult: Sendable {
     /// provider's error payload (e.g. Gmail's invalid-label 400, Graph's
     /// `ErrorInvalidIdMalformed` 400) instead of guessing from status code
     /// alone. `nil` on success (use `data` there) or when the body is empty.
-    /// Carries the body **whole** — never truncated. The 500-character cap a
-    /// few lines below applies only to the human-readable log line, never to
-    /// what a classifier receives.
+    /// Carries the body **whole** — never truncated: a classifier reads it.
+    /// The log line below names only its size.
     /// Defaulted so every pre-existing `HTTPRequestResult(...)` call site
     /// (production and test) keeps compiling unchanged. `var` (not `let`) is
     /// required for a defaulted stored property to appear as an overridable

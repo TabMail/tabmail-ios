@@ -6538,7 +6538,7 @@ actor IMAPProvider: EmailProvider, MessageExistenceProbe {
                 try await smtpServer.submit(email)
             } catch {
                 if !(error is CancellationError) && !SyncEngine.isConnectionError(error) {
-                    BackgroundSyncLogger.logError("SMTP send failed: \(error)", source: "outbox:\(self.senderEmail)")
+                    BackgroundSyncLogger.logError("SMTP send failed: \(error.sendFailureLogSummary)", source: "outbox:\(self.senderEmail)")
                 }
                 // Best-effort disconnect before rethrowing
                 try? await smtpServer.close()

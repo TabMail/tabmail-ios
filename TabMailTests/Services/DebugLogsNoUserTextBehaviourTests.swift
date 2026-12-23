@@ -4,6 +4,7 @@
 
 import Foundation
 import GRDB
+import SwiftMail
 import Testing
 @testable import TabMail
 
@@ -112,5 +113,105 @@ struct DebugLogsNoUserTextBehaviourTests {
         #expect(http.recordedCalls().count == 1, "the search request really went out")
         #expect(log.contains("queryLen=\(marker.count)"), "the search's own line was not written: \(log)")
         #expect(!log.contains(marker), "the calendar search query reached the log")
+    }
+    /// The errors a mail server's refusal of a recipient arrives as; each one's text names the address.
+    private static func refusals(of address: String) -> [any Error] {
+        [
+            SMTPSendError(phase: .rcptTo, acceptance: .notAccepted,
+                          reason: .reply(SMTPResponse(code: 550, message: "<\(address)> user unknown")),
+                          rejectedRecipient: EmailAddress(address: address)),
+            SMTPError.unexpectedResponse(SMTPResponse(code: 550, message: "<\(address)> user unknown")),
+            SMTPError.invalidEmailAddress("Sam <\(address)>"),
+        ]
+    }
+
+    @Test("A refused send logs the failure's kind and reply code, never the recipient; the Outbox row keeps the whole error",
+          arguments: 0..<3)
+    func refusedSendLogsNoRecipient(which: Int) async throws {
+        let address = "\(Self.marker())@example.com"
+        let refusals = Self.refusals(of: address)
+        try #require(refusals.indices.contains(which))
+        let refusal = refusals[which]
+        try #require(String(describing: refusal).contains(address), "the error no longer names the address")
+
+        let (pool, dir, previous) = try FolderEpochTestFixture.makeAppDB()
+        defer { InstalledTestDatabaseLifetime.finish(previous: previous, pool: pool, directory: dir) }
+        let account = try FolderEpochTestFixture.makeAccount(
+            id: "outbox-\(UUID().uuidString.prefix(8).lowercased())", provider: .imap, pool: pool)
+        var message = OutboxMessage(
+            accountId: account.id, draft: DraftMessage(to: [address], subject: "Hello", body: "Hello."))
+        message.holdUntil = Date().addingTimeInterval(-60)
+        let seeded = message
+        try await pool.write { db in try seeded.insert(db) }
+        let provider = MockEmailProvider()
+        await provider.setSendThrows(refusal)
+
+        // At most three drains end the row as failed; the one after them lists it as stuck.
+        let log = try await withDebugLog {
+            try await TestProviderRegistry.withRegisteredProvider(accountId: account.id, provider: provider) {
+                for _ in 0..<4 {
+                    try #require(await OutboxDrainLatch.waitForClear(), "an earlier drain still owns the outbox")
+                    await AccountManager.shared.drainOutbox()
+                }
+                try #require(await OutboxDrainLatch.waitForClear(), "the last drain never let the outbox go")
+            }
+        }
+        let row = try await pool.read { db in try OutboxMessage.fetchOne(db, key: seeded.id) }
+        #expect(row?.status == OutboxStatus.failed.rawValue)
+        #expect(row?.errorMessage == String(describing: refusal), "the Outbox lost what the server said")
+        #expect(log.contains("Send failed for \(seeded.id): \(refusal.sendFailureLogSummary)"), "the always-on line")
+        #expect(log.contains("[Outbox] Send failed for \(seeded.id)"), "the debug line")
+        #expect(log.contains("[Outbox] Stuck message: id=\(seeded.id)"), "the stuck line")
+        #expect(!log.contains(address), "the recipient reached the log")
+    }
+
+    @Test("A failed send's log form names the kind and the reply code, and holds none of the error's text")
+    func sendFailureSummaries() {
+        let text = Self.marker()
+        let reply = SMTPResponse(code: 550, message: text)
+        func send(_ reason: SMTPSendError.Reason) -> SMTPSendError {
+            SMTPSendError(phase: .data, acceptance: .notAccepted, reason: reason)
+        }
+        let cases: [(error: any Error, kind: String)] = [
+            (send(.reply(reply)), "reply 550"), (send(.cancelled), "cancelled"), (send(.timedOut), "timedOut"),
+            (send(.connectionLost), "connectionLost"), (send(.transport(text)), "transport"),
+            (SMTPError.connectionFailed(text), "connectionFailed"), (SMTPError.invalidResponse(text), "invalidResponse"),
+            (SMTPError.sendFailed(text), "sendFailed"), (SMTPError.authenticationFailed(text), "authenticationFailed"),
+            (SMTPError.commandFailed(text), "commandFailed"), (SMTPError.invalidEmailAddress(text), "invalidEmailAddress"),
+            (SMTPError.tlsFailed(text), "tlsFailed"),
+            (SMTPError.messageTooLarge(messageSizeOctets: 2, maximumMessageSizeOctets: 1), "messageTooLarge"),
+            (SMTPError.unexpectedResponse(reply), "unexpectedResponse 550"),
+            (ProviderError.networkError(underlying: HTTPError.networkError(statusCode: 403)), "HTTP 403"),
+            (ProviderError.networkError(underlying: HTTPError.networkErrorWithBody(statusCode: 400, body: Data(text.utf8))), "HTTP 400"),
+            (HTTPError.invalidURL(text), "HTTPError"),
+            (NSError(domain: "Example", code: 7, userInfo: [NSLocalizedDescriptionKey: text]), "Example 7"),
+        ]
+        for (error, kind) in cases {
+            let summary = error.sendFailureLogSummary
+            #expect(summary.contains(kind), "\(kind): \(summary)")
+            #expect(!summary.contains(text), "\(kind) carries the error's text")
+        }
+    }
+
+    @Test("A calendar change the server refuses logs the failure's kind, never the server's words; the row keeps them")
+    func refusedCalendarChangeLogsNoServerText() async throws {
+        let marker = Self.marker()
+        let refusal = FakeHTTP.CannedResponse.json(
+            raw: #"{"error":{"code":400,"message":"Invalid value \#(marker)"}}"#, statusCode: 400)
+        let http = FakeHTTP.Scenario()
+        defer { http.close() }
+        for method in ["GET", "DELETE"] { http.register(path: "/events", method: method, response: refusal) }
+        let provider = GoogleCalendarProvider(accessToken: { _ in "fake-access-token" }, session: http.session)
+
+        var rows: [PendingCalendarOperation] = []
+        let log = try await withDebugLog {
+            rows = try await drainCalendarOperation(
+                type: .delete, accountId: "refused-calendar-log", eventId: "event1", calendarId: "primary",
+                arguments: [:], provider: provider)
+        }
+        #expect(rows.count == 1 && rows.first?.status == PendingStatus.failed.rawValue)
+        #expect(rows.first?.failureReason?.contains(marker) == true, "the row lost what the server said")
+        #expect(log.contains("TERMINAL") && log.contains(": refused reasonLen="), "the retirement's own line was not written")
+        #expect(!log.contains(marker), "the server's words reached the log")
     }
 }

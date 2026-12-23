@@ -931,6 +931,12 @@ same AI result, kept as long as the email itself is shown.
    the chat view's and the email render scripts' log lines included
    (`DebugLogsNoUserTextFenceTests`). A resumed turn
    logs no user message at all.
+   **Amended 2026-12-22:** a server's words can quote the user's (a refused recipient, a search), so
+   a failed send logs its kind and reply code (`Error.sendFailureLogSummary`), a refused calendar
+   change its kind, and a failed Graph request its error code; the Outbox row and the calendar row
+   keep the whole text for the user. The short messages of our own backend and sign-in service and a
+   mail server's refusal of a login are still logged. A double-escaped stored body logs its length,
+   not its first characters. Tests: `DebugLogsNoUserTextBehaviourTests`.
    **The Sending bubble is read from the outbox (rebuild, 2026-11-09):** every outbox row whose
    In-Reply-To is the Message-ID of an email in the chat, from any account, and whose own email is
    not one of the chat's emails yet, shows as

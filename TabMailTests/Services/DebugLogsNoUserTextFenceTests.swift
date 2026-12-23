@@ -529,6 +529,24 @@ struct DebugLogsNoUserTextFenceTests {
         }
     }
 
+    /// A failed send's error names the refused recipient, so its log lines read `sendFailureLogSummary`.
+    @Test("Every log line of a failed send uses the error's log form, never the error itself")
+    func failedSendsLogTheSummary() throws {
+        let files = try DiagnosticPrintGateTests.appTargetSources()
+        for (path, wording, count) in [
+            ("TabMail/Services/Account/AccountManagerOutbox.swift", "Send failed for", 5),
+            ("TabMail/Providers/IMAPProvider.swift", "SMTP send failed", 1),
+        ] {
+            let source = try #require(files.first { $0.relativePath == path }).source
+            let lines = Self.calls(in: source).filter { $0.text.contains(wording) }
+            #expect(lines.count == count, "\(path): \(lines.count) `\(wording)` log calls, not \(count)")
+            for line in lines {
+                #expect(line.interpolations.contains("error.sendFailureLogSummary") && !line.interpolations.contains("error"),
+                        "\(path) logs the error itself: \(line.text)")
+            }
+        }
+    }
+
     // MARK: - Controls: the rules catch what they must and pass what they may
 
     @Test("The fence flags text, previews and text-bearing names", arguments: [

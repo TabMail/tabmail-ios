@@ -248,7 +248,7 @@ extension AccountManager {
         kind: CalendarFailureKind
     ) async -> Bool {
         BackgroundSyncLogger.logError(
-            "[CalendarQueue] TERMINAL \(op.operationType) op=\(op.id) account=\(op.accountId) event=\(op.eventId ?? "new"): \(reason)",
+            "[CalendarQueue] TERMINAL \(op.operationType) op=\(op.id) account=\(op.accountId) event=\(op.eventId ?? "new"): \(kind.rawValue) reasonLen=\(reason.count)",
             source: "CalendarQueue")
         do {
             let retired = try await retryWrite(dbPool, label: "CalendarQueue") { db -> PendingCalendarOperation? in
