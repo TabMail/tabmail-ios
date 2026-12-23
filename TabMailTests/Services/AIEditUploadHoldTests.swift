@@ -372,6 +372,30 @@ struct AIEditUploadHoldTests {
         await finish(f)
     }
 
+    @Test("A draft deleted in the Drafts list before its upload uploads nothing and leaves search")
+    func deleteInTheDraftsListUploadsNothing() async throws {
+        let f = try await makeFixture()
+        let draftId = newDraftId()
+        DraftSessionRegistry.shared.register(draftId)
+        await aiEdit(draftId, body: "Edited by the AI")
+        await settle()
+        let entry = try await entry(f, draftId)
+        try await expectListed(f, entry)
+
+        let folder = try #require(try FolderEpochTestFixture.readFolder(
+            accountId: f.accountId, path: "Drafts", pool: f.pool))
+        let list = InboxViewModel(folders: [folder])
+        #expect(await list.delete(entry, stamp: list.displayStamp))
+        #expect(try await f.pool.read { db in try Draft.fetchOne(db, key: draftId) } == nil)
+        try await expectListed(f, entry, false)
+
+        DraftSessionRegistry.shared.unregister(draftId)
+        await settle()
+        #expect(try await queued(f, draftId).isEmpty)
+        #expect(uploads(f) == 0)
+        await finish(f)
+    }
+
     /// The folder lost its role after the edit, as when the user picks none under Folder Roles.
     @Test("Discard works on an account with no Drafts folder")
     func discardWithoutADraftsFolder() async throws {

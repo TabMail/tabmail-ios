@@ -2488,6 +2488,9 @@ final class InboxViewModel {
                     }
                     guard outcome.deleted else { return false }
                     if let dir = outcome.dir { DraftAttachmentStorage.deleteAttachments(dirName: dir) }
+                    // `applyDelete` clears search only for an entry it deletes itself.
+                    await MessageContentStore.releaseUnowned(
+                        [ContentKey(rawValue: message.id)], stores: [.searchIndex])
                     NotificationCenter.default.post(name: .inboxDataDidChange, object: nil)
                     return true
                 } catch { return false }

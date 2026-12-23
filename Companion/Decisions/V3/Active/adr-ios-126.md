@@ -21,7 +21,8 @@ save on the phone has to stay immediate, so that the edit survives an app that e
    and it uploads then. The row is found by draft id, whatever account it names.
 5. Deleting the phone's draft (`DraftStore.applyDelete`: a completed send, Discard, a delete in the Drafts list) deletes
    its own entry in the Drafts list and that entry's text in the same write. Search is a database of its own:
-   its copy goes right after that write, since a sync clears search only for entries it removes itself. Without an upload no server copy replaces the
+   its copy goes right after that write, since a sync clears search only for entries it removes itself. The Drafts list
+   deletes the entry the user picked itself, so it clears that entry's search copy itself. Without an upload no server copy replaces the
    entry, and no sync is sure to remove it: a partial IMAP listing judges no entry without a UID. The key is built from the
    row just read, so a newer draft under the same id keeps its entry; an uploaded copy's entry is left to the server delete.
 
