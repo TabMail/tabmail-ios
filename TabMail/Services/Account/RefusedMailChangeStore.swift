@@ -4,9 +4,9 @@
 
 import Foundation
 
-/// One change the queue gave up on because the mail server refused it every time
-/// (`AccountOperationExecutor.settleProviderFailure` at the retry limit, ios#946): one queued
-/// operation, on one email or several.
+/// One change the queue gave up on because the mail server refused it: every time
+/// (`AccountOperationExecutor.settleProviderFailure` at the retry limit, ios#946), or a move once
+/// for good (`MoveOutcome.refusedByServer`, ios#2089). One queued operation, on one email or several.
 struct RefusedMailChange: Equatable, Sendable {
     /// The gesture, in words: "archive", "mark as read".
     let action: String
@@ -48,6 +48,9 @@ final class RefusedMailChangeStore {
 
     /// The accounts with refused changes, in the order their first change was refused.
     private(set) var accounts: [RefusedMailChanges] = []
+    /// By account, the subjects shown in its banner, by email id: a later change of the same email
+    /// can name a row the device never held (`AccountOperationExecutor.warnRefused`).
+    @ObservationIgnored private var shownSubjects: [String: [String: String]] = [:]
 
     init() {}
 
@@ -74,11 +77,16 @@ final class RefusedMailChangeStore {
     }
 
     /// Adds one refused change: `subjects` are those of the operation's emails the device still
-    /// holds, `emailCount` how many emails it was on.
-    func record(accountId: String, action: String, subjects: [String], emailCount: Int) {
+    /// holds, `emailCount` how many emails it was on, `emailId` the id of a single email where an
+    /// id names it in every folder.
+    func record(accountId: String, action: String, subjects: [String], emailCount: Int, emailId: String? = nil) {
         guard emailCount > 0 else { return }
-        let change = RefusedMailChange(
-            action: action, subject: emailCount == 1 ? (subjects.first ?? "") : "", emailCount: emailCount)
+        var subject = ""
+        if emailCount == 1 {
+            subject = subjects.first ?? emailId.flatMap { shownSubjects[accountId]?[$0] } ?? ""
+            if let emailId, !subject.isEmpty { shownSubjects[accountId, default: [:]][emailId] = subject }
+        }
+        let change = RefusedMailChange(action: action, subject: subject, emailCount: emailCount)
         if let index = accounts.firstIndex(where: { $0.id == accountId }) {
             accounts[index].changes.append(change)
         } else {
@@ -89,9 +97,11 @@ final class RefusedMailChangeStore {
     /// Dismiss: the account's banner goes.
     func dismiss(_ entry: RefusedMailChanges) {
         accounts.removeAll { $0.id == entry.id }
+        shownSubjects[entry.id] = nil
     }
 
     func removeAllForTesting() {
         accounts.removeAll()
+        shownSubjects.removeAll()
     }
 }
