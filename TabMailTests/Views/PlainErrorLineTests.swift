@@ -86,7 +86,7 @@ struct PlainErrorLineTests {
     }
 
     /// An SMTP session that signs in and refuses every message with `error`.
-    private struct RefusingSession: SMTPSubmissionSession {
+    struct RefusingSession: SMTPSubmissionSession {
         let error: any Error
         func openConnection() async throws {}
         func authenticate(username: String, password: String) async throws {}
