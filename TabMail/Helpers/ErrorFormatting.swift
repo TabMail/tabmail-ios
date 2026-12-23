@@ -26,11 +26,12 @@ extension Error {
         return result.isEmpty ? full : result
     }
 
-    /// What a failed send writes to a log: the kind of failure and the server's
-    /// reply code, never its text. A refused recipient's address, and the reply
-    /// that quotes it, are in the text; the Outbox shows that text to the user
-    /// from the row's `errorMessage`.
-    var sendFailureLogSummary: String {
+    /// What a failed send, search or assistant tool writes to a log: the kind of
+    /// failure and the server's code, never the error's text. The text can quote
+    /// what the user wrote: a refused recipient, or a search in the failed
+    /// request's URL, which a `URLError` prints. The Outbox still shows a send's
+    /// text to the user, from the row's `errorMessage`.
+    var textFreeSummary: String {
         if let failure = self as? SMTPSendError {
             let kind = switch failure.reason {
             case .reply(let response): "reply \(response.code)"
@@ -55,13 +56,16 @@ extension Error {
             }
             return "SMTPError \(kind)"
         }
-        if case ProviderError.networkError(let underlying) = self {
-            return "networkError: \(underlying.sendFailureLogSummary)"
-        }
-        switch self as? HTTPError {
-        case .networkError(let statusCode), .networkErrorWithBody(let statusCode, _):
+        // An error pattern matches a value of type `any Error`, not `Self`.
+        let error: any Error = self
+        switch error {
+        case ProviderError.networkError(let underlying):
+            return "networkError: \(underlying.textFreeSummary)"
+        case HTTPError.networkError(let statusCode), HTTPError.networkErrorWithBody(let statusCode, _),
+             GoogleCalendarError.httpError(let statusCode, _), ExchangeCalendarError.httpError(let statusCode, _),
+             CalDAVError.httpError(let statusCode, _):
             return "HTTP \(statusCode)"
-        case .invalidURL, nil:
+        default:
             let failure = self as NSError
             return "\(failure.domain) \(failure.code)"
         }

@@ -4,6 +4,7 @@
 
 import Foundation
 import GRDB
+import OSLog
 import SwiftMail
 import Testing
 @testable import TabMail
@@ -159,14 +160,14 @@ struct DebugLogsNoUserTextBehaviourTests {
         let row = try await pool.read { db in try OutboxMessage.fetchOne(db, key: seeded.id) }
         #expect(row?.status == OutboxStatus.failed.rawValue)
         #expect(row?.errorMessage == String(describing: refusal), "the Outbox lost what the server said")
-        #expect(log.contains("Send failed for \(seeded.id): \(refusal.sendFailureLogSummary)"), "the always-on line")
+        #expect(log.contains("Send failed for \(seeded.id): \(refusal.textFreeSummary)"), "the always-on line")
         #expect(log.contains("[Outbox] Send failed for \(seeded.id)"), "the debug line")
         #expect(log.contains("[Outbox] Stuck message: id=\(seeded.id)"), "the stuck line")
         #expect(!log.contains(address), "the recipient reached the log")
     }
 
-    @Test("A failed send's log form names the kind and the reply code, and holds none of the error's text")
-    func sendFailureSummaries() {
+    @Test("The log form of an error names its kind and the server's code, and holds none of its text")
+    func textFreeSummaries() {
         let text = Self.marker()
         let reply = SMTPResponse(code: 550, message: text)
         func send(_ reason: SMTPSendError.Reason) -> SMTPSendError {
@@ -184,10 +185,14 @@ struct DebugLogsNoUserTextBehaviourTests {
             (ProviderError.networkError(underlying: HTTPError.networkError(statusCode: 403)), "HTTP 403"),
             (ProviderError.networkError(underlying: HTTPError.networkErrorWithBody(statusCode: 400, body: Data(text.utf8))), "HTTP 400"),
             (HTTPError.invalidURL(text), "HTTPError"),
+            (GoogleCalendarError.httpError(403, Data(text.utf8)), "HTTP 403"),
+            (ExchangeCalendarError.httpError(404, Data(text.utf8)), "HTTP 404"),
+            (CalDAVError.httpError(412, Data(text.utf8)), "HTTP 412"),
+            (IMAPError.commandFailed(text), "IMAPError"), (Self.unsentRequest(text), "NSURLErrorDomain -1001"),
             (NSError(domain: "Example", code: 7, userInfo: [NSLocalizedDescriptionKey: text]), "Example 7"),
         ]
         for (error, kind) in cases {
-            let summary = error.sendFailureLogSummary
+            let summary = error.textFreeSummary
             #expect(summary.contains(kind), "\(kind): \(summary)")
             #expect(!summary.contains(text), "\(kind) carries the error's text")
         }
@@ -213,5 +218,243 @@ struct DebugLogsNoUserTextBehaviourTests {
         #expect(rows.first?.failureReason?.contains(marker) == true, "the row lost what the server said")
         #expect(log.contains("TERMINAL") && log.contains(": refused reasonLen="), "the retirement's own line was not written")
         #expect(!log.contains(marker), "the server's words reached the log")
+    }
+    /// A request that never reached the server: its `URLError` prints the URL, search words included.
+    private static func unsentRequest(_ text: String) -> URLError {
+        URLError(.timedOut, userInfo: [NSURLErrorFailingURLErrorKey: URL(string: "https://example.com/messages?q=\(text)") as Any])
+    }
+
+    @Test("A mail search that fails on the network logs the kind of failure, never the search in its URL")
+    func failedMailSearchLogsNoQuery() async throws {
+        let http = FakeHTTP.Scenario()
+        defer { http.close() }
+        http.register(path: "/messages", method: "GET", response: .transportError(.timedOut))
+        let provider = GmailProvider(
+            userEmail: "me@example.com", accessToken: { _ in "fake-access-token" }, session: http.session)
+        let marker = Self.marker()
+
+        let log = await withDebugLog {
+            _ = await SearchView.remoteResults(
+                accountId: "acc", accountEmail: "me@example.com", folderPath: "INBOX",
+                fetch: { try await provider.search(
+                    query: marker, folder: "INBOX", after: nil, before: nil, from: nil, to: nil) })
+        }
+        #expect(http.recordedCalls().contains { $0.url.contains(marker) }, "the search never went out")
+        #expect(log.contains("[Search] Error searching me@example.com: "), "the failure's own line was not written: \(log)")
+        #expect(!log.contains(marker), "the search reached the log")
+    }
+
+    @Test("A calendar search that fails on the network logs the kind of failure, never the search in its URL")
+    func failedCalendarSearchLogsNoQuery() async throws {
+        let http = FakeHTTP.Scenario()
+        defer { http.close() }
+        http.register(path: "/calendarList", method: "GET", response: .json(
+            raw: #"{"items": [{"id": "primary", "summary": "Work", "primary": true, "selected": true, "accessRole": "owner"}]}"#))
+        http.register(path: "/events", method: "GET", response: .transportError(.timedOut))
+        let provider = GoogleCalendarProvider(accessToken: { _ in "fake-access-token" }, session: http.session)
+        let account = Account(emailAddress: "me@example.com", displayName: "Me", provider: .gmail)
+        let marker = Self.marker()
+
+        let log = await withDebugLog {
+            _ = await CalendarToolHelpers.fetchEventsFromAllCalendars(
+                backends: [(provider: provider, account: account)], timeMin: nil, timeMax: nil, query: marker)
+        }
+        #expect(http.recordedCalls().contains { $0.url.contains(marker) }, "the search never went out")
+        #expect(log.contains("listEvents FAILED for calendar 'primary'"), "the failure's own line was not written: \(log)")
+        #expect(!log.contains(marker), "the calendar search reached the log")
+    }
+
+    private struct FailingTool: AgentTool {
+        let name = "failing_tool"
+        let error: any Error
+        func execute(arguments: [String: JSONValue]) async throws -> String { throw error }
+    }
+
+    @Test("An assistant tool that fails logs the kind of failure, never the error's text")
+    func failedToolLogsNoErrorText() async {
+        let marker = Self.marker()
+        let registry = ToolRegistry()
+        await registry.register(FailingTool(error: Self.unsentRequest(marker)))
+        let log = await withDebugLog {
+            let result = await registry.execute(name: "failing_tool", arguments: [:])
+            #expect(!result.ok)
+        }
+        #expect(log.contains("Tool 'failing_tool' failed: \(NSURLErrorDomain) \(NSURLErrorTimedOut)"), "\(log)")
+        #expect(!log.contains(marker), "the tool's error text reached the log")
+    }
+    // MARK: - Refused logins
+
+    /// A refused login with two markers in the server's text.
+    private struct Refusal {
+        let first = DebugLogsNoUserTextBehaviourTests.marker()
+        let second = DebugLogsNoUserTextBehaviourTests.marker()
+        func message(code: String) -> String { "\(code) refused \(first) \(second)" }
+        func isAbsent(from log: String) -> Bool { !log.contains(first) && !log.contains(second) }
+    }
+
+    /// Until `condition` holds, or `seconds` pass.
+    private func eventually(seconds: Double = 10, _ condition: () async -> Bool) async throws -> Bool {
+        let end = ContinuousClock.now + .seconds(seconds)
+        while ContinuousClock.now < end {
+            if await condition() { return true }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        return await condition()
+    }
+
+    private func withIMAPServer(_ body: (FakeIMAPServer, IMAPProvider) async throws -> Void) async throws {
+        let server = FakeIMAPServer(mailboxes: ["INBOX": []])
+        try server.start()
+        defer { server.stop() }
+        let provider = IMAPProvider(
+            host: "127.0.0.1", port: server.port, username: server.username, password: server.password,
+            smtpHost: "127.0.0.1", smtpPort: 587, useTLS: false)
+        do { try await body(server, provider) } catch {
+            await provider.stopIdle()
+            try? await provider.disconnect()
+            throw error
+        }
+        await provider.stopIdle()
+        try? await provider.disconnect()
+    }
+
+    @Test("A refused login is logged by its code, by the login and by a later line that prints the error",
+          arguments: ["[UNAVAILABLE]", "[AUTHENTICATIONFAILED]", ""])
+    func refusedLoginLogsItsCode(code: String) async throws {
+        let refusal = Refusal()
+        let name = code.isEmpty ? "no code" : String(code.dropFirst().dropLast())
+        try await withIMAPServer { server, provider in
+            server.failNextCommand(containing: "LOGIN", message: refusal.message(code: code))
+            let log = await withDebugLog {
+                do {
+                    try await provider.connect()
+                    Issue.record("the refusal never reached the caller")
+                } catch {
+                    // The caller still has the server's words; only the log leaves them out.
+                    #expect(String(describing: error).contains(refusal.first))
+                    BackgroundSyncLogger.logDebug("[Sync] Error: \(error) — retrying")
+                    BackgroundSyncLogger.logError("Sync failed: \(error.localizedDescription)", source: "sync")
+                }
+            }
+            #expect(log.contains(code == "[UNAVAILABLE]" ? "login refused for now: \(name)" : "login refused (credentials): \(name)"), "\(log)")
+            #expect(log.contains("[Sync] Error: Login failed: \(name)"), "\(log)")
+            #expect(log.contains("Sync failed: Login failed: \(name)"), "\(log)")
+            #expect(refusal.isAbsent(from: log), "the server's words reached the log")
+        }
+    }
+
+    @Test("IDLE logs a refused login by its code, at its own login and at one repeated inside a command", arguments: [false, true])
+    func refusedIdleLoginLogsItsCode(insideACommand: Bool) async throws {
+        let refusal = Refusal()
+        try await withIMAPServer { server, provider in
+            if insideACommand {
+                await provider.setIdleLaunchPlantRaceTestHookForTesting {
+                    server.failNextCommand(containing: "LOGIN", message: refusal.message(code: "[UNAVAILABLE]"))
+                    server.dropLastLoggedInSession()
+                    // Long enough for the client to see the connection closed.
+                    try? await Task.sleep(for: .milliseconds(500))
+                }
+            } else {
+                server.failNextCommand(containing: "LOGIN", message: refusal.message(code: "[UNAVAILABLE]"))
+            }
+            let line = insideACommand ? "[IMAP:IDLE] Error: " : "[IMAP:IDLE] Error creating IDLE connection: "
+            let log = try await withDebugLog {
+                await provider.startIdle { _, _ in }
+                let written = try await eventually { AppLogStore.read().contains(line) }
+                #expect(written, "IDLE never logged the refusal")
+                await provider.stopIdle()
+            }
+            await provider.setIdleLaunchPlantRaceTestHookForTesting(nil)
+            #expect(server.consumedInjectedFailureCount() >= 1, "the server never refused a login")
+            #expect(log.contains("\(line)Login failed: UNAVAILABLE"), "\(log)")
+            #expect(refusal.isAbsent(from: log), "the server's words reached the log")
+        }
+    }
+
+    /// Runs `body` with the extension's log file on, and returns that file and what the
+    /// extension wrote to the system log, once that holds `line`.
+    private func extensionLogs(
+        until line: String, _ body: () async throws -> Void
+    ) async throws -> (file: String, system: String) {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("nselog_\(UUID().uuidString).log")
+        NSELogStore._resetForTesting()
+        NSELogStore.fileURLOverride.withLock { $0 = url }
+        NSELogStore.enabledOverride.withLock { $0 = true }
+        defer {
+            NSELogStore._resetForTesting()
+            try? FileManager.default.removeItem(at: url)
+        }
+        let start = Date()
+        try await body()
+        let file = NSELogStore.read()
+        let store = try OSLogStore(scope: .currentProcessIdentifier)
+        func systemLog() throws -> String {
+            try store.getEntries(at: store.position(date: start.addingTimeInterval(-1)),
+                                 matching: NSPredicate(format: "subsystem == %@", "ai.tabmail.ios.NotificationService"))
+                .map(\.composedMessage).joined(separator: "\n")
+        }
+        let written = try await eventually { (try? systemLog().contains(line)) ?? false }
+        #expect(written, "the line never reached the system log")
+        return (file, try systemLog())
+    }
+
+    @Test("The notification extension logs a refused login by its code, in the system log and in its own file")
+    func refusedExtensionLoginLogsItsCode() async throws {
+        let refusal = Refusal()
+        let server = FakeIMAPServer(mailboxes: ["INBOX": []])
+        try server.start()
+        defer { server.stop() }
+        server.failNextCommand(containing: "LOGIN", message: refusal.message(code: "[AUTHENTICATIONFAILED]"))
+        let line = "NSE IMAP login failed — auth rejected or server error: Login failed: AUTHENTICATIONFAILED"
+        let logs = try await extensionLogs(until: line) {
+            let fetched = await NSEIMAPConnection.fetchFromPlainTextTestServer(
+                accountId: "acc", host: "127.0.0.1", port: server.port,
+                username: server.username, password: server.password, rfc822MessageId: "<one@example.com>")
+            #expect(fetched == nil)
+        }
+        #expect(logs.file.contains(line), "\(logs.file)")
+        #expect(refusal.isAbsent(from: logs.file), "the server's words reached the extension's file")
+        #expect(refusal.isAbsent(from: logs.system), "the server's words reached the system log")
+    }
+
+    @Test("The notification extension shortens the account address in the system log and keeps it in its own file")
+    func extensionShortensTheAccountAddress() async throws {
+        let name = Self.marker()
+        let address = "\(name)@example.com"
+        let logs = try await extensionLogs(until: "for \(name.prefix(1))…@example.com again") {
+            NSELog.step("NSE FAIL: no accountId for \(address) again", account: address)
+            NSELog.step("NSE step0: no address")
+        }
+        #expect(logs.file.contains("NSE FAIL: no accountId for \(address) again"), "\(logs.file)")
+        #expect(logs.system.contains("NSE step0: no address"), "\(logs.system)")
+        #expect(!logs.system.contains(name), "the address reached the system log")
+        for (address, short) in [("a@example.com", "a…@example.com"), ("@example.com", "…"), ("name", "…"), ("", "…")] {
+            #expect(NSELog.shortAddress(address) == short)
+        }
+    }
+
+    @Test("A login refused by the sending server is logged by kind, in the Outbox and in a line that prints the error")
+    func refusedSendLoginLogsItsKind() async throws {
+        let refusal = Refusal()
+        let error = SMTPError.authenticationFailed("PLAIN: 5.7.8 \(refusal.message(code: ""))")
+        #expect(error.textFreeSummary == "SMTPError authenticationFailed")
+        let log = await withDebugLog {
+            BackgroundSyncLogger.logDebug("[Outbox] later line: \(error)")
+            BackgroundSyncLogger.logError("wrapped: \(ProviderError.networkError(underlying: error))", source: "outbox")
+        }
+        #expect(log.contains("[Outbox] later line: SMTP authentication failed: no code"), "\(log)")
+        #expect(log.contains("wrapped: "), "\(log)")
+        #expect(refusal.isAbsent(from: log), "the server's words reached the log")
+    }
+
+    @Test("A line with no refused login is written as it is")
+    func otherLinesAreUnchanged() {
+        for line in ["[IMAP] SELECT failed: Command failed: no([TRYCREATE] x)", "NSE IMAP login failed — server unreachable: timed out",
+                     "[IMAP] login failed: timed out, 3 accounts left", "Authentication failed. Please check your credentials.",
+                     "login failed", ""] {
+            #expect(IMAPResponseText.loginRefusalsByCode(line) == line)
+        }
+        #expect(IMAPResponseText.loginRefusalsByCode("a Login failed: bad([LIMIT] x) b Authentication failed: y")
+                == "a Login failed: LIMIT")
     }
 }

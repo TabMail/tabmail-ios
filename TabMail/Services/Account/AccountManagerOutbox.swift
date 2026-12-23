@@ -787,7 +787,7 @@ extension AccountManager {
             // 3. Permanent (auth, command rejected, a TLS handshake that failed):
             //    increment retryCount, mark 'failed' after 3 attempts so user can retry or move it to Drafts.
             if !(error is CancellationError) && !SyncEngine.isConnectionError(error) {
-                BackgroundSyncLogger.logError("Send failed for \(current.id): \(error.sendFailureLogSummary)", source: "outbox:\(current.accountId)")
+                BackgroundSyncLogger.logError("Send failed for \(current.id): \(error.textFreeSummary)", source: "outbox:\(current.accountId)")
             }
             let errorDesc = String(describing: error)
             let isFatal = Self.isFatalSendError(error)
@@ -808,13 +808,13 @@ extension AccountManager {
                 BackgroundSyncLogger.logDebug("[Outbox] CRITICAL: Could not update \(current.id) status — stays as 'sending', will be re-queued on restart")
             }
             if isFatal {
-                BackgroundSyncLogger.logDebug("[Outbox] Send failed for \(current.id) (fatal, no retry — requires user action): \(error.sendFailureLogSummary)")
+                BackgroundSyncLogger.logDebug("[Outbox] Send failed for \(current.id) (fatal, no retry — requires user action): \(error.textFreeSummary)")
             } else if isTransient {
-                BackgroundSyncLogger.logDebug("[Outbox] Send failed for \(current.id) (transient, will auto-retry on next drain): \(error.sendFailureLogSummary)")
+                BackgroundSyncLogger.logDebug("[Outbox] Send failed for \(current.id) (transient, will auto-retry on next drain): \(error.textFreeSummary)")
             } else if shouldAutoRetry {
-                BackgroundSyncLogger.logDebug("[Outbox] Send failed for \(current.id) (permanent retry \(newRetryCount)/3, will auto-retry): \(error.sendFailureLogSummary)")
+                BackgroundSyncLogger.logDebug("[Outbox] Send failed for \(current.id) (permanent retry \(newRetryCount)/3, will auto-retry): \(error.textFreeSummary)")
             } else {
-                BackgroundSyncLogger.logDebug("[Outbox] Send failed for \(current.id) after \(newRetryCount) permanent failures — marked as failed: \(error.sendFailureLogSummary)")
+                BackgroundSyncLogger.logDebug("[Outbox] Send failed for \(current.id) after \(newRetryCount) permanent failures — marked as failed: \(error.textFreeSummary)")
             }
         }
     }

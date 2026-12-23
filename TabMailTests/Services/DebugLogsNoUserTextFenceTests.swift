@@ -529,7 +529,7 @@ struct DebugLogsNoUserTextFenceTests {
         }
     }
 
-    /// A failed send's error names the refused recipient, so its log lines read `sendFailureLogSummary`.
+    /// A failed send's error names the refused recipient, so its log lines read `textFreeSummary`.
     @Test("Every log line of a failed send uses the error's log form, never the error itself")
     func failedSendsLogTheSummary() throws {
         let files = try DiagnosticPrintGateTests.appTargetSources()
@@ -541,10 +541,28 @@ struct DebugLogsNoUserTextFenceTests {
             let lines = Self.calls(in: source).filter { $0.text.contains(wording) }
             #expect(lines.count == count, "\(path): \(lines.count) `\(wording)` log calls, not \(count)")
             for line in lines {
-                #expect(line.interpolations.contains("error.sendFailureLogSummary") && !line.interpolations.contains("error"),
+                #expect(line.interpolations.contains("error.textFreeSummary") && !line.interpolations.contains("error"),
                         "\(path) logs the error itself: \(line.text)")
             }
         }
+    }
+
+    /// The extension's system log is written in every build, so it gets the address shortened (`NSELog.step`).
+    @Test("Every extension log line with an account address names it to the log writer")
+    func extensionLinesNameTheirAddress() throws {
+        let folder = DiagnosticPrintGateTests.repositoryRoot().appendingPathComponent("TabMailNotificationService")
+        let names = try FileManager.default.contentsOfDirectory(atPath: folder.path).filter { $0.hasSuffix(".swift") }
+        var withAddress = 0
+        for name in names {
+            let source = try String(contentsOf: folder.appendingPathComponent(name), encoding: .utf8)
+            for line in source.components(separatedBy: "\n") where line.contains("NSELog.") {
+                let lowered = line.lowercased()
+                guard ["\\(accountemail", "\\(email", "\\(username", "\\(useremail"].contains(where: lowered.contains) else { continue }
+                withAddress += 1
+                #expect(line.contains("NSELog.step(") && line.contains(", account: accountEmail)"), "\(name): \(line)")
+            }
+        }
+        #expect(withAddress == 3, "\(withAddress) extension log lines carry an account address, not 3")
     }
 
     // MARK: - Controls: the rules catch what they must and pass what they may
