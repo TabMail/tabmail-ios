@@ -39,7 +39,7 @@ struct HTMLCachePairFenceTests {
         "TabMail/Providers/DemoProvider.swift\tDemoProvider.fetchTextBodies": Allowed(count: 1, reason: "demo: " + readsHTML),
         "TabMail/Providers/DemoProvider.swift\tDemoProvider.saveDraft": Allowed(count: 1, reason: "demo: " + writesHTML),
         "TabMail/Services/Account/AccountManagerActions.swift\tAccountManager.admitDraftToDrafts": Allowed(count: 1, reason: writesHTML),
-        "TabMail/Services/Account/AccountManagerActions.swift\tAccountManager.queueDraftDelete": Allowed(count: 2, reason: deletesHTML),
+        "TabMail/Services/Account/AccountManagerActions.swift\tAccountManager.queueDraftDelete": Allowed(count: 1, reason: deletesHTML),
         "TabMail/Services/Account/AccountManagerAI.swift\tOpenedAIProcessingSnapshot.capture": Allowed(count: 1, reason: readsHTML),
         "TabMail/Services/Account/AccountManagerOutbox.swift\tAccountManager.insertOptimisticSentHeader": Allowed(count: 2, reason: writesHTML),
         "TabMail/Services/Account/AccountManagerSetup.swift\tAccountManager.removeAccountRowsTxn":
@@ -47,6 +47,7 @@ struct HTMLCachePairFenceTests {
         "TabMail/Services/Account/AccountManagerUidValidityReset.swift\tAccountManager.uidValidityResetPurgeTxn":
             Allowed(count: 3, reason: "UIDVALIDITY reset: deletes every body in the folder's id range, with or without a header, and by key the bodies of its own headers whose id tail holds a ':'"),
         "TabMail/Services/AI/AIInlineEdit.swift\tComposeEditContext.relatedBodyText": Allowed(count: 1, reason: readsHTML),
+        "TabMail/Services/AI/DraftStore.swift\tDraftStore.applyDelete": Allowed(count: 1, reason: deletesHTML),
         "TabMail/Services/AI/Tools/AttachmentReadPdfTool.swift\tAttachmentReadPdfTool.readBody": Allowed(count: 1, reason: readsHTML),
         "TabMail/Services/AI/Tools/EmailReadTool.swift\tEmailReadTool.execute": Allowed(count: 1, reason: readsHTML),
         "TabMail/Services/AppDataWiper.swift\tAppDataWiper.wipeRowsTxn": Allowed(count: 2, reason: "wipe: " + deletesHTML),

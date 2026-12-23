@@ -276,6 +276,8 @@ actor DraftStore {
         if deleted {
             DraftAttachmentStorage.deleteAttachments(dirName: id)
             BackgroundSyncLogger.logDebug("[DraftStore] Deleted owned draft + turns (async) for id=\(id)")
+            // The Drafts list on screen drops its entry.
+            NotificationCenter.default.post(name: .inboxDataDidChange, object: nil)
         }
         return deleted
     }
@@ -292,6 +294,22 @@ actor DraftStore {
         }
         // Delete the draft record
         _ = try Draft.deleteOne(db, key: id)
+        // And its entry in the Drafts list, which an upload replaces with the server copy's. A draft
+        // sent or discarded before its upload has only this one, and no sync is sure to remove it:
+        // a partial IMAP listing judges no entry without a UID (ADR-IOS-126).
+        if let folderPath = try AccountManager.draftsFolderPath(db: db, accountId: current.accountId) {
+            let entry = PendingOperation.draftPlaceholderHeaderPK(
+                accountId: current.accountId, draftsFolderPath: folderPath,
+                draftId: current.id, instanceEpoch: current.instanceEpoch)
+            if try MessageHeader.deleteOne(db, key: entry) {
+                let contentKey = ContentKey(rawValue: entry)
+                _ = try MessageBody.deleteOne(db, key: contentKey)
+                // Search is a database of its own, and a sync clears it only for entries it removes itself.
+                db.afterNextTransaction { _ in
+                    Task { await MessageContentStore.releaseUnowned([contentKey], stores: [.searchIndex]) }
+                }
+            }
+        }
         let sessionIds = ["compose:\(id)", "demo:compose:\(id)"]
         _ = try ChatTurn.filter(sessionIds.contains(Column("sessionId"))).deleteAll(db)
     }

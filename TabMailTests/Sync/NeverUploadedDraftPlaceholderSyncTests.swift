@@ -302,9 +302,9 @@ struct NeverUploadedDraftPlaceholderSyncTests {
                 "the sync removed the draft's search entry")
     }
 
-    /// **A placeholder whose draft is gone is still removed.** The draft was sent
-    /// (the send finalizer deletes the `Draft` row and nothing else), so the
-    /// placeholder opens nothing; the full sync clears it as before.
+    /// **A placeholder whose draft is gone is still removed.** App versions before
+    /// `DraftStore.applyDelete` took the entry along left it behind when the draft
+    /// was sent, so it opens nothing; the full sync clears it as before.
     @Test("A placeholder whose draft is gone is still removed by the full sync",
           arguments: removalCases)
     @MainActor
@@ -313,7 +313,7 @@ struct NeverUploadedDraftPlaceholderSyncTests {
         defer { finish(f) }
         let (draftId, placeholderHeaderId) = try await saveThenUpdate(f)
         try await f.pool.writeWithoutTransaction { db in
-            try DraftStore.applyDelete(id: draftId, expectedInstanceEpoch: Self.epoch, db: db)
+            _ = try Draft.deleteOne(db, key: draftId)
         }
         let opened = try await openableDraftIds(f)
         #expect(opened.isEmpty, "the placeholder still opens a draft that was deleted")
