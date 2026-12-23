@@ -68,6 +68,19 @@ struct CalendarPutBackFilesTests {
         #expect(CalendarPutBackFiles.holdsBytes(held.id), "the held row's bytes went")
     }
 
+    /// INVARIANT: a failure the user has not dismissed is kept for the retention time.
+    @Test("the reclaim takes a failed row past the retention time and keeps a younger one")
+    func reclaimKeepsAYoungFailedRow() async throws {
+        let db = try CalendarQueueTestDatabase(accountId: "put-back-young")
+        defer { db.finish() }
+        let days = SyncConfig.retiredCalendarOpRetentionDays
+        let young = try await Self.row(db, accountId: "put-back-young", saved: false, ageDays: days - 1)
+        let old = try await Self.row(db, accountId: "put-back-young", saved: false, ageDays: days + 1)
+        SyncEngine.runReclaimRetiredCalendarOps(dbPool: PrioritizedDatabase(pool: db.pool))
+        let left = try await Self.ids(db)
+        #expect(left == [young.id], "rows left: \(left); young \(young.id) old \(old.id)")
+    }
+
     @Test("a row whose series' write was never sent holds no files, whatever its directory holds: the inbox shows it as an ordinary failure, account removal counts none, and the reclaim takes it")
     func unsentWriteHoldsNoFiles() async throws {
         let db = try CalendarQueueTestDatabase(accountId: "put-back-unsent")
