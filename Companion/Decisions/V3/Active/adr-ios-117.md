@@ -32,7 +32,8 @@ chat's field, also after the app is closed.
    back:** the write that queues the email deletes the row (`AccountManager.persistQueuedSend`), so whenever
    the app ends exactly one of the two is there, and an email that could not be queued leaves the words kept.
    Accepted: the app ending in the milliseconds between the sheet's Send and its stored turn loses those
-   words.
+   words; and a row delete outside the queue write that fails, followed by the app ending before the next
+   save point, shows sent words again.
    **Reading them back (`load`):** a chat's stored words are read once per app run, as a pill shows the
    chat, and land only if nothing changed the chat in this run: whatever the user did first (typed,
    emptied, sent, said) is newer, stays, and is what is written. A dictation counts from its words, not

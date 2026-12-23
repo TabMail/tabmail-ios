@@ -149,8 +149,8 @@ final class ChatFieldWords {
 
     /// Whether the chat `key` keeps the words of its open field send, so that the write that queues
     /// the send's email deletes them with it (`deleteKept`). Words the user wrote since the send are
-    /// theirs and stay kept. Returns once every write is done: none runs across the queue's write
-    /// and puts the words back.
+    /// theirs and stay kept. Returns once every running write is done, so none lands after the
+    /// queue's write and puts the words back.
     func keepsSentWords(in key: String) async -> Bool {
         await written()
         return fill(for: key).holdsSentWords

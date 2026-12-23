@@ -1030,6 +1030,38 @@ struct ChatComposeRoutingTests {
         }
     }
 
+    /// The card's Send deletes only the words of its own send. Words written since then are the
+    /// user's, and their kept row must be there if the app ends right after the email is queued.
+    @Test("Words written after the field's Send stay kept when its card is sent")
+    func newerWordsStayKeptWhenTheCardIsSent() async throws {
+        #expect(HostedAccessibility.isAvailable, "control: the test can press the hosted chat")
+        let backend = Backend()
+        try await HostedAccessibility.withAutomation {
+            try await withScreens(.inbox, backend, tag: "newer-words-kept") { screens in
+                let newerWords = "And ask about the invoice"
+                let key = ChatFieldWords.key(for: screens.email)
+                func kept() async throws -> [String] {
+                    try await AppDatabase.rawPool.read { try String.fetchAll($0, sql: "SELECT words FROM chatFieldWords WHERE sessionId = ?", arguments: [key]) }
+                }
+                _ = try await Self.askHeld(in: screens, backend: backend)
+                AgentToolRouter.shared.composePresentationDidEnd()
+                _ = try await Self.openedCard(in: screens)
+                ChatFieldWords.shared.apply(.put(newerWords), to: key)
+                await ChatFieldWords.shared.written()
+                #expect(try await kept() == [newerWords], "control: the newer words are kept while the card is open")
+                let fill = ChatFieldWords.shared.fill(for: key)
+                #expect(fill.composing && !fill.holdsSentWords, "control: the card is still the send's, and the words are newer: \(fill)")
+
+                #expect(try await Self.sendCard(in: screens) != nil, "control: the email is queued")
+                #expect(try await kept() == [newerWords], "the queue write leaves the newer words")
+                try await Self.waitUntil { !ActiveAgentTracker.shared.anyWorking }
+                await ChatFieldWords.shared.written()
+                #expect(ChatFieldWords.shared.fill(for: key).words == newerWords, "they stay in the field")
+                #expect(try await kept() == [newerWords], "and are kept for the next launch")
+            }
+        }
+    }
+
     /// The field's own refusal, not a failed compose: the email's body cannot be read, so the reply
     /// is refused before the AI is asked (`ChatFieldCompose`, `relatedBodyText` with `.refuse`), and
     /// that refusal reaches the field, which keeps the user's words as after any failed Send.
