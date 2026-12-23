@@ -4,6 +4,8 @@
 
 import Foundation
 import SwiftMail
+import SwiftUI
+import Synchronization
 import Testing
 import UIKit
 @testable import TabMail
@@ -87,12 +89,8 @@ struct PlainErrorLineTests {
         (SMTPError.commandFailed("command failed: \(technical)"), "The message couldn't be sent. Retry, or move it to Drafts."),
     ] as [(any Error, String)])
     nonisolated func failedSendKeepsTheFullErrorInTheLog(_ error: any Error, _ line: String) async throws {
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent("plainerrorline_\(UUID().uuidString).log")
-        AppLogStore.fileURLOverride.withLock { $0 = url }
-        defer {
-            AppLogStore._resetForTesting()
-            try? FileManager.default.removeItem(at: url)
-        }
+        let url = Self.useOwnLog()
+        defer { Self.dropLog(url) }
         let (states, row) = try await MailTransportEncryptionTests.drainSend(smtpPort: 1, drains: 3) { provider in
             provider.setSMTPSessionFactoryForTesting { RefusingSession(error: error) }
         }
@@ -111,8 +109,6 @@ struct PlainErrorLineTests {
     // MARK: - The chat
 
     nonisolated static let requestFailures: [(error: any Error, says: String)] = [
-        (URLError(.notConnectedToInternet), "internet connection"),
-        (BackendError.requestFailed(statusCode: 0), "internet connection"),
         (BackendError.requestFailed(statusCode: 500), "Please try again"),
         (BackendError.unauthorized, "Please try again"),
         (AIService.ChatError.serverError(technical), "Please try again"),
@@ -144,5 +140,120 @@ struct PlainErrorLineTests {
             let shown = try #require(session.chatMessages.last?.content)
             #expect(shown == "Something went wrong. Please try again.")
         }
+    }
+
+    @Test("A resumed answer the server fails shows the plain line")
+    func resumeShowsThePlainLine() async throws {
+        #expect(HostedAccessibility.isAvailable, "control: the test can press the hosted chat")
+        let http = FakeHTTP.Scenario()
+        defer { http.close() }
+        let calls = Mutex(0)
+        http.register(path: "/completions/chat", method: "POST") { _ in
+            calls.withLock { $0 += 1; return $0 } == 1 ? .transportError(.networkConnectionLost) : .status(500)
+        }
+        try await ChatPrivacyRuntimeTests().withInboxPill(http) { view, session in
+            try await ChatPrivacyRuntimeTests.send("Move the lunch to Friday", in: view)
+            try await ChatReplyRecoveryTests.waitUntil { HostedAccessibility.identifiers(in: view).contains("chatRetry") }
+            #expect(session.pendingResume != nil, "control: the cut-off turn can be resumed")
+            #expect(HostedAccessibility.activate("chatRetry", in: view), "control: Retry takes a tap")
+            try await ChatReplyRecoveryTests.waitUntil { session.chatMessages.last?.role == .agent }
+            #expect(session.chatMessages.last?.content == "Something went wrong. Please try again.")
+            #expect(http.recordedCalls().count == 2, "control: the resume went out")
+        }
+    }
+
+    // MARK: - An edit in compose
+
+    /// The compose screen's chat, open on a new email.
+    private struct ComposePill: View {
+        let cursor: ComposeGenerationCursor
+        @State private var expanded = true
+        var body: some View {
+            DynamicIslandChat(
+                draftSubject: "Lunch", draftBody: "See you Thursday.", composeContext: ComposeEditMarkerTests.context,
+                draftId: "plain-error-draft", composeGenerationCursor: cursor, isExpanded: $expanded)
+            .environment(\.hasTabMailSession, true)
+        }
+    }
+
+    /// The timeout cancels the request, which URLSession reports as `cancelled`; a lost connection
+    /// keeps the app's own sentence for it.
+    @Test("A compose edit that fails shows the plain line, and the log has the error", arguments: [
+        (FakeHTTP.CannedResponse.status(500), "Something went wrong. Please try again.", true),
+        (.transportError(.notConnectedToInternet), "Connection lost. Please try again.", true),
+        (.transportError(.cancelled), "Edit timed out. Please try again.", false),
+    ])
+    func composeEditShowsThePlainLine(_ response: FakeHTTP.CannedResponse, _ line: String, _ logged: Bool) async throws {
+        #expect(HostedAccessibility.isAvailable, "control: the test can press the hosted chat")
+        let url = Self.useOwnLog()
+        defer { Self.dropLog(url) }
+        let http = FakeHTTP.Scenario()
+        defer { http.close() }
+        http.register(path: "/completions/chat", method: "POST", response: response)
+        let cursor = ComposeGenerationCursor(newEpoch: UUID().uuidString, initialExpectedPredecessor: nil)
+        try await ChatPrivacyRuntimeTests().withPillRequests(to: http) {
+            try await ThreadChatTests.mount(ComposePill(cursor: cursor)) { view in
+                let session = ChatPillState.shared.session(
+                    for: ActiveAgentTracker.composeSessionKey(draftId: "plain-error-draft", epoch: cursor.newEpoch))
+                try await Task.sleep(for: .milliseconds(600))
+                try await ChatPrivacyRuntimeTests.send("Move it to Friday", in: view)
+                try await ChatReplyRecoveryTests.waitUntil { session.chatMessages.last?.role == .agent }
+                #expect(session.chatMessages.last?.content == line)
+                #expect(!http.recordedCalls().isEmpty, "control: the edit went out")
+                #expect(AppLogStore.read(channel: .chatError).contains("Edit failed: ") == logged)
+            }
+        }
+    }
+
+    @Test("An edit the backend answers with an error shows the plain sentence; the error is in the log")
+    func editWithoutAnAnswerKeepsTheErrorInTheLog() async throws {
+        let url = Self.useOwnLog()
+        defer { Self.dropLog(url) }
+        let restore = AITestSetting.save()
+        defer { restore() }
+        AITestSetting.set(aiOff: false)
+        let http = FakeHTTP.Scenario()
+        defer { http.close() }
+        http.register(path: "/completions/chat", method: "POST", response: .bytes(
+            Data("event: final\ndata: {\"error\": \"\(Self.technical)\"}\n\n".utf8), contentType: "text/event-stream"))
+        let service = AIService(backendClient: BackendClient(llmSession: http.session), peerProbe: { _ in nil })
+        do {
+            _ = try await service.performInlineEdit(
+                currentSubject: "Lunch", currentBody: "See you Thursday.", context: ComposeEditMarkerTests.context,
+                instruction: "Move it to Friday", chatHistory: [], privacy: try .job())
+            Issue.record("control: the edit fails")
+        } catch {
+            #expect(DynamicIslandChat.failedRequestLine(error) == "The edit couldn't be made. Please try again.")
+        }
+        #expect(AppLogStore.read(channel: .chatError).contains(Self.technical), "the server's reason is in the log")
+    }
+
+    nonisolated private static func useOwnLog() -> URL {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("plainerrorline_\(UUID().uuidString).log")
+        AppLogStore.fileURLOverride.withLock { $0 = url }
+        return url
+    }
+
+    nonisolated private static func dropLog(_ url: URL) {
+        AppLogStore._resetForTesting()
+        try? FileManager.default.removeItem(at: url)
+    }
+
+    // MARK: - The Outbox row
+
+    @Test("A failed Outbox row shows a long reason in full")
+    func failedRowShowsTheWholeLine() throws {
+        func height(_ reason: String) -> CGFloat {
+            var message = OutboxMessage(
+                accountId: "acc1", draft: DraftMessage(to: ["to@example.com"], subject: "Lunch", body: "See you."))
+            message.status = OutboxStatus.failed.rawValue
+            message.errorMessage = reason
+            let row = OutboxRow(message: message, actionController: OutboxActionController())
+            return UIHostingController(rootView: row)
+                .sizeThatFits(in: CGSize(width: 340, height: CGFloat.greatestFiniteMagnitude)).height
+        }
+        let one = height("Short."), two = height("One line.\nTwo lines."), six = height(Array(repeating: "A line.", count: 6).joined(separator: "\n"))
+        #expect(two > one, "control: a second line makes the row taller")
+        #expect(six > two + 3 * (two - one), "six lines are all shown: \(one), \(two), \(six)")
     }
 }

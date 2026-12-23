@@ -2340,7 +2340,8 @@ struct DynamicIslandChat: View {
 
                 BackgroundSyncLogger.logDebug("[DynamicIslandChat] Inline edit applied, editHistory=\(editHistory.count) turns")
                 confirmSubscriptionActive()
-            } catch is CancellationError {
+            } catch where error is CancellationError || (error as? URLError)?.code == .cancelled {
+                // URLSession reports the timeout's cancel as `URLError.cancelled`.
                 timeoutTask.cancel()
                 guard !Task.isCancelled else { return }
                 chatMessages.append(ChatMessage(
@@ -3121,8 +3122,6 @@ struct DynamicIslandChat: View {
         switch error {
         case is AIOffError, is InlineEditFailure, is ChatConnectionLostError, DemoError.callBudgetExhausted:
             return error.localizedDescription
-        case is URLError, BackendError.requestFailed(statusCode: 0):
-            return "Couldn't connect. Check your internet connection and try again."
         default:
             return "Something went wrong. Please try again."
         }
