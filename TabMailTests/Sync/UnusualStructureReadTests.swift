@@ -196,7 +196,7 @@ struct UnusualStructureReadTests {
 
     /// Together the fifty are larger than the client's buffer, which bounds one
     /// unfinished line, never a whole answer: their size alone asks nothing twice.
-    @Test("Fifty messages with 100 KB headers are read within the change read's time, with the ones behind them, and asked for once per form needed",
+    @Test("Fifty messages with 100 KB headers are read within the change read's time, and asked for once per form needed",
           arguments: [Form.ordinary] + Form.smaller)
     @MainActor
     func largeGroup(_ form: Form) async throws {
@@ -328,7 +328,6 @@ struct UnusualStructureReadTests {
     @MainActor
     func textSetAside(_ reader: TextReader) async throws {
         try await Shared.withWorld("smaller-aside-\(reader.rawValue)", server: [1], local: [1]) { w in
-            await ActiveBodyQueue.shared.setDispatchSuppressedForTesting(true)
             await ActiveAIQueue.shared.setDispatchSuppressedForTesting(true)
             SyncEngine.backfillPowerStateForTesting.withLock { $0 = (fastSync: false, lowPowerMode: false, onPower: true, batteryLevel: 0.8) }
             defer { SyncEngine.backfillPowerStateForTesting.withLock { $0 = nil } }
@@ -380,8 +379,6 @@ struct UnusualStructureReadTests {
                 let other = try #require(try row(beside.id))
                 #expect(other.bodyComplete && !other.bodyMetadataOversized, "the other text is stored")
             }
-            await ActiveBodyQueue.shared.emptyForTesting()
-            await ActiveBodyQueue.shared.setDispatchSuppressedForTesting(false)
             await ActiveAIQueue.shared.setDispatchSuppressedForTesting(false)
         }
     }
