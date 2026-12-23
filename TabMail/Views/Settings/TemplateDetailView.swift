@@ -68,8 +68,8 @@ struct TemplateDetailView: View {
 
             Section {
                 TextEditor(text: templateBinding.exampleReply)
+                    .growsWithText(templateBinding.wrappedValue.exampleReply)
                     .frame(minHeight: 120)
-                    .scrollDisabled(true)
             } header: {
                 Text("Example Reply")
             } footer: {

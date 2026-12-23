@@ -1042,7 +1042,8 @@ actor AccountManager {
         // whole-chat actions (`recordChatMove`, on the stored or staged row,
         // with an overlay snapshot taken before that read). That view
         // model's single-email pushes — `archiveMessage` / `deleteMessage` /
-        // `moveMessage` — do NOT call it: they hand the `MessageHeader`s held in
+        // `moveMessage` — do NOT take the tag pair from it (archive and delete
+        // take the read state only): they hand the `MessageHeader`s held in
         // `message` / `threadMessages` straight to `UndoableAction(messages:)`,
         // so the pairing there is enforced at ITS four writers instead
         // (`applyOverlay` ×2, `updateThreadMessageFolder`, `applyManualTag`). Fixing one place
@@ -1931,15 +1932,16 @@ actor AccountManager {
     /// Mark all providers as dirty. Called on session start (foreground return, BGAppRefresh,
     /// push wakeup, BGProcessingTask). IMAP providers will drain and reseed their connection pool
     /// on the next checkout. HTTP providers (Gmail/Exchange) are no-ops (ephemeral sessions).
-    func markAllProvidersDirty() async {
+    /// `reason` is for the log.
+    func markAllProvidersDirty(reason: String) async {
         let snapshot = providers
         for (_, provider) in snapshot {
             await provider.markDirty()
         }
         // DeviceSync WebSocket — same lifecycle as providers.
         // Force reconnect clears stale TCP, creates fresh session.
-        await MainActor.run { DeviceSyncService.shared.markDirty() }
-        BackgroundSyncLogger.log("[AccountManager] marked \(snapshot.count) providers + DeviceSync dirty")
+        await MainActor.run { DeviceSyncService.shared.markDirty(reason: reason) }
+        BackgroundSyncLogger.log("[AccountManager] marked \(snapshot.count) providers + DeviceSync dirty (\(reason))")
     }
 
     // MARK: - Token Access

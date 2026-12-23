@@ -70,7 +70,16 @@ struct UndoMember: Sendable, Equatable {
     /// where it came from.
     private(set) var addressObservedUidValidity: Int?
 
-    init(header: MessageHeader) {
+    /// The archive or delete itself marked this email read (it was unread and
+    /// "mark as read on archive & delete" was on), so its Undo marks it unread
+    /// again. False for an email already read, for the setting off, and for a
+    /// move to a chosen folder: Undo leaves their read state alone.
+    let wasMarkedRead: Bool
+
+    /// `marksRead` is the gesture's own snapshot of the setting, the one its
+    /// `markReadBeforeRoleMove` uses; `header` is the row as shown before it.
+    init(header: MessageHeader, marksRead: Bool = false) {
+        wasMarkedRead = marksRead && !header.isRead
         providerMessageId = header.messageId
         sourceFolderId = header.folderId
         sourceFolderPath = header.folderPath
@@ -161,7 +170,8 @@ struct UndoableAction {
         originalFolderPath: String,
         accountId: String,
         timestamp: Date,
-        destinationPaths: [String: String] = [:]
+        destinationPaths: [String: String] = [:],
+        marksRead: Bool = false
     ) {
         self.id = id
         self.type = type
@@ -181,7 +191,7 @@ struct UndoableAction {
             var commands: [UndoAccountCommand] = []
             var commandIndex: [String: Int] = [:]
             for header in messages {
-                let member = UndoMember(header: header)
+                let member = UndoMember(header: header, marksRead: marksRead)
                 let key = "\(member.sourceFolderId)|\(member.sourceObservedUidValidity.map(String.init) ?? "-")"
                 if let index = commandIndex[key] {
                     commands[index].members.append(member)
@@ -209,7 +219,8 @@ struct UndoableAction {
     init?(
         id: UUID = UUID(),
         moves: [(message: MessageHeader, destinationPath: String)],
-        timestamp: Date
+        timestamp: Date,
+        marksRead: Bool = false
     ) {
         guard let first = moves.first else { return nil }
         self.id = id
@@ -221,7 +232,7 @@ struct UndoableAction {
         self.timestamp = timestamp
         var commands: [UndoAccountCommand] = []
         for move in moves {
-            let member = UndoMember(header: move.message)
+            let member = UndoMember(header: move.message, marksRead: marksRead)
             if let index = commands.firstIndex(where: {
                 $0.accountId == move.message.accountId
                     && $0.forwardDestinationPath == move.destinationPath
@@ -273,7 +284,7 @@ extension UndoableAction {
 
     /// The one undo entry for a move of every share: Undo puts each email back from its own
     /// account's folder to its own source folder. Nil when no share has an email.
-    static func move(_ shares: [AccountShare]) -> UndoableAction? {
+    static func move(_ shares: [AccountShare], marksRead: Bool = false) -> UndoableAction? {
         let messages = shares.flatMap(\.messages)
         guard let first = messages.first, let firstPath = shares.first(where: { !$0.messages.isEmpty })?.toPath else { return nil }
         return UndoableAction(
@@ -283,7 +294,8 @@ extension UndoableAction {
             accountId: first.accountId, timestamp: Date(),
             destinationPaths: Dictionary(
                 shares.compactMap { share in share.messages.first.map { ($0.accountId, share.toPath) } },
-                uniquingKeysWith: { kept, _ in kept }))
+                uniquingKeysWith: { kept, _ in kept }),
+            marksRead: marksRead)
     }
 }
 
@@ -574,6 +586,7 @@ final class UndoService {
                 manager.registerMutation(
                     id: member.originalHeaderId,
                     mutation: .init(
+                        isRead: member.wasMarkedRead ? false : nil,
                         folderId: member.sourceFolderId,
                         folderPath: member.sourceFolderPath,
                         isInInbox: member.sourceIsInInbox,
@@ -597,11 +610,21 @@ final class UndoService {
             // Append behind the gesture's already-admitted local write, but do
             // not wait for that write or any provider operation to finish.
             await manager.enqueueWriteAfterPriorAdmissions { [manager] in
-                guard let command = await MainActor.run(body: {
-                    UndoService.shared.inProgressCommand(
-                        actionID: actionID,
-                        commandIndex: commandIndex)
-                }) else {
+                let inProgress: @Sendable () async -> UndoAccountCommand? = {
+                    await MainActor.run {
+                        UndoService.shared.inProgressCommand(
+                            actionID: actionID,
+                            commandIndex: commandIndex)
+                    }
+                }
+                // Unread BEFORE the move back, as the forward's read went
+                // before its move: a move changes the address the change names.
+                var markedUnread: [String] = []
+                if let command = await inProgress() {
+                    markedUnread = await manager.markUnreadBeforeUndoMove(command.members)
+                }
+                // Read after it: a provider re-key can land while it runs.
+                guard let command = await inProgress() else {
                     await MainActor.run {
                         UndoService.shared.finishInProgressCommand(
                             actionID: actionID, restored: nil)
@@ -643,6 +666,10 @@ final class UndoService {
                                 id: member.originalHeaderId))
                 }
                 if restoredIds.isEmpty {
+                    // Refused: the emails stay where the move put them, read.
+                    if !markedUnread.isEmpty {
+                        await manager.markRead(await manager.resolveHeadersForAction(ids: markedUnread))
+                    }
                     await MainActor.run {
                         NotificationCenter.default.post(
                             name: .inboxDataDidChange,

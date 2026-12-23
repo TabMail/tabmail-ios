@@ -7,7 +7,8 @@ import SwiftUI
 /// The From picker: a tap shows the user's mail accounts, the chosen one ticked, and a pick sets
 /// `selection`. Compose's From row and the chat's "Reply to" / "Add recipient" sheet both use it,
 /// so the account list and how a choice is made are the same in both. The caller shows it only
-/// with more than one account; with one, it shows the sender with no picker.
+/// with more than one account; with one, it shows the sender with no picker, except in a compose card
+/// whose email's account is gone, where the user picks also with one account left (#1622).
 struct AccountFromPicker<Label: View>: View {
     let accounts: [Account]
     @Binding var selection: Account?

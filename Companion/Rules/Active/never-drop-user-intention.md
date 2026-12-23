@@ -137,7 +137,10 @@
 > retried, and the user may need to repeat the gesture. The App Logs error records that outcome;
 > this is not a successful server mutation or an authoritative stale/no-op finding. Since ios#946 the
 > inbox also warns, in memory only, one line per given-up change in one bar per account, and a given-up
-> read, flag or label change puts its ids on the re-read lists so the next pass shows the server's state. The current
+> read, flag or label change, and since ios#2019 a given-up Gmail or Outlook move, puts its ids on the re-read lists so
+> the next pass shows the server's state. Since ios#2089 a move the server refuses outright (IMAP's
+> permanent codes, `MoveOutcome.refusedByServer`) warns the same way, a deleted
+> destination included on a server with `MOVE` (`TRYCREATE`); a move that ends because a `LIST` found its folder gone does not. The current
 > qualification of the authentication retry limitation is recorded in `IOS-QUEUE-009`.
 <!-- COMPANION-CURRENT-NOTE-END -->
 ## Core Philosophy: Never Drop User Intention

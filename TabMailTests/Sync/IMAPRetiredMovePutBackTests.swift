@@ -290,6 +290,8 @@ struct IMAPRetiredMovePutBackTests {
             try await Self.seedInboxAICache(w, seeded)
             let tap = MoveRefusalTap(watching: [seeded.id])
             defer { tap.stop() }
+            RefusedMailChangeStore.shared.removeAllForTesting()
+            defer { RefusedMailChangeStore.shared.removeAllForTesting() }
             await AccountManager.shared.move([seeded], to: "Archive")
             try await w.drain()
             #expect(w.server.uids(in: "INBOX", rfc822MessageId: W.target) == [88], "setup: the server refused the move")
@@ -298,9 +300,36 @@ struct IMAPRetiredMovePutBackTests {
             #expect(back.count == 1 && back.first?.folderPath == "INBOX" && back.first?.observedUidValidity == W.epoch,
                     "back in INBOX under its numbering: \(back.map { "\($0.folderPath)/\($0.messageId)/\(String(describing: $0.observedUidValidity))" })")
             #expect(tap.snapshot == [seeded.id], "the list releases the row its gesture hid")
+            #expect(RefusedMailChangeStore.shared.accounts == [RefusedMailChanges(id: w.accountId, changes: [
+                RefusedMailChange(action: "move", subject: "tracked move 88", emailCount: 1)])],
+                    "the inbox warns once that the move was refused, naming the email put back (ios#2089)")
             try await Self.listEveryFolderOnce(w)
             try w.expectHeldOnceWhereTheServerHoldsIt("refused")
             try await Self.expectActionable(w, "refused")
+        }
+    }
+
+    /// The other way a move ends with nothing moved: a mailbox it names is gone. That is no
+    /// refusal, so it is not said (ios#2089).
+    @Test("A move that ends because its folder or its destination no longer exists warns nothing",
+          arguments: ["INBOX", "Archive"])
+    @MainActor
+    func goneMailboxWarnsNothing(_ gone: String) async throws {
+        var caps = Self.caps
+        caps.removeAll { $0 == "MOVE" }
+        try await W.withWorld("putback-gone-\(gone)", capabilities: caps,
+                              archive: [50], local: ["Archive": [50]], tracked: []) { server in
+            server.markMailboxDeleted(gone, includeNonexistentCode: true)
+        } _: { w in
+            RefusedMailChangeStore.shared.removeAllForTesting()
+            defer { RefusedMailChangeStore.shared.removeAllForTesting() }
+            let seeded = try w.seeded()
+            await AccountManager.shared.move([seeded], to: "Archive")
+            try await w.drain()
+            let leftOps = try await w.pool.read { db in try PendingOperation.fetchCount(db) }
+            #expect(leftOps == 0, "setup: the missing mailbox ended the move")
+            #expect(try w.seeded().folderPath == "INBOX", "setup: nothing was moved")
+            #expect(RefusedMailChangeStore.shared.accounts.isEmpty)
         }
     }
 
@@ -350,6 +379,8 @@ struct IMAPRetiredMovePutBackTests {
             case .identityRefused:
                 await answering.setMoveThrows(ProviderError.actionIdentityResolutionFailed("88"))
             }
+            RefusedMailChangeStore.shared.removeAllForTesting()
+            defer { RefusedMailChangeStore.shared.removeAllForTesting() }
             await AccountManager.shared.unregisterProviderForTesting(accountId: w.accountId)
             let seeded = try w.seeded()
             await AccountManager.shared.move([seeded], to: "Archive")
@@ -360,6 +391,7 @@ struct IMAPRetiredMovePutBackTests {
             await AccountManager.shared.awaitWriteQueueDrain()
             let leftMoves = try await w.pool.read { db in try PendingOperation.filter(Column("type") == "move").fetchCount(db) }
             #expect(leftMoves == 0, "setup: the move left the queue")
+            #expect(RefusedMailChangeStore.shared.accounts.isEmpty, "the server refused nothing, so nothing is said")
             #expect(await AccountManager.shared.heldFlagChangesForTesting()[seeded.id] == nil, "the held read outlived its move")
             await AccountManager.shared.unregisterProviderForTesting(accountId: w.accountId)
             await AccountManager.shared.registerProviderForTesting(accountId: w.accountId, provider: w.provider)
@@ -445,18 +477,28 @@ struct IMAPRetiredMovePutBackTests {
         func databaseDidRollback(_ db: Database) { sawHeaderWrite.withLock { $0 = false } }
     }
 
-    @Test("A refused move whose retirement could not commit is put back, and its hidden row released, by the replay")
+    /// Only the refused move is said (ios#2089): one that ends because its destination is gone is not.
+    @Test("A move that moved nothing and whose retirement could not commit is put back, and its hidden row released, by the replay",
+          arguments: [true, false])
     @MainActor
-    func refusedMoveIsPutBackByTheReplay() async throws {
-        try await W.withWorld("putback-refused-replay", capabilities: Self.caps,
+    func moveIsPutBackByTheReplay(refused: Bool) async throws {
+        var caps = Self.caps
+        if !refused { caps.removeAll { $0 == "MOVE" } }
+        try await W.withWorld("putback-replay-\(refused)", capabilities: caps,
                               archive: [50], local: ["Archive": [50]], tracked: []) { server in
-            server.failNextCommand(containing: "UID MOVE", message: "[NOPERM] Permission denied")
+            if refused {
+                server.failNextCommand(containing: "UID MOVE", message: "[NOPERM] Permission denied")
+            } else {
+                server.markMailboxDeleted("Archive", includeNonexistentCode: true)
+            }
         } _: { w in
             #expect(await !AccountManager.shared.hasPendingOperationSettlement,
                     "a previous test left a retained retirement on the shared AccountManager")
             let seeded = try w.seeded()
             let tap = MoveRefusalTap(watching: [seeded.id])
             defer { tap.stop() }
+            RefusedMailChangeStore.shared.removeAllForTesting()
+            defer { RefusedMailChangeStore.shared.removeAllForTesting() }
             await AccountManager.shared.unregisterProviderForTesting(accountId: w.accountId)
             await AccountManager.shared.move([seeded], to: "Archive")
             await AccountManager.shared.registerProviderForTesting(accountId: w.accountId, provider: w.provider)
@@ -474,10 +516,11 @@ struct IMAPRetiredMovePutBackTests {
             w.pool.remove(transactionObserver: refuser)
 
             #expect(await AccountManager.shared.hasPendingOperationSettlement,
-                    "setup: the refused move's retirement was held for the replay")
+                    "setup: the move's retirement was held for the replay")
             let held = try w.heldTarget()
             #expect(held.count == 1 && held.first?.folderPath == "Archive", "setup: not put back before the replay")
             #expect(tap.snapshot.isEmpty, "setup: nothing released before the replay")
+            #expect(RefusedMailChangeStore.shared.accounts.isEmpty, "setup: no warning before the replay")
 
             try await w.drain()
             #expect(await !AccountManager.shared.hasPendingOperationSettlement, "the replay committed")
@@ -485,6 +528,10 @@ struct IMAPRetiredMovePutBackTests {
             #expect(back.count == 1 && back.first?.folderPath == "INBOX" && back.first?.observedUidValidity == W.epoch,
                     "back in INBOX under its numbering: \(back.map { "\($0.folderPath)/\($0.messageId)" })")
             #expect(tap.snapshot == [seeded.id], "the replay releases the row the gesture hid")
+            let warned = refused ? [RefusedMailChanges(id: w.accountId, changes: [
+                RefusedMailChange(action: "move", subject: "tracked move 88", emailCount: 1)])] : []
+            #expect(RefusedMailChangeStore.shared.accounts == warned,
+                    "the inbox warns once that a move was refused, naming the email put back, and only then (ios#2089)")
         }
     }
 
@@ -688,6 +735,44 @@ struct IMAPRetiredMovePutBackTests {
             #expect(pill != seededId && (pill?.hasPrefix(ChatIdTranslator.retiredRealIdPrefix) ?? false),
                     "the pill no longer names the row: \(String(describing: pill))")
             try await Self.expectActionable(w, "stuck row")
+        }
+    }
+
+    /// The user has moved the stuck row on, from Archive to C, and that move is
+    /// still queued: INBOX's listing must not replace the row with a fresh one
+    /// in INBOX. With no move queued, the same listing replaces it.
+    @Test("A stuck row a queued move from another folder names is left where the user put it, and replaced once no move is queued")
+    @MainActor
+    func stuckRowANewerMoveNamesIsNotReplaced() async throws {
+        try await W.withWorld("putback-stuck-queued", capabilities: Self.caps,
+                              archive: [50], local: ["Archive": [50]], tracked: [],
+                              folders: ["INBOX", "Archive", "C"]) { w in
+            try Self.leaveStuckRow(w, chatNumericId: 9103)
+            let stuck = try #require(try w.heldTarget().first)
+            try ReleaseBoundaryRecheckTests.moveRowOptimistically(w.pool, headerId: stuck.id, to: try w.folder("C"))
+            try ReleaseBoundaryRecheckTests.queue(
+                w.pool, .move, ids: [stuck.stableId], accountId: w.accountId, from: "Archive", to: "C")
+            await AccountManager.shared.clearRecentlyCompletedForTesting()
+
+            _ = try await SyncEngine.runListing(
+                for: try w.folder("INBOX"), provider: w.provider, limit: 50,
+                dbPool: PrioritizedDatabase(pool: w.pool)).requireResult()
+
+            let waiting = try w.heldTarget()
+            #expect(waiting.map(\.folderPath) == ["C"], "the user's queued move was undone: \(waiting.map(\.folderPath))")
+            let pill = try await w.pool.read { db in
+                try String.fetchOne(db, sql: "SELECT realId FROM chatIdMapping WHERE numericId = 9103")
+            }
+            #expect(pill == stuck.id, "the chat pill no longer names the row: \(String(describing: pill))")
+
+            _ = try await w.pool.write { db in try PendingOperation.deleteAll(db) }
+            _ = try await SyncEngine.runListing(
+                for: try w.folder("INBOX"), provider: w.provider, limit: 50,
+                dbPool: PrioritizedDatabase(pool: w.pool)).requireResult()
+
+            let settled = try w.heldTarget()
+            #expect(settled.map(\.folderPath) == ["INBOX"],
+                    "with no move queued, it is not held once, in INBOX: \(settled.map(\.folderPath))")
         }
     }
 

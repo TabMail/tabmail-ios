@@ -15,11 +15,10 @@ import GRDB
 //
 // Order of one pass:
 // 1. the request, when the pass's turn starts: every folder of the account with
-//    its own bookmark, the scope, the re-read lists (at most
-//    `SyncConfig.changeRereadBudgetPerPass` distinct ids), the network and the
-//    read budget, which ends early enough for what is read to be applied before
-//    the caller's deadline (`changeReadEnd`); a turn with no budget left reads
-//    nothing and keeps every bookmark;
+//    its own bookmark, the scope, the network and the read budget, which ends
+//    early enough for what is read to be applied before the caller's deadline
+//    (`changeReadEnd`); a turn with no budget left reads nothing and keeps every
+//    bookmark;
 // 2. the read;
 // 3. a refused account bookmark: one transaction clears it, marks every folder
 //    untracked, marks a lapse for the catch-up and makes the full sync due; then
@@ -31,7 +30,10 @@ import GRDB
 //    folder's own bookmark;
 // 6. reply-parent notifications, search, body queue, unread recount;
 // 7. the account bookmark, last, in its own transaction (a crash before it
-//    replays the same changes, which the apply takes idempotently).
+//    replays the same changes, which the apply takes idempotently);
+// 8. with what is left of the read budget, the messages noted on the folders'
+//    re-read lists, a group at a time (`rereadNotedMessages`, #917), so new mail
+//    never waits for them.
 // A candidate bookmark (`.candidate`) is not stored here: the foreground pass
 // stores it after its listings (`commitChangeBaseline`); a folder the full sync
 // dropped stays untracked and the full sync stays due, so the next foreground
@@ -48,9 +50,8 @@ struct FolderChangeState: Codable, Equatable, Sendable {
     /// a pass whose read covered the folder; turned off by a refusal.
     var tracking: Bool = false
     /// Message ids a change was declined for under the user's own action, read
-    /// again on later passes, at most `SyncConfig.changeRereadBudgetPerPass` per
-    /// pass and in turn, until the change applies. `SyncConfig.changeRecheckLimit`
-    /// bounds only a pass's own additions; an id already stored is never cut (#903).
+    /// again on later passes, in turn (`SyncEngine.rereadNotedMessages`), until the
+    /// change applies. No limit: every id is kept (#917).
     var recheck: [String] = []
     /// How many moves retired without proof have left this folder possibly
     /// wrong since its last clean older-mail check (`MessageHeaderRekey.finishMove`,
@@ -175,6 +176,12 @@ struct ChangePassOutcome: Sendable {
     /// exactly this bookmark: one dropped since (an unproven move, ADR-IOS-111
     /// item 11) or never written is not tracked on the strength of this pass.
     var folderBookmarkLeft: [String: String?] = [:]
+    /// The messages this read already asked the server about, by folder: the same
+    /// pass does not read them again (`SyncEngine.rereadNotedMessages`).
+    var askedIds: [String: Set<String>] = [:]
+    /// The pass's request, when its listings come before its re-reads of the noted
+    /// messages (`performChangePass(listsNext:)`).
+    var rereadsLeft: ChangeRequest?
 }
 
 extension SyncEngine {
@@ -204,7 +211,7 @@ extension SyncEngine {
             // BEFORE this pass's listings, so nothing made during them is lost.
             // The folder list was read already.
             let reread = ChangeRequest(
-                folders: request.folders, scope: .inboxOnly, recheck: request.recheck,
+                folders: request.folders, scope: .inboxOnly, recheck: [:],
                 context: request.context, localRows: request.localRows)
             if var again = try await provider.fetchChanges(since: ChangeCursor(account: nil), request: reread) {
                 again.folderList = again.folderList ?? firstRead.folderList
@@ -215,6 +222,7 @@ extension SyncEngine {
         }
         var outcome = try await applyChangeSet(changeSet, account: account, request: request)
         outcome.needsListing = outcome.needsListing || refused
+        for changes in changeSet.folders { outcome.askedIds[changes.folderId] = changes.askedIds }
         // Folders no bookmark can cover: listed here when they changed.
         for changes in changeSet.folders {
             guard case .untracked(let observation) = changes.status else { continue }
@@ -255,23 +263,10 @@ extension SyncEngine {
     /// the first request, and is the one end of the pass's read budget: the
     /// pass's turnover re-drive starts reactions only before it (#1287).
     func makeChangeRequest(accountId: String, scope: ChangeScope, deadline: Date?) async throws -> ChangeRequest {
-        let folders = try await dbPool.read { db in
-            try Folder.filter(Column("accountId") == accountId).fetchAll(db)
-        }
+        let folders = try await storedFolders(accountId: accountId)
         let clock = changeReadClock
         let readEnd = Self.changeReadEnd(turnStart: clock(), callerDeadline: deadline)
         let synced = Set(syncableFoldersInOrder(folders).map(\.id))
-        // At most `SyncConfig.changeRereadBudgetPerPass` distinct ids are read
-        // again in one pass, so full re-read lists never push a pass past the
-        // background deadline. The ids not asked for stay on their lists for a
-        // later pass (the apply drops only ids that applied).
-        let lists = folders.map { FolderChangeState(raw: $0.changeState).recheck }
-        let chosen = Self.rereadIdsWithinBudget(lists, budget: SyncConfig.changeRereadBudgetPerPass)
-        var recheck: [String: [String]] = [:]
-        for (folder, ids) in zip(folders, lists) {
-            let asked = ids.filter(chosen.contains)
-            if !asked.isEmpty { recheck[folder.id] = asked }
-        }
         let context = ChangeContext(
             deadline: readEnd, clock: clock,
             onProgress: { count in
@@ -282,8 +277,80 @@ extension SyncEngine {
             })
         return ChangeRequest(
             folders: folders.map { Self.changeFolder($0, isSynced: synced.contains($0.id)) },
-            scope: scope, recheck: recheck, context: context,
+            scope: scope, recheck: [:], context: context,
             localRows: SyncEngineCatchUpRowReader(pool: dbPool))
+    }
+
+    /// Every stored folder of the account.
+    private func storedFolders(accountId: String) async throws -> [Folder] {
+        try await dbPool.read { db in
+            try Folder.filter(Column("accountId") == accountId).fetchAll(db)
+        }
+    }
+
+    /// The pass's second step (#917): read the messages noted on the folders'
+    /// re-read lists again, after the pass's new changes are stored and shown.
+    /// `SyncConfig.changeRereadGroupSize` at a time, each group applied before the
+    /// next, until none is left or
+    /// - the pass's read budget ends (the one its own read had, so no pass is longer),
+    ///   or the share of the mailbox's request limit that time allows is used
+    ///   (`EmailProvider.changeRereadsPerSecond`);
+    /// - other work waits for the account's turn (a new-mail follow-up, a folder the
+    ///   user opened): it waits for one group at most;
+    /// - a group gets no usable answer (throttled, offline).
+    /// What is not read stays listed for the next pass. Each message is asked for
+    /// once per pass, so one that keeps failing holds nothing back. A failure here
+    /// never fails the pass, whose new changes and bookmark are stored. A push or
+    /// background pass reads the Inbox's list only.
+    /// - Returns: whether rows were written.
+    func rereadNotedMessages(
+        account: Account, provider: any EmailProvider, request: ChangeRequest, after read: ChangePassOutcome
+    ) async throws -> Bool {
+        let context = request.context
+        guard context.hasBudget() else { return false }
+        // Read after the pass's own read and its turnover reactions, which take
+        // ids off the lists and may renumber a folder.
+        let folders = try await storedFolders(accountId: account.id)
+        var lists = folders.map { folder -> [String] in
+            guard request.scope == .all || folder.role == .inbox else { return [] }
+            let asked = read.askedIds[folder.id] ?? []
+            return FolderChangeState(raw: folder.changeState).recheck.filter { !asked.contains($0) }
+        }
+        guard lists.contains(where: { !$0.isEmpty }) else { return false }
+        if read.hadChanges {
+            // The inbox reloads when the whole sync ends; new mail does not wait for this step.
+            await MainActor.run { NotificationCenter.default.post(name: .inboxDataDidChange, object: nil) }
+        }
+        let synced = Set(syncableFoldersInOrder(folders).map(\.id))
+        let named = folders.map { Self.changeFolder($0, isSynced: synced.contains($0.id)) }
+        var wroteRows = false
+        var left = type(of: provider).changeRereadsPerSecond
+            .map { Int(min(($0 * context.secondsLeft).rounded(.down), Double(Int.max / 2))) } ?? Int.max
+        while context.hasBudget(), !otherWorkWaitsForTurn(accountId: account.id) {
+            let group = Self.nextRereads(lists, count: min(SyncConfig.changeRereadGroupSize, left))
+            guard !group.isEmpty else { break }
+            left -= group.count
+            var recheck: [String: [String]] = [:]
+            for index in folders.indices {
+                let asked = lists[index].filter(group.contains)
+                guard !asked.isEmpty else { continue }
+                recheck[folders[index].id] = asked
+                lists[index].removeAll(where: group.contains)
+            }
+            let step = ChangeRequest(
+                folders: named, scope: .rereads, recheck: recheck, context: context, localRows: request.localRows)
+            do {
+                guard let answer = try await provider.fetchChanges(since: ChangeCursor(account: nil), request: step) else { break }
+                let applied = try await applyChangeSet(answer, account: account, request: step)
+                wroteRows = wroteRows || applied.hadChanges
+                guard answer.folders.contains(where: { !$0.records.isEmpty || !$0.removals.isEmpty }) else { break }
+            } catch {
+                if error is CancellationError || Task.isCancelled { throw error }
+                BackgroundSyncLogger.logDebug("[Sync] Re-read of noted messages stopped for \(account.emailAddress): \(error)")
+                break
+            }
+        }
+        return wroteRows
     }
 
     /// The reader's view of one stored folder, for a pass's request
@@ -307,17 +374,17 @@ extension SyncEngine {
             ?? (FolderChangeState(raw: folder.changeState).tracking ? 1 : nil)
     }
 
-    /// The distinct ids one pass reads again: the folders' lists taken in turn,
-    /// position by position from the front, until `budget` ids are chosen, so no
+    /// The distinct ids one group reads again: the folders' lists taken in turn,
+    /// position by position from the front, until `count` ids are chosen, so no
     /// folder's list starves another's. With the apply putting an id it keeps back
     /// again at the back of its list, every id gets its turn.
-    nonisolated static func rereadIdsWithinBudget(_ lists: [[String]], budget: Int) -> Set<String> {
+    nonisolated static func nextRereads(_ lists: [[String]], count: Int) -> Set<String> {
         var chosen = Set<String>()
         var position = 0
-        while chosen.count < budget, lists.contains(where: { $0.count > position }) {
+        while chosen.count < count, lists.contains(where: { $0.count > position }) {
             for list in lists where list.count > position {
                 chosen.insert(list[position])
-                if chosen.count == budget { return chosen }
+                if chosen.count == count { return chosen }
             }
             position += 1
         }
@@ -337,12 +404,8 @@ extension SyncEngine {
     /// would stay on the phone. The re-read's record carries the message's whole
     /// label set and the merge replaces the stored one; a queued label change of
     /// the user's own keeps its row listed until it drains (the apply's shield).
-    /// Every id is kept, whatever `SyncConfig.changeRecheckLimit`, as the release
-    /// boundary keeps its retired ids: the set is written once, and each pass
-    /// reads at most `SyncConfig.changeRereadBudgetPerPass`, so a long list
-    /// drains over passes. While a folder's stored list is over the limit, a
-    /// pass's own additions there are cut to the catch-up, as at the release
-    /// boundary (`applyFolderChanges`). A label added in the gap to a row that
+    /// Every id is kept, as the release boundary keeps its retired ids, and a long
+    /// list drains over passes (`rereadNotedMessages`). A label added in the gap to a row that
     /// had none is not found this way (IOS-LABEL-005).
     nonisolated static func applyChangeRefusal(accountId: String, db: Database) throws {
         try lapseDeltaCursor(accountId: accountId, newCursor: nil, db: db)
@@ -446,9 +509,6 @@ extension SyncEngine {
             removedIds += applied.removedIds
             discoveredParents += applied.discoveredParents
             wroteRows = wroteRows || applied.wroteRows
-            if applied.armedCatchUp {
-                BackgroundSyncLogger.logDebug("[Sync] Change apply: re-read list full for folder \(changes.folderId.suffix(12)) — catch-up armed")
-            }
             if let path = applied.armedTurnoverPath {
                 // Only armed here, durably in the folder transaction above. The
                 // apply never runs the reaction: an other-folder run's slice
@@ -486,8 +546,9 @@ extension SyncEngine {
         // The rows the read did get are applied and every bookmark that moved is
         // stored with them. The pass fails only when every folder it read failed
         // (a reader whose read is one call for the whole account fails them all
-        // alike); one folder's failure never holds back the others.
-        if let failure = failures.first, failures.count == readFolders { throw failure }
+        // alike); one folder's failure never holds back the others. Re-reads never
+        // fail here: a folder they did read answers `.notRun`, so it is not counted.
+        if request.scope != .rereads, let failure = failures.first, failures.count == readFolders { throw failure }
 
         outcome.hadChanges = wroteRows
         switch changeSet.account {

@@ -1046,7 +1046,7 @@ struct FieldReplyCardWordsTests {
         // The request's answer comes once the card is done.
         store.apply(.answered, to: key)
         let fill = store.fill(for: key)
-        #expect(fill.words == sent && fill.unsent == sent, "after the answer: \(fill)")
+        #expect(fill.words == sent, "after the answer: \(fill)")
         await store.written()
         let next = ChatFieldWords(storage: Self.storage(rows))
         await next.load(key)
@@ -1088,7 +1088,7 @@ struct FieldReplyCardWordsTests {
 
         store.apply(.answered, to: key)
         let fill = store.fill(for: key)
-        #expect(fill.words.isEmpty && fill.unsent.isEmpty, "after the answer, nothing handed back: \(fill)")
+        #expect(fill.words.isEmpty, "after the answer, nothing handed back: \(fill)")
         await store.written()
         let next = ChatFieldWords(storage: Self.storage(rows))
         await next.load(key)

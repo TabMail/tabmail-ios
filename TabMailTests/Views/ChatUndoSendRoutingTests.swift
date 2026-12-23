@@ -1099,8 +1099,7 @@ struct ChatUndoSendRoutingTests {
     }
 
     /// The compose an Undo reopens holds the undone send's body in its editor, with that send's text
-    /// version (`ReopenSnapshot.sentTextVersion`). The card's suggestion box cannot be tapped in a
-    /// hosted test (tabmail-ios#1124), so the words a user types into a body are typed here.
+    /// version (`ReopenSnapshot.sentTextVersion`). The words a user types into a body are typed here.
     @Test("A reply undone on its bubble and sent again keeps the undone send's text version with its body unchanged, over its summary; with words typed into its body it shows the summary of the email as sent",
           arguments: [false, true])
     func sendAgainAfterUndo(typedInto: Bool) async throws {

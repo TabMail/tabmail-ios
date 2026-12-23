@@ -285,6 +285,8 @@ struct OutboxMoveToDraftsTests {
         /// The kept row's own save through the draft store cannot be written
         /// (the Drafts admission alone may not stand in for it).
         case keptDraftSaveRefused
+        /// The account has no folder with the Drafts role (#1201).
+        case noDraftsFolder
         /// The row names no draft.
         case noDraftId
         /// The row names its draft but no generation.
@@ -352,6 +354,11 @@ struct OutboxMoveToDraftsTests {
                     CREATE TRIGGER refuse_kept_draft_save BEFORE UPDATE ON draft
                     BEGIN SELECT RAISE(ABORT, 'refused for the test'); END
                     """)
+            }
+        case .noDraftsFolder:
+            try await fixture.pool.write { db in
+                try db.execute(sql: "UPDATE folder SET role = ? WHERE role = ?",
+                               arguments: [FolderRole.custom.rawValue, FolderRole.drafts.rawValue])
             }
         case .noDraftId:
             break

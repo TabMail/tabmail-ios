@@ -617,9 +617,9 @@ extension AccountManager {
     /// transaction, so a MOVE landing between the two could name the folder the
     /// message had already left. That helper no longer exists. And the
     /// draft sites consult this guard only when the op will actually resolve an EXISTING
-    /// UID (see `queueDraftSave`), so a FIRST save on an account with no drafts-role row
-    /// — the one save that must not be refused, because nothing else can create the
-    /// server copy — is classified APPEND-only and never reaches here.
+    /// UID (see `queueDraftSave`), so a FIRST save is classified APPEND-only and never
+    /// reaches here. (On an account with no drafts-role row it is refused earlier and the
+    /// user is told: `NoDraftsFolder`, #1201.)
     ///
     /// ⚠ That last clause used to read "…which cannot be true on an account that has no
     /// drafts-role row to have synced through", i.e. it asserted a numeric
@@ -964,6 +964,32 @@ extension AccountManager {
         guard enabled else { return }
         let fresh = await resolveHeadersForAction(ids: ids)
         await markReadBeforeRoleMove(fresh, enabled: true)
+    }
+
+    /// Undo's opposite of `markReadBeforeRoleMove`: marks unread again the
+    /// members the undone archive or delete marked read, and returns their row
+    /// ids. Awaited immediately before `undoMove`, in the same queued closure,
+    /// for the same address reason. An email whose forward IMAP move is still
+    /// pending is shown unread and its change held until it has an address
+    /// (`waitingForMoveAddress`). A row that is no longer the email the gesture
+    /// moved, or that is unread already, is left alone.
+    func markUnreadBeforeUndoMove(_ members: [UndoMember]) async -> [String] {
+        let markedRead = members.filter(\.wasMarkedRead)
+        guard !markedRead.isEmpty else { return [] }
+        let rows = Dictionary(
+            await resolveHeadersForAction(ids: markedRead.map(\.originalHeaderId)).map { ($0.id, $0) },
+            uniquingKeysWith: { first, _ in first })
+        let unread = markedRead.compactMap { member -> MessageHeader? in
+            guard let row = rows[member.originalHeaderId], row.isRead else { return nil }
+            if let expected = ExpectedMessageIdentity(
+                capturedRfc822MessageId: member.sourceRfc822MessageId,
+                capturedObservedUidValidity: member.addressObservedUidValidity),
+               !expected.matches(row) { return nil }
+            return row
+        }
+        guard !unread.isEmpty else { return [] }
+        await markUnread(unread)
+        return unread.map(\.id)
     }
 
     /// The emails among `messages` whose banners a read clears: inbox rows only. A banner names an inbox email, and an
@@ -2255,7 +2281,7 @@ extension AccountManager {
         return await undoMove(
             accountId: accountId,
             forwardDestinationPath: fromFolderPath,
-            members: messages.map(UndoMember.init(header:))
+            members: messages.map { UndoMember(header: $0) }
         )
     }
 
@@ -2543,8 +2569,9 @@ extension AccountManager {
                 let restoredEpoch = annihilate || !isIMAP ? sourceEpoch : nil
                 // ⚑ NO REFERENCE — INVENTED: smallest field-level restoration
                 // for v3's exact authenticated row. Preserve every unrelated
-                // field (notably current read/flag state); never `save` a stale
-                // snapshot or recreate a missing row.
+                // field (notably current read/flag state: a read the forward
+                // made itself was undone just before, `markUnreadBeforeUndoMove`);
+                // never `save` a stale snapshot or recreate a missing row.
                 for member in members {
                     try MessageHeader.filter(Column("id") == member.originalHeaderId).updateAll(
                         db,
@@ -2636,26 +2663,41 @@ extension AccountManager {
 
     // MARK: - Draft Queue (persistent save/delete)
 
-    /// Look up the Drafts folder path for an account.
+    /// The folder a queued draft delete names: the account's Drafts folder, or the name "Drafts".
     func draftsFolderPath(accountId: String) async throws -> String {
-        try await dbPool.read { db in try Self.draftsFolderPath(db: db, accountId: accountId) }
+        try await dbPool.read { db in try Self.draftsFolderPath(db: db, accountId: accountId) ?? "Drafts" }
     }
+
+    /// What `queueDraftSave` did.
+    enum DraftQueueing: Equatable, Sendable {
+        case queued
+        /// The account has no folder with the Drafts role, so nothing was queued (#1201).
+        case noDraftsFolder
+        /// Nothing was queued: the draft is gone or changed owner, or the write failed.
+        case refused
+    }
+
+    /// Thrown by `admitDraftToDrafts`, before it writes anything.
+    struct NoDraftsFolder: Error {}
 
     /// Queue a draft save to the server's Drafts folder via PendingOperation.
     /// Creates/updates an optimistic MessageHeader in the Drafts folder so the draft
     /// appears immediately in the UI (before IMAP APPEND completes).
     @discardableResult
-    func queueDraftSave(draftId: String, accountId: String) async -> Bool {
+    func queueDraftSave(draftId: String, accountId: String) async -> DraftQueueing {
         do {
             let admission = try await dbPool.write { db in
                 try Self.admitDraftToDrafts(db: db, draftId: draftId, accountId: accountId)
             }
-            guard let admission else { return false }
+            guard let admission else { return .refused }
             await finishDraftsAdmission(admission)
-            return true
+            return .queued
+        } catch is NoDraftsFolder {
+            BackgroundSyncLogger.logDebug("[Queue] queueDraftSave: the account has no Drafts folder")
+            return .noDraftsFolder
         } catch {
             BackgroundSyncLogger.logDebug("[Queue] ERROR: queueDraftSave failed: \(error)")
-            return false
+            return .refused
         }
     }
 
@@ -2665,10 +2707,10 @@ extension AccountManager {
         let bodyText: String
     }
 
-    /// The Drafts folder path for an account, inside a transaction.
-    static func draftsFolderPath(db: Database, accountId: String) throws -> String {
+    /// The path of the account's folder with the Drafts role, inside a transaction; nil when it has none.
+    static func draftsFolderPath(db: Database, accountId: String) throws -> String? {
         try Folder.filter(Column("accountId") == accountId && Column("role") == FolderRole.drafts.rawValue)
-            .fetchOne(db)?.path ?? "Drafts"
+            .fetchOne(db)?.path
     }
 
     /// The database half of `queueDraftSave`, so it can join a larger write:
@@ -2676,7 +2718,8 @@ extension AccountManager {
     /// row's server id, otherwise the optimistic placeholder at the row's own
     /// generation) with its body, and the `.saveDraft` operation that pushes it.
     /// `nil` when the row is absent, owned by another account, or has no
-    /// generation.
+    /// generation. Throws `NoDraftsFolder` when the account has no Drafts folder: an
+    /// entry under a made-up folder name is in no list, so the draft would be nowhere.
     static func admitDraftToDrafts(db: Database, draftId: String, accountId: String) throws -> DraftsAdmission? {
         let folderPath = try draftsFolderPath(db: db, accountId: accountId)
         guard let draft = try Draft.fetchOne(db, key: draftId),
@@ -2685,6 +2728,7 @@ extension AccountManager {
               !instanceEpoch.isEmpty else {
             return nil
         }
+        guard let folderPath else { throw NoDraftsFolder() }
 
         let folderId = "\(accountId):\(folderPath)"
         let placeholderMessageId = PendingOperation.draftPlaceholderMessageId(

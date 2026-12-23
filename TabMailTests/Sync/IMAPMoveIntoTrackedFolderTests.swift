@@ -1244,13 +1244,15 @@ struct IMAPMoveIntoTrackedFolderTests {
         }
     }
 
-    @Test("A tracked IMAP folder whose re-read list is full lists itself again when a pass cuts an arrival, so the arrival lands")
+    /// #917: *superseded (#751):* "whose re-read list is full lists itself again
+    /// when a pass cuts an arrival".
+    @Test("An arrival the FETCH did not return is noted behind a long re-read list, the bookmark moves on, and the next pass brings it")
     @MainActor
-    func cutArrivalLandsAfterTheListing() async throws {
-        try await Self.withWorld("cut-arrival", capabilities: FakeIMAPServer.defaultCapabilities + Self.qresync,
+    func unansweredArrivalBehindALongListLands() async throws {
+        try await Self.withWorld("noted-arrival", capabilities: FakeIMAPServer.defaultCapabilities + Self.qresync,
                                  archive: [50], local: ["Archive": [50]], tracked: ["INBOX", "Archive"]) { w in
-            // A full list of ids the server no longer holds, more than one pass reads.
-            let stored = (0..<(SyncConfig.changeRecheckLimit + SyncConfig.changeRereadBudgetPerPass + 10)).map { String(100_000 + $0) }
+            // A long list of ids the server no longer holds.
+            let stored = (0..<260).map { String(100_000 + $0) }
             var state = FolderChangeState(raw: try w.folder("INBOX").changeState)
             state.recheck = stored
             let encoded = state.encoded, inboxId = "\(w.accountId):INBOX"
@@ -1262,15 +1264,14 @@ struct IMAPMoveIntoTrackedFolderTests {
             w.server.suppressFetchRecord(in: "INBOX", uids: [200])
             try await w.changePass()
             let inbox = try w.folder("INBOX")
-            #expect(!FolderChangeState(raw: inbox.changeState).recheck.contains("200"), "setup: the arrival was cut from the full list")
-            #expect(inbox.changeCursor == nil, "the bookmark does not move past the cut arrival")
-            try w.expectListedAgainNotTracked(["INBOX"], "cut")
+            #expect(FolderChangeState(raw: inbox.changeState).recheck == ["200"], "the arrival is noted; the pass settled every id the server no longer holds")
+            #expect(inbox.changeCursor != nil && FolderChangeState(raw: inbox.changeState).tracking, "the folder is not listed again for it")
             w.server.suppressFetchRecord(in: "INBOX", uids: [])
             try await w.normalSync()
             let held = try await w.pool.read { db in
                 try MessageHeader.filter(Column("accountId") == w.accountId && Column("folderPath") == "INBOX" && Column("messageId") == "200").fetchCount(db)
             }
-            #expect(held == 1, "the cut arrival lands")
+            #expect(held == 1, "the noted arrival lands")
         }
     }
 }

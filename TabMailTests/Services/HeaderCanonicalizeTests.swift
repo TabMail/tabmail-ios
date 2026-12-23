@@ -285,7 +285,7 @@ struct HeaderCanonicalizeTests {
 
         let move = HeaderRekeyRecord(
             oldHeaderId: remnant.id, newHeaderId: "acc1:TRASH:g8", newProviderMessageId: "g8",
-            carriesProviderAuthority: false,
+            carriesProviderAuthority: false, sendsFollow: true,
             stableIds: StableIds(accountId: "acc1", old: "g8", new: "g8"))
         #expect(result.rekey == move)
         let drafts = try db.read { dbConn in
@@ -295,6 +295,9 @@ struct HeaderCanonicalizeTests {
         #expect(drafts.moved?.replyToId == "acc1:TRASH:g8")
         #expect(drafts.moved?.replyToProviderMessageId == "g8")
         #expect(drafts.other?.replyToId == other.id)
+        // A compose open on the email names it as the database now does (#1577).
+        let open = ComposeDraftGuards.sendOriginal(remnant, rekeys: [move])
+        #expect(open.id == drafts.moved?.replyToId && open.messageId == drafts.moved?.replyToProviderMessageId)
     }
 
     private static func replyDraft(id: String, replyingTo headerId: String, providerId: String) -> Draft {

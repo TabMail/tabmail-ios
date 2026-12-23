@@ -903,17 +903,7 @@ final class ChatSwipeUITests: XCTestCase {
             found.lifetime = .keepAlways
             add(found)
         }
-        // VoiceOver can still reach the waiting card's words (tabmail-ios#1255, a VoiceOver-only
-        // issue fixed later): expected to fail until then. The launch helper stops at the first
-        // failure and an expected one counts, so it is let through here and the upright half below
-        // still runs.
-        let voiceOverIssue = XCTExpectedFailure.Options()
-        voiceOverIssue.isStrict = false
-        continueAfterFailure = true
-        XCTExpectFailure("tabmail-ios#1255: a tip card waiting for room stays in the accessibility tree", options: voiceOverIssue) {
-            XCTAssertFalse(words.exists, "and none of its words")
-        }
-        continueAfterFailure = false
+        XCTAssertFalse(words.exists, "and VoiceOver finds none of its words (#1255)")
         app.terminate()
 
         XCUIDevice.shared.orientation = .portrait
@@ -921,6 +911,22 @@ final class ChatSwipeUITests: XCTestCase {
         XCTAssertTrue(upright.staticTexts[Self.fieldDragTipText].firstMatch.waitForExistence(timeout: 5),
                       "with room, on the same datastore, the tip shows: waiting kept its one showing")
         assertTipCardFits(shownTipCard(in: upright), "the whole card is between the header and the field")
+    }
+
+    /// The app's own tip rules on a fresh datastore of the test's own: a card refused in landscape
+    /// is offered again, in the same chat, once the device turns upright and gives it room.
+    func testFieldDragTipWaitingForRoomShowsOnceTheDeviceTurnsUpright() throws {
+        XCUIDevice.shared.orientation = .landscapeLeft
+        addTeardownBlock { XCUIDevice.shared.orientation = .portrait }
+        let app = launchIntoChat(textSize: Self.largeTextSize, tipStore: .fresh)
+        let landscape = try XCTUnwrap(decidedTipMarker(in: app), "control: the tip's place is decided")
+        XCTAssertEqual(landscape.tipWaiting, true, "control: in landscape the whole card has no room, so the tip waits")
+        XCTAssertNil(landscape.tip, "control: no card shows without room")
+
+        XCUIDevice.shared.orientation = .portrait
+        XCTAssertTrue(app.staticTexts[Self.fieldDragTipText].firstMatch.waitForExistence(timeout: 5),
+                      "with room, the waiting tip shows without leaving the chat")
+        assertTipCardFits(shownTipCard(in: app), "the whole card is between the header and the field")
     }
 
     /// The app's own tip rules on a fresh datastore of the test's own: a short drag that opens
@@ -950,6 +956,23 @@ final class ChatSwipeUITests: XCTestCase {
         replyField(in: app).tap()
         XCTAssertTrue(markerReads(focused: true, in: app), "control: the tap focused the field")
         XCTAssertTrue(tip.waitForNonExistence(timeout: 3), "the tap ended the tip")
+        XCTAssertFalse(tip.waitForExistence(timeout: Self.tipStaysGoneWait), "and the tip stays gone")
+        assertTipStaysGoneOnTheNextPresentations(of: app)
+    }
+
+    /// The app's own tip rules on a fresh datastore of the test's own: the card's own close button
+    /// ends the tip, and it stays gone when the chat is opened again and after a relaunch on the
+    /// same datastore.
+    func testFieldDragTipStaysGoneAfterItsCloseButton() {
+        let app = launchIntoChat(tipStore: .fresh)
+        let tip = app.staticTexts[Self.fieldDragTipText].firstMatch
+        XCTAssertTrue(tip.waitForExistence(timeout: 5), "control: on a fresh datastore the tip shows")
+        // TipKit's button, on the card's own line: the chat's other buttons are not on it.
+        let close = app.buttons.matching(NSPredicate(format: "label ==[c] 'Close'")).allElementsBoundByIndex
+            .first { $0.frame.midY > tip.frame.minY - 30 && $0.frame.midY < tip.frame.maxY + 30 }
+        guard let close else { return XCTFail("control: the card has its close button\n\(app.debugDescription)") }
+        close.tap()
+        XCTAssertTrue(tip.waitForNonExistence(timeout: 3), "the close button ended the tip")
         XCTAssertFalse(tip.waitForExistence(timeout: Self.tipStaysGoneWait), "and the tip stays gone")
         assertTipStaysGoneOnTheNextPresentations(of: app)
     }
@@ -1734,14 +1757,10 @@ final class ChatSwipeUITests: XCTestCase {
 
     /// With a reply draft already saved for the email, a tap on the ghost opens the compose card
     /// with its body: the full suggestion (text only the card shows, never the ghost's), never the
-    /// saved draft's words. Opened, checked and closed three times. While tabmail-ios#1124 is open
-    /// the suggestion box is missing from accessibility every time, deterministically: the compose
-    /// scroll view's class swap happens at its first layout update, before the suggestion arrives
-    /// from `loadDraftOrPrepopulate`'s database reads. That is why the expected failure is strict.
-    /// Only when Use Suggestion can be found does the third open tap it, put the suggestion in the
-    /// body, and Close then Save, leaving the saved draft as it was beside one draft of the card's
-    /// own; otherwise every close discards. A screenshot is attached when the test ends, pass or
-    /// fail, and one more just before any tap on Use Suggestion.
+    /// saved draft's words. Opened, checked and closed three times: the first two closes discard,
+    /// and the third open taps Use Suggestion, which puts the suggestion in the body, then Close
+    /// and Save, leaving the saved draft as it was beside one draft of the card's own. A screenshot
+    /// is attached when the test ends, pass or fail, and one more just before Use Suggestion.
     func testSavedDraftGhostCardShowsTheSuggestionAndUseSuggestionFillsTheBody() {
         let app = launchIntoChatFromSavedDraftFixture()
         addTeardownBlock {
@@ -1755,37 +1774,23 @@ final class ChatSwipeUITests: XCTestCase {
         // The row's reply changes under the ghost with no refresh: the card must still open with
         // the reply the user taps, never the row's later text.
         app.buttons["Rewrite the AI Suggestion"].tap()
-        var usedSuggestion = false
         for pass in 1...Self.cardOpenPasses {
             XCTAssertTrue(ghost.waitForExistence(timeout: 10), "control: the ghost shows (pass \(pass))")
             ghost.tap()
             XCTAssertTrue(app.buttons["Close"].firstMatch.waitForExistence(timeout: 10), "the card opens (pass \(pass))")
-            XCTAssertTrue(app.buttons["Send"].firstMatch.exists, "the card shows Send (pass \(pass))")
+            XCTAssertTrue(composeSend(in: app).exists, "the card shows Send (pass \(pass))")
             let use = app.buttons["Use Suggestion"]
-            // The suggestion box, Dismiss and Use Suggestion: the checks the class swap hides.
-            // Once tabmail-ios#1124 is fixed they pass, and the strict expectation turns this red.
-            // The helper stops at the first failure; an expected one must not end the test, so the
-            // later passes, the discard path, the drag back and the Drafts marker still run.
-            continueAfterFailure = true
-            XCTExpectFailure("tabmail-ios#1124: the compose scroll view's class swap hides the AI Suggestion box from accessibility", strict: true) {
-                XCTAssertTrue(use.waitForExistence(timeout: 10), "the card opens and shows Use Suggestion (pass \(pass))")
-                XCTAssertTrue(app.buttons["Dismiss"].exists, "the card shows Dismiss (pass \(pass))")
-                // The full reply's closing line: only the card shows it, never the ghost's text message.
-                let box = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@ OR value CONTAINS %@",
-                    Self.cardOnlyText, Self.cardOnlyText)).firstMatch
-                XCTAssertTrue(box.exists, "the card shows its suggestion box (pass \(pass))")
-            }
-            continueAfterFailure = false
-            // While tabmail-ios#1124 hides the box these two cannot fail: those words could only
-            // appear inside the box. The invariant that the card never shows them rests on the hosted
-            // seam test (ComposeSuggestionPersistTests.cardShowsTheTappedSuggestionNotTheRowsLaterReply).
+            XCTAssertTrue(use.waitForExistence(timeout: 10), "the card opens and shows Use Suggestion (pass \(pass))")
+            XCTAssertTrue(app.buttons["Dismiss"].exists, "the card shows Dismiss (pass \(pass))")
+            // The full reply's closing line: only the card shows it, never the ghost's text message.
+            let box = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@ OR value CONTAINS %@",
+                Self.cardOnlyText, Self.cardOnlyText)).firstMatch
+            XCTAssertTrue(box.exists, "the card shows its suggestion box (pass \(pass))")
             XCTAssertFalse(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@ OR value CONTAINS %@",
                 Self.savedDraftWords, Self.savedDraftWords)).firstMatch.exists, "never the saved draft's words (pass \(pass))")
             XCTAssertFalse(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@ OR value CONTAINS %@",
                 Self.rewrittenWords, Self.rewrittenWords)).firstMatch.exists, "never the row's rewritten reply (pass \(pass))")
-            // Steps that need a tap on Use Suggestion run only while the button can be found
-            // (tabmail-ios#1124); never a tap by coordinate.
-            guard pass == Self.cardOpenPasses, use.exists else {
+            guard pass == Self.cardOpenPasses else {
                 closeCard(in: app, saving: false)
                 continue
             }
@@ -1800,18 +1805,14 @@ final class ChatSwipeUITests: XCTestCase {
             XCTAssertFalse(app.textViews.matching(NSPredicate(format: "value CONTAINS %@", Self.savedDraftWords)).firstMatch.exists,
                            "never the saved draft's words in the body")
             closeCard(in: app, saving: true)
-            usedSuggestion = true
         }
         // Back on the fixture's list, which reads Drafts again: the saved draft keeps its words and
-        // was never saved over. When Use Suggestion was tapped and saved, the card saved one draft
-        // of its own, holding the suggestion; otherwise every close discarded, so it saved none.
+        // was never saved over, and the card saved one draft of its own, holding the suggestion.
         dragFromEdge(atY: app.frame.height / 2, in: app)
         XCTAssertTrue(wentBack(app), "an edge drag goes back to the fixture list")
         let marker = app.staticTexts["fixture.savedDraft"]
         XCTAssertTrue(marker.waitForExistence(timeout: 10))
-        let expected = usedSuggestion
-            ? "Saved draft kept: yes; separate replies: 1; holding the suggestion: 1"
-            : "Saved draft kept: yes; separate replies: 0; holding the suggestion: 0"
+        let expected = "Saved draft kept: yes; separate replies: 1; holding the suggestion: 1"
         let after = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", expected), object: marker)
         XCTAssertEqual(XCTWaiter.wait(for: [after], timeout: 5), .completed, "the saved draft stays in Drafts: \(marker.label)")
     }
@@ -1940,7 +1941,7 @@ final class ChatSwipeUITests: XCTestCase {
         let grabber = app.buttons["Sheet Grabber"]
         XCTAssertGreaterThan(settledTop(of: grabber), app.frame.height * Self.cardTopGapShare,
                              "control: the card floats at its one height")
-        XCTAssertFalse(app.buttons["Send"].exists, "control: no compose card yet")
+        XCTAssertFalse(composeSend(in: app).exists, "control: no compose card yet")
         // The tag chip is a button labelled Reply; the bottom bar's Reply menu (`replyMenu`) and
         // the images inside it carry the same label.
         let tag = app.buttons
@@ -1949,7 +1950,7 @@ final class ChatSwipeUITests: XCTestCase {
         tag.tap()
         XCTAssertTrue(grabber.waitForNonExistence(timeout: 5), "the Reply tag closed the card")
         XCTAssertTrue(app.buttons["Close"].firstMatch.waitForExistence(timeout: 10), "then the suggestion's compose card opens")
-        XCTAssertTrue(app.buttons["Send"].firstMatch.exists, "the compose card shows Send, and nothing was sent")
+        XCTAssertTrue(composeSend(in: app).exists, "the compose card shows Send, and nothing was sent")
     }
 
     /// The inbox's Reply tag in the collapsed split view, as an iPhone opens it (ios#1756): the tag
@@ -1972,7 +1973,12 @@ final class ChatSwipeUITests: XCTestCase {
         tag.tap()
         XCTAssertTrue(subject(in: app).waitForExistence(timeout: 10), "control: the chat opened")
         XCTAssertTrue(app.buttons["Close"].firstMatch.waitForExistence(timeout: 10), "the suggestion's compose card opens")
-        XCTAssertTrue(app.buttons["Send"].firstMatch.exists, "the compose card shows Send, and nothing was sent")
+        XCTAssertTrue(composeSend(in: app).exists, "the compose card shows Send, and nothing was sent")
+    }
+
+    /// The compose card's Send. The chat field's own button carries the same label.
+    private func composeSend(in app: XCUIApplication) -> XCUIElement {
+        app.buttons.matching(NSPredicate(format: "label == %@ AND identifier != %@", "Send", "chatSend")).firstMatch
     }
 
     /// An element's top once two reads `restReadInterval` apart agree: the sheet has stopped moving.

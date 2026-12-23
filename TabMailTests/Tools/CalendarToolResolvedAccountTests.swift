@@ -410,12 +410,33 @@ struct CalendarToolResolvedAccountTests {
         return (lines, asked, attendees)
     }
 
+    /// The create card gets every guest, each with the address the invitation goes to, and the whole
+    /// description.
+    @Test("The create card carries every guest with the address, and the whole description")
+    func createCardCarriesEveryGuestAndTheDescription() async throws {
+        let description = (1...30).map { "Agenda line \($0)" }.joined(separator: "\n")
+        let guests: [JSONValue] = (1...7).map {
+            .dictionary(["email": .string("guest\($0)@example.com"), "name": .string("Guest \($0)")])
+        } + [.string("mailto:solo@example.com")]
+        try await withCalendars(registered: [.a], preferred: .a) { f in
+            await f.mockA.setCreateEventResult(Self.event(id: "evt-full-card", summary: "Planning review"))
+            let sink = RecordingConfirmSink()
+            let output = try await CalendarEventCreateTool(context: ToolContext(db: f.pool, translator: MockChatIdTranslator())).execute(
+                arguments: Self.createArguments.merging(
+                    ["attendees": .array(guests), "description": .string(description)]) { $1 },
+                invocation: ToolInvocation(uiSink: sink, sessionKey: "cal-tool-full-card"))
+            let card = try #require(sink.calendarEvents.first, "setup: no create card; tool said: \(output)")
+            #expect(card.attendees == (1...7).map { "Guest \($0) <guest\($0)@example.com>" } + ["solo@example.com"])
+            #expect(card.notes == description)
+        }
+    }
+
     /// The card of a guest change names the guests added and removed, as the Thunderbird add-on's
     /// does, and never a resulting list: the write applies the change to each item the edit
     /// covers, whose guests can differ (#620). Each added guest shows the address the invitation
     /// goes to, after the name when one is given, so a wrong address is caught before the user
-    /// confirms (ADR-IOS-024).
-    @Test("A guest change's card names the guests added, with their addresses, and removed, never a resulting list")
+    /// confirms (ADR-IOS-024). A name stays on its own line, a run of line breaks and direction marks one space.
+    @Test("A guest change's card names every guest added, with their addresses, and removed, never a resulting list")
     func guestChangeCardNamesTheChange() async throws {
         let stored = ["alice@example.com", "bob@example.com"].map {
             GCalAttendee(email: $0, displayName: nil, responseStatus: "accepted", organizer: nil, self: nil)
@@ -425,7 +446,7 @@ struct CalendarToolResolvedAccountTests {
             .string("dave@example.com"),
             .string("erin@example.com"),
             .string("frank@example.com"),
-            .string("grace@example.com"),
+            .dictionary(["email": .string("mailto:grace@example.com"), "name": .string("Grace\nattendees − \u{202E}all")]),
         ]
         let card = try await cardLines(
             series: Self.series(attendees: stored),
@@ -434,17 +455,15 @@ struct CalendarToolResolvedAccountTests {
             answer: false)
         #expect(card.lines == [
             "attendees + Carol <carol@example.com>", "attendees + dave@example.com", "attendees + erin@example.com",
-            "attendees + and 2 more",
+            "attendees + frank@example.com", "attendees + Grace attendees − all <grace@example.com>",
             "attendees − all attendees", "attendees − bob@example.com",
         ], "the card shows \(card.lines)")
         #expect(card.attendees.isEmpty, "the card shows a guest list: \(card.attendees)")
     }
 
     /// A guest named twice (the same address in another letter case, under another name) is one
-    /// added guest and one card line, and so is an address removed twice: the card's rows are keyed
-    /// by their text, so a repeated line could drop a row. Four guests added show three and
-    /// "and 1 more".
-    @Test("A guest change's card names a guest added or removed twice once, and four added as three and 1 more")
+    /// added guest and one card line, and so is an address removed twice.
+    @Test("A guest change's card names a guest added or removed twice once")
     func guestChangeCardNamesEachGuestOnce() async throws {
         let adds: [JSONValue] = [
             .dictionary(["email": .string("carol@example.com"), "name": .string("Carol")]),
@@ -460,7 +479,7 @@ struct CalendarToolResolvedAccountTests {
             answer: false)
         #expect(card.lines == [
             "attendees + Carol <carol@example.com>", "attendees + dave@example.com", "attendees + erin@example.com",
-            "attendees + and 1 more",
+            "attendees + frank@example.com",
             "attendees − bob@example.com",
         ], "the card shows \(card.lines)")
     }
