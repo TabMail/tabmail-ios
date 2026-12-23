@@ -786,15 +786,17 @@ extension AccountManager {
             //    'queued' indefinitely without incrementing retryCount. Resolves on its own.
             // 3. Permanent (auth, command rejected, a TLS handshake that failed):
             //    increment retryCount, mark 'failed' after 3 attempts so user can retry or move it to Drafts.
-            if !(error is CancellationError) && !SyncEngine.isConnectionError(error) {
-                BackgroundSyncLogger.logError("Send failed for \(current.id): \(error.textFreeSummary)", source: "outbox:\(current.accountId)")
-            }
-            let errorDesc = String(describing: error)
             let isFatal = Self.isFatalSendError(error)
             let isTransient = !isFatal && Self.isTransientSendError(error)
             let newRetryCount = isTransient ? current.retryCount : current.retryCount + 1
             let shouldAutoRetry = !isFatal && (isTransient || newRetryCount < 3)
             let newStatus = shouldAutoRetry ? OutboxStatus.queued.rawValue : OutboxStatus.failed.rawValue
+            // Always for a row that ends Failed: its text on screen does not name the error.
+            if !shouldAutoRetry || (!(error is CancellationError) && !SyncEngine.isConnectionError(error)) {
+                BackgroundSyncLogger.logError("Send failed for \(current.id): \(error.textFreeSummary)", source: "outbox:\(current.accountId)")
+            }
+            // Only a failed row shows its text (`OutboxView`); a queued one keeps the error's own.
+            let errorDesc = shouldAutoRetry ? String(describing: error) : Self.failedSendLine(error)
 
             do {
                 try await retryWrite(dbPool, label: "Outbox") { db in
@@ -862,6 +864,46 @@ extension AccountManager {
             }
         }
         return false
+    }
+
+    /// The line a failed Outbox row shows: plain words and what to do next, never a library's own
+    /// text. The log names the error (`Error.textFreeSummary`). A mail server that refused the message is
+    /// quoted (`serverReason`): a daily limit or blocked content is only in its words.
+    nonisolated static func failedSendLine(_ error: any Error) -> String {
+        if let refusal = error as? IMAPTransportSecurityError { return refusal.description }
+        switch error {
+        case SMTPError.tlsFailed:
+            return InboxErrorBanner.encryptionMessage
+        case SMTPError.invalidEmailAddress:
+            return "An address isn't valid. Move the message to Drafts to correct it."
+        case SMTPError.messageTooLarge:
+            return "The message is too large for your mail server. Move it to Drafts to make it smaller."
+        case SMTPError.authenticationFailed:
+            return Self.sendSignInRefusedLine
+        case AuthError.refreshFailed:
+            // A refused grant and an outage of the sign-in service both arrive as this: claim no refusal.
+            return "TabMail couldn't sign in to your mail account. Check the account in Settings, then retry."
+        case let refusal as SMTPSendError where refusal.response != nil:
+            guard let reason = refusal.response.flatMap(serverReason) else {
+                return "Your mail server didn't accept the message. Check the addresses, then retry or move it to Drafts."
+            }
+            return "Your mail server didn't accept the message. It said: \"\(reason)\"."
+        default:
+            if InboxErrorBanner.isSignInError(error) { return Self.sendSignInRefusedLine }
+            return "The message couldn't be sent. Retry, or move it to Drafts."
+        }
+    }
+    nonisolated private static let sendSignInRefusedLine =
+        "Your mail server refused the sign-in. Check the account in Settings, then retry."
+
+    /// The words of a mail server's reply, its lines joined, without the reply code ("550-") and the
+    /// enhanced status code ("5.4.5") that start each line. `nil` when no words are left.
+    nonisolated private static func serverReason(_ response: SMTPResponse) -> String? {
+        let words = response.message.split(whereSeparator: \.isNewline)
+            .map { $0.replacing(#/^\d{3}(?:[ -]\s*|$)(?:\d\.\d{1,3}\.\d{1,3}(?:\s+|$))?/#, with: "") }
+            .joined(separator: " ")
+            .trimmingCharacters(in: CharacterSet(charactersIn: ".").union(.whitespaces))
+        return words.contains(where: \.isLetter) ? words : nil
     }
 
     /// Classify whether a send error is transient (will resolve on its own) vs permanent.

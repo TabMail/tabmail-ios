@@ -45,9 +45,9 @@ struct UIDExistenceResult: Sendable {
 /// permanent: the server cannot speak the floor, so no retry will ever succeed.
 ///
 /// `CustomStringConvertible` alongside `LocalizedError` is deliberate and it is
-/// SwiftMail's own `SMTPError` convention: the send path stores
-/// `String(describing: error)` into `outboxMessage.errorMessage`, which
-/// `OutboxView` renders verbatim for a `.failed` row, while the account-connect
+/// SwiftMail's own `SMTPError` convention: the send path stores this
+/// `description` into `outboxMessage.errorMessage` (`AccountManager.failedSendLine`),
+/// which `OutboxView` renders verbatim for a `.failed` row, while the account-connect
 /// views render `error.userFacingDescription` (i.e. `localizedDescription`).
 /// Both must therefore be the same human sentence.
 enum IMAPTransportSecurityError: Error, Equatable, CustomStringConvertible, LocalizedError {

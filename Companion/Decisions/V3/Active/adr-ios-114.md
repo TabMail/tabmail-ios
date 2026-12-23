@@ -937,8 +937,8 @@ same AI result, kept as long as the email itself is shown.
    a failed Graph request its error code, a refused login the server's response code, and a mail
    answer the app cannot read its length
    (`IMAPResponseText.withoutServerText`, applied by both log writers). The notification extension's
-   system log, written in every build, gets an account address shortened (`NSELog.step`). The Outbox row
-   and the calendar row keep the whole text for the user. The short messages of our own backend and
+   system log, written in every build, gets an account address shortened (`NSELog.step`). The calendar row
+   keeps the whole text for the user; a failed Outbox row shows a plain line, with a mail server's words when it refused the message (#673). The short messages of our own backend and
    sign-in service are still logged. A double-escaped stored body logs its length, not its first characters. Tests: `DebugLogsNoUserTextBehaviourTests`.
    **The Sending bubble is read from the outbox (rebuild, 2026-11-09):** every outbox row whose
    In-Reply-To is the Message-ID of an email in the chat, from any account, and whose own email is

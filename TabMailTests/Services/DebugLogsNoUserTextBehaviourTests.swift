@@ -126,7 +126,7 @@ struct DebugLogsNoUserTextBehaviourTests {
         ]
     }
 
-    @Test("A refused send logs the failure's kind and reply code, never the recipient; the Outbox row keeps the whole error",
+    @Test("A refused send logs the failure's kind and reply code, never the recipient; the Outbox row says it in plain words",
           arguments: 0..<3)
     func refusedSendLogsNoRecipient(which: Int) async throws {
         let address = "\(Self.marker())@example.com"
@@ -159,7 +159,7 @@ struct DebugLogsNoUserTextBehaviourTests {
         }
         let row = try await pool.read { db in try OutboxMessage.fetchOne(db, key: seeded.id) }
         #expect(row?.status == OutboxStatus.failed.rawValue)
-        #expect(row?.errorMessage == String(describing: refusal), "the Outbox lost what the server said")
+        #expect(row?.errorMessage == AccountManager.failedSendLine(refusal), "the Outbox row shows another line than this failure's")
         #expect(log.contains("Send failed for \(seeded.id): \(refusal.textFreeSummary)"), "the always-on line")
         #expect(log.contains("[Outbox] Send failed for \(seeded.id)"), "the debug line")
         #expect(log.contains("[Outbox] Stuck message: id=\(seeded.id)"), "the stuck line")

@@ -1778,7 +1778,7 @@ final class ChatSwipeUITests: XCTestCase {
             XCTAssertTrue(ghost.waitForExistence(timeout: 10), "control: the ghost shows (pass \(pass))")
             ghost.tap()
             XCTAssertTrue(app.buttons["Close"].firstMatch.waitForExistence(timeout: 10), "the card opens (pass \(pass))")
-            XCTAssertTrue(app.buttons["Send"].firstMatch.exists, "the card shows Send (pass \(pass))")
+            XCTAssertTrue(composeSend(in: app).exists, "the card shows Send (pass \(pass))")
             let use = app.buttons["Use Suggestion"]
             XCTAssertTrue(use.waitForExistence(timeout: 10), "the card opens and shows Use Suggestion (pass \(pass))")
             XCTAssertTrue(app.buttons["Dismiss"].exists, "the card shows Dismiss (pass \(pass))")
@@ -1941,7 +1941,7 @@ final class ChatSwipeUITests: XCTestCase {
         let grabber = app.buttons["Sheet Grabber"]
         XCTAssertGreaterThan(settledTop(of: grabber), app.frame.height * Self.cardTopGapShare,
                              "control: the card floats at its one height")
-        XCTAssertFalse(app.buttons["Send"].exists, "control: no compose card yet")
+        XCTAssertFalse(composeSend(in: app).exists, "control: no compose card yet")
         // The tag chip is a button labelled Reply; the bottom bar's Reply menu (`replyMenu`) and
         // the images inside it carry the same label.
         let tag = app.buttons
@@ -1950,7 +1950,7 @@ final class ChatSwipeUITests: XCTestCase {
         tag.tap()
         XCTAssertTrue(grabber.waitForNonExistence(timeout: 5), "the Reply tag closed the card")
         XCTAssertTrue(app.buttons["Close"].firstMatch.waitForExistence(timeout: 10), "then the suggestion's compose card opens")
-        XCTAssertTrue(app.buttons["Send"].firstMatch.exists, "the compose card shows Send, and nothing was sent")
+        XCTAssertTrue(composeSend(in: app).exists, "the compose card shows Send, and nothing was sent")
     }
 
     /// The inbox's Reply tag in the collapsed split view, as an iPhone opens it (ios#1756): the tag
@@ -1973,7 +1973,12 @@ final class ChatSwipeUITests: XCTestCase {
         tag.tap()
         XCTAssertTrue(subject(in: app).waitForExistence(timeout: 10), "control: the chat opened")
         XCTAssertTrue(app.buttons["Close"].firstMatch.waitForExistence(timeout: 10), "the suggestion's compose card opens")
-        XCTAssertTrue(app.buttons["Send"].firstMatch.exists, "the compose card shows Send, and nothing was sent")
+        XCTAssertTrue(composeSend(in: app).exists, "the compose card shows Send, and nothing was sent")
+    }
+
+    /// The compose card's Send. The chat field's own button carries the same label.
+    private func composeSend(in app: XCUIApplication) -> XCUIElement {
+        app.buttons.matching(NSPredicate(format: "label == %@ AND identifier != %@", "Send", "chatSend")).firstMatch
     }
 
     /// An element's top once two reads `restReadInterval` apart agree: the sheet has stopped moving.
