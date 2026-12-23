@@ -2583,6 +2583,16 @@ extension AccountManager {
                         Column("tagSortOrder").set(to: member.sourceTagSortOrder)
                     )
                 }
+                // A member recorded without a tag was not tagged yet when it moved. Its tag may
+                // have come since (a notification merge's second pass), so it is filled from the
+                // AI cache, as every other move into the Inbox does. A recorded tag stays.
+                try Self.restoreInboxAICacheAfterOptimisticMove(
+                    headerIds: members.filter { $0.sourceIsInInbox && $0.sourceActionTag == nil }
+                        .map(\.originalHeaderId),
+                    accountId: accountId,
+                    destinationPath: sourcePath,
+                    destinationIsInbox: true,
+                    db: db)
 
                 let restoredIds = members.map(\.originalHeaderId)
                 let destinationFolderId = MessageIdentity.folderId(

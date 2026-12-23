@@ -1235,6 +1235,66 @@ struct UndoProviderIdentitySafetyTests {
         #expect(result.1.first?.messageIds.contains("shared@example.com") == false)
     }
 
+    /// Undo's tag: the one the row had, else what the AI cache learned since the move (a
+    /// notification's answer that came while the email was in Archive).
+    @Test("Undo brings back the row's own tag, and fills one that was empty at the move from the AI cache",
+          arguments: [nil, ActionTag.archive, ActionTag.none], ["INBOX", "Archive"])
+    @MainActor
+    func undoFillsOnlyAnEmptyTagFromTheCache(recorded: ActionTag?, cachedUnder: String) async throws {
+        let fixture = try install(provider: .gmail)
+        defer { uninstall(fixture) }
+        let original = sourceHeader(
+            fixture, providerId: "gmail-tag", rfc: "tag@example.com", sourceEpoch: nil, actionTag: recorded)
+        try installOptimisticallyMoved(original, pool: fixture.pool)
+        try await fixture.pool.write { db in
+            try MessageAICache.writeThrough(
+                accountId: fixture.accountId, folderPath: cachedUnder, rfc822MessageId: "tag@example.com",
+                actionTag: .reply, db: db)
+        }
+
+        await AccountManager.shared.undoDestructiveAction(
+            [original], accountId: fixture.accountId, originalOpType: .move,
+            fromFolderPath: "Archive", toFolderPath: "INBOX", toFolderId: "\(fixture.accountId):INBOX")
+
+        let row = try await fixture.pool.read { try MessageHeader.fetchOne($0, key: original.id) }
+        #expect(row?.folderPath == "INBOX", "control: the Undo restored the email")
+        #expect(row?.actionTag == (recorded ?? .reply))
+    }
+
+    @Test("An Undo that waits for the move's new address still brings back the user's tag")
+    @MainActor
+    func deferredUndoBringsBackTheUsersTag() async throws {
+        let fixture = try install(provider: .imap)
+        defer { uninstall(fixture) }
+        await AccountManager.shared.clearDeferredMoveSuccessorsForTesting()
+        let restoreAI = AITestSetting.save()
+        defer { restoreAI() }
+        AITestSetting.set(aiOff: true)
+
+        let untagged = sourceHeader(fixture, providerId: "101", rfc: "move@example.com", actionTag: nil)
+        try await fixture.pool.write { try untagged.insert($0) }
+        await AccountManager.shared.applyManualTag(untagged, tag: .archive)
+        let tagged = try #require(try await fixture.pool.read { try MessageHeader.fetchOne($0, key: untagged.id) })
+        #expect(tagged.actionTag == .archive, "control: the user's tag is on the row")
+        _ = try await fixture.pool.write { try MessageHeader.deleteOne($0, key: untagged.id) }
+        try installOptimisticallyMoved(tagged, pool: fixture.pool)
+        let forward = try await insertInFlightMove(
+            fixture, messageIds: ["101"], from: "INBOX", to: "Archive", epoch: 41)
+        _ = await AccountManager.shared.undoMove(
+            accountId: fixture.accountId, forwardDestinationPath: "Archive",
+            members: [UndoMember(header: tagged)])
+        #expect(await AccountManager.shared.deferredMoveSuccessorCountForTesting() == 1, "control: the Undo waits")
+        let result = try await finishMove(
+            fixture, operation: forward, sourceId: "101", destinationId: "901", destinationEpoch: 52)
+        await AccountManager.shared.materializeDeferredMoveSuccessors(after: forward, result: result)
+        await AccountManager.shared.awaitWriteQueueDrain()
+
+        let newId = MessageIdentity.headerId(accountId: fixture.accountId, folderPath: "Archive", messageId: "901")
+        let row = try await fixture.pool.read { try MessageHeader.fetchOne($0, key: newId) }
+        #expect(row?.folderPath == "INBOX", "control: the waiting Undo ran")
+        #expect(row?.actionTag == .archive)
+    }
+
     /// Pushes a move of `original` from INBOX to Archive and undoes it through
     /// `source`, returning the row after every queued write settled.
     @MainActor
