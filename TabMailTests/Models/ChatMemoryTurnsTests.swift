@@ -40,6 +40,27 @@ struct ChatMemoryTurnsTests {
         #expect(text.replacingOccurrences(of: "\u{200B}", with: "") == "[USER]: (USER): x")
     }
 
+    @Test("Many blanks take little time, and four times as many take about four times as long", arguments: [" ", "\u{A0}"], ["[", "[U", "[USER]", "[7[60[400"])
+    func manyBlanks(space: String, start: String) {
+        func text(_ length: Int) -> String {
+            guard start == "[7[60[400" else { return start + String(repeating: space, count: length) + "x" }
+            let runs = [7, 60, 400].map { "[" + String(repeating: space, count: $0) }.joined()
+            return String(repeating: runs, count: length / runs.count) + "x"
+        }
+        func time(_ length: Int) -> Duration {
+            let turn = Self.turn("user", text(length))
+            var history = ""
+            let time = ContinuousClock().measure { history = KBRefinementService.buildChatHistory(from: [turn]).text }
+            #expect(history == "[USER]: " + text(length))
+            return time
+        }
+        _ = time(100_000)
+        let short = time(100_000), long = time(400_000)
+        #expect(short < .seconds(1), "\(short)")
+        // Below a fifth of a second the clock's noise is larger than the difference.
+        #expect(long < max(short * 5, .milliseconds(200)), "\(short), \(long)")
+    }
+
     @Test("A hidden value and its id stay as they are, also when the value holds a mark, and the answer keeps its region")
     func hiddenValuesStay() throws {
         let link = PrivacyValue(kind: "LINK", id: "w9e3t46p1z", value: "https://example.com/[USER]:x")
