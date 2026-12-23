@@ -643,8 +643,7 @@ extension AccountManager {
                 // The same for unsent emails (#864): one queued since the warning is not deleted unseen.
                 let unsent = try Self.unsentOutboxCount(db, accountId: acctId)
                 if unsent > warnedUnsentEmails { throw AccountRemovalUnsentEmailsGrew(unsentEmails: unsent) }
-                let ids = try String.fetchAll(
-                    db, sql: "SELECT id FROM pendingCalendarOperation WHERE accountId = ?", arguments: [acctId])
+                let ids = try PendingCalendarOperationQueries.idsOfAccount(db, accountId: acctId)
                 try Self.removeAccountRowsTxn(db, accountId: acctId, wasPrimary: wasPrimary)
                 return ids
             }
