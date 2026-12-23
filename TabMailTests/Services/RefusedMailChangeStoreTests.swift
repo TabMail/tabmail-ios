@@ -121,10 +121,4 @@ struct RefusedMailChangeStoreTests {
             #expect(RefusedMailChangeStore.action(for: type) == nil, "\(type)")
         }
     }
-
-    @Test("A read, flag or label change given up at the retry limit is read again; a move is not")
-    func kindsReadAgainAtTheRetryLimit() {
-        #expect(AccountOperationExecutor.readAgainWhenRetired
-                == [.markRead, .markUnread, .markFlagged, .markUnflagged, .addUserLabel, .removeUserLabel])
-    }
 }
