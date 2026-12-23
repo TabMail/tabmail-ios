@@ -57,14 +57,11 @@ struct ComposeScrollContentTests {
         let body = (0..<120).map { "Line \($0) of a long body" }.joined(separator: "\n")
         let keyboard = KeyboardFrame()
         try await withCompose(prefillBody: body) { window in
-            _ = await Self.waitUntil { Self.textViews(in: window).contains { $0.text.contains("Line 119") } }
-            let editor = try #require(Self.textViews(in: window).first { $0.text.contains("Line 119") }, "control: the body editor holds the text")
+            let editor = try await Self.settledBody(in: window, containing: "Line 119")
             var ancestor = editor.superview
             while let view = ancestor, !(view is UIScrollView) { ancestor = view.superview }
             let scroll = try #require(ancestor as? UIScrollView, "control: the body sits in compose's scroll view")
             #expect(editor.frame.height > scroll.bounds.height, "control: the body is taller than the screen")
-            // Let the card settle before the keyboard comes up.
-            try await Task.sleep(for: .seconds(1))
             let focused = editor.becomeFirstResponder()
             #expect(focused, "control: the body takes the keyboard")
             _ = await Self.waitUntil { keyboard.frame.height > 100 }
@@ -93,6 +90,52 @@ struct ComposeScrollContentTests {
                     #expect(min(above, below) >= Self.room, "\(place): \(above) above the cursor and \(below) below it")
                 }
             }
+            editor.resignFirstResponder()
+        }
+    }
+
+    @Test("Compose's body grows with every line typed in it")
+    func theBodyGrowsWhileTyping() async throws {
+        try await withCompose(prefillBody: "First line") { window in
+            let editor = try await Self.settledBody(in: window, containing: "First line")
+            let focused = editor.becomeFirstResponder()
+            #expect(focused, "control: the body takes the keyboard")
+            // SwiftUI learns of the focus a moment later, as when a user taps.
+            try await Task.sleep(for: .milliseconds(500))
+            let start = editor.frame.height
+            editor.selectedRange = NSRange(location: (editor.text as NSString).length, length: 0)
+            for line in 2...12 { editor.insertText("\nLine \(line)") }
+            let needed = editor.sizeThatFits(CGSize(width: editor.bounds.width, height: .greatestFiniteMagnitude)).height
+            #expect(needed > start, "control: twelve lines need more than \(start)")
+            let grew = await Self.waitUntil { editor.frame.height >= needed - 1 }
+            #expect(grew, "the body is \(editor.frame.height) high and its text needs \(needed)")
+            editor.resignFirstResponder()
+        }
+    }
+
+    @Test("New lines at the end of the body keep the cursor above the keyboard, also once they pass it")
+    func newLinesKeepTheCursorVisible() async throws {
+        let keyboard = KeyboardFrame()
+        try await withCompose(prefillBody: "First line") { window in
+            let editor = try await Self.settledBody(in: window, containing: "First line")
+            let focused = editor.becomeFirstResponder()
+            #expect(focused, "control: the body takes the keyboard")
+            _ = await Self.waitUntil { keyboard.frame.height > 100 }
+            #expect(keyboard.frame.height > 100, "control: the keyboard is on screen: \(keyboard.frame)")
+            try await Task.sleep(for: .milliseconds(500))
+            editor.selectedRange = NSRange(location: (editor.text as NSString).length, length: 0)
+            let top = editor.convert(editor.bounds, to: nil).minY
+            var lost: [String] = []
+            for line in 2...40 {
+                editor.insertText("\nLine \(line)")
+                // Long enough for the scroll to end; a cursor that is lost for good is still lost then.
+                try await Task.sleep(for: .milliseconds(400))
+                guard let position = editor.selectedTextRange?.start else { lost.append("line \(line): no cursor"); continue }
+                let caret = editor.convert(editor.caretRect(for: position), to: nil)
+                if caret.maxY > keyboard.frame.minY + 1 || caret.minY < 0 { lost.append("line \(line): \(caret)") }
+            }
+            #expect(lost.isEmpty, "the cursor was out of view (keyboard \(keyboard.frame)): \(lost)")
+            #expect(top + editor.frame.height > keyboard.frame.minY, "control: the lines pass the keyboard")
             editor.resignFirstResponder()
         }
     }
@@ -152,6 +195,14 @@ struct ComposeScrollContentTests {
             window.rootViewController = nil
         }
         try await check(window)
+    }
+
+    /// The body's editor once the card has settled. Below iOS 26.5 the editor is built anew just after compose puts the
+    /// text in, so one found earlier can be on its way out.
+    private static func settledBody(in window: UIWindow, containing text: String) async throws -> UITextView {
+        _ = await waitUntil { textViews(in: window).contains { $0.text.contains(text) } }
+        try await Task.sleep(for: .seconds(1))
+        return try #require(textViews(in: window).first { $0.text.contains(text) }, "control: the body editor holds the text")
     }
 
     private static func textViews(in view: UIView) -> [UITextView] {
