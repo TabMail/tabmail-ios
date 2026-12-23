@@ -8,7 +8,8 @@ import GRDB
 /// Client-side `attachment_read_pdf` tool matching TB addon's `attachment_read_pdf.js`:
 /// returns the text of a PDF attachment, a page range per call.
 ///
-/// The PDF is downloaded through `AccountManager.fetchAttachment` (the same guarded path the
+/// Every call asks first: a card names the file, and only the user's tap on Open downloads it
+/// (ADR-IOS-127). The PDF is then downloaded through `AccountManager.fetchAttachment` (the same guarded path the
 /// attachment preview uses) and parsed on the device by `PDFTextExtractor` (bundled pdf.js). The bytes and the text live
 /// only for this call: nothing is cached or written to `BodyAssetStore` (ADR-004).
 struct AttachmentReadPdfTool: AgentTool, Sendable {
@@ -57,6 +58,10 @@ struct AttachmentReadPdfTool: AgentTool, Sendable {
     }
 
     func execute(arguments: [String: JSONValue]) async throws -> String {
+        try await execute(arguments: arguments, invocation: .noninteractive)
+    }
+
+    func execute(arguments: [String: JSONValue], invocation: ToolInvocation) async throws -> String {
         let numericId: Int
         if let n = arguments["unique_id"]?.wholeNumber {
             numericId = n
@@ -88,47 +93,72 @@ struct AttachmentReadPdfTool: AgentTool, Sendable {
             BackgroundSyncLogger.logDebug("[AttachmentReadPdfTool] Failed to resolve numeric id \(numericId)")
             return Self.error("message not found for the given unique_id")
         }
-        guard var header = try await readHeader(realId) else {
+        guard let asked = try await readHeader(realId) else {
             BackgroundSyncLogger.logDebug("[AttachmentReadPdfTool] MessageHeader not found for realId=\(realId.prefix(30))")
             return Self.error("message not found")
         }
         // Demo boundary (ADR-IOS-038): never read across the demo/real line.
-        guard DemoToolGuard.headerAccessible(header) else {
+        guard DemoToolGuard.headerAccessible(asked) else {
             BackgroundSyncLogger.logDebug("[AttachmentReadPdfTool] Blocked cross-boundary access to \(realId.prefix(30))")
             return Self.error("message not found")
         }
 
-        // The attachment list lives on the MessageBody row, an evictable cache. When it is gone,
-        // load the body through the guarded funnel and read both rows again.
-        var body = try await readBody(realId)
+        // What can be refused without the network is refused before the card. The attachment list
+        // lives on the MessageBody row, an evictable cache: when it is gone, the card names the
+        // email instead, and the tap covers loading its text too.
+        var listed: AttachmentInfo?
+        if let body = try await readBody(realId) {
+            switch Self.choose(from: body, requestedName: requestedName) {
+            case .failure(let failure): return Self.error(failure.message)
+            case .success(let chosen): listed = chosen
+            }
+        }
+        let (confirmed, cardState) = await AgentToolRouter.ActionConfirmation.awaitConfirmation(
+            action: .attachmentOpen,
+            files: [Self.cardFile(listed, requestedName: requestedName, subject: asked.subject, startPage: startPage)],
+            via: invocation.uiSink)
+        guard confirmed else {
+            BackgroundSyncLogger.logDebug("[AttachmentReadPdfTool] Not opened for \(realId.prefix(30))")
+            throw ToolDeclinedError(output: ToolJSON.string(from: [
+                "cancelled": true,
+                "message": "The user did not open this PDF. It was not downloaded and you have not read it: say so, and state nothing about its contents.",
+            ] as [String: Any]))
+        }
+        /// The card says why the file it shows as opened could not be read.
+        func failed(_ message: String) async -> String {
+            await MainActor.run { cardState.failureReason = Self.cardReason(message) }
+            return Self.error(message)
+        }
+
+        // The card can wait for hours, so the rows are read again.
+        guard var header = try await currentHeader(numericId) else {
+            return await failed("message not found")
+        }
+        var body = try await readBody(header.id)
         if body == nil {
             do {
                 try await loadBody(header)
             } catch {
                 BackgroundSyncLogger.logDebug("[AttachmentReadPdfTool] Body load failed for \(realId.prefix(30)): \(DebugModeManager.escapedForLogLine(String(describing: error)))")
-                return Self.error("could not list the email's attachments")
+                return await failed("could not list the email's attachments")
             }
-            guard let reread = try await readHeader(realId), DemoToolGuard.headerAccessible(reread) else {
-                return Self.error("message not found")
+            guard let reread = try await currentHeader(numericId) else {
+                return await failed("message not found")
             }
             header = reread
-            body = try await readBody(realId)
+            body = try await readBody(header.id)
         }
         guard let body else {
-            return Self.error("could not list the email's attachments")
+            return await failed("could not list the email's attachments")
         }
-
-        // Only top-level attachments, as the attachment list shows them; parts inside an
-        // attached .eml belong to that message.
-        let attachments = body.attachments.filter { $0.parentEmlSection == nil }
         let attachment: AttachmentInfo
-        switch Self.chooseAttachment(attachments, requestedName: requestedName) {
-        case .failure(let failure): return Self.error(failure.message)
+        switch Self.choose(from: body, requestedName: requestedName) {
+        case .failure(let failure): return await failed(failure.message)
         case .success(let chosen): attachment = chosen
         }
-
-        if attachment.size > Config.maxFileBytes {
-            return Self.error(Self.tooLarge(attachment.size))
+        // The tap was for the file on the card.
+        if let listed, listed.filename != attachment.filename {
+            return await failed("the email's attachments changed; try again")
         }
 
         let data: Data
@@ -136,14 +166,14 @@ struct AttachmentReadPdfTool: AgentTool, Sendable {
             data = try await fetchAttachment(header, attachment)
         } catch {
             BackgroundSyncLogger.logDebug("[AttachmentReadPdfTool] Download failed for \(realId.prefix(30)) section=\(DebugModeManager.escapedForLogLine(attachment.section)): \(DebugModeManager.escapedForLogLine(String(describing: error)))")
-            return Self.error("could not download the attachment")
+            return await failed("could not download the attachment")
         }
-        // The listed size is only advisory (IMAP lists 0); the downloaded bytes are the authority.
+        // The listed size is only advisory (0 when not known); the downloaded bytes are the authority.
         if data.count > Config.maxFileBytes {
-            return Self.error(Self.tooLarge(data.count))
+            return await failed(Self.tooLarge(data.count))
         }
         guard PDFTextExtractor.hasPdfSignature(data, scanBytes: Config.signatureScanBytes) else {
-            return Self.error("the file is not a readable PDF (it is damaged or not really a PDF)")
+            return await failed("the file is not a readable PDF (it is damaged or not really a PDF)")
         }
 
         let outcome = await PDFTextExtractor.extract(
@@ -153,7 +183,14 @@ struct AttachmentReadPdfTool: AgentTool, Sendable {
         if case .ok(let pages) = outcome {
             return Self.format(numericId: numericId, attachment: attachment, pages: pages)
         }
-        return Self.error(Self.message(for: outcome, startPage: startPage))
+        return await failed(Self.message(for: outcome, startPage: startPage))
+    }
+
+    /// The email's row as it is now. A move gives the row a new id, which the number follows.
+    private func currentHeader(_ numericId: Int) async throws -> MessageHeader? {
+        guard let realId = await ctx.translator.toRealId(numericId), let header = try await readHeader(realId),
+              DemoToolGuard.headerAccessible(header) else { return nil }
+        return header
     }
 
     private func readHeader(_ realId: String) async throws -> MessageHeader? {
@@ -165,6 +202,38 @@ struct AttachmentReadPdfTool: AgentTool, Sendable {
     }
 
     // MARK: - Helpers (internal for tests)
+
+    /// The PDF to read among the attachments the attachment list shows: parts inside an attached
+    /// .eml belong to that message.
+    private static func choose(from body: MessageBody, requestedName: String) -> Result<AttachmentInfo, ChoiceError> {
+        let attachments = body.attachments.filter { $0.parentEmlSection == nil }
+        return chooseAttachment(attachments, requestedName: requestedName).flatMap { chosen in
+            chosen.size > Config.maxFileBytes ? .failure(ChoiceError(message: tooLarge(chosen.size))) : .success(chosen)
+        }
+    }
+
+    /// What the card shows: the file's name and size. A later call for the same file says from
+    /// which page it reads on. `listed` is nil when the email's text, and with it the list, is gone.
+    static func cardFile(
+        _ listed: AttachmentInfo?, requestedName: String, subject: String, startPage: Int
+    ) -> AgentToolRouter.ActionConfirmation.FileDetail {
+        let name = CalendarToolHelpers.cardLine(listed?.filename ?? requestedName)
+        var details: [String] = []
+        if let listed {
+            // 0: the server did not say, or the body was cached before IMAP sizes were kept.
+            details.append(listed.size > 0
+                ? ByteCountFormatter.string(fromByteCount: Int64(listed.size), countStyle: .file) : "Size not known")
+        } else {
+            details.append("In \"\(CalendarToolHelpers.cardLine(subject))\"")
+        }
+        if startPage > 1 { details.append("From page \(startPage)") }
+        return .init(name: name.isEmpty ? "PDF attachment" : name, details: details)
+    }
+
+    /// An error as the card shows it: a sentence on one line, since it may name the sender's files.
+    private static func cardReason(_ message: String) -> String {
+        CalendarToolHelpers.cardLine(message.prefix(1).uppercased() + message.dropFirst() + ".")
+    }
 
     static func isPdfAttachment(_ attachment: AttachmentInfo) -> Bool {
         let type = attachment.contentType.lowercased()
