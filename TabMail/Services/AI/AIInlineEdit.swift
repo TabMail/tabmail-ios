@@ -409,7 +409,7 @@ extension AIService {
 
         guard let text = response.assistant, !text.isEmpty else {
             BackgroundSyncLogger.logDebug("[AIService] \(label): no assistant text (errorLen=\(response.error?.count ?? 0))")
-            BackgroundSyncLogger.logChatError("Edit without an answer: \(response.error ?? "no error given")")
+            BackgroundSyncLogger.logChatError("Edit without an answer: \(response.error ?? response.error_code ?? "no error given")")
             throw InlineEditFailure(message: "The edit couldn't be made. Please try again.")
         }
 

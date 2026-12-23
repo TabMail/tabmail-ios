@@ -791,7 +791,7 @@ extension AccountManager {
             let newRetryCount = isTransient ? current.retryCount : current.retryCount + 1
             let shouldAutoRetry = !isFatal && (isTransient || newRetryCount < 3)
             let newStatus = shouldAutoRetry ? OutboxStatus.queued.rawValue : OutboxStatus.failed.rawValue
-            // Always for a row that ends Failed: its text on screen is not the error's own.
+            // Always for a row that ends Failed: its text on screen does not name the error.
             if !shouldAutoRetry || (!(error is CancellationError) && !SyncEngine.isConnectionError(error)) {
                 BackgroundSyncLogger.logError("Send failed for \(current.id): \(error.textFreeSummary)", source: "outbox:\(current.accountId)")
             }
@@ -867,8 +867,8 @@ extension AccountManager {
     }
 
     /// The line a failed Outbox row shows: plain words and what to do next, never a library's own
-    /// text, which is in the log. A mail server that refused the message is quoted (`serverReason`):
-    /// a daily limit or blocked content is only in its words.
+    /// text. The log names the error (`Error.textFreeSummary`). A mail server that refused the message is
+    /// quoted (`serverReason`): a daily limit or blocked content is only in its words.
     nonisolated static func failedSendLine(_ error: any Error) -> String {
         if let refusal = error as? IMAPTransportSecurityError { return refusal.description }
         switch error {

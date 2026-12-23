@@ -14,7 +14,8 @@ import UIKit
 ///
 /// THE SYSTEM PROPERTY: a failure shows a plain sentence that says what to do. A library's or the
 /// system's own error text (type names, status codes, domains) never reaches the screen. The one text
-/// quoted is a mail server's reason for refusing a message, without its codes; the full error is logged.
+/// quoted is a mail server's reason for refusing a message, without its codes. The log names a send's error
+/// by kind and code, never by its own text, which can hold a recipient's address.
 @Suite("Plain error lines", .serialized, .processGlobalState)
 @MainActor
 struct PlainErrorLineTests {
@@ -94,12 +95,19 @@ struct PlainErrorLineTests {
     }
 
     /// The second error reads as a connection problem, which a retried send does not log.
-    @Test("A send that ends Failed stores the plain line, and the full error is in the error log", arguments: [
+    @Test("A send that ends Failed stores the plain line, and the error log names the error without its text", arguments: [
         (refusal("550 5.4.5 Daily sending limit exceeded, \(technical)"),
-         "Your mail server didn't accept the message. It said: \"Daily sending limit exceeded, \(technical)\"."),
-        (SMTPError.commandFailed("command failed: \(technical)"), "The message couldn't be sent. Retry, or move it to Drafts."),
-    ] as [(any Error, String)])
-    nonisolated func failedSendKeepsTheFullErrorInTheLog(_ error: any Error, _ line: String) async throws {
+         "Your mail server didn't accept the message. It said: \"Daily sending limit exceeded, \(technical)\".",
+         "SMTPSendError reply 550 during message content"),
+        (SMTPError.commandFailed("command failed: \(technical)"), "The message couldn't be sent. Retry, or move it to Drafts.",
+         "SMTPError commandFailed"),
+        (SMTPSendError(phase: .rcptTo, acceptance: .notAccepted,
+                       reason: .reply(SMTPResponse(code: 550, message: "550 5.1.1 <\(technical)@example.com>: no such user")),
+                       rejectedRecipient: EmailAddress(address: "\(technical)@example.com")),
+         "Your mail server didn't accept the message. It said: \"<\(technical)@example.com>: no such user\".",
+         "SMTPSendError reply 550 during RCPT TO"),
+    ] as [(any Error, String, String)])
+    nonisolated func failedSendIsLoggedByKind(_ error: any Error, _ line: String, _ kind: String) async throws {
         let url = Self.useOwnLog()
         defer { Self.dropLog(url) }
         let (states, row) = try await MailTransportEncryptionTests.drainSend(smtpPort: 1, drains: 3) { provider in
@@ -108,7 +116,8 @@ struct PlainErrorLineTests {
         #expect(states.last == "\(OutboxStatus.failed.rawValue) 3", "\(states)")
         #expect(row?.errorMessage == line, "\(String(describing: row?.errorMessage))")
         let log = AppLogStore.read(channel: .error)
-        #expect(log.contains("Send failed for \(row?.id ?? "no row"): \(error)"), "\(log)")
+        #expect(log.contains("Send failed for \(row?.id ?? "no row"): \(kind)"), "\(log)")
+        #expect(!log.contains(Self.technical), "\(log)")
     }
 
     @Test("A server that can't encrypt keeps its own sentence, which names the port to try")
@@ -216,8 +225,9 @@ struct PlainErrorLineTests {
         }
     }
 
-    @Test("An edit the backend answers with an error shows the plain sentence; the error is in the log")
-    func editWithoutAnAnswerKeepsTheErrorInTheLog() async throws {
+    /// A provider that refuses the user's own key is reported by a code alone.
+    @Test("An edit the backend answers with an error shows the plain sentence; the error is in the log", arguments: ["error", "error_code"])
+    func editWithoutAnAnswerKeepsTheErrorInTheLog(_ field: String) async throws {
         let url = Self.useOwnLog()
         defer { Self.dropLog(url) }
         let restore = AITestSetting.save()
@@ -226,7 +236,7 @@ struct PlainErrorLineTests {
         let http = FakeHTTP.Scenario()
         defer { http.close() }
         http.register(path: "/completions/chat", method: "POST", response: .bytes(
-            Data("event: final\ndata: {\"error\": \"\(Self.technical)\"}\n\n".utf8), contentType: "text/event-stream"))
+            Data("event: final\ndata: {\"\(field)\": \"\(Self.technical)\"}\n\n".utf8), contentType: "text/event-stream"))
         let service = AIService(backendClient: BackendClient(llmSession: http.session), peerProbe: { _ in nil })
         do {
             _ = try await service.performInlineEdit(
