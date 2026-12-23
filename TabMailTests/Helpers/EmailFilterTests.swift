@@ -866,6 +866,81 @@ struct EmailFilterTests {
         }
     }
 
+    /// The attribution patterns of the script the email view runs, single-line ones, "On ..." and joined ones.
+    private func viewPatterns() -> [String] {
+        let script = _collapseQuotesJS
+        let found = try! NSRegularExpression(pattern: #"if \((/\^.+/i)\.test\(trimmed\)(?:\) \{ _log| && i \+ 1)|var _(?:cn|wr|fr|de|es|pt)Re = (/.+/i?);"#)
+            .matches(in: script, range: NSRange(script.startIndex..., in: script))
+        return found.map { (script as NSString).substring(with: $0.range(at: $0.range(at: 1).location == NSNotFound ? 2 : 1)) }
+    }
+
+    /// The same patterns in the same order, written plainly.
+    private static let plainViewPatterns = [
+        #"/^On\s+.+\s+wrote:\s*$/i"#, #"/^Am\s+.+\s+schrieb\s+.+:\s*$/i"#, #"/^Le\s+.+\s+a\s+écrit\s*:\s*$/i"#, #"/^El\s+.+\s+escribió\s*:\s*$/i"#,
+        #"/^Il\s+.+\s+ha\s+scritto\s*:\s*$/i"#, #"/^Em\s+.+\s+.+\s+escreveu\s*:\s*$/i"#, #"/^.+님이\s*작성\s*:\s*$/i"#, #"/^.+于.+写道[：:]\s*$/i"#,
+        #"/^.+\s+wrote:\s*$/i"#, #"/^On\s+.+$/i"#, #"/^.+于.+写道[：:]\s*$/"#, #"/^.+\s+wrote:\s*$/i"#, #"/^Le\s+.+\s+a\s+.+crit\s*:\s*$/i"#,
+        #"/^Am\s+.+\s+schrieb\s+.+:\s*$/i"#, #"/^El\s+.+\s+escribi.+:\s*$/i"#, #"/^Em\s+.+\s+escreveu\s*:\s*$/i"#,
+    ]
+
+    @Test("The email view's patterns match the lines the plain patterns match")
+    func viewPatternsMatchPlainPatterns() {
+        let forms: [[String]] = [
+            ["On", "*", "wrote:"], ["Am", "*", "schrieb", "*", ":"], ["Le", "*", "a", "écrit", ":"], ["El", "*", "escribió", ":"], ["Il", "*", "ha", "scritto", ":"],
+            ["Em", "*", "*", "escreveu", ":"], ["*", "님이", "작성", ":"], ["*", "于", "*", "写道："], ["*", "wrote:"], ["Le", "*", "a", "*", "crit", ":"], ["El", "*", "escribi", "*", ":"],
+        ]
+        var random = SeededRandom(seed: 12)
+        let lines = (0..<11_000).map { index in
+            var line = ""
+            for part in forms[index % forms.count] {
+                if part != "*" { line += Int.random(in: 0...19, using: &random) == 0 ? "" : part }
+                for _ in 0..<(part == "*" ? Int.random(in: 1...3, using: &random) : 1) {
+                    if part == "*" { line += ["Kim", "3", "a", "x:", "Em", "schrieb", "于", "님이", "crit"].randomElement(using: &random)! }
+                    line += ["", " ", " ", " ", "  ", "\t", "\u{a0}"].randomElement(using: &random)!
+                }
+            }
+            return line.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        let patterns = viewPatterns()
+        guard patterns.count == Self.plainViewPatterns.count else { Issue.record("\(patterns.count) patterns"); return }
+        let context = JSContext()!
+        context.evaluateScript("function hits(pattern, lines) { const regex = eval(pattern); return lines.map(line => regex.test(line)); }")
+        let hits = context.objectForKeyedSubscript("hits")!
+        for (pattern, plain) in zip(patterns, Self.plainViewPatterns) {
+            let found = hits.call(withArguments: [pattern, lines])?.toArray() as? [Bool] ?? []
+            let expected = hits.call(withArguments: [plain, lines])?.toArray() as? [Bool] ?? []
+            #expect(found == expected, "\(pattern)")
+            #expect(expected.filter { $0 }.count > 50, "control: \(plain) matches often enough")
+        }
+    }
+
+    /// The short lengths come first and the first slow line ends the test, as above.
+    @Test("The email view's patterns take time in proportion to the line", .timeLimit(.minutes(2)))
+    func viewPatternTimeGrowsWithLength() {
+        let context = JSContext()!
+        context.evaluateScript("function run(pattern, line) { eval(pattern).test(line.trim()); }")
+        let run = context.objectForKeyedSubscript("run")!
+        let starts = ["", "On ", "Am ", "Le ", "El ", "Il ", "Em ", "x于"]
+        let parts = [" ", "\u{a0}", " a", " a ", " schrieb ", " schrieb x:", " wrote:", " a écrit", " a xcrit", " escribi", " ha scritto", " escreveu", "于", "于写道", "님이", ": "]
+        for length in [100, 250, 1_000, 50_000, 100_000, 400_000] {
+            for pattern in viewPatterns() {
+                // A pattern that names its first word reads on only behind that word.
+                let own = starts.filter { pattern.hasPrefix("/^.") || (!$0.isEmpty && pattern.hasPrefix("/^" + $0.dropLast())) }
+                for start in own {
+                    for (part, end) in parts.flatMap({ part in ["x", "x\u{2028}y"].map { (part, $0) } }) {
+                        let line = start + String(repeating: part, count: length / part.utf16.count) + end
+                        let begun = ContinuousClock.now
+                        run.call(withArguments: [pattern, line])
+                        let elapsed = ContinuousClock.now - begun
+                        guard elapsed < .seconds(max(1, Double(length) / 100_000)) else {
+                            Issue.record("\(length) characters of \((start + part).debugDescription) took \(elapsed) in \(pattern)")
+                            return
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     // MARK: - Multi-line joined check off-by-one
 
     /// Tests the full attribution detection loop from collapseQuotesJS — both
@@ -901,7 +976,7 @@ struct EmailFilterTests {
                 \(singleLineJS)
 
                 // Multi-line "On..." split check: "On ..." on line i, "... wrote:" on i+1
-                if (/^On\\s+.+$/i.test(trimmed) && i + 1 < lines.length) {
+                if (/^On\\s.+$/i.test(trimmed) && i + 1 < lines.length) {
                     var nextLine = lines[i + 1].trim();
                     if (/wrote:\\s*$/i.test(nextLine)) {
                         boundaryLine = i; break;
@@ -915,7 +990,7 @@ struct EmailFilterTests {
                     var joined = trimmed + ' ' + lines[i + 1].trim();
                     var nextTrimmed = lines[i + 1].trim();
 
-                    var _cnRe = /^.+\\u4E8E.+\\u5199\\u9053[\\uFF1A:]\\s*$/;
+                    var _cnRe = /^.[^\\u4E8E\\r\\n\\u2028\\u2029]*\\u4E8E.+\\u5199\\u9053[\\uFF1A:]\\s*$/;
                     if (_cnRe.test(joined) && !_cnRe.test(nextTrimmed)) {
                         boundaryLine = i; break;
                     }
@@ -923,14 +998,14 @@ struct EmailFilterTests {
                     if (_krRe.test(joined) && !_krRe.test(nextTrimmed)) {
                         boundaryLine = i; break;
                     }
-                    var _wrRe = /^.+\\s+wrote:\\s*$/i;
+                    var _wrRe = /^.+\\swrote:\\s*$/i;
                     if (_wrRe.test(joined) && !_wrRe.test(nextTrimmed)) {
                         boundaryLine = i; break;
                     }
-                    var _frRe = /^Le\\s+.+\\s+a\\s+.+crit\\s*:\\s*$/i;
-                    var _deRe = /^Am\\s+.+\\s+schrieb\\s+.+:\\s*$/i;
-                    var _esRe = /^El\\s+.+\\s+escribi.+:\\s*$/i;
-                    var _ptRe = /^Em\\s+.+\\s+escreveu\\s*:\\s*$/i;
+                    var _frRe = /^Le\\s(?=.*crit\\s*:\\s*$).+\\sa\\s.+crit\\s*:\\s*$/i;
+                    var _deRe = /^Am\\s(?=.*:\\s*$).+\\sschrieb\\s.+:\\s*$/i;
+                    var _esRe = /^El\\s(?=.*:\\s*$).+\\sescribi.+:\\s*$/i;
+                    var _ptRe = /^Em\\s.+\\sescreveu\\s*:\\s*$/i;
                     var _intlNextAlone = _frRe.test(nextTrimmed) || _deRe.test(nextTrimmed) || _esRe.test(nextTrimmed) || _ptRe.test(nextTrimmed);
                     if ((_frRe.test(joined) || _deRe.test(joined) || _esRe.test(joined) || _ptRe.test(joined)) && !_intlNextAlone) {
                         boundaryLine = i; break;

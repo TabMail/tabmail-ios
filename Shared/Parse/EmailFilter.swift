@@ -762,23 +762,23 @@ enum EmailFilter {
     /// side it names the first place one can end (`(?!.)` is a line's end), and it matches what `jsRegex` matches.
     static let quoteAttributionPatterns: [(regex: String, comment: String, jsRegex: String)] = [
         // English: "On Mon, Jan 1, 2024 at 10:00 AM John wrote:"
-        (#"^On\s+.+\s+wrote:\s*$"#, "English attribution (single-line)", #"^On\s+.+\s+wrote:\s*$"#),
+        (#"^On\s+.+\s+wrote:\s*$"#, "English attribution (single-line)", #"^On\s.+\swrote:\s*$"#),
         // German: "Am 1. Januar 2024 schrieb Max:"
-        (#"^Am\s+(?:(?>.+?\s+schrieb(?=\s))|.+(?!.)\s+schrieb(?=\s)|.+\s+schrieb(?=(?:(?=\s).)*(?!.)))\s++(?:\S.*|(?<=\s\s)(?<=.)):\s*$"#, "German attribution", #"^Am\s+.+\s+schrieb\s+.+:\s*$"#),
+        (#"^Am\s+(?:(?>.+?\s+schrieb(?=\s))|.+(?!.)\s+schrieb(?=\s)|.+\s+schrieb(?=(?:(?=\s).)*(?!.)))\s++(?:\S.*|(?<=\s\s)(?<=.)):\s*$"#, "German attribution", #"^Am\s(?=.*:\s*$).+\sschrieb\s.+:\s*$"#),
         // French: "Le 1 janvier 2024, Jean a écrit :"
-        ("^Le\\s+.+\\s+a\\s+\u{00e9}crit\\s*:\\s*$", "French attribution", #"^Le\s+.+\s+a\s+\u00e9crit\s*:\s*$"#),
+        ("^Le\\s+.+\\s+a\\s+\u{00e9}crit\\s*:\\s*$", "French attribution", #"^Le\s.+\sa\s+\u00e9crit\s*:\s*$"#),
         // Spanish: "El 1 de enero de 2024, Juan escribió:"
-        ("^El\\s+.+\\s+escribi\u{00f3}\\s*:\\s*$", "Spanish attribution", #"^El\s+.+\s+escribi\u00f3\s*:\s*$"#),
+        ("^El\\s+.+\\s+escribi\u{00f3}\\s*:\\s*$", "Spanish attribution", #"^El\s.+\sescribi\u00f3\s*:\s*$"#),
         // Italian: "Il 1 gennaio 2024, Giovanni ha scritto:"
-        (#"^Il\s+.+\s+ha\s+scritto\s*:\s*$"#, "Italian attribution", #"^Il\s+.+\s+ha\s+scritto\s*:\s*$"#),
+        (#"^Il\s+.+\s+ha\s+scritto\s*:\s*$"#, "Italian attribution", #"^Il\s.+\sha\s+scritto\s*:\s*$"#),
         // Portuguese: "Em 1 de janeiro de 2024, João escreveu:"
-        (#"^Em(?:(?>\s+?.[\S]*\s)\s*|\s++\S.*(?!.)\s+).+\s+escreveu\s*:\s*$"#, "Portuguese attribution", #"^Em\s+.+\s+.+\s+escreveu\s*:\s*$"#),
+        (#"^Em(?:(?>\s+?.[\S]*\s)\s*|\s++\S.*(?!.)\s+).+\s+escreveu\s*:\s*$"#, "Portuguese attribution", #"^Em\s.\S*\s.+\sescreveu\s*:\s*$"#),
         // Korean Gmail: "2026년 1월 22일 (목) AM 4:23, Name <email>님이 작성:"
         ("^.+\u{B2D8}\u{C774}\\s*\u{C791}\u{C131}\\s*:\\s*$", "Korean Gmail attribution", #"^.+\uB2D8\uC774\s*\uC791\uC131\s*:\s*$"#),
         // Chinese Gmail: "Name <email> 于2026年3月17日周二 01:16写道："
-        ("^.[^\u{4E8E}\n\u{B}-\r\u{85}\u{2028}\u{2029}]*\u{4E8E}.+\u{5199}\u{9053}[\u{FF1A}:]\\s*$", "Chinese Gmail attribution", #"^.+\u4E8E.+\u5199\u9053[\uFF1A:]\s*$"#),
+        ("^.[^\u{4E8E}\n\u{B}-\r\u{85}\u{2028}\u{2029}]*\u{4E8E}.+\u{5199}\u{9053}[\u{FF1A}:]\\s*$", "Chinese Gmail attribution", #"^.[^\u4E8E\r\n\u2028\u2029]*\u4E8E.+\u5199\u9053[\uFF1A:]\s*$"#),
         // Generic: "NAME wrote:" (keep last — least specific)
-        (#"^.+\s+wrote:\s*$"#, "Generic wrote attribution", #"^.+\s+wrote:\s*$"#),
+        (#"^.+\s+wrote:\s*$"#, "Generic wrote attribution", #"^.+\swrote:\s*$"#),
     ]
 
     /// Structural (non-attribution) quote boundary patterns for full-body matching.
