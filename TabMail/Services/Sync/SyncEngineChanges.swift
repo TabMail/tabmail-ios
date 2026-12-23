@@ -397,6 +397,7 @@ extension SyncEngine {
             vanished = try await dbPool.write { db in
                 try Self.applyFolderList(folderList, account: account, db: db)
             }.vanished
+            try await removeVanishedFolders(vanished, accountId: accountId)
         case .updated(let updates):
             // Folders already stored, matched by path: nothing to add or remove.
             try await dbPool.write { db in try Self.applyFolderUpdates(updates, accountId: accountId, db: db) }
