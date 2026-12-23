@@ -26,6 +26,8 @@ struct DeliveredNotificationSnapshot: Equatable {
     var hasReminderHash: Bool = false
     /// The email `userInfo` names (`EmailNotificationBuilder.fill`), nil when it names none.
     var email: NotifiedEmail? = nil
+    /// The UIDVALIDITY the named email's id was observed under (`EmailNotificationBuilder.observedUidValidity`).
+    var observedUidValidity: Int? = nil
 }
 
 /// An email a notification names: the `accountId` and `messageId` `EmailNotificationBuilder.fill` puts in `userInfo`,
@@ -67,11 +69,24 @@ enum NotificationCleanupService {
 
     /// Removes the delivered email banners (`isEmailBanner`) that name one of `emails`, found by content: a banner the
     /// notification extension delivered keeps the push's system identifier, so its identifier never names the email.
-    static func removeEmailBanners(naming emails: Set<NotifiedEmail>) async {
+    /// `kept` is the identifier of a banner to leave: the one just posted for the same email.
+    static func removeEmailBanners(naming emails: Set<NotifiedEmail>, keeping kept: String? = nil) async {
         guard !emails.isEmpty else { return }
         let center = UNUserNotificationCenter.current()
         let delivered = await center.deliveredNotifications()
-        let toRemove = emailBannerIdentifiers(delivered.map(snapshot(from:)), naming: emails)
+        let toRemove = emailBannerIdentifiers(delivered.map(snapshot(from:)), naming: emails).filter { $0 != kept }
+        guard !toRemove.isEmpty else { return }
+        center.removeDeliveredNotifications(withIdentifiers: toRemove)
+    }
+
+    /// Removes the delivered email banners whose email was observed in `accountId`'s inbox under the UIDVALIDITY
+    /// `epoch`, which the server has replaced. By epoch, not by id: the new numbering reuses the ids, so an id could
+    /// name a new email's banner (#1996).
+    static func removeEmailBanners(accountId: String, observedUnder epoch: Int) async {
+        let center = UNUserNotificationCenter.current()
+        let delivered = await center.deliveredNotifications()
+        let toRemove = emailBannerIdentifiers(
+            delivered.map(snapshot(from:)), accountId: accountId, observedUnder: epoch)
         guard !toRemove.isEmpty else { return }
         center.removeDeliveredNotifications(withIdentifiers: toRemove)
     }
@@ -148,6 +163,14 @@ enum NotificationCleanupService {
         snaps.filter { isEmailBanner($0) && $0.email.map(emails.contains) == true }.map(\.identifier)
     }
 
+    /// The identifiers of `accountId`'s email banners among `snaps` that were observed under `epoch`, in order.
+    static func emailBannerIdentifiers(
+        _ snaps: [DeliveredNotificationSnapshot], accountId: String, observedUnder epoch: Int
+    ) -> [String] {
+        snaps.filter { isEmailBanner($0) && $0.email?.accountId == accountId && $0.observedUidValidity == epoch }
+            .map(\.identifier)
+    }
+
     /// An email banner is a new-email notification, by its content rather than its
     /// identifier: a banner the notification extension delivers keeps the push's
     /// system-assigned identifier (the push sets no collapse id), so only the
@@ -192,7 +215,8 @@ enum NotificationCleanupService {
             hasReminderHash: content.userInfo["hash"] != nil,
             email: (content.userInfo["accountId"] as? String).flatMap { accountId in
                 (content.userInfo["messageId"] as? String).map { NotifiedEmail(accountId: accountId, messageId: $0) }
-            }
+            },
+            observedUidValidity: EmailNotificationBuilder.observedUidValidity(from: content.userInfo)
         )
     }
 }

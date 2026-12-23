@@ -176,11 +176,11 @@ enum ChatNewDraftSave {
     static let busyMessage = "This draft couldn't be saved because the database was busy. Try again in a moment."
     static let notQueuedMessage = "This draft couldn't be saved to your Drafts folder. Your words are still here; try again."
 
-    /// Queues a saved draft's push to the server's Drafts; false when the queue did not take it.
-    typealias QueueDraftSave = @MainActor (_ draftId: String, _ accountId: String) async -> Bool
+    /// Queues a saved draft's push to the server's Drafts, and says whether the queue took it.
+    typealias QueueDraftSave = @MainActor (_ draftId: String, _ accountId: String) async -> AccountManager.DraftQueueing
 
     /// The push compose's Save queues (`AccountManager.queueDraftSave`).
-    static func queueThroughAccounts(_ draftId: String, _ accountId: String) async -> Bool {
+    static func queueThroughAccounts(_ draftId: String, _ accountId: String) async -> AccountManager.DraftQueueing {
         await AccountManager.shared.queueDraftSave(draftId: draftId, accountId: accountId)
     }
 
@@ -227,10 +227,11 @@ enum ChatNewDraftSave {
         case .superseded:
             return (.refused("This draft couldn't be saved: \(DraftStore.DraftEpochAdmissionError.staleOrReserved.localizedDescription)"), false)
         }
-        guard await queueDraftSave(draftId, rowAccountId) else {
-            return (.refused(notQueuedMessage), true)
+        switch await queueDraftSave(draftId, rowAccountId) {
+        case .queued: return (.saved, true)
+        case .noDraftsFolder: return (.refused(ComposeDraftGuards.noDraftsFolderMessage), true)
+        case .refused: return (.refused(notQueuedMessage), true)
         }
-        return (.saved, true)
     }
 }
 

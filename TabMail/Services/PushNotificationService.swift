@@ -1675,7 +1675,7 @@ actor PushNotificationService {
         // after iOS suspension. In foreground, connections are live; marking dirty would
         // unnecessarily drain IMAP pools and kill IDLE sessions.
         if !isForegroundActive {
-            await AccountManager.shared.markAllProvidersDirty()
+            await AccountManager.shared.markAllProvidersDirty(reason: "connections may be stale")
         }
 
         // Ensure BGAppRefresh is scheduled — previous schedules may have been purged

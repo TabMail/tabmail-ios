@@ -378,6 +378,21 @@ catch-up, the poll and IDLE waited for a return. The hand-off adds, per provider
 connect that failed for now), one main-actor task the install does not wait for, and while the poll timer
 is set two actor hops (the provider lookup and the provider's IDLE start).
 
+**Amended 2026-12-23 (tabmail-ios #2084): the first start after the user opened the app keeps its connections.**
+The resume recovery above marked every provider dirty at a cold launch too, while RootView's connect loop was
+still signing the accounts in. An IMAP account caught there had its new connection logged out and its first sync
+failed; the next pass repaired it. Now `SyncScheduler.dropConnectionsIfStale` leaves out that one step when
+`DatabaseSuspension.takeFreshLaunch` answers yes: the app came to the front before any background work began, it
+has not been in the background since, and no earlier start asked. A push, a background task or a notification
+action that started the app, a return from the background, and every case the app cannot tell mark the providers
+dirty as before. The question is asked where the connections would be dropped, so an app that left the screen
+after the start began still drops them. Every other step of the start, its order and its triggers are unchanged,
+and the in-flight queue work is still cancelled. The launch state cannot decide this: iOS reports `.background`
+in `didFinishLaunching` for a launch by the user as well (measured on iOS 26.0 and 27.2), and only the order of
+events tells the two apart. Cost: one check in memory. Tests: `LaunchConnectionsTests.swift` (an account still
+connecting at the first start, in each of the five cases; a connection that died before the first sync is
+replaced within that sync's time limit; live IDLE is left alone at a launch and replaced after the background).
+
 Tests: `ForegroundPollStartTests` (a view that mounts in an active scene with an account starts once; the
 first account added in an active scene starts once; a view mounted before the scene is active starts when it
 becomes active; every return starts again; an account added after the last was removed starts again;

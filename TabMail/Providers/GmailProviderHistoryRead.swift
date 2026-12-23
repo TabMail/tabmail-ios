@@ -18,7 +18,7 @@ struct GmailHistoryRead {
     var recordCount = 0
     /// Messages a taken record deleted.
     var deleted = Set<String>()
-    /// Every message id asked for this pass (changed messages and re-reads).
+    /// Every message id the taken records asked for.
     var requested = Set<String>()
     /// The latest answer for each message read, by id; a gone message has none.
     var details: [String: GmailMessageDetail] = [:]
@@ -54,12 +54,11 @@ struct GmailHistoryRead {
 /// record (#938). A page that cannot be read throws.
 extension GmailProvider {
     func readHistory(
-        since start: String, recheck: Set<String>, context: ChangeContext
+        since start: String, context: ChangeContext
     ) async throws -> GmailHistoryRead? {
         let http = authedHTTP
         var read = GmailHistoryRead()
-        var queue = recheck.sorted()
-        read.requested = recheck
+        var queue: [String] = []
         var firstPageHistoryId: String?
         var lastTaken: String?
         var pageToken: String?

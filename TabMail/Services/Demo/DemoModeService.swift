@@ -285,7 +285,7 @@ final class DemoModeService {
 
         // Re-establish Device Sync (disconnected on demo entry). connect()
         // internally no-ops unless the user has sync enabled.
-        DeviceSyncService.shared.forceReconnect()
+        DeviceSyncService.shared.forceReconnect(reason: "demo mode ended")
 
         // Symmetric to completeSetup(): NavigationStore is pull-model and
         // doesn't notice the GRDB account/folder wipe on its own. Without

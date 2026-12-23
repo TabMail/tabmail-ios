@@ -393,6 +393,8 @@ struct ChatSwipeTestScene: View {
                 try account.save(db)
                 let folder = Folder(name: "INBOX", path: "INBOX", role: .inbox, accountId: accountID)
                 try folder.save(db)
+                // A saved draft goes to the account's Drafts folder.
+                try Folder(name: "Drafts", path: "Drafts", role: .drafts, accountId: accountID).save(db)
                 for index in 0..<Self.count {
                     var header = MessageHeader(
                         messageId: "swipe-\(index)", subject: "Swipe fixture lunch", from: "Sender \(index)",

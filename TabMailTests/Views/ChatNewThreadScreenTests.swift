@@ -38,9 +38,9 @@ struct ChatNewThreadScreenTests {
         var calls: [String] = []
         /// Whether the draft was still kept from eviction as each save was admitted.
         var keptAtAdmission: [Bool] = []
-        var answer = true
+        var answer = AccountManager.DraftQueueing.queued
 
-        func queue(_ draftId: String, _ accountId: String) -> Bool {
+        func queue(_ draftId: String, _ accountId: String) -> AccountManager.DraftQueueing {
             calls.append("\(draftId)|\(accountId)")
             keptAtAdmission.append(DraftSessionRegistry.shared.isActive(draftId))
             return answer
@@ -111,7 +111,7 @@ struct ChatNewThreadScreenTests {
         let fixture = try fixture()
         defer { finish(fixture) }
         let draft = try await savedDraft(fixture, body: "Lunch on Friday?", attachments: [Self.menu])
-        let model = ChatNewThreadModel(reopening: draft, account: fixture.account, queueDraftSave: { _, _ in true })
+        let model = ChatNewThreadModel(reopening: draft, account: fixture.account, queueDraftSave: { _, _ in .queued })
         #expect(model.attachments.map(\.data) == [Self.menu.data], "control: the reopened draft has its file")
         try await withScreen(model) { screen in
             try await Self.waitUntil { Self.fieldText(in: screen.view) == "Lunch on Friday?" }
@@ -141,7 +141,7 @@ struct ChatNewThreadScreenTests {
     private func headerOpensTheSheetBody() async throws {
         let fixture = try fixture()
         defer { finish(fixture) }
-        let model = ChatNewThreadModel(account: fixture.account, queueDraftSave: { _, _ in true })
+        let model = ChatNewThreadModel(account: fixture.account, queueDraftSave: { _, _ in .queued })
         try await withScreen(model) { screen in
             let names = try #require(Self.names(in: screen.view))
             #expect(HostedAccessibility.labels(in: screen.view).contains(ChatNewEmailSubjectLine.text),
@@ -231,7 +231,7 @@ struct ChatNewThreadScreenTests {
         let fixture = try fixture()
         defer { finish(fixture) }
         let recorder = QueueRecorder()
-        recorder.answer = false
+        recorder.answer = .refused
         let model = ChatNewThreadModel(account: fixture.account, queueDraftSave: { recorder.queue($0, $1) })
         try await withScreen(model) { screen in
             #expect(ThreadChatTests.type("Kept on screen", in: screen.view))
@@ -260,7 +260,7 @@ struct ChatNewThreadScreenTests {
     private func emptyFieldReadyBody() async throws {
         let fixture = try fixture()
         defer { finish(fixture) }
-        let model = ChatNewThreadModel(account: fixture.account, queueDraftSave: { _, _ in true })
+        let model = ChatNewThreadModel(account: fixture.account, queueDraftSave: { _, _ in .queued })
         try await withScreen(model) { screen in
             try await Self.waitUntil { Self.editableField(in: screen.view)?.isFirstResponder == true }
             let focused = Self.editableField(in: screen.view)?.isFirstResponder == true
@@ -313,7 +313,7 @@ struct ChatNewThreadScreenTests {
         let fixture = try fixture()
         defer { finish(fixture) }
         let draft = try await savedDraft(fixture, body: "Lunch on Friday?")
-        let model = ChatNewThreadModel(reopening: draft, account: fixture.account, queueDraftSave: { _, _ in true })
+        let model = ChatNewThreadModel(reopening: draft, account: fixture.account, queueDraftSave: { _, _ in .queued })
         let typed = "Lunch on Friday? Bring the menu"
         try await withScreen(model) { screen in
             try await Self.waitUntil { Self.fieldText(in: screen.view) == "Lunch on Friday?" }
@@ -469,7 +469,7 @@ struct ChatNewThreadScreenTests {
             backend.http.close()
             AgentToolRouter.shared.resetComposeQueueForTesting()
         }
-        let model = ChatNewThreadModel(account: fixture.account, queueDraftSave: { _, _ in true })
+        let model = ChatNewThreadModel(account: fixture.account, queueDraftSave: { _, _ in .queued })
         model.setPeople([ChatThread.Person(address: "maria@example.com", name: "Maria")])
         try await withScreen(model) { screen in
             // The field's Send writes the email; its card opens and closes unsent.
@@ -548,7 +548,7 @@ struct ChatNewThreadScreenTests {
     private func ownCardKeepsItsAnswerDownScreen(
         fixture: Fixture, backend: ChatComposeRoutingTests.Backend, hold: DispatchSemaphore
     ) async throws {
-        let model = ChatNewThreadModel(account: fixture.account, queueDraftSave: { _, _ in true })
+        let model = ChatNewThreadModel(account: fixture.account, queueDraftSave: { _, _ in .queued })
         try await withScreen(model) { screen in
             try await ThreadChatTests.openPanel(in: screen.view)
             #expect(ThreadChatTests.type("Write to Sam about lunch", in: screen.view), "control: the panel takes words")
@@ -605,7 +605,7 @@ struct ChatNewThreadScreenTests {
             backend.http.close()
             AgentToolRouter.shared.resetComposeQueueForTesting()
         }
-        let model = ChatNewThreadModel(account: fixture.account, queueDraftSave: { _, _ in true })
+        let model = ChatNewThreadModel(account: fixture.account, queueDraftSave: { _, _ in .queued })
         model.setPeople([ChatThread.Person(address: "maria@example.com", name: "Maria")])
         try await withScreen(model) { screen in
             try await ThreadChatTests.openPanel(in: screen.view)
@@ -646,7 +646,7 @@ struct ChatNewThreadScreenTests {
             AgentToolRouter.shared.resetComposeQueueForTesting()
         }
         try await withComposeTool(on: fixture) {
-            let model = ChatNewThreadModel(account: fixture.account, queueDraftSave: { _, _ in true })
+            let model = ChatNewThreadModel(account: fixture.account, queueDraftSave: { _, _ in .queued })
             model.setPeople([ChatThread.Person(address: "maria@example.com", name: "Maria")])
             try await withScreen(model) { screen in
                 try await ThreadChatTests.openPanel(in: screen.view)
@@ -733,7 +733,7 @@ struct ChatNewThreadScreenTests {
             AgentToolRouter.shared.resetComposeQueueForTesting()
         }
         try await withComposeTool(on: fixture) {
-            let model = ChatNewThreadModel(account: fixture.account, queueDraftSave: { _, _ in true })
+            let model = ChatNewThreadModel(account: fixture.account, queueDraftSave: { _, _ in .queued })
             try await withScreen(model) { screen in
                 try await ThreadChatTests.openPanel(in: screen.view)
                 #expect(ThreadChatTests.type("Write to Sam about lunch", in: screen.view), "control: the panel takes words")
@@ -774,6 +774,55 @@ struct ChatNewThreadScreenTests {
                 try await Self.waitUntil { Self.panelOpen(screen) }
                 #expect(Self.panelOpen(screen), "the next turn ended the own card's hold: its answer raises the chat")
             }
+        }
+    }
+
+    /// #1520: the email greets the people it was asked for, so they stay until its card is up.
+    @Test("While the field's email is being written the header changes nobody; once that ends it opens the sheet again")
+    func headerIsHeldWhileTheEmailIsWritten() async throws {
+        #expect(HostedAccessibility.isAvailable, "control: accessibility automation is available")
+        try await HostedAccessibility.withAutomation {
+            try await Self.withChatView(true) { try await headerIsHeldWhileTheEmailIsWrittenBody() }
+        }
+    }
+
+    private func headerIsHeldWhileTheEmailIsWrittenBody() async throws {
+        let fixture = try fixture()
+        defer { finish(fixture) }
+        let backend = ChatSuggestionBubbleTests.HeldComposeText()
+        ChatPillState.shared.aiService = backend.service
+        defer {
+            backend.release.signal()
+            ChatPillState.shared.aiService = .shared
+            backend.http.close()
+            AgentToolRouter.shared.resetComposeQueueForTesting()
+        }
+        let model = ChatNewThreadModel(account: fixture.account, queueDraftSave: { _, _ in .queued })
+        model.setPeople([ChatThread.Person(address: "maria@example.com", name: "Maria")])
+        let words = "Lunch on Friday?"
+        try await withScreen(model) { screen in
+            #expect(ThreadChatTests.type(words, in: screen.view), "control: the field takes words")
+            try await Self.waitUntil { model.words == words }
+            try await Self.settle()
+            #expect(HostedAccessibility.activate("chatSend", in: screen.view), "control: Send takes a tap")
+            let writing = { HostedAccessibility.identifiers(in: screen.view).contains(ChatFieldMessageBubble.writingId) }
+            try await Self.waitUntil { writing() }
+            #expect(writing(), "control: the email is being written")
+            _ = Self.names(in: screen.view)?.accessibilityActivate()
+            try await Self.settle()
+            #expect(Self.topPresented(screen) == nil, "the header opens nothing meanwhile: \(Self.presentedLabels(screen))")
+            #expect(writing(), "control: still being written")
+
+            // Written: its card opens; closed unsent, the header takes a tap again.
+            backend.release.signal()
+            try await Self.waitUntil { Self.topPresented(screen) != nil }
+            let card = try #require(Self.topPresented(screen), "the card opens")
+            card.presentingViewController?.dismiss(animated: false)
+            try await Self.waitUntil { Self.topPresented(screen) == nil && !ActiveAgentTracker.shared.anyWorking }
+            try await Self.settle()
+            _ = Self.names(in: screen.view)?.accessibilityActivate()
+            try await Self.waitUntil { Self.sheetIsUp(screen) }
+            #expect(Self.sheetIsUp(screen), "the sheet opens again: \(Self.presentedLabels(screen))")
         }
     }
 
@@ -1474,7 +1523,7 @@ struct ChatNewThreadScreenTests {
         while service.reopenSnapshot != nil { service.finishReopen() }
         let model: ChatNewThreadModel
         if let draft = try await makeDraft?(fixture) {
-            model = ChatNewThreadModel(reopening: draft, account: fixture.account, queueDraftSave: { _, _ in true })
+            model = ChatNewThreadModel(reopening: draft, account: fixture.account, queueDraftSave: { _, _ in .queued })
         } else {
             model = ChatNewThreadModel(account: fixture.account)
         }
@@ -1621,7 +1670,7 @@ struct ChatNewThreadScreenTests {
     private func firstRecipientIsOwnBody() async throws {
         let fixture = try fixture()
         defer { finish(fixture) }
-        let model = ChatNewThreadModel(account: fixture.account, queueDraftSave: { _, _ in true })
+        let model = ChatNewThreadModel(account: fixture.account, queueDraftSave: { _, _ in .queued })
         let own = fixture.account.emailAddress
         try await withScreen(model) { screen in
             #expect(model.people.isEmpty, "control: nobody is picked yet")
@@ -1713,7 +1762,7 @@ struct ChatNewThreadScreenTests {
         let fixture = try fixture()
         defer { finish(fixture) }
         let recorder = QueueRecorder()
-        recorder.answer = false
+        recorder.answer = .refused
         let model = ChatNewThreadModel(account: fixture.account, queueDraftSave: { recorder.queue($0, $1) })
         try await withScreen(model) { screen in
             #expect(ThreadChatTests.type("Refused words", in: screen.view))
@@ -1781,7 +1830,7 @@ struct ChatNewThreadScreenTests {
     private func fieldOpensThePanelBody() async throws {
         let fixture = try fixture()
         defer { finish(fixture) }
-        let model = ChatNewThreadModel(account: fixture.account, queueDraftSave: { _, _ in true })
+        let model = ChatNewThreadModel(account: fixture.account, queueDraftSave: { _, _ in .queued })
         let name = ChatViewConfig.showChatActionName
         try await withScreen(model) { screen in
             #expect(!Self.panelOpen(screen), "control: the panel starts closed")
@@ -1809,7 +1858,7 @@ struct ChatNewThreadScreenTests {
         let fixture = try fixture()
         defer { finish(fixture) }
         let draft = try await savedDraft(fixture, body: "Lunch on Friday?", unreadableAttachment: true)
-        let model = ChatNewThreadModel(reopening: draft, account: fixture.account, queueDraftSave: { _, _ in true })
+        let model = ChatNewThreadModel(reopening: draft, account: fixture.account, queueDraftSave: { _, _ in .queued })
         #expect(model.attachmentLoadFailed, "control: the attachments could not be read")
         try await withScreen(model) { screen in
             try await Self.waitUntil { Self.alert(screen)?.title == ChatNewThreadView.attachmentLoadTitle }
@@ -1828,7 +1877,7 @@ struct ChatNewThreadScreenTests {
     private func importFailuresShownBody() async throws {
         let fixture = try fixture()
         defer { finish(fixture) }
-        let model = ChatNewThreadModel(account: fixture.account, queueDraftSave: { _, _ in true })
+        let model = ChatNewThreadModel(account: fixture.account, queueDraftSave: { _, _ in .queued })
         let folder = URL(fileURLWithPath: NSTemporaryDirectory())
         let readable = folder.appendingPathComponent("agenda.txt")
         let first = folder.appendingPathComponent("plan.pdf")
@@ -1889,7 +1938,7 @@ struct ChatNewThreadScreenTests {
         // screen open it: their `.fullScreenCover(item:)` of `ChatNewEmailCoverView`.
         let model = ChatNewThreadModel(
             account: fixture.account, request: MailtoRequest(to: ["Maria <maria@example.com>"]),
-            queueDraftSave: { _, _ in true })
+            queueDraftSave: { _, _ in .queued })
         let cover = ChatNewEmailCover(content: .chat(model))
         let navigationStore = NavigationStore()
         navigationStore.accounts = [fixture.account]

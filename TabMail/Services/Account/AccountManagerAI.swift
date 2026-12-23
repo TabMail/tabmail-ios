@@ -980,6 +980,51 @@ extension AccountManager {
 
     // MARK: - Reply-based Local Notification
 
+    /// The notification for a reply-tagged `header`, nil when it is not important enough to ping. Its `userInfo` and
+    /// its identifier name the email by `MessageHeader.notifiedEmail`; with none, they name no email.
+    nonisolated static func replyRequest(for header: MessageHeader) -> UNNotificationRequest? {
+        let signal = EmailNotificationBuilder.Signal(
+            senderName: header.from,
+            senderEmail: header.fromAddress,
+            subject: header.subject,
+            // Stored AI text, shown in the banner decoded from the row's entries.
+            summaryBlurb: header.shown(header.summaryBlurb),
+            actionTag: header.actionTag?.rawValue,
+            reminderContent: header.shown(header.reminderContent),
+            dueDate: header.reminderDate,
+            dueTime: header.reminderTime
+        )
+        guard EmailNotificationBuilder.isImportant(signal) else { return nil }
+        let email = header.notifiedEmail
+        let content = UNMutableNotificationContent()
+        EmailNotificationBuilder.fill(
+            content, signal: signal,
+            accountId: email?.accountId ?? "", messageId: email?.messageId ?? "",
+            observedUidValidity: header.observedUidValidity
+        )
+        let identifier = email.map {
+            EmailNotificationBuilder.identifier(accountId: $0.accountId, messageId: $0.messageId)
+        } ?? "reply_\(header.id)"
+        return UNNotificationRequest(identifier: identifier, content: content, trigger: nil)
+    }
+
+    /// The order that never leaves an email with no notification (#1997): the older banner goes only once the new one
+    /// is posted and recorded. A post that fails, a record that fails or is dropped, and a suspension anywhere in
+    /// between all keep it.
+    @MainActor
+    static func postReplacingOlderBanner(
+        post: () async throws -> Void, record: () async throws -> AIWriteOutcome,
+        withdraw: () -> Void, removeOlder: () async -> Void
+    ) async throws -> AIWriteOutcome {
+        try await post()
+        let outcome = try await record()
+        switch outcome {
+        case .written: await removeOlder()
+        case .dropped: withdraw()
+        }
+        return outcome
+    }
+
     /// Post an active local notification when a newly-processed message is
     /// reply-tagged (`EmailNotificationBuilder.isImportant`). Gate matches
     /// the NSE — reply is the single source of "important enough to ping".
@@ -995,49 +1040,36 @@ extension AccountManager {
     /// added carries the OLD message's payload — so we remove ONLY the exact request
     /// THIS call added (safe: it is the identifier this call created) and do NOT
     /// stamp. Stamping the impostor would suppress ITS own future notification.
+    ///
+    /// A row whose move into the inbox is pending names no email (`replyRequest`), so a tap only opens the app and
+    /// the buttons change nothing (#2086).
     @MainActor
     private func postReplyNotificationIfNeeded(target: AIWriteTarget) async throws {
         guard let header = try await dbPool.read({ db in try target.resolveCurrentHeader(db: db) }),
-              !header.notified else { return }
-        let signal = EmailNotificationBuilder.Signal(
-            senderName: header.from,
-            senderEmail: header.fromAddress,
-            subject: header.subject,
-            // Stored AI text, shown in the banner decoded from the row's entries.
-            summaryBlurb: header.shown(header.summaryBlurb),
-            actionTag: header.actionTag?.rawValue,
-            reminderContent: header.shown(header.reminderContent),
-            dueDate: header.reminderDate,
-            dueTime: header.reminderTime
-        )
-        guard EmailNotificationBuilder.isImportant(signal) else { return }
+              !header.notified,
+              let request = Self.replyRequest(for: header) else { return }
+        let notificationId = request.identifier
 
-        let notificationId = EmailNotificationBuilder.identifier(
-            accountId: header.accountId, messageId: header.messageId
-        )
-
-        // Remove any existing passive notification (from NSE metadata-only)
-        UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: [notificationId])
-
-        let content = UNMutableNotificationContent()
-        EmailNotificationBuilder.fill(
-            content, signal: signal,
-            accountId: header.accountId, messageId: header.messageId,
-            observedUidValidity: header.observedUidValidity
-        )
-
-        try await UNUserNotificationCenter.current().add(
-            UNNotificationRequest(identifier: notificationId, content: content, trigger: nil))
-
-        let outcome = try await dbPool.write { db in
-            try AccountManager.aiGuardedHeaderWrite(db, target: target) { msg, db in
-                msg.notified = true
-                try msg.save(db)
-            }
-        }
+        let outcome = try await Self.postReplacingOlderBanner(
+            post: { try await UNUserNotificationCenter.current().add(request) },
+            record: {
+                try await dbPool.write { db in
+                    try AccountManager.aiGuardedHeaderWrite(db, target: target) { msg, db in
+                        msg.notified = true
+                        try msg.save(db)
+                    }
+                }
+            },
+            withdraw: {
+                UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: [notificationId])
+                UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: [notificationId])
+            },
+            removeOlder: {
+                // The extension's banner keeps the push's system identifier, so it is found by content (#1997).
+                guard let email = header.notifiedEmail else { return }
+                await NotificationCleanupService.removeEmailBanners(naming: [email], keeping: notificationId)
+            })
         if outcome == .dropped {
-            UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: [notificationId])
-            UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: [notificationId])
             if DebugModeManager.isLoggingEnabled() {
                 BackgroundSyncLogger.logDebug("[AI] Reply notification dropped (identity moved) for \(target.headerId)")
             }

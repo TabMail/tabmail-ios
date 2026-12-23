@@ -529,7 +529,7 @@ struct ChatAISummariesNoticeHostedTests {
     /// Presses the alert's OK as the user does: UIKit dismisses the alert, then runs that
     /// button's own handler. An alert's action views do not answer `accessibilityActivate` in a
     /// hosted test, so this follows `UndoProviderIdentitySafetyTests.tapOK`.
-    private static func pressOK(on alert: UIAlertController) throws {
+    static func pressOK(on alert: UIAlertController) throws {
         typealias Handler = @convention(block) (UIAlertAction) -> Void
         let ok = try #require(alert.actions.first { $0.title == "OK" }, "the alert has an OK button")
         try #require(ok.responds(to: NSSelectorFromString("handler")), "UIAlertAction exposes its handler")

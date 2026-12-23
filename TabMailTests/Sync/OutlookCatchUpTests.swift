@@ -434,41 +434,17 @@ struct OutlookCatchUpTests {
         }
     }
 
-    /// More messages to read again than the folder may keep (`changeRecheckLimit`)
-    /// in a folder holding its own bookmark: this pass's additions are cut (#903),
-    /// the bookmark is dropped and a listing armed (ADR-IOS-111 amendment
-    /// 2026-11-17, #751), and the later bookmark the same read returns is not
-    /// stored. The folder re-reads from a fresh baseline, which loads the cut
-    /// arrival and heals the read state and flag the delta never delivered
-    /// (`mergeChangeRecord`, as `baselineCorrectsStoredFlags` pins). The armed
-    /// listing then makes the
-    /// repair only it can: it removes a stored row deleted on the server, which
-    /// a baseline never removes (and it loads mail below the held range).
-    @Test("An overflowed re-read list drops the bookmark: the re-baseline heals a hidden flag change, and the armed listing removes a message deleted on the server")
-    func recheckOverflowRebaselinesAndHealsAFlag() async throws {
+    /// #917: *superseded (#903, #751):* "this pass's additions are cut, the bookmark
+    /// is dropped and a listing armed".
+    @Test("An arrival that cannot be read is noted behind a long re-read list: the bookmark moves on, nothing is listed again, and later passes bring it")
+    func unreadableArrivalBehindALongListLands() async throws {
         let c = Clock()
-        try await Self.withWorld(seeds: [
-            Self.seed("f-1", in: Self.archive, at: c.daysAgo(5), isRead: true, isFlagged: true),
-            Self.seed("d-1", in: Self.archive, at: c.daysAgo(6)),
-        ]) { w, engine in
-            try w.insertRow("f-1", in: w.archive, date: c.daysAgo(5), isRead: true, isFlagged: true)
-            try w.insertRow("d-1", in: w.archive, date: c.daysAgo(6))
+        try await Self.withWorld(seeds: []) { w, _ in
             try await w.baselineAll()
-            let first = try #require(try await Self.untilListed(w, engine, w.archive).flatMap { _ in try Self.state(w, w.archive)?.lastCompletedAt })
-            // A change the delta never delivered: the phone holds a stale state.
-            try Self.setLocal(w, "f-1", in: w.archive, isRead: false, isFlagged: false)
-            let stale = try #require(try w.row("f-1", in: w.archive))
-            #expect(!stale.isRead && !stale.isFlagged, "precondition: the phone holds the stale state")
-            let storedBookmark = try #require(try w.folder(w.archive).changeCursor, "precondition: the Archive holds its own bookmark")
-
-            // A full stored list, then a real read whose own addition takes it
-            // over the limit: a new Archive message whose record needs a read by
-            // id, which answers 500, so the reader returns it to read again
-            // later, together with a later bookmark. Only that addition is cut
-            // (#903), and the later bookmark must not be stored over the drop.
-            let unreadable = (0..<SyncConfig.changeRecheckLimit).map { String(format: "rr-%04d", $0) }
-            for id in unreadable { w.server.answerBatchItem(providerMessageId: id, status: 500, body: nil) }
-            let full = FolderChangeState(tracking: true, recheck: unreadable).encoded
+            let before = try #require(try w.folder(w.archive).changeCursor, "precondition: the Archive holds its own bookmark")
+            // Ids the server no longer holds.
+            let stored = (0..<250).map { String(format: "rr-%04d", $0) }
+            let full = FolderChangeState(tracking: true, recheck: stored).encoded
             let archiveId = w.folderId(w.archive)
             try await w.pool.write { db in
                 try db.execute(sql: "UPDATE folder SET changeState = ? WHERE id = ?", arguments: [full, archiveId])
@@ -478,29 +454,17 @@ struct OutlookCatchUpTests {
             w.server.answerBatchItem(providerMessageId: "rr-new", status: 500, body: nil)
             w.server.deliver(Self.seed("rr-new", in: Self.archive, at: c.daysAgo(1)))
             try await w.read()
-            #expect(try w.folder(w.archive).changeCursor == nil, "the overflow dropped the Archive's bookmark (was \(storedBookmark)), and the read's later one was not stored")
-            #expect(try w.account().lastFullSyncAt == nil, "the overflow made the account's full sync due")
-            #expect(try Self.state(w, w.archive)?.lapsedSinceLastListing == true, "the overflow armed a listing")
-            let recheck = try w.recheck(w.archive)
-            #expect(!recheck.contains("rr-new"), "this pass's own addition was cut")
-            #expect(Set(unreadable).isSubset(of: Set(recheck)), "every stored id remains")
-            #expect(try w.row("rr-new", in: w.archive) == nil, "precondition: the cut arrival is not stored")
+            let after = try #require(try w.folder(w.archive).changeCursor, "the bookmark is kept")
+            #expect(after != before, "and moves on")
+            #expect(try w.recheck(w.archive).contains("rr-new"), "the arrival is noted")
+            #expect(try w.account().lastFullSyncAt != nil, "no listing is made due")
+            #expect(try w.row("rr-new", in: w.archive) == nil, "precondition: the arrival is not stored yet")
 
-            // Deleted on the server after the overflow; kept off the forced-500 list.
-            w.server.deleteFromOtherClient(providerMessageId: "d-1")
             w.server.answerBatchItem(
                 providerMessageId: "rr-new", status: 200, body: Self.detailBody("rr-new", in: Self.archive, at: c.daysAgo(1)))
-            try await w.baselineAll()
-            #expect(try w.row("rr-new", in: w.archive) != nil, "the re-baseline loaded the cut arrival")
-            let healed = try #require(try w.row("f-1", in: w.archive))
-            #expect(healed.isRead && healed.isFlagged, "the re-baseline healed the stale read state and flag")
-            #expect(try w.row("d-1", in: w.archive) != nil, "precondition: the re-baseline did not remove the server-side deletion")
-
-            #expect(try await Self.untilListed(w, engine, w.archive, after: first) != nil, "no new listing after the overflow")
-
-            #expect(try w.row("d-1", in: w.archive) == nil, "the armed listing removed the message deleted on the server")
-            let row = try #require(try w.row("f-1", in: w.archive))
-            #expect(row.isRead && row.isFlagged, "the healed read state and flag stay healed")
+            for _ in 0..<5 where try !w.recheck(w.archive).isEmpty { try await w.read() }
+            #expect(try w.recheck(w.archive).isEmpty)
+            #expect(try w.row("rr-new", in: w.archive) != nil, "the arrival lands")
         }
     }
 
