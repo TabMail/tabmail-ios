@@ -107,8 +107,8 @@ struct ChatRecentPeopleTests {
     @Test("Only the new email's sheet reads recent people, as it opens and in the mode it opens in; an email's Reply to sheet has none")
     func wiring() throws {
         let view = try Self.source("TabMail/Views/Chat/ChatNewThreadView.swift")
-        #expect(view.contains("accounts: fromAccounts, recentPeople: { await ChatRecentPeople.load(pool: AppDatabase.rawPool, ownAddresses: ownAddresses, demoActive: DemoModeStore.isDemoActive) }) { done, sender in"),
-                "the new email's sheet reads them from the raw pool, with the user's own addresses and the demo mode, as it opens")
+        #expect(view.contains("accounts: fromAccounts, recentPeople: { await ChatRecentPeople.load(pool: AppDatabase.rawPool, demoActive: DemoModeStore.isDemoActive) }) { done, sender in"),
+                "the new email's sheet reads them from the raw pool, in the demo mode, as it opens")
         let thread = try Self.source("TabMail/Views/Chat/ChatThreadView.swift")
         #expect(thread.contains("ChatReplyToSheet("), "control: the email's chat opens the sheet")
         #expect(!thread.contains("recentPeople"), "the Reply to sheet has no Recent section")
@@ -121,7 +121,7 @@ struct ChatRecentPeopleTests {
                 "GRDB's own read: never the async read that runs the staging merge first")
         #expect(!reader.contains("NSEDataBridge") && !reader.contains("mergeIfStagingPending"),
                 "nor the staging merge itself")
-        #expect(reader.contains("return try SearchView.recentHeaders(db, folderIds: sentFolderIds, budget: scanCount)"),
+        #expect(reader.contains("let sent = try SearchView.recentHeaders(db, folderIds: sentFolderIds, budget: scanCount)"),
                 "each Sent folder's newest on its own index, then the newest of those")
         // Database writes and saves by name: the word "insert" alone also matches the Set the reader dedupes with.
         let stores = ["write", "UserDefaults", ".insert(db", ".save(db", ".update(db", ".upsert(db"].filter { reader.contains($0) }
@@ -162,6 +162,12 @@ struct ChatRecentPeopleLoadTests {
         try FolderEpochTestFixture.insertFolder(accountId: ChatRecentPeopleTests.account, path: "Sent", role: .sent, pool: pool)
         try FolderEpochTestFixture.insertFolder(accountId: Self.other, path: Self.otherSent, role: .sent, pool: pool)
         try FolderEpochTestFixture.insertFolder(accountId: Self.other, path: "Sent", role: .custom, pool: pool)
+        // The user's own addresses are the accounts' (`ChatRecentPeopleTests.own`), as set up: one with capitals.
+        try pool.write { db in
+            for (id, address) in [(ChatRecentPeopleTests.account, "me@example.com"), (Self.other, "Me@Company.com")] {
+                try db.execute(sql: "UPDATE account SET emailAddress = ? WHERE id = ?", arguments: [address, id])
+            }
+        }
         return Fixture(pool: pool, directory: directory, previous: previous)
     }
 
@@ -188,8 +194,22 @@ struct ChatRecentPeopleLoadTests {
             T.email("d1", to: "draft@example.com", minutesAgo: 2, folder: "Drafts"),
             T.email("a1", to: "archived@example.com", minutesAgo: 3, folder: "Archive"),
         ], fixture)
-        let people = await ChatRecentPeople.load(pool: fixture.pool, ownAddresses: T.own, demoActive: false)
+        let people = await ChatRecentPeople.load(pool: fixture.pool, demoActive: false)
         #expect(people.map(\.address) == ["sam@example.com", "maria@example.com", "jordan@example.com"])
+    }
+
+    @Test("The user's own addresses, every account's and with whatever capitals, are never listed, a calendar-only account's included")
+    func neverTheUser() async throws {
+        let fixture = try fixture()
+        defer { finish(fixture) }
+        typealias T = ChatRecentPeopleTests
+        _ = try FolderEpochTestFixture.makeAccount(id: "chat-recent-people-calendar", provider: .caldav, pool: fixture.pool)
+        try await insert([
+            T.email("s1", to: "maria@example.com", cc: "me@company.com, chat-recent-people-calendar@example.com",
+                    bcc: "ME@example.com", minutesAgo: 1),
+        ], fixture)
+        let people = await ChatRecentPeople.load(pool: fixture.pool, demoActive: false)
+        #expect(people.map(\.address) == ["maria@example.com"])
     }
 
     @Test("Read again each time: a newer sent email shows on the next read")
@@ -199,10 +219,10 @@ struct ChatRecentPeopleLoadTests {
         typealias T = ChatRecentPeopleTests
         let pool = fixture.pool
         try await insert([T.email("s1", to: "maria@example.com", minutesAgo: 30)], fixture)
-        let before = await ChatRecentPeople.load(pool: pool, ownAddresses: T.own, demoActive: false)
+        let before = await ChatRecentPeople.load(pool: pool, demoActive: false)
         #expect(before.map(\.address) == ["maria@example.com"], "control")
         try await insert([T.email("s2", to: "sam@example.com", minutesAgo: 1)], fixture)
-        let after = await ChatRecentPeople.load(pool: pool, ownAddresses: T.own, demoActive: false)
+        let after = await ChatRecentPeople.load(pool: pool, demoActive: false)
         #expect(after.map(\.address) == ["sam@example.com", "maria@example.com"])
     }
 
@@ -216,13 +236,13 @@ struct ChatRecentPeopleLoadTests {
             T.email("s1", to: "maria@example.com", minutesAgo: 30),
             T.email("i1", to: "me@example.com", cc: "inbox-cc@example.com", minutesAgo: 1, folder: "INBOX"),
         ], fixture)
-        let noDemoFolder = await ChatRecentPeople.load(pool: pool, ownAddresses: T.own, demoActive: true)
+        let noDemoFolder = await ChatRecentPeople.load(pool: pool, demoActive: true)
         #expect(noDemoFolder.isEmpty, "no demo Sent folder reads nothing, not every folder: \(noDemoFolder.map(\.address))")
 
         _ = try FolderEpochTestFixture.makeAccount(id: DemoSeed.demoAccountId, provider: .imap, pool: fixture.pool)
         try FolderEpochTestFixture.insertFolder(accountId: DemoSeed.demoAccountId, path: "Sent", role: .sent, pool: fixture.pool)
         try await insert([T.email("demo1", to: "demo-person@example.com", minutesAgo: 60, accountId: DemoSeed.demoAccountId)], fixture)
-        let demo = await ChatRecentPeople.load(pool: pool, ownAddresses: T.own, demoActive: true)
+        let demo = await ChatRecentPeople.load(pool: pool, demoActive: true)
         #expect(demo.map(\.address) == ["demo-person@example.com"])
     }
 
@@ -237,8 +257,7 @@ struct ChatRecentPeopleLoadTests {
             T.email("demo1", to: "demo-person@example.com", minutesAgo: 1, accountId: DemoSeed.demoAccountId),
             T.email("s1", to: "maria@example.com", minutesAgo: 30),
         ], fixture)
-        let real = await ChatRecentPeople.load(pool: fixture.pool, ownAddresses: T.own,
-                                               demoActive: false, scanCount: 1)
+        let real = await ChatRecentPeople.load(pool: fixture.pool, demoActive: false, scanCount: 1)
         #expect(real.map(\.address) == ["maria@example.com"])
     }
 
@@ -252,9 +271,9 @@ struct ChatRecentPeopleLoadTests {
         headers.append(T.email("o1", to: "sam@example.com", minutesAgo: Double(scan + 10), accountId: Self.other, folder: Self.otherSent))
         try await insert(headers, fixture)
         let pool = fixture.pool
-        let people = await ChatRecentPeople.load(pool: pool, ownAddresses: T.own, demoActive: false)
+        let people = await ChatRecentPeople.load(pool: pool, demoActive: false)
         #expect(people.map(\.address) == ["maria@example.com"], "Sam's email is older than the newest \(scan)")
-        let wider = await ChatRecentPeople.load(pool: pool, ownAddresses: T.own, demoActive: false, scanCount: scan + 1)
+        let wider = await ChatRecentPeople.load(pool: pool, demoActive: false, scanCount: scan + 1)
         #expect(wider.map(\.address) == ["maria@example.com", "sam@example.com"], "control: one more email reaches Sam")
     }
 
@@ -269,9 +288,9 @@ struct ChatRecentPeopleLoadTests {
             T.email("s3", to: "jordan@example.com", minutesAgo: 3),
         ], fixture)
         let pool = fixture.pool
-        let two = await ChatRecentPeople.load(pool: pool, ownAddresses: T.own, demoActive: false, scanCount: 2)
+        let two = await ChatRecentPeople.load(pool: pool, demoActive: false, scanCount: 2)
         #expect(two.map(\.address) == ["maria@example.com", "sam@example.com"])
-        let all = await ChatRecentPeople.load(pool: pool, ownAddresses: T.own, demoActive: false, scanCount: 3)
+        let all = await ChatRecentPeople.load(pool: pool, demoActive: false, scanCount: 3)
         #expect(all.map(\.address) == ["maria@example.com", "sam@example.com", "jordan@example.com"], "control")
     }
 
@@ -283,7 +302,7 @@ struct ChatRecentPeopleLoadTests {
         let count = ChatViewConfig.recentPeopleCount
         let headers = (0...count).map { T.email("s\($0)", to: "person\($0)@example.com", minutesAgo: Double($0 + 1)) }
         try await insert(headers, fixture)
-        let people = await ChatRecentPeople.load(pool: fixture.pool, ownAddresses: T.own, demoActive: false)
+        let people = await ChatRecentPeople.load(pool: fixture.pool, demoActive: false)
         let expected = (0..<count).map { "person\($0)@example.com" }
         #expect(people.map(\.address) == expected)
     }
@@ -295,7 +314,7 @@ struct ChatRecentPeopleLoadTests {
         defer { try? FileManager.default.removeItem(at: directory) }
         // A database with no tables: the read throws.
         let empty = try DatabasePool(path: directory.appendingPathComponent("empty.sqlite").path)
-        let people = await ChatRecentPeople.load(pool: empty, ownAddresses: ChatRecentPeopleTests.own, demoActive: false)
+        let people = await ChatRecentPeople.load(pool: empty, demoActive: false)
         #expect(people.isEmpty)
         try empty.close()
     }

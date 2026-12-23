@@ -2752,7 +2752,7 @@ by `ChatSwipeTests.bubbleSwipeWiring` and `ChatReplyFieldTests.recipientsWiring`
      across the folders whose role is Sent, newest first, each once, at most
      `ChatViewConfig.recentPeopleCount`, each under the newest name a sent email's recipient fields
      give them (else the part of the address before the @; a sent email's From is the user and names
-     nobody), never the user's own addresses. Each Sent folder's newest are read on its own
+     nobody), never the user's own addresses (every account's, from the same read, #1260). Each Sent folder's newest are read on its own
      (folderId, date) index and the newest of those kept (`SearchView.recentHeaders`), so no read
      sorts a whole Sent history; with no Sent folder nothing is read. The read takes the raw GRDB
      pool (`AppDatabase.rawPool`), as the search's local pass does, so it never waits for the

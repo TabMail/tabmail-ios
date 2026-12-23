@@ -1575,8 +1575,8 @@ struct ChatNewThreadScreenTests {
         model.setPeople([ChatThread.Person(address: "maria@example.com", name: "Maria")])
         try await withScreen(model) { screen in
             // The user's addresses are every account's: this email's account and the other one.
-            // The screen reads them as it opens (`loadOwnAddresses`). This read is the test's own:
-            // it confirms both accounts are in the database the screen reads, so a sheet that
+            // This read is the test's own:
+            // it confirms both accounts are in the database the sheet reads, so a sheet that
             // refused the user's addresses would have had them to refuse.
             let ownAddresses = [fixture.account.emailAddress, otherAccount.emailAddress]
             try await Self.waitUntil { try await Set(Self.accountAddresses()).isSuperset(of: ownAddresses) }
