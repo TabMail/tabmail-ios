@@ -158,7 +158,7 @@ struct VanishedFolderPurgeTests {
             withUnsafeCurrentTask { $0?.cancel() }
         }
 
-        try? await SyncEngine().fullSync(account: account, provider: mock)
+        _ = try? await SyncEngine().fullSync(account: account, provider: mock)
 
         let atListing = linksAtListing.withLock { $0 }
         #expect(atListing == [kept], "a sync that stops here leaves the removed folder's link: \(String(describing: atListing))")
