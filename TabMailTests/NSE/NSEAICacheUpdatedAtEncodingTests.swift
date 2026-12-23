@@ -270,12 +270,53 @@ extension NSEAICacheUpdatedAtEncodingTests {
         #expect(cached?.actionTag == .reply)
         #expect(cached?.rfc822MessageId == Self.rfc822, "the fallback leg did not store the Message-ID it made the key from")
         #expect(abs((cached?.updatedAt.timeIntervalSince1970 ?? 0) - processedAt) < 0.002)
-        #expect(try await pool.read { try MessageHeader.fetchOne($0) } != nil)
+        #expect(try await pool.read { try MessageHeader.fetchOne($0) }?.actionTag == .reply)
+        #expect(try await queuedTags(pool) == ["reply"], "the tag the new row took is queued")
         #expect(try await q.read { try Int.fetchOne($0, sql: "SELECT COUNT(*) FROM nse_processed_message") } == 0)
 
         try await deleteHeadersKeepingTheMergedDate(pool)
         await purge(pool)
         #expect(try await entryExists(pool) == fresh)
+    }
+
+    private func queuedTags(_ pool: DatabasePool) async throws -> [String] {
+        try await pool.read { try String.fetchAll($0, sql: "SELECT tagValue FROM pendingOperation WHERE type = 'setTag'") }
+    }
+
+    /// An archived email's row keeps its Inbox id until its move is sent, and after a UIDVALIDITY
+    /// reset the server can give that number to a new email. The new email's row is not inserted
+    /// over it, so its tag was not written and is not queued.
+    @Test("A staged tag whose new row finds its id taken by another email is not queued, and leaves that email alone")
+    func takenRowIdQueuesNoTag() async throws {
+        let (dir, pool, previous, q, path) = try openScenario()
+        defer {
+            AppDatabase.shared.withLock { $0 = previous }
+            TestDatabaseTeardown.retire(pools: [pool], queues: [q], directory: dir)
+        }
+        var other = MessageHeader(
+            messageId: Self.messageId, subject: "The archived email", from: "Bob", fromAddress: "bob@example.com",
+            to: "user@example.com", date: Date(), snippet: "", folderId: "\(Self.accountId):INBOX",
+            accountId: Self.accountId, folderPath: "INBOX", isInInbox: true)
+        other.rfc822MessageId = "another-email@example.com"
+        let holder = other
+        try await pool.write { db in
+            try Folder(name: "Archive", path: "Archive", role: .archive, accountId: Self.accountId).insert(db)
+            try holder.insert(db)
+            try db.execute(
+                sql: "UPDATE messageHeader SET folderId = ?, folderPath = 'Archive', isInInbox = 0 WHERE id = ?",
+                arguments: ["\(Self.accountId):Archive", holder.id])
+        }
+        try stageRow(q, processedAt: Date().timeIntervalSince1970, aiCompleted: true)
+        await NSEDataBridge.mergeNSEStagingData(stagingPathOverride: path)
+
+        let rows = try await pool.read { try MessageHeader.fetchAll($0) }
+        #expect(rows.map(\.id) == [holder.id], "control: the staged email's row was not inserted")
+        #expect(rows.first?.subject == "The archived email")
+        #expect(rows.first?.actionTag == nil)
+        let key = cacheKey
+        #expect(try await pool.read { try MessageAICache.fetchOne($0, key: key) }?.actionTag == .reply,
+                "control: the merge reached the staged email's tag")
+        #expect(try await queuedTags(pool) == [])
     }
 
     @Test("A staged result updates exactly the AI fields that changed and keeps every peer field",
