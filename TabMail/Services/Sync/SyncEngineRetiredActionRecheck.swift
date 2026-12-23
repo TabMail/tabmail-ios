@@ -116,6 +116,21 @@ extension SyncEngine {
     /// retired actions' message ids on the re-read lists of the folders they
     /// named, or arm the catch-up where a re-read cannot name them.
     nonisolated static func recheckRetiredActions(db: Database) throws -> RetiredActionRecheckSummary {
+        let rows = try Row.fetchAll(db, sql: """
+            SELECT accountId, folderPath, destinationPath, type, messageIdsJSON
+            FROM pendingOperation ORDER BY queuePosition
+            """)
+        return try recheckRetired(operationRows: rows, db: db)
+    }
+
+    /// The step `recheckRetiredActions` takes for each retired action, for the
+    /// given rows (each with `accountId`, `folderPath`, `destinationPath`, `type`
+    /// and `messageIdsJSON`): put their message ids on the re-read lists of the
+    /// folders they named, or arm the catch-up where a re-read cannot name them.
+    /// Also taken when the queue retires one read, flag or label change the
+    /// server kept refusing (`AccountOperationExecutor.settleProviderFailure`,
+    /// ios#946), so the change's optimistic state on the device is read again.
+    nonisolated static func recheckRetired(operationRows rows: [Row], db: Database) throws -> RetiredActionRecheckSummary {
         var summary = RetiredActionRecheckSummary()
         // An account whose ids name one message across folders, with a change
         // bookmark of its own; and an account whose ids are mailbox-local (a UID
@@ -154,10 +169,6 @@ extension SyncEngine {
         var dropFolderIds = Set<String>()
         var dropAccountIds = Set<String>()
 
-        let rows = try Row.fetchAll(db, sql: """
-            SELECT accountId, folderPath, destinationPath, type, messageIdsJSON
-            FROM pendingOperation ORDER BY queuePosition
-            """)
         for row in rows {
             guard let accountId = rawString(row, "accountId") else { continue }
             let local = mailboxLocal.contains(accountId)

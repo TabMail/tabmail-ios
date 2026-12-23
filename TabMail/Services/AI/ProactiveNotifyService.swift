@@ -269,13 +269,7 @@ actor ProactiveNotifyService {
         // from the phone's calendar (an instant split, not a stored Gregorian day).
         let calendar = Calendar.current
         for (fireDate, reminder) in toSchedule {
-            let content = UNMutableNotificationContent()
-            content.title = "Reminder"
-            let dueLabel = ReminderBuilder.formatDueLabelForCard(reminder) ?? "Upcoming"
-            content.body = "\(dueLabel): \(reminder.shownContent)"
-            content.sound = .default
-            content.userInfo = ["hash": reminder.hash, "messageId": reminder.messageId ?? "", "source": reminder.source]
-
+            let content = Self.dueContent(for: reminder, fallbackLabel: "Upcoming")
             let components = calendar.dateComponents([.year, .month, .day, .hour, .minute], from: fireDate)
             let trigger = UNCalendarNotificationTrigger(dateMatching: components, repeats: false)
             let request = UNNotificationRequest(identifier: "due_\(reminder.hash)", content: content, trigger: trigger)
@@ -325,13 +319,7 @@ actor ProactiveNotifyService {
             guard dateTime < now else { continue }
             guard !ReachedOutStore.hasNotified(hash: r.hash) else { continue }
 
-            let content = UNMutableNotificationContent()
-            content.title = "Reminder"
-            let dueLabel = ReminderBuilder.formatDueLabelForCard(r) ?? "Overdue"
-            content.body = "\(dueLabel): \(r.shownContent)"
-            content.sound = .default
-            content.userInfo = ["hash": r.hash, "messageId": r.messageId ?? "", "source": r.source]
-
+            let content = Self.dueContent(for: r, fallbackLabel: "Overdue")
             let request = UNNotificationRequest(identifier: "overdue_\(r.hash)", content: content, trigger: nil)
 
             do {
@@ -347,6 +335,55 @@ actor ProactiveNotifyService {
         if delivered {
             recordReachout()
         }
+    }
+
+    // MARK: - Notification Content
+
+    /// The content of a due (scheduled) or overdue reminder. It names the reminder's email the way every email
+    /// notification does, so a tap opens it (`MessageDetailViewModel.resolveProviderTap`).
+    static func dueContent(for reminder: Reminder, fallbackLabel: String) -> UNMutableNotificationContent {
+        let content = UNMutableNotificationContent()
+        content.title = "Reminder"
+        let dueLabel = ReminderBuilder.formatDueLabelForCard(reminder) ?? fallbackLabel
+        content.body = "\(dueLabel): \(reminder.shownContent)"
+        content.sound = .default
+        var info: [AnyHashable: Any] = [
+            "hash": reminder.hash, "messageId": reminder.email?.messageId ?? "", "source": reminder.source,
+        ]
+        if let email = reminder.email { info["accountId"] = email.accountId }
+        content.userInfo = info
+        return content
+    }
+
+    /// The notification for a new reply reminder. Its `userInfo` and its identifier name the email by the pair the tap,
+    /// the action buttons (`NotificationActionRouter`) and the clear on read or on leaving the inbox
+    /// (`NSEDataBridge.clearNotifications`) look up: the account and the provider's message id, never `MessageHeader.id`.
+    static func nudgeRequest(for r: Reminder, header: MessageHeader?) -> UNNotificationRequest {
+        let content = UNMutableNotificationContent()
+        EmailNotificationBuilder.fill(
+            content,
+            signal: EmailNotificationBuilder.Signal(
+                senderName: r.from ?? header?.from ?? "",
+                senderEmail: header?.fromAddress,
+                subject: r.subject ?? header?.subject ?? "",
+                summaryBlurb: header.flatMap { $0.shown($0.summaryBlurb) },
+                actionTag: r.action,
+                reminderContent: r.shownContent,
+                dueDate: r.dueDate,
+                dueTime: r.dueTime
+            ),
+            accountId: r.email?.accountId ?? "",
+            messageId: r.email?.messageId ?? "",
+            observedUidValidity: header?.observedUidValidity
+        )
+        var info = content.userInfo
+        info["hash"] = r.hash
+        info["source"] = r.source
+        content.userInfo = info
+        let identifier = r.email.map {
+            EmailNotificationBuilder.identifier(accountId: $0.accountId, messageId: $0.messageId)
+        } ?? "nudge_\(r.hash)"
+        return UNNotificationRequest(identifier: identifier, content: content, trigger: nil)
     }
 
     // MARK: - Notification Delivery
@@ -367,35 +404,7 @@ actor ProactiveNotifyService {
                 }
             }()
 
-            let content = UNMutableNotificationContent()
-            EmailNotificationBuilder.fill(
-                content,
-                signal: EmailNotificationBuilder.Signal(
-                    senderName: r.from ?? header?.from ?? "",
-                    senderEmail: header?.fromAddress,
-                    subject: r.subject ?? header?.subject ?? "",
-                    summaryBlurb: header.flatMap { $0.shown($0.summaryBlurb) },
-                    actionTag: r.action,
-                    reminderContent: r.shownContent,
-                    dueDate: r.dueDate,
-                    dueTime: r.dueTime
-                ),
-                accountId: header?.accountId ?? "",
-                messageId: r.messageId ?? "",
-                observedUidValidity: header?.observedUidValidity
-            )
-            var info = content.userInfo
-            info["hash"] = r.hash
-            info["source"] = r.source
-            content.userInfo = info
-
-            let identifier: String = {
-                if let accountId = header?.accountId, let messageId = r.messageId, !messageId.isEmpty {
-                    return EmailNotificationBuilder.identifier(accountId: accountId, messageId: messageId)
-                }
-                return "nudge_\(r.hash)"
-            }()
-            let request = UNNotificationRequest(identifier: identifier, content: content, trigger: nil)
+            let request = Self.nudgeRequest(for: r, header: header)
 
             do {
                 try await center.add(request)
