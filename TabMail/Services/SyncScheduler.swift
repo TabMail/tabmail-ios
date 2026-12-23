@@ -399,6 +399,29 @@ final class SyncScheduler {
         )
     }
 
+    /// Drop every connection a stay in the background may have killed, before stage 1 reads.
+    ///
+    /// Same gate as `syncStartup`'s step 1. In continuous-foreground, connections are live:
+    /// marking providers dirty drains IMAP pools, kills IDLE, and force-reconnects the
+    /// DeviceSync WebSocket — all wasted. Genuine WiFi↔cellular reconnects are
+    /// NetworkMonitor's job.
+    ///
+    /// The first start after the user opened the app keeps its connections too: they are the
+    /// ones the launch is making right now, and dropping one failed that account's first sync
+    /// (#2084). Asked here, where they would be dropped, so an app that went to the background
+    /// since the start began still drops them.
+    func dropConnectionsIfStale(runResumeRecovery: Bool) async {
+        guard runResumeRecovery else {
+            BackgroundSyncLogger.log("syncTask: markAllProvidersDirty SKIPPED (foreground — connections live)")
+            return
+        }
+        guard !DatabaseSuspension.takeFreshLaunch() else {
+            BackgroundSyncLogger.log("syncTask: markAllProvidersDirty SKIPPED (fresh launch — connections are being made)")
+            return
+        }
+        await manager.markAllProvidersDirty(reason: "connections may be stale")
+    }
+
     // MARK: - Unified Sync Startup
 
     enum DrainMode {
@@ -572,17 +595,8 @@ final class SyncScheduler {
         // If offline, sync returns quickly. If slow server, drain still proceeds.
         let syncTask = Task { [self] in
             let syncT0 = CFAbsoluteTimeGetCurrent()
-            // Same gate as step1. In continuous-foreground, connections are live: marking
-            // providers dirty drains IMAP pools, kills IDLE, and force-reconnects the
-            // DeviceSync WebSocket — all wasted, and the source of the spurious
-            // "[DeviceSync] Force reconnect — network interface changed" storms on a stable
-            // foreground network. Genuine WiFi↔cellular reconnects are NetworkMonitor's job.
-            if runResumeRecovery {
-                await manager.markAllProvidersDirty()
-                BackgroundSyncLogger.log("syncTask[+\(Int((CFAbsoluteTimeGetCurrent() - syncT0)*1000))ms]: markAllProvidersDirty done")
-            } else {
-                BackgroundSyncLogger.log("syncTask: markAllProvidersDirty SKIPPED (foreground — connections live)")
-            }
+            await dropConnectionsIfStale(runResumeRecovery: runResumeRecovery)
+            BackgroundSyncLogger.log("syncTask[+\(Int((CFAbsoluteTimeGetCurrent() - syncT0)*1000))ms]: connections checked")
             async let pendingDrain: Void = { _ = await self.drainPendingSyncs() }()
             async let syncAll: Void = { await self.backgroundPoll(inboxOnly: inboxOnly) }()
             _ = await (pendingDrain, syncAll)

@@ -130,6 +130,9 @@ extension AccountManager {
     /// unchanged; ADR-IOS-114 decision 10). Where the Send-time summary would run, it is kept as the
     /// user's words with the queue write (`SentEmailSummary.writeTextVersion`), apart from the
     /// summary, which is made all the same.
+    ///
+    /// `sentWordsKey`: the chat whose reply field asked for this email, while it keeps the words it
+    /// sent (`ChatFieldWords.keepsSentWords`); they are deleted with the queue write.
     @discardableResult
     nonisolated func queueSend(
         draft: DraftMessage,
@@ -145,6 +148,7 @@ extension AccountManager {
         instanceEpoch: String,
         holdsForUndo: Bool = true,
         textVersion: String? = nil,
+        sentWordsKey: String? = nil,
         summaryService: AIService = .shared
     ) async throws -> (outboxId: String, holdUntil: Date?) {
         let isDemo = account.id == DemoSeed.demoAccountId
@@ -170,7 +174,8 @@ extension AccountManager {
             draftId: draftId,
             instanceEpoch: instanceEpoch,
             holdsForUndo: holdsForUndo,
-            textVersion: writtenTextVersion
+            textVersion: writtenTextVersion,
+            sentWordsKey: sentWordsKey
         )
         if DebugModeManager.isLoggingEnabled() {
             if result.deduped {
@@ -281,7 +286,8 @@ extension AccountManager {
         draftId: String,
         instanceEpoch: String,
         holdsForUndo: Bool = true,
-        textVersion: String? = nil
+        textVersion: String? = nil,
+        sentWordsKey: String? = nil
     ) async throws -> (outboxId: String, deduped: Bool, holdUntil: Date?, changedOriginalHeaderId: String?) {
         guard !instanceEpoch.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             throw OutboxAdmissionError.invalidInstanceEpoch
@@ -375,6 +381,9 @@ extension AccountManager {
                 let senderEmail = try Account.fetchOne(db, key: accountId)?.emailAddress
                 row.sentMessageId = AccountManager.generateMessageId(senderEmail: senderEmail ?? "user@tabmail.local")
                 let changedOriginalHeaderId = try Self.markOriginalAtQueue(&row, db: db)
+                // The reply field's words that asked for this email go as it is queued, so a restart
+                // never brings back words already sent, nor loses words that were not (ADR-IOS-117).
+                if let sentWordsKey { try ChatFieldWords.deleteKept(sentWordsKey, db: db) }
                 try row.insert(db)
                 // The text version already in hand goes in with the row as the user's words, so
                 // the chat's Sending bubble never reads "Summarizing" for it
@@ -786,15 +795,17 @@ extension AccountManager {
             //    'queued' indefinitely without incrementing retryCount. Resolves on its own.
             // 3. Permanent (auth, command rejected, a TLS handshake that failed):
             //    increment retryCount, mark 'failed' after 3 attempts so user can retry or move it to Drafts.
-            if !(error is CancellationError) && !SyncEngine.isConnectionError(error) {
-                BackgroundSyncLogger.logError("Send failed for \(current.id): \(error.textFreeSummary)", source: "outbox:\(current.accountId)")
-            }
-            let errorDesc = String(describing: error)
             let isFatal = Self.isFatalSendError(error)
             let isTransient = !isFatal && Self.isTransientSendError(error)
             let newRetryCount = isTransient ? current.retryCount : current.retryCount + 1
             let shouldAutoRetry = !isFatal && (isTransient || newRetryCount < 3)
             let newStatus = shouldAutoRetry ? OutboxStatus.queued.rawValue : OutboxStatus.failed.rawValue
+            // Always for a row that ends Failed: its text on screen does not name the error.
+            if !shouldAutoRetry || (!(error is CancellationError) && !SyncEngine.isConnectionError(error)) {
+                BackgroundSyncLogger.logError("Send failed for \(current.id): \(error.textFreeSummary)", source: "outbox:\(current.accountId)")
+            }
+            // Only a failed row shows its text (`OutboxView`); a queued one keeps the error's own.
+            let errorDesc = shouldAutoRetry ? String(describing: error) : Self.failedSendLine(error)
 
             do {
                 try await retryWrite(dbPool, label: "Outbox") { db in
@@ -862,6 +873,46 @@ extension AccountManager {
             }
         }
         return false
+    }
+
+    /// The line a failed Outbox row shows: plain words and what to do next, never a library's own
+    /// text. The log names the error (`Error.textFreeSummary`). A mail server that refused the message is
+    /// quoted (`serverReason`): a daily limit or blocked content is only in its words.
+    nonisolated static func failedSendLine(_ error: any Error) -> String {
+        if let refusal = error as? IMAPTransportSecurityError { return refusal.description }
+        switch error {
+        case SMTPError.tlsFailed:
+            return InboxErrorBanner.encryptionMessage
+        case SMTPError.invalidEmailAddress:
+            return "An address isn't valid. Move the message to Drafts to correct it."
+        case SMTPError.messageTooLarge:
+            return "The message is too large for your mail server. Move it to Drafts to make it smaller."
+        case SMTPError.authenticationFailed:
+            return Self.sendSignInRefusedLine
+        case AuthError.refreshFailed:
+            // A refused grant and an outage of the sign-in service both arrive as this: claim no refusal.
+            return "TabMail couldn't sign in to your mail account. Check the account in Settings, then retry."
+        case let refusal as SMTPSendError where refusal.response != nil:
+            guard let reason = refusal.response.flatMap(serverReason) else {
+                return "Your mail server didn't accept the message. Check the addresses, then retry or move it to Drafts."
+            }
+            return "Your mail server didn't accept the message. It said: \"\(reason)\"."
+        default:
+            if InboxErrorBanner.isSignInError(error) { return Self.sendSignInRefusedLine }
+            return "The message couldn't be sent. Retry, or move it to Drafts."
+        }
+    }
+    nonisolated private static let sendSignInRefusedLine =
+        "Your mail server refused the sign-in. Check the account in Settings, then retry."
+
+    /// The words of a mail server's reply, its lines joined, without the reply code ("550-") and the
+    /// enhanced status code ("5.4.5") that start each line. `nil` when no words are left.
+    nonisolated private static func serverReason(_ response: SMTPResponse) -> String? {
+        let words = response.message.split(whereSeparator: \.isNewline)
+            .map { $0.replacing(#/^\d{3}(?:[ -]\s*|$)(?:\d\.\d{1,3}\.\d{1,3}(?:\s+|$))?/#, with: "") }
+            .joined(separator: " ")
+            .trimmingCharacters(in: CharacterSet(charactersIn: ".").union(.whitespaces))
+        return words.contains(where: \.isLetter) ? words : nil
     }
 
     /// Classify whether a send error is transient (will resolve on its own) vs permanent.

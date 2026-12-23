@@ -308,6 +308,8 @@ actor MockEmailProvider: EmailProvider {
     func setProgressTotalAnswer(_ answer: ProgressTotal) { progressTotalAnswer = answer }
     func progressTotal(crawling: Bool) async -> ProgressTotal { progressTotalAnswer }
 
+    func setFolders(_ folders: [FolderInfo]) { fetchFoldersResult = folders }
+
     func fetchFolders() async throws -> [FolderInfo] {
         callLog.append("fetchFolders")
         if let error = fetchFoldersThrows { throw error }

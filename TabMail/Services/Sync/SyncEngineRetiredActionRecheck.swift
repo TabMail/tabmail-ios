@@ -76,12 +76,9 @@ import GRDB
 //   not a JSON list): its folder's catch-up is armed, or every folder's of the
 //   account when its folder does not resolve. The same for a move, read/flag or
 //   user-label row whose folder no longer exists. Never skipped silently.
-// Every retired id is kept, whatever `SyncConfig.changeRecheckLimit`: the set
-// is finite and written once, and each pass reads at most the per-pass budget
-// (`SyncConfig.changeRereadBudgetPerPass`), so a long list drains over passes.
-// The catch-up is not armed for them (it never corrects labels). The apply
-// never cuts an id already stored; it cuts only a pass's own additions that
-// take a list over the limit (ADR-IOS-111, amendment 2026-11-15, #903).
+// Every retired id is kept, and each pass reads as many as it has time for
+// (`rereadNotedMessages`), so a long list drains over passes.
+// The catch-up is not armed for them (it never corrects labels).
 //
 // The ids are the queue's own: the provider's id for the message in the folder
 // the action was queued on. A drained move re-addresses the queued rows after it

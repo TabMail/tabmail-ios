@@ -572,7 +572,7 @@ struct DeviceSyncConnectTests {
 
             switch ending {
             case .replacement:
-                sync.forceReconnect()
+                sync.forceReconnect(reason: "test")
                 await waitUntil { script.isTokenHeld(2) }
                 let replacementHeld = script.isTokenHeld(2)
                 try #require(replacementHeld, "the replacement waits at its own token")

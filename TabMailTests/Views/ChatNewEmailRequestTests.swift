@@ -315,7 +315,7 @@ struct ChatNewEmailRequestTests {
         #expect(Self.count("listPresentationWriter?.isUp =", in: inbox) == 1,
                 "and only as that changes: a screen pushed over the list hides the list, not its Search")
         let navigation = try Self.source("TabMail/Views/MailNavigationView.swift")
-        #expect(Self.count("emailsOpenBeside: sizeClass == .regular) .environment(\\.listPresentationWriter, listPresentation)", in: navigation) == 1,
+        #expect(Self.count("emailsOpenBeside: sizeClass == .regular, accountPushed: pushedShowsAccount) .environment(\\.listPresentationWriter, listPresentation)", in: navigation) == 1,
                 "the list column writes the state")
         // Every screen that opens in the detail column reads it: the selected email and an email
         // pill's email. Nothing in the list column does, so an email opened in Search still takes one.

@@ -254,6 +254,9 @@ struct ChatFieldFill: Equatable {
         case said(String)
         /// An on-device dictation starts: its live transcript adds to the words as they are now.
         case startHearing
+        /// The chat's stored words, read into a field nothing changed yet (`ChatFieldWords.load`).
+        /// A dictation that started before they came adds to them.
+        case restored(String)
         /// The live transcript so far. Dropped if anything else changed the words since the
         /// transcript's last write (the change counter).
         case heard(String)
@@ -282,10 +285,6 @@ struct ChatFieldFill: Equatable {
         case notWritten
     }
 
-    /// The words to keep for the chat (`ChatFieldWords`): the words, except a send's still in
-    /// flight (they are up as the user's bubble).
-    var unsent: String { holdsSentWords ? "" : words }
-
     /// The only way the words change.
     mutating func apply(_ change: Change) {
         let before = words
@@ -297,6 +296,9 @@ struct ChatFieldFill: Equatable {
         case .startHearing:
             hearing = Hearing(base: words, at: changes)
             return
+        case let .restored(text):
+            words = text
+            if hearing != nil { hearing = Hearing(base: text, at: changes + 1) }
         case let .heard(transcript):
             guard let hearing, hearing.at == changes else { self.hearing = nil; return }
             words = DictationController.appending(transcript, to: hearing.base)
@@ -558,6 +560,13 @@ extension AgentToolRouter.ComposeRequest {
     /// (`ComposeView.openedOn`): the chat's `composeScreen(answering:)`; nil on any other screen.
     @MainActor
     func composeView(account: Account?, openedOn: ComposeScreen? = nil, onOutcome: @escaping @MainActor (ComposeOutcome) -> Void) -> ComposeView {
+        var card = card(account: account, openedOn: openedOn, onOutcome: onOutcome)
+        card.fieldWordsKey = outcomeState.fieldWordsKey
+        return card
+    }
+
+    @MainActor
+    private func card(account: Account?, openedOn: ComposeScreen?, onOutcome: @escaping @MainActor (ComposeOutcome) -> Void) -> ComposeView {
         switch mode {
         case .compose:
             // A new email: no chat shows it, so it records no screen and keeps the toast.

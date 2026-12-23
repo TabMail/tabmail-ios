@@ -26,7 +26,6 @@ struct ChatNewThreadView: View {
     /// The new email the chat writes: the one it opened with, then the next one after each send.
     @State private var model: ChatNewThreadModel
 
-    @State private var ownAddresses: Set<String> = []
     @State private var chatExpanded = false
     /// The open panel was opened by the user's drag up on the field, or its VoiceOver equivalent
     /// (`ChatReplyField.listensOnOpen`), as in a thread's chat; false once it closes.
@@ -173,6 +172,9 @@ struct ChatNewThreadView: View {
                 } else {
                     ChatHeaderView(people: model.people, emptyTitle: ChatReplyToSheet.addRecipientTitle,
                                    hint: ChatHeaderView.newEmailHint) { showsAddRecipient = true }
+                        // The email is being written to these people from this account: they change on
+                        // its card, never under it (#1520).
+                        .disabled(fieldMessage != nil)
                 }
             }
         }
@@ -246,14 +248,12 @@ struct ChatNewThreadView: View {
         .navigationBarTitleDisplayMode(.inline)
         .safeAreaBar(edge: .top, spacing: 0) { ChatNewEmailSubjectLine(subject: model.carried.shownSubject) }
         .safeAreaBar(edge: .bottom, spacing: 0) { bottomBar }
-        // The user's addresses are captured as the body runs, so the body depends on them and runs
-        // again when `loadOwnAddresses` fills them in. Read only inside the sheet's closure, they
-        // were not a dependency: the sheet opened with the value from before that read, empty, so
-        // its Recent section would list the user's own address.
-        .sheet(isPresented: $showsAddRecipient) { [ownAddresses, fromAccounts = navigationStore.accounts] in
+        // The accounts are captured as the body runs, so the body depends on them: read only inside
+        // the sheet's closure, they would be the ones from the last body run.
+        .sheet(isPresented: $showsAddRecipient) { [fromAccounts = navigationStore.accounts] in
             ChatReplyToSheet(replyPeople: model.people, target: .replyAll,
                              sender: model.account, accounts: fromAccounts,
-                             recentPeople: { await ChatRecentPeople.load(pool: AppDatabase.rawPool, ownAddresses: ownAddresses,
+                             recentPeople: { await ChatRecentPeople.load(pool: AppDatabase.rawPool,
                                                                            demoActive: DemoModeStore.isDemoActive) }) { done, sender in
                 model.setPeople(ChatNewDraft.people(after: done, current: model.people))
                 model.setAccount(sender)
@@ -293,7 +293,6 @@ struct ChatNewThreadView: View {
         .onChange(of: scenePhase) { _, phase in
             if phase == .background { Task { await saveInBackground() } }
         }
-        .task { await loadOwnAddresses() }
     }
 
     static let askTitle = "Who is this to?"
@@ -390,7 +389,8 @@ struct ChatNewThreadView: View {
     /// `ChatSuggestionConfig.writtenHold` to be read before the card opens
     /// (`ToolInvocation.fieldWritten`). Stop ends the hold early, and no card opens.
     private func fieldMessageWritten() async {
-        guard fieldMessage != nil else { return }
+        // A stopped send that finishes late: the message up now, if any, is a newer send's.
+        guard !Task.isCancelled, fieldMessage != nil else { return }
         fieldMessage?.written = true
         try? await Task.sleep(for: .seconds(ChatSuggestionConfig.writtenHold))
     }
@@ -684,18 +684,6 @@ struct ChatNewThreadView: View {
                 BackgroundSyncLogger.logDebug("[ChatNewEmail] save on close refused for \(model.draftId): \(message)")
             }
             DraftSessionRegistry.shared.unregister(model.draftId)
-        }
-    }
-
-    /// The user's own addresses, which "Add recipient"'s Recent section leaves out.
-    private func loadOwnAddresses() async {
-        do {
-            let accounts = try await AppDatabase.dbPool.read { db in try Account.fetchAll(db) }
-            ownAddresses = Set(accounts.map { $0.emailAddress.lowercased() })
-        } catch {
-            if DebugModeManager.isLoggingEnabled() {
-                BackgroundSyncLogger.logDebug("[ChatNewEmail] own addresses read failed: \(error)")
-            }
         }
     }
 }

@@ -41,20 +41,15 @@ import GRDB
 //   server's answer about that one message, and applies whatever the range
 //   (ADR-IOS-111, amendment 2026-11-14 "an explicit re-read answer");
 // - every change kept back is put on the folder's re-read list
-//   (`FolderChangeState.recheck`), read again on later passes (in turn, within
-//   `SyncConfig.changeRereadBudgetPerPass`) until a record carrying its read
+//   (`FolderChangeState.recheck`), read again on later passes
+//   (`rereadNotedMessages`) until a record carrying its read
 //   state, flag and user labels applies (`ChangeRecord.carriesKeptBackFields`; a partial record
 //   applies what it carries and settles nothing, and the reader reads a listed
 //   message in full), and so is every message the provider could not read
 //   (`rereadLater`).
-//   Over `SyncConfig.changeRecheckLimit` ids, a folder keeps every id already
-//   stored and only as many of this pass's additions as fit, and its catch-up,
-//   which checks every folder (#1110), is armed for the cut ones (a folder
-//   holding its own bookmark drops it instead, so it is listed again: its
-//   catch-up need not load a missing message);
-//   *superseded (#1110):* "a folder the catch-up checks (`SyncEngine.isSyncable`)
-//   ...; a folder the catch-up never checks keeps every id, since nothing else
-//   would repair a dropped one (each pass still reads at most the per-pass budget)";
+//   The list has no limit (#917);
+//   *superseded (#903, #1110, #917):* "over `SyncConfig.changeRecheckLimit` ids only as many of
+//   this pass's additions as fit are kept, and the folder is listed again or its catch-up armed";
 // - the folder's own bookmark (`Folder.changeCursor`) is written in the same
 //   transaction. A refused one is cleared with the folder's coverage, a lapse
 //   mark for its catch-up and the account's full sync made due; a folder whose
@@ -72,7 +67,6 @@ struct FolderChangeApplyResult {
     var editedDrafts: [MessageHeader] = []
     var discoveredParents: [String] = []
     var wroteRows = false
-    var armedCatchUp = false
     /// The folder's path when this transaction armed its turnover reaction
     /// (`ChangeRefusal.addressEpochChanged`), for the log; a change pass's
     /// re-drive runs the reaction.
@@ -175,39 +169,12 @@ extension SyncEngine {
 
         // The re-read list: drop what applied; what was kept back goes to the
         // back, behind the ids this pass did not read, so with more ids than one
-        // pass reads (`SyncConfig.changeRereadBudgetPerPass`) every id gets its turn.
+        // pass has time for every id gets its turn.
         var state = FolderChangeState(raw: folder.changeState)
         let before = state
         var recheck = state.recheck.filter { !declined.contains($0) && !settled.contains($0) }
         recheck += state.recheck.filter { declined.contains($0) }
-        for id in declined.sorted() where !recheck.contains(id) { recheck.append(id) }
-        // Over the limit, only this pass's own additions are cut, never an id
-        // already stored (a long list of retired ids drains over passes, #903).
-        // Ids are dropped only where the catch-up will find them; it checks
-        // every folder, those outside the syncable set too (#1110).
-        // A folder holding its own bookmark is listed again instead (as a
-        // refused read is): its catch-up need not load a missing message (the
-        // IMAP one only checks the rows a folder holds), and the bookmark would
-        // move past a cut arrival.
-        var cutDropsBookmark = false
-        if recheck.count > SyncConfig.changeRecheckLimit {
-            let stored = Set(before.recheck)
-            let room = max(0, SyncConfig.changeRecheckLimit - recheck.filter(stored.contains).count)
-            var added = 0
-            recheck = recheck.filter { id in
-                guard !stored.contains(id) else { return true }
-                added += 1
-                return added <= room
-            }
-            if added > room {
-                if folder.changeCursor != nil {
-                    cutDropsBookmark = true
-                } else {
-                    try markCatchUpLapse(folderId: folder.id, db: db)
-                }
-                result.armedCatchUp = true
-            }
-        }
+        recheck += declined.subtracting(recheck).sorted()
         state.recheck = recheck
 
         // The folder's own bookmark and coverage.
@@ -278,14 +245,6 @@ extension SyncEngine {
             }
         case .tracked, .failed, .notRun:
             break
-        }
-        if cutDropsBookmark {
-            // Its catch-up gets one whole-folder check and, for a folder the
-            // full sync lists, its listing is due (an other folder's next read,
-            // by its run, starts a new baseline, #1110).
-            try dropChangeBookmark(folderId: folder.id, onlyIfHeld: false, listedByFullSync: Self.isSyncable(folder), db: db)
-            cursor = nil
-            state.tracking = false
         }
         if cursor != folder.changeCursor {
             try db.execute(sql: "UPDATE folder SET changeCursor = ? WHERE id = ?", arguments: [cursor, folder.id])

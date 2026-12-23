@@ -15,7 +15,7 @@ import Testing
 ///  1. Kept words survive a new app run: a new store on the same storage reads them.
 ///  2. Words are kept per thread chat: one thread's words are never read for another thread, or
 ///     for the same thread id in another account; every email of a thread reads them.
-///  3. Words that were sent, and an emptied field, leave nothing stored.
+///  3. An emptied field leaves nothing stored, and so do sent words once their email is queued.
 ///  4. The stored words never beat the user's newer intention: whatever the user did in the chat
 ///     before its stored words were read (typed, emptied, sent, dictated) is what the chat shows
 ///     and keeps once the read lands.
@@ -48,6 +48,7 @@ struct ChatFieldWordsTests {
             var waitingWrites: [CheckedContinuation<Void, Never>] = []
             var failsReads = false
             var failsWrites = false
+            var failsNextWrite = false
             var reads: [String] = []
             var writes = 0
             /// The keys of every batch handed to the storage, in order.
@@ -145,7 +146,11 @@ struct ChatFieldWordsTests {
                         if !held { continuation.resume() }
                     }
                     await chaosPoint()
-                    if state.withLock({ $0.failsWrites }) || chaosFault() { throw Refused() }
+                    let fails = state.withLock { state in
+                        defer { state.failsNextWrite = false }
+                        return state.failsWrites || state.failsNextWrite
+                    }
+                    if fails || chaosFault() { throw Refused() }
                     try await base.write(batch)
                     await chaosPoint()
                     // A held return: the transaction is done and its answer waits.
@@ -242,6 +247,8 @@ struct ChatFieldWordsTests {
 
         func failReads(_ fails: Bool) { state.withLock { $0.failsReads = fails } }
         func failWrites(_ fails: Bool) { state.withLock { $0.failsWrites = fails } }
+        /// The next write to reach its transaction fails, a held one included; those after it do not.
+        func failNextWrite() { state.withLock { $0.failsNextWrite = true } }
 
         /// Waits until `key` was read `count` times (a held read counts once it is waiting).
         func waitForReads(of key: String, count: Int = 1) async -> Bool {
@@ -363,7 +370,7 @@ struct ChatFieldWordsTests {
 
     // MARK: - 3. Cleared on Send and when emptied
 
-    @Test("A send from the field, or from the open sheet, leaves no words stored", arguments: [false, true])
+    @Test("A send from the open sheet leaves no words stored; one from the field keeps them until its email goes out", arguments: [false, true])
     func sendClearsTheWords(fromSheet: Bool) async throws {
         try await Self.withStore { pool, storage, store in
             let key = ChatFieldWords.key(for: Self.header("c-1", thread: "send-\(fromSheet)"))
@@ -373,8 +380,16 @@ struct ChatFieldWordsTests {
             #expect(kept.map(\.words) == ["Tell her Tuesday works"], "control: the words were kept")
             store.apply(fromSheet ? .sentFromSheet : .sentFromField, to: key)
             await store.written()
+            // The app ending while the field's email is being written: its words are in no chat turn.
+            let keptAfterSend = fromSheet ? "" : "Tell her Tuesday works"
+            #expect(await Self.nextRun(storage, key) == keptAfterSend, "the next run's field")
+            if !fromSheet {
+                store.apply(.composeOpened, to: key)
+                store.apply(.completed, to: key)
+                await store.written()
+            }
             let afterSend = try Self.rows(pool)
-            #expect(afterSend.isEmpty, "the sent words are not kept")
+            #expect(afterSend.isEmpty, "nothing is stored once the words went")
             #expect(await Self.nextRun(storage, key) == "", "the next run's field is empty")
             // Words typed after the send are newer and kept, the send still in flight.
             store.apply(.put("And bring the slides"), to: key)
@@ -396,8 +411,7 @@ struct ChatFieldWordsTests {
             store.apply(.put(sent), to: key)
             store.apply(.sentFromField, to: key)
             await store.written()
-            let atSend = try Self.rows(pool)
-            #expect(atSend.isEmpty, "control: the sent words are not kept while the send is open")
+            #expect(try Self.storedWords(pool) == [key: sent], "control: the sent words are kept while the send is open")
             if edited {
                 store.apply(.startHearing, to: key)
                 store.apply(.heard(said), to: key)
@@ -501,7 +515,8 @@ struct ChatFieldWordsTests {
         var kept: String {
             switch self {
             case .typed: "Newer words"
-            case .emptied, .sentFromSheet, .sentFromField: ""
+            case .emptied, .sentFromSheet: ""
+            case .sentFromField: "Ask this"
             case .dictating: "Said aloud"
             }
         }
@@ -526,7 +541,6 @@ struct ChatFieldWordsTests {
             await run.written()
 
             #expect(run.fill(for: key).words == intention.shown, "the newer intention stays: \(run.fill(for: key).words)")
-            #expect(run.fill(for: key).unsent == intention.kept)
             let stored = try Self.rows(pool).map(\.words)
             #expect(stored == (intention.kept.isEmpty ? [] : [intention.kept]), "and is what is kept: \(stored)")
             #expect(await Self.nextRun(storage, key) == intention.kept)
@@ -583,6 +597,73 @@ struct ChatFieldWordsTests {
             storage.release(readsOf: key)
             await loading.value
             #expect(run.fill(for: key).words == "Saved words", "the saved words load: \(run.fill(for: key).words)")
+        }
+    }
+
+    @Test("A card about to queue its email deletes the send's own words only, and once no write of them still runs",
+          arguments: [false, true])
+    func theCardsSendTakesTheSendsWordsOut(newerWords: Bool) async throws {
+        try await Self.withStore { pool, storage, store in
+            let key = ChatFieldWords.key(for: Self.header("cs-1", thread: "card-sends"))
+            #expect(await store.keepsSentWords(in: key) == false, "control: no send, no words")
+            store.apply(.put("Tell her Tuesday works"), to: key)
+            #expect(await store.keepsSentWords(in: key) == false, "words not sent stay kept")
+            // The words are sent while their write still runs: the answer waits for it, or that write
+            // would put them back after the email's queue write deleted them.
+            storage.holdWrites()
+            store.apply(.put("Tell her Wednesday works"), to: key)
+            store.apply(.sentFromField, to: key)
+            store.apply(.composeOpened, to: key)
+            if newerWords { store.apply(.put("And the invoice?"), to: key) }
+            #expect(await storage.waitForWrites(2), "control: a write is running")
+            let answer = Mutex<Bool?>(nil)
+            let asking = Task {
+                let keeps = await store.keepsSentWords(in: key)
+                answer.withLock { $0 = keeps }
+            }
+            try await Task.sleep(for: .milliseconds(100))
+            #expect(answer.withLock { $0 } == nil, "it waits for the write")
+            storage.releaseWrites()
+            await asking.value
+            #expect(answer.withLock { $0 } == !newerWords, "words written since the send stay kept")
+            guard !newerWords else { return }
+
+            #expect(await Self.nextRun(storage, key) == "Tell her Wednesday works", "control: they are kept until the email is queued")
+            try await pool.write { try ChatFieldWords.deleteKept(key, db: $0) }
+            #expect(await Self.nextRun(storage, key) == "")
+            store.apply(.completed, to: key)
+            store.apply(.answered, to: key)
+            await store.written()
+            #expect(await Self.nextRun(storage, key) == "", "the email went out")
+        }
+    }
+
+    @Test("A dictation that started before the chat's stored words were read adds to them: on this iPhone or in the cloud, whether the read had begun",
+          arguments: [true, false], [true, false])
+    func aStartedDictationAddsToTheStoredWords(onDevice: Bool, readBegan: Bool) async throws {
+        try await Self.withStore { _, storage, store in
+            let key = ChatFieldWords.key(for: Self.header("dict-1", thread: "dictation-first"))
+            store.apply(.put("Saved words"), to: key)
+            await store.written()
+
+            let run = ChatFieldWords(storage: storage.storage)
+            storage.hold(readsOf: key)
+            var loading: Task<Void, Never>?
+            if readBegan {
+                loading = Task { await run.load(key) }
+                #expect(await storage.waitForReads(of: key), "control: the read started")
+            }
+            // The cloud's dictation changes nothing until its words come.
+            if onDevice { run.apply(.startHearing, to: key) }
+            let reading = loading ?? Task { await run.load(key) }
+            storage.release(readsOf: key)
+            await reading.value
+            #expect(run.fill(for: key).words == "Saved words", "the stored words show: \(run.fill(for: key).words)")
+            run.apply(onDevice ? .heard("and Friday") : .said("and Friday"), to: key)
+            let both = DictationController.appending("and Friday", to: "Saved words")
+            #expect(run.fill(for: key).words == both, "\(run.fill(for: key).words)")
+            await run.written()
+            #expect(await Self.nextRun(storage, key) == both, "and both are kept")
         }
     }
 
@@ -741,6 +822,56 @@ struct ChatFieldWordsTests {
             await store.written()
             #expect(await Self.nextRun(storage, one) == "Newest", "the next change wrote the newest, not the failed")
             #expect(await Self.nextRun(storage, two) == "Two's words")
+        }
+    }
+
+    /// What the user does while a write runs that then fails.
+    enum WhileWriting: String, CaseIterable, Sendable { case background, typed, emptied }
+
+    @Test("A save point or a change that comes while a write runs is not lost when that write fails: the newest words are written once more, with nothing further",
+          arguments: WhileWriting.allCases)
+    func aSavePointDuringAFailingWriteIsWritten(_ during: WhileWriting) async throws {
+        try await Self.withStore { _, storage, store in
+            let key = ChatFieldWords.key(for: Self.header("sw-1", thread: "save-while-writing"))
+            store.apply(.put("Saved earlier"), to: key)
+            await store.written()
+
+            storage.holdWrites()
+            store.apply(.put("Typed"), to: key)
+            #expect(await storage.waitForWrites(2), "control: the write is running")
+            switch during {
+            case .background: store.saveUnwritten()
+            case .typed: store.apply(.put("Typed and more"), to: key)
+            case .emptied: store.apply(.put(""), to: key)
+            }
+            // Only the write now running fails.
+            storage.failNextWrite()
+            storage.releaseWrites()
+            await store.written()
+            let newest = store.fill(for: key).words
+            #expect(await Self.nextRun(storage, key) == newest, "the newest words are kept: \"\(newest)\"")
+            #expect(storage.batchCount == 3, "one more write, no more: \(storage.batchCount)")
+        }
+    }
+
+    @Test("Writes that keep failing stop until the next save point")
+    func failingWritesDoNotRepeat() async throws {
+        try await Self.withStore { _, storage, store in
+            let key = ChatFieldWords.key(for: Self.header("fw-1", thread: "failing-writes"))
+            storage.holdWrites()
+            storage.failWrites(true)
+            store.apply(.put("Typed"), to: key)
+            #expect(await storage.waitForWrites(1), "control: the write is running")
+            store.saveUnwritten()
+            storage.releaseWrites()
+            // The writes succeed again before the end, so a writer that never stops fails the count
+            // below and does not hang the test.
+            _ = await storage.waitForWrites(2)
+            try await Task.sleep(for: .milliseconds(300))
+            let count = storage.batchCount
+            storage.failWrites(false)
+            await store.written()
+            #expect(count == 2, "the write and one more for the save point: \(count)")
         }
     }
 
@@ -1512,12 +1643,11 @@ struct ChatFieldWordsTests {
             for key in keys {
                 let gone = retired.contains(accountOf[key]!)
                 let words = gone ? "" : (model[key]?.words ?? "")
-                let unsent = gone ? "" : (model[key]?.unsent ?? "")
                 #expect(store.fill(for: key).words == words,
                         "\(label): a load or late write changed the field of \(key); ops: \(log)")
-                #expect(stored[key] == (unsent.isEmpty ? nil : unsent),
-                        "\(label): \(key) stored \(stored[key] ?? "nothing"), the newest unsent words are \"\(unsent)\" (retired: \(gone)); ops: \(log)")
-                #expect(await nextRun(storage, key) == unsent,
+                #expect(stored[key] == (words.isEmpty ? nil : words),
+                        "\(label): \(key) stored \(stored[key] ?? "nothing"), the newest words are \"\(words)\" (retired: \(gone)); ops: \(log)")
+                #expect(await nextRun(storage, key) == words,
                         "\(label): a new run reads the wrong words for \(key); ops: \(log)")
             }
         }

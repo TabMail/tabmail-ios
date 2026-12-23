@@ -658,8 +658,6 @@ struct IMAPMissingByUIDTests {
         case tooFarBehind
         /// The folder's reads have failed for an hour.
         case failingTooLong
-        /// The re-read list went over its limit.
-        case rereadListCut
     }
 
     /// Which pass sees the drop first.
@@ -695,15 +693,6 @@ struct IMAPMissingByUIDTests {
                     try db.execute(sql: "UPDATE folder SET changeCursor = ? WHERE id = ?", arguments: [encoded, folderId])
                 }
                 w.server.failNextCommand(containing: "(QRESYNC", message: "Server busy")
-            case .rereadListCut:
-                // A pass declines more ids than the re-read list holds.
-                let cursor = try w.folder().changeCursor
-                var changes = FolderChanges(
-                    folderId: folderId, status: .tracked, addressEpoch: Self.epoch,
-                    rereadLater: (0...SyncConfig.changeRecheckLimit).map { "\(5_000 + $0)" }, cursor: cursor)
-                changes.readFrom = .init(cursor: cursor)
-                let toApply = changes
-                _ = try await w.pool.write { db in try SyncEngine.applyFolderChanges(toApply, db: db) }
             }
             switch order {
             case .foreground:
@@ -712,11 +701,6 @@ struct IMAPMissingByUIDTests {
                 try await w.backgroundChangePass()
                 try await w.backgroundChangePass()
                 try await w.workerRun()
-                try await w.normalSync()
-            }
-            if cause == .rereadListCut {
-                // The cut keeps the read tracked with no listing of its own: it
-                // converges after the next foreground pass.
                 try await w.normalSync()
             }
             try w.expectHeldExactly(all, "I10 \(cause) \(order)")

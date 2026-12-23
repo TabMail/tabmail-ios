@@ -41,8 +41,8 @@ import SwiftMail
 //   bookmark (`.baselineReady`, with one catch-up check armed for when the folder
 //   becomes tracked); a folder holding rows under an unknown UIDVALIDITY starts no
 //   baseline (IOS-EPOCH-001);
-// - a folder's re-read list (`ChangeRequest.recheck`, every listed folder on a
-//   `.all` pass) is read on that folder's selection: a UID the FETCH did not
+// - a folder's re-read list (`ChangeRequest.recheck`, scope `.rereads`, after the
+//   pass's own read, #917) is read on a plain selection of that folder: a UID the FETCH did not
 //   return is removed only when `UID SEARCH` on the same selection confirms it is
 //   gone (a short FETCH is a real server shape, MIS-IOS-002); that answer is asked
 //   about each missing UID, never expanded.
@@ -194,6 +194,7 @@ extension IMAPProvider {
         let context = request.context
         var results: [String: FolderChanges] = [:]
         let work = changeReadOrder(request)
+        let keepsHints = Self.movesReadHints(request.scope)
         guard !work.isEmpty else { return .uniform(request, account: .unchanged, status: .notRun) }
         guard context.hasBudget() else { return .uniform(request, account: .keep, status: .notRun) }
 
@@ -235,7 +236,7 @@ extension IMAPProvider {
                         let folderRequest = firstFolder ?? request
                         guard folderRequest.context.hasBudget() else { budgetSpent = true; return }
                         let folder = work[next]
-                        if request.scope != .otherFolders {
+                        if keepsHints {
                             changeReadFirst.remove(folder.id)
                             if changeReadLast == folder.id { changeReadLast = nil }
                         }
@@ -247,13 +248,16 @@ extension IMAPProvider {
                             // slice's time, not left unreached (#1358).
                             if request.scope == .otherFolders, case .notRun = read.status { read.readCut = true }
                             results[folder.id] = read
-                            if folder.role == .inbox { changeInboxTimeouts = 0 }
+                            if keepsHints, folder.role == .inbox { changeInboxTimeouts = 0 }
                         } catch {
                             // The folder's read failed, whatever the cause: it keeps its
                             // failure time, so a folder whose SELECT or FETCH always
                             // fails or ends the session lapses to the listing
-                            // (`.failingTooLong`) instead of wedging.
-                            results[folder.id] = Self.failedFolder(folder, error: error, now: context.clock())
+                            // (`.failingTooLong`) instead of wedging. A failed re-read
+                            // says nothing about the bookmark and leaves it alone.
+                            results[folder.id] = request.scope == .rereads
+                                ? FolderChanges(folderId: folder.id, status: .failed(error))
+                                : Self.failedFolder(folder, error: error, now: context.clock())
                             if Self.changeConnectionLost(after: error) {
                                 // The session is gone (`withChangeConnection` drops it).
                                 // Closed by the server: the folders after this one are
@@ -262,7 +266,7 @@ extension IMAPProvider {
                                 closedByServer = !(error is TimeoutError)
                                 if error is TimeoutError {
                                     timedOut = folder.id
-                                    if folder.role == .inbox { changeInboxTimeouts += 1 }
+                                    if keepsHints, folder.role == .inbox { changeInboxTimeouts += 1 }
                                 }
                                 throw error
                             }
@@ -275,8 +279,9 @@ extension IMAPProvider {
                     BackgroundSyncLogger.logDebug("[IMAPChanges] session ended on \(error)")
                 }
                 if closedByServer, generation == generationAtStart { continue }
-                // A run's order is the engine's (`changeReadOrder`).
-                if let timedOut, request.scope != .otherFolders {
+                // The order of a run's folders, and of re-reads, is the engine's
+                // (`changeReadOrder`).
+                if let timedOut, keepsHints {
                     // The next pass reads the folders left unread first and the one
                     // that timed out last (the inbox stays first until its read has
                     // timed out on several passes in a row).
@@ -294,7 +299,7 @@ extension IMAPProvider {
                     // folders not yet read fail with no failure time and are read on
                     // the next pass. A slice of an other-folder run reports them
                     // `.notRun` instead: the run reads them in a later slice (#1110).
-                    let unreached = sessionOpened || generation != generationAtStart
+                    let unreached = sessionOpened || generation != generationAtStart || request.scope == .rereads
                     if unreached, request.scope == .otherFolders { continue }
                     results[folder.id] = unreached
                         ? FolderChanges(folderId: folder.id, status: .failed(error))
@@ -308,9 +313,19 @@ extension IMAPProvider {
             folders: request.folders.map { results[$0.id] ?? FolderChanges(folderId: $0.id, status: .notRun) })
     }
 
-    /// The folders this pass reads, in order: on a `.all` pass every synced folder
-    /// and every folder with a re-read list, inbox first, the rest rotated by one
-    /// each pass; on `.inboxOnly` the inbox only. After a pass that ended on a
+    /// Whether a read of this scope keeps the passes' order hints (which folder
+    /// timed out, which were left unread).
+    nonisolated static func movesReadHints(_ scope: ChangeScope) -> Bool {
+        switch scope {
+        case .all, .inboxOnly: return true
+        case .otherFolders, .rereads: return false
+        }
+    }
+
+    /// The folders this read covers, in order: on a `.all` pass every synced
+    /// folder, inbox first, the rest rotated by one each pass; on `.inboxOnly` the
+    /// inbox only; on `.rereads` every folder with ids to read again, in the
+    /// request's order. After a pass that ended on a
     /// read that timed out, the folders it left unread come first and the folder
     /// that timed out comes last, except that the inbox stays first until its read
     /// has timed out on several passes in a row
@@ -322,13 +337,14 @@ extension IMAPProvider {
             guard !folder.path.isEmpty else { return false }
             switch request.scope {
             case .inboxOnly: return folder.role == .inbox
-            case .all: return folder.isSynced || !(request.recheck[folder.id] ?? []).isEmpty
+            case .all: return folder.isSynced
+            case .rereads: return !(request.recheck[folder.id] ?? []).isEmpty
             case .otherFolders: return folder.isSynced
             }
         }
-        // A run's request names only its own folders: the hints, and the
-        // rotation, are the passes' alone.
-        if request.scope == .otherFolders { return candidates }
+        // A run's request names only its own folders, and re-reads only the
+        // listed ones: the hints, and the rotation, are the pass reads' alone.
+        guard Self.movesReadHints(request.scope) else { return candidates }
         // Hints for folders the account no longer has are dropped.
         changeReadFirst.formIntersection(request.folders.map(\.id))
         if let last = changeReadLast, !request.folders.contains(where: { $0.id == last }) { changeReadLast = nil }
@@ -433,31 +449,27 @@ extension IMAPProvider {
         _ folder: ChangeFolder, server: IMAPServer, mode: IMAPChangeMode?, request: ChangeRequest
     ) async throws -> FolderChanges {
         let context = request.context
-        // Both scopes answer the folder's re-read list: the scope narrows which
-        // folders are read (`changeReadOrder`), never what a read folder answers.
-        let recheckIds = (request.recheck[folder.id] ?? []).compactMap { UInt32($0) }.filter { $0 > 0 }
-        let readsChanges = folder.isSynced || (request.scope == .inboxOnly && folder.role == .inbox)
-
-        guard readsChanges else {
+        if request.scope == .rereads {
             // Only the re-read list: answered on a plain selection, whatever the
             // folder's window or bookmark, which this never moves.
-            return try await recheckOnly(folder, ids: recheckIds, server: server, request: request)
+            let ids = (request.recheck[folder.id] ?? []).compactMap { UInt32($0) }.filter { $0 > 0 }
+            return try await recheckOnly(folder, ids: ids, server: server, request: request)
         }
 
         let observation = try await observe(folder, server: server)
 
         guard let mode else {
-            return try await untracked(folder, observation: observation, ids: recheckIds, server: server, request: request)
+            return try untracked(folder, observation: observation)
         }
 
         // A CONDSTORE read counts removals from the bookmark's MESSAGES: a
         // bookmark without it starts a baseline (#755).
         guard let cursor = IMAPChangeCursor.decode(folder.cursor), mode == .qresync || cursor.messageCount != nil else {
-            return try await baseline(folder, observation: observation, ids: recheckIds, server: server, request: request)
+            return try await baseline(folder, observation: observation, server: server, request: request)
         }
         if mode != .qresync {
             return try await readCondstoreFolder(
-                folder, cursor: cursor, observation: observation, recheckIds: recheckIds, server: server, request: request)
+                folder, cursor: cursor, observation: observation, server: server, request: request)
         }
 
         if let served = observation.uidValidity, served != Int(cursor.uidValidity) {
@@ -468,7 +480,7 @@ extension IMAPProvider {
         // a MODSEQ means nothing outside its UIDVALIDITY (a renumbered folder can
         // restart at the same value); the QRESYNC SELECT below reports both.
         if observation.uidValidity == Int(cursor.uidValidity), let modseq = observation.highestModSeq,
-           UInt64(modseq) == cursor.highestModSeq, recheckIds.isEmpty {
+           UInt64(modseq) == cursor.highestModSeq {
             return FolderChanges(
                 folderId: folder.id, status: .tracked,
                 cursor: cursor.failingSince == nil ? nil : cursor.cleared.encoded)
@@ -496,8 +508,7 @@ extension IMAPProvider {
         // The server no longer keeps the modseqs the bookmark counts on, so the
         // apply owes the folder a catch-up check (#983).
         guard let modseq = selection.highestModificationSequenceValue else {
-            return try await untracked(
-                folder, observation: observation, ids: recheckIds, server: server, request: request, modSeqsLost: true)
+            return try untracked(folder, observation: observation, modSeqsLost: true)
         }
         let uidNext = selection.uidNext.value
         guard uidNext != 0 else { throw IMAPChangeReadIncomplete(folder: folder.path, missing: "UIDNEXT") }
@@ -526,14 +537,6 @@ extension IMAPProvider {
             }
         }
 
-        // The re-read list, on this same selection.
-        if !recheckIds.isEmpty {
-            guard context.hasBudget() else { return FolderChanges(folderId: folder.id, status: .notRun) }
-            let answer = try await rereadIds(recheckIds, server: server, context: context)
-            changes.records += answer.records
-            changes.removals += answer.removals
-            changes.rereadLater += answer.unreadable
-        }
         if DebugModeManager.isLoggingEnabled() {
             BackgroundSyncLogger.logDebug("[IMAPChanges] \(folder.path): modseq \(cursor.highestModSeq)→\(modseq) uidNext \(cursor.uidNext)→\(uidNext) records=\(changes.records.count) removals=\(changes.removals.count)")
         }
@@ -641,14 +644,13 @@ extension IMAPProvider {
     /// No bookmark yet: a plain SELECT on the change session (with `(CONDSTORE)`
     /// where the session needs it).
     private func baseline(
-        _ folder: ChangeFolder, observation: FolderObservation, ids: [UInt32],
-        server: IMAPServer, request: ChangeRequest
+        _ folder: ChangeFolder, observation: FolderObservation, server: IMAPServer, request: ChangeRequest
     ) async throws -> FolderChanges {
         // A folder holding rows under an unknown UIDVALIDITY starts no bookmark:
         // the verified door stamps its epoch first (IOS-EPOCH-001, Memory 096).
         if folder.addressEpoch == nil,
            try await request.localRows?.firstNumericId(folderId: folder.id, atLeast: 1) != nil {
-            return try await untracked(folder, observation: observation, ids: ids, server: server, request: request)
+            return try untracked(folder, observation: observation)
         }
         guard request.context.hasBudget() else { return FolderChanges(folderId: folder.id, status: .notRun) }
         let selection = try await selectPlain(folder.path, server: server)
@@ -658,31 +660,25 @@ extension IMAPProvider {
             return FolderChanges(folderId: folder.id, status: .refused(.addressEpochChanged(Int(served))))
         }
         guard let modseq = selection.highestModificationSequenceValue, modseq > 0 else {
-            return try await untracked(folder, observation: observation, ids: ids, server: server, request: request)
+            return try untracked(folder, observation: observation)
         }
         let uidNext = selection.uidNext.value
         guard uidNext != 0 else { throw IMAPChangeReadIncomplete(folder: folder.path, missing: "UIDNEXT") }
         let count = selection.reportedMessageCount
         // A CONDSTORE bookmark needs the count (no EXISTS: untracked this pass).
         if count == nil, changeMode != .qresync {
-            return try await untracked(folder, observation: observation, ids: ids, server: server, request: request)
+            return try untracked(folder, observation: observation)
         }
         // A bookmark never stores count 0 while the same selection holds live
         // UIDs (#755): EXISTS 0 is believed only once `UID SEARCH ALL` reads
         // empty; found UIDs, an unlisted answer or a refusal store no bookmark.
         if count == 0, await !searchReadsEmpty(server: server) {
-            return try await untracked(folder, observation: observation, ids: ids, server: server, request: request)
+            return try untracked(folder, observation: observation)
         }
         var changes = FolderChanges(
             folderId: folder.id, status: .baselineReady, addressEpoch: Int(served),
             cursor: IMAPChangeCursor(uidValidity: served, highestModSeq: modseq, uidNext: uidNext, messageCount: count).encoded)
         changes.armCatchUpWithBookmark = true
-        if !ids.isEmpty, request.context.hasBudget() {
-            let answer = try await rereadIds(ids, server: server, context: request.context)
-            changes.records += answer.records
-            changes.removals += answer.removals
-            changes.rereadLater += answer.unreadable
-        }
         return changes
     }
 
@@ -698,13 +694,12 @@ extension IMAPProvider {
         return listed.isEmpty
     }
 
-    /// A folder no bookmark can cover, with its re-read list answered.
+    /// A folder no bookmark can cover.
     /// `modSeqsLost`: the folder holds a bookmark that counts on modseqs and
     /// the server answered this SELECT without them (#983).
     func untracked(
-        _ folder: ChangeFolder, observation: FolderObservation, ids: [UInt32],
-        server: IMAPServer, request: ChangeRequest, modSeqsLost: Bool = false
-    ) async throws -> FolderChanges {
+        _ folder: ChangeFolder, observation: FolderObservation, modSeqsLost: Bool = false
+    ) throws -> FolderChanges {
         // A counter the server left out is unknown, never 0: the folder is
         // unreadable this pass (no count written, never reported as changed).
         guard let messageCount = observation.messageCount else {
@@ -717,12 +712,7 @@ extension IMAPProvider {
             messageCount: messageCount, uidNext: uidNext,
             highestModSeq: observation.highestModSeq, uidValidity: observation.uidValidity)
         untracked.modSeqsLost = modSeqsLost
-        guard !ids.isEmpty, request.context.hasBudget() else {
-            return FolderChanges(folderId: folder.id, status: .untracked(untracked))
-        }
-        var changes = try await recheckOnly(folder, ids: ids, server: server, request: request)
-        changes.status = .untracked(untracked)
-        return changes
+        return FolderChanges(folderId: folder.id, status: .untracked(untracked))
     }
 
     /// The folder's counters as the server reports them, each nil when not
@@ -767,6 +757,7 @@ extension IMAPProvider {
             return FolderChanges(folderId: folder.id, status: .notRun)
         }
         let selection = try await selectPlain(folder.path, server: server)
+        guard request.context.hasBudget() else { return FolderChanges(folderId: folder.id, status: .notRun) }
         let served = selection.uidValidity.value
         guard served != 0 else { throw IMAPChangeReadIncomplete(folder: folder.path, missing: "UIDVALIDITY") }
         let answer = try await rereadIds(ids, server: server, context: request.context)

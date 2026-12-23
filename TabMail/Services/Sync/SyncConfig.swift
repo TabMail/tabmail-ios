@@ -1124,26 +1124,11 @@ enum SyncConfig {
 
     // MARK: - Change reading (ADR-IOS-111)
 
-    /// Most message ids one folder keeps on its re-read list
-    /// (`FolderChangeState.recheck`): changes the apply declined because the
-    /// user's own action on the message was in flight. Each id is read again on
-    /// later passes, in turn within `changeRereadBudgetPerPass`, until it
-    /// applies. Over this many, in a folder the catch-up checks
-    /// (`SyncEngine.isSyncable`), a pass's own extra additions are not kept and
-    /// the folder's catch-up is armed instead, so a whole-folder check finds
-    /// them; an id already stored is never cut, so a longer list (the release
-    /// boundary's retired ids, #903) drains over passes. A folder
-    /// the catch-up never checks has no limit: it keeps every id, read in turn
-    /// within the per-pass budget.
-    static let changeRecheckLimit = 200
-    /// Most distinct message ids one change pass reads again from the folders'
-    /// re-read lists; the rest stay listed for later passes. Sized so the re-reads
-    /// alone take a small part of the background pass's deadline
-    /// (`backgroundPerAccountTimeoutSeconds`) at `GmailAPI.maxConcurrentRequests`
-    /// gets at a time and typical latency; full lists (`changeRecheckLimit` per
-    /// folder) would overrun it. The history's own changed messages are bounded
-    /// by the read's time budget (`GmailProvider.readHistory`).
-    static let changeRereadBudgetPerPass = 50
+    /// How many noted messages a pass reads again at a time (#917,
+    /// `SyncEngine.rereadNotedMessages`). Not a limit: it takes group after group
+    /// until none is left, its read budget ends, or other work waits for the
+    /// account's turn, which then waits for one group at most. One Graph `$batch`.
+    static let changeRereadGroupSize = graphBatchMaxRequests
     /// Longest a change read may read for in one pass, from the start of its turn.
     /// Leaves the foreground pass's `perAccountSyncTimeoutSeconds` (60 s) room for
     /// the full sync after the read.

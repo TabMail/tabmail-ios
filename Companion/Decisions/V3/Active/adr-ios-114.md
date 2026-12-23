@@ -937,8 +937,8 @@ same AI result, kept as long as the email itself is shown.
    a failed Graph request its error code, a refused login the server's response code, and a mail
    answer the app cannot read its length
    (`IMAPResponseText.withoutServerText`, applied by both log writers). The notification extension's
-   system log, written in every build, gets an account address shortened (`NSELog.step`). The Outbox row
-   and the calendar row keep the whole text for the user. The short messages of our own backend and
+   system log, written in every build, gets an account address shortened (`NSELog.step`). The calendar row
+   keeps the whole text for the user; a failed Outbox row shows a plain line, with a mail server's words when it refused the message (#673). The short messages of our own backend and
    sign-in service are still logged. A double-escaped stored body logs its length, not its first characters. Tests: `DebugLogsNoUserTextBehaviourTests`.
    **The Sending bubble is read from the outbox (rebuild, 2026-11-09):** every outbox row whose
    In-Reply-To is the Message-ID of an email in the chat, from any account, and whose own email is
@@ -1244,7 +1244,8 @@ same AI result, kept as long as the email itself is shown.
    written for everyone), on the user's turn and while the agent writes; every ready-reply card (the
    ghost's tap and the paperclip's) passes `ComposeView.offersStoredSuggestion` false, so it never
    reads the email's stored suggestion itself. Each card saves to a draft of its own (`Draft.separateReplyKey`), so it opens and
-   overwrites no other reply draft. The card adds the pick once its draft has loaded, after the
+   overwrites no other reply draft. That key is new with each card, so the card reads no draft (a
+   failed read lost the pick until 2026-12-23, #1240). It adds the pick as it opens, after the
    fields' starting state is recorded (`ComposeView.attachmentPick`, `addAttachmentPick`), through its
    own Photos, Camera and Files steps: a photo still loading holds Send (ADR-IOS-074), a photo or
    file that cannot be read is reported, and Close asks before losing the pick. The library's
@@ -2770,7 +2771,7 @@ by `ChatSwipeTests.bubbleSwipeWiring` and `ChatReplyFieldTests.recipientsWiring`
      across the folders whose role is Sent, newest first, each once, at most
      `ChatViewConfig.recentPeopleCount`, each under the newest name a sent email's recipient fields
      give them (else the part of the address before the @; a sent email's From is the user and names
-     nobody), never the user's own addresses. Each Sent folder's newest are read on its own
+     nobody), never the user's own addresses (every account's, from the same read, #1260). Each Sent folder's newest are read on its own
      (folderId, date) index and the newest of those kept (`SearchView.recentHeaders`), so no read
      sorts a whole Sent history; with no Sent folder nothing is read. The read takes the raw GRDB
      pool (`AppDatabase.rawPool`), as the search's local pass does, so it never waits for the
@@ -3109,6 +3110,15 @@ by `ChatSwipeTests.bubbleSwipeWiring` and `ChatReplyFieldTests.recipientsWiring`
      account list is the app's accounts as the sheet opens. With no pick, a new email the agent writes in a
      thread's chat is bound to the newest email's account, what From shows. Before ios#1890 it was the account
      of the email the chat opened on; the two differ only in a merged thread spanning accounts.
+   - *Held while the email is written (2026-12-23, #1520, #1904).* From the field's Send in a new email's
+     chat until its card opens or the send ends, the header opens no sheet, so neither the people nor From
+     change under the email being written. In a compose card, From takes no tap while the AI edits or
+     recomputes. The answer is for the people and the account it was asked with.
+   - *The email's account is gone (2026-12-23, #1622).* A reply or forward given no account opens only on
+     its email's own account (`ComposeDraftGuards.openingAccount`), never on the first of the others. With
+     that account removed the card says so and its From asks, also with one account left; Send and Save
+     refuse until the user picks. The card shows no AI Suggestion, not even the one the chat handed it: that
+     text is signed as the removed account. A new email with no account given still opens on the first.
    - *The draft.* A draft is pushed to the account its row is saved under (`ComposeDraftSave.Outcome.committed`
      names it), so a From change after the first save keeps the saved draft's account, as compose does.
      Reopening it shows the account it was saved under.

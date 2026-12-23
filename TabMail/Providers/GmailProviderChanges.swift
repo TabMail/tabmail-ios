@@ -21,13 +21,13 @@ import Foundation
 ///   record and stores that record's id, so the next pass resumes there with
 ///   nothing listed again; a pass that reads to the end stores the history's
 ///   current id. A deleted message is a removal in every folder; every other
-///   changed message, and every message the engine asks to re-read, is fetched
-///   and is a record in each folder its labels put it in and a removal in
-///   every other folder. A message that is asked to be re-read and is gone is a
-///   removal everywhere. A message whose own answer cannot be used is put on
-///   every folder's `rereadLater` and the rest of the pass lands, bookmark
-///   included. A failure about the account (connection, credentials) keeps the
-///   removals, reports `.failed` and keeps the bookmark.
+///   changed message is fetched and is a record in each folder its labels put
+///   it in and a removal in every other folder. A message whose own answer
+///   cannot be used is put on every folder's `rereadLater` and the rest of the
+///   pass lands, bookmark included. A failure about the account (connection,
+///   credentials) keeps the removals, reports `.failed` and keeps the bookmark.
+/// - Re-reads (`.rereads`, #917) fetch only the messages asked for and answer
+///   them the same way; one that is gone is a removal everywhere.
 /// - A record carries the message's user-label set only when it is complete:
 ///   the label catalog is loaded before any message is read, and reloaded once
 ///   when a message carries a label id it does not know; a set still
@@ -47,6 +47,7 @@ extension GmailProvider {
         guard request.context.hasBudget() else {
             return .uniform(request, account: .keep, status: .notRun)
         }
+        if request.scope == .rereads { return try await rereadMessages(request) }
         let folderList: FolderListUpdate? = request.scope == .all ? .complete(try await fetchFolders()) : nil
 
         guard let historyId = cursor.account else {
@@ -59,8 +60,7 @@ extension GmailProvider {
         }
 
         BackgroundSyncLogger.logDebug("[Sync] Gmail delta: reading history since \(historyId) for \(userEmail)")
-        let recheck = Set(request.recheck.values.flatMap { $0 })
-        guard let history = try await readHistory(since: historyId, recheck: recheck, context: request.context) else {
+        guard let history = try await readHistory(since: historyId, context: request.context) else {
             // Expired (404), a stop point that is not a history id past the
             // bookmark, or the page cap reached with no record taken: the
             // changes in the gap reach no read, so the engine re-lists and
@@ -81,9 +81,56 @@ extension GmailProvider {
             return .uniform(request, account: account, status: .tracked, folderList: folderList)
         }
 
-        var batch = GmailDetailBatch(
+        if let failure {
+            return ChangeSet(account: account, folderList: folderList, folders: request.folders.map {
+                FolderChanges(folderId: $0.id, status: .failed(failure), removals: deleted.sorted())
+            })
+        }
+        // A changed message that is gone (404/410) is in neither `details` nor
+        // `unreadable`, and is skipped: the history's own delete reports it.
+        let batch = GmailDetailBatch(
             details: history.details.keys.sorted().compactMap { history.details[$0] },
             unreadable: history.unreadable.sorted())
+        return ChangeSet(
+            account: account, folderList: folderList,
+            folders: try await folderChanges(batch, gone: deleted, status: .tracked, request: request))
+    }
+
+    /// The messages `ChangeRequest.recheck` names, each read once whichever
+    /// folders list it (#917). One Gmail answers is gone is removed everywhere.
+    private func rereadMessages(_ request: ChangeRequest) async throws -> ChangeSet {
+        let asked = Set(request.recheck.values.joined())
+        guard !asked.isEmpty else { return .uniform(request, account: .unchanged, status: .notRun) }
+        // A record's user labels are the message's whole set only once the label
+        // catalog has loaded (#882).
+        if !isUserLabelCatalogLoaded { _ = try await fetchFolders() }
+        // One round of concurrent requests at a time, each started only while the
+        // read budget lasts; a message not reached is in no answer and stays listed.
+        var batch = GmailDetailBatch()
+        var gone = Set<String>()
+        var pending = asked.sorted()[...]
+        while !pending.isEmpty, request.context.hasBudget() {
+            let round = pending.prefix(GmailAPI.maxConcurrentRequests)
+            pending = pending.dropFirst(round.count)
+            request.context.onProgress(round.count)
+            let read = try await fetchMessageDetails(ids: Array(round))
+            batch.details += read.details
+            batch.unreadable += read.unreadable
+            gone.formUnion(Set(round).subtracting(read.details.map(\.header.messageId)).subtracting(read.unreadable))
+        }
+        return ChangeSet(
+            account: .unchanged, folderList: nil,
+            folders: try await folderChanges(batch, gone: gone, status: .notRun, request: request))
+    }
+
+    /// Each folder's part of the messages read: a record where the labels put a
+    /// message, a removal elsewhere, and `gone` a removal everywhere. A message
+    /// whose answer could not be used is read again later, in whichever folders
+    /// its labels then put it.
+    private func folderChanges(
+        _ read: GmailDetailBatch, gone: Set<String>, status: FolderChangeStatus, request: ChangeRequest
+    ) async throws -> [FolderChanges] {
+        var batch = read
         // A message carrying a label id the catalog does not know (a label
         // created on the server after the catalog loaded): reload the catalog
         // once this pass and extract the labels again. A label still unknown
@@ -92,7 +139,7 @@ extension GmailProvider {
         // (`rereadLater`) of every folder its record lands in, so a later read
         // that knows the set lands it. A failed reload leaves those sets unknown
         // the same way (#882).
-        if failure == nil, batch.details.contains(where: { !$0.header.userLabelIdsAreAuthoritative }) {
+        if batch.details.contains(where: { !$0.header.userLabelIdsAreAuthoritative }) {
             do {
                 _ = try await fetchFolders()
                 batch = reextractUserLabels(batch)
@@ -101,27 +148,11 @@ extension GmailProvider {
                 BackgroundSyncLogger.logDebug("[Sync] Gmail delta: label list reload failed, unknown label sets stay unknown: \(error)")
             }
         }
-        let details = batch.details
-
-        // A message that is gone (404/410) is left out of `details` and of
-        // `unreadable`. For a re-read message that is the answer: it is gone
-        // everywhere. For a history entry it is skipped, as the history's own
-        // delete reports it. A message whose answer could not be used is read
-        // again next pass, in whichever folders its labels then put it.
-        var removedEverywhere = deleted
         let unreadable = Set(batch.unreadable).sorted()
-        if failure == nil {
-            let answered = Set(details.map(\.header.messageId)).union(unreadable)
-            removedEverywhere.formUnion(recheck.subtracting(deleted).subtracting(answered))
-        }
-
-        let folders = request.folders.map { folder -> FolderChanges in
-            var changes = FolderChanges(
-                folderId: folder.id, status: failure.map { .failed($0) } ?? .tracked,
-                removals: removedEverywhere.sorted())
-            guard failure == nil else { return changes }
+        return request.folders.map { folder -> FolderChanges in
+            var changes = FolderChanges(folderId: folder.id, status: status, removals: gone.sorted())
             changes.rereadLater = unreadable
-            for detail in details {
+            for detail in batch.details {
                 if Self.folder(folder.path, containsMessageWithLabels: detail.labelIds) {
                     changes.records.append(ChangeRecord(header: detail.header))
                     if !detail.header.userLabelIdsAreAuthoritative {
@@ -133,6 +164,5 @@ extension GmailProvider {
             }
             return changes
         }
-        return ChangeSet(account: account, folderList: folderList, folders: folders)
     }
 }

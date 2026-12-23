@@ -46,7 +46,8 @@ and that capture was a lapse, so a new account listed every folder twice for the
    reclaim, the Drafts AND Sent placeholder dedup with label and body carry, references and user labels,
    and the Sent reply-parent mark. No provider cast and no provider test in those two files (pinned by `ChangeSeamFenceTests`).
 3. **The re-read list.** *(Its over-the-limit cut is amended 2026-11-15, #903: only a pass's own
-   additions are cut; a stored id never is. See the amendment at the end.)* Every change the apply keeps back under a shield, and every message the reader
+   additions are cut; a stored id never is. See the amendment at the end. Its per-pass budget and its
+   limit are superseded 2026-12-22, #917: see that amendment.)* Every change the apply keeps back under a shield, and every message the reader
    names in a folder's `FolderChanges.rereadLater` (one it could not read this pass), is put on the folder's
    `Folder.changeState.recheck` (v102, engine-owned JSON, message ids only); a folder whose only change is
    such an id is still written, or the bookmark would move past a change kept nowhere. The next request passes it; the
@@ -1707,7 +1708,7 @@ Limits:
   other folder (an Outlook last verb past the slice's allowance, an answer that could not be used) goes on
   that folder's re-read list, which the foreground passes already read for a folder outside the synced set,
   within their per-pass re-read budget (`changeRereadBudgetPerPass`) and after the folders' changes (Outlook)
-  or the Inbox (IMAP). One re-read path, the passes'. A list a read takes over `changeRecheckLimit` is cut
+  or the Inbox (IMAP). *(Budget and cut superseded 2026-12-22, #917, see that amendment.)* One re-read path, the passes'. A list a read takes over `changeRecheckLimit` is cut
   in an other folder as in a syncable one, and the folder's catch-up is armed for the cut ids (the catch-up
   checks every folder, decision 5; a folder holding a bookmark drops it, which leaves the full sync as it
   was). *Superseded (2026-11-23):* other folders were exempt from the cut, which kept every id because the
@@ -1968,3 +1969,67 @@ inside the read's budget and `imapChangeArrivalsLimit`. No query, column or mark
 
 Keywords: restored message, un-deleted, undelete, held range, heldRangeStart, listedFrom, window floor,
 CatchUpWindowFloor, walk not started, walk held, changed not held, empty folder, #984, #1110.
+
+### Amendment 2026-12-22 (#917): every noted message is read again, after the new changes
+
+**Context.** One pass read at most 50 noted messages again (`changeRereadBudgetPerPass`), inside the pass's own
+read: after an expired Gmail history a phone with 2,000 labelled messages showed stale labels for about 40
+passes, and the re-reads stood before the pass's new mail. Over 200 noted ids (`changeRecheckLimit`), the rest
+was dropped: a folder without a bookmark of its own (every Gmail folder) armed its catch-up, which reads no
+labels, so a dropped message kept a stale label for good; one with a bookmark dropped it and was listed again.
+
+**Decision.**
+1. **Its own step, after the changes.** A pass's request carries no re-read list. Once its changes, its bookmark
+   and its turnover reactions are done, `SyncEngine.rereadNotedMessages` reads the lists. A foreground pass
+   whose read needs its listings, which bring its new mail, does it after them, in the same pass and read
+   budget (`performChangePass(listsNext:)`), so a folder that stays without a bookmark holds back nothing. When
+   the read wrote rows it posts `.inboxDataDidChange` first, so new mail shows before the re-reads.
+2. **No count limit.** It asks for `SyncConfig.changeRereadGroupSize` (20, one Graph `$batch`) distinct ids at a
+   time, the lists in turn (`nextRereads`), applies each group before the next, and goes on until none is left.
+   It stops when the pass's own read budget ends (`ChangeContext.deadline`, so no pass is longer: 20 s in the
+   app, 5 s in the background), when other work waits for the account's turn (`otherWorkWaitsForTurn`: a
+   follow-up or a listing, not a catch-up slice), or when a group gets no usable answer. New mail therefore
+   waits for one group at most. What is left stays listed.
+3. **Once per pass.** Each id is asked for once in a pass; one the pass's own read answered
+   (`FolderChanges.askedIds`) is not asked again.
+4. **One reader form.** `ChangeScope.rereads`: a reader answers `ChangeRequest.recheck` alone, by id, with
+   records and removals, every folder `.notRun`, no bookmark read or moved, no folder list. A failed re-read
+   sets no failure time and never fails the pass. The re-read blocks inside the three readers' own reads are
+   deleted.
+5. **No list limit.** `changeRecheckLimit` is deleted with the cut and the bookmark drop it caused: every id
+   stays until it is answered, in every folder. (`dropChangeBookmark` stays for its other callers.)
+6. **Outlook's rate.** Graph counts each re-read against the mailbox's 10,000 requests in 10 minutes, so one
+   pass reads at most `EmailProvider.changeRereadsPerSecond` (`graphChangeReadRequestsPerSecond`, 8.3) times its
+   read budget left: 166 in a foreground pass. Gmail and IMAP have none; the pass's time bounds them.
+
+*Superseded:* decision 3's "One pass asks for at most `SyncConfig.changeRereadBudgetPerPass` distinct ids" and
+the limit with it; the 2026-11-15 (#903) and 2026-11-17 (#751) amendments, and what #1109 and #1110 say of a cut
+list; of #876, #890, #891 and #1110,
+every "within the per-pass re-read budget"; of the IMAP reader's item 6, that a push pass and a folder's own
+selection answer the list.
+
+**Changed scope.** A push or background pass (`.inboxOnly`) reads the Inbox's list only, for every provider;
+Gmail read every folder's list there before.
+
+**Cost.** One more read of the account's folder rows per pass (the statement `makeChangeRequest` runs, now
+`storedFolders`), and no request when nothing is noted. On IMAP a noted message costs its own SELECT after the
+pass's reads instead of sharing the folder's. No timer, queue, gate, column or new statement. After a very large
+change made elsewhere on Outlook (5,000 emails marked read), the read state arrives with the change read as
+before; the reply and forward arrows of those emails now follow by id, 5,000 requests over about 30 foreground
+passes, where the cut listed the folder again (about 50 pages) and left the older ones without arrows. Such a
+list is about 0.7 MB in the folder's row and is written once per group.
+
+- **Rejected:** a separate timer or queue for the re-reads (a second scheduler); higher numbers instead of none
+  (a cut Gmail id is still lost for labels).
+- **Tests:** `ChangeApplyTests` (the re-read step: `onePassReadsEveryNotedMessage`, `newMailLandsBeforeTheRereads`,
+  `rereadsYieldToWaitingWork`, `waitingWorkIsSeen`, `rereadsEndWithTheReadBudget`, `inboxOnlyPassReadsTheInboxList`,
+  `listingsThenRereads`, `rereadsWithoutListings`, `failedRereadKeepsThePass`, `cancelledRereadCancels`, `answeredIdsAreNotReadAgain`,
+  `briefForegroundPassesReadWhatABackgroundPassLeft`, `recheckKeepsEveryId`), `ReleaseBoundaryRecheckTests`
+  (`bookmarkedFolderKeepsEveryAddedId`, `customFolderKeepsEveryRetiredIdAndReadsThemAll`: the rate),
+  `OutlookCatchUpTests.unreadableArrivalBehindALongListLands`,
+  `IMAPMoveIntoTrackedFolderTests.unansweredArrivalBehindALongListLands`,
+  `GmailChangeReadingTests` (`readerRecheck`, `fullRereadListsFitTheBackgroundDeadline`), `IMAPChangeReaderTests`
+  (`rereadsAnswerTheInboxList`, `rereadsKeepTheReadOrder`, the "Recheck" tests), `IMAPChangeFuzzTests` (I4).
+
+Keywords: rereadNotedMessages, changeRereadsPerSecond, changeRecheckLimit deleted, ChangeScope.rereads, changeRereadGroupSize, nextRereads, otherWorkWaitsForTurn,
+askedIds, storedFolders, noted messages, re-read limit, stale label, new mail first, yield, #917.

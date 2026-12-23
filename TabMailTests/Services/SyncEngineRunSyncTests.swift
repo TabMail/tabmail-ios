@@ -1755,7 +1755,7 @@ struct RunSyncDedupReclaimFtsRoutingTests {
         #expect(ids == [canonicalId], "precondition: the listing re-keyed the row")
         let move = HeaderRekeyRecord(
             oldHeaderId: remnantId, newHeaderId: canonicalId, newProviderMessageId: "g40",
-            carriesProviderAuthority: false,
+            carriesProviderAuthority: false, sendsFollow: true,
             stableIds: StableIds(accountId: "racc", old: "g40", new: "g40"))
         #expect(result.headerRekeys == [move])
         let chat = try await pool.read { try SavedChatFixture.read(tag: "canonical", db: $0) }

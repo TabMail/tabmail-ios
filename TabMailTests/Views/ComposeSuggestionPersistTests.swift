@@ -1080,6 +1080,47 @@ struct ComposeSuggestionPersistTests {
         #expect(reversed.id == first.id)
     }
 
+    /// #1577: what a send names as its original follows the re-keys the database's queued sends and
+    /// drafts follow, and no other, so the reply marks its own email at the row it is at now.
+    @Test("A send's original follows a proven move or the listing's re-key, and stays put past a Message-ID match")
+    func sendOriginalFollowsOnlyWhatSendsFollow() {
+        let held = header(rfc822: "x@example.com", epoch: 111)
+        let moved = header(rfc822: "x@example.com", epoch: 222, uid: "9")
+        let proven = HeaderRekeyRecord(
+            oldHeaderId: held.id, newHeaderId: moved.id, newProviderMessageId: moved.messageId, newObservedUidValidity: 222)
+        let followed = ComposeDraftGuards.sendOriginal(held, rekeys: [proven])
+        #expect(followed.id == moved.id && followed.messageId == moved.messageId && followed.observedUidValidity == 222,
+                "id, provider id and epoch move together")
+
+        let listing = HeaderRekeyRecord(
+            oldHeaderId: held.id, newHeaderId: moved.id, newProviderMessageId: moved.messageId,
+            carriesProviderAuthority: false, sendsFollow: true)
+        #expect(ComposeDraftGuards.sendOriginal(held, rekeys: [listing]).id == moved.id)
+
+        let matched = renumberingRekey(from: held, to: moved)
+        #expect(ComposeDraftGuards.sendOriginal(held, rekeys: [matched]) == held)
+        #expect(ComposeDraftGuards.following(held, rekeys: [matched]).id == moved.id, "control: the AI follows it")
+        let later = HeaderRekeyRecord(oldHeaderId: moved.id, newHeaderId: "acc1:other:3", newProviderMessageId: "3")
+        #expect(ComposeDraftGuards.sendOriginal(held, rekeys: [matched, later]) == held,
+                "a proven move after the match is not this link's")
+    }
+
+    /// Backstop for the same wiring: the send, the saved draft and the agent's auto-save all name
+    /// the followed email, never the one the card was opened with.
+    @Test("The send, the saved draft and the agent's draft name the original at its row now")
+    func composeNamesTheFollowedOriginal() throws {
+        let source = try composeSource()
+        #expect(source.contains("sendTarget = header.map { ComposeDraftGuards.sendOriginal($0, rekeys: aiReplyEmailRekeys) }"))
+        #expect(source.contains("replyTo.map { ComposeDraftGuards.sendOriginal($0, rekeys: aiReplyEmailRekeys) }"))
+        for used in ["replyToHeaderId: original?.id,", "replyToProviderMessageId: original?.messageId,",
+                     "replyToUidValidity: original?.observedUidValidity,", "body: capBody, replyTo: original,",
+                     "draftReplyToId: draftOriginal?.id,", "draftReplyToProviderMessageId: draftOriginal?.messageId,",
+                     "draftReplyToUidValidity: draftOriginal?.observedUidValidity,"] {
+            #expect(source.components(separatedBy: used).count == 2, "\(used)")
+        }
+        #expect(source.components(separatedBy: "let original = draftOriginal\n").count == 3, "the save and the send")
+    }
+
     /// Backstop for the view wiring no test can drive (a hosted card takes no posted move): the
     /// card keeps the re-keys of its AI email's row as they are posted, and its AI email follows them.
     @Test("The card keeps its AI email's posted re-keys and its AI email follows them")

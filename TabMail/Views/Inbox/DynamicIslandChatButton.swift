@@ -104,6 +104,8 @@ struct DynamicIslandChat: View {
     @Environment(\.hasTabMailSession) var hasTabMailSession
     /// Reply field: a Send's email is being written, its words up as the user's bubble in the chat.
     @State var fieldSending = false
+    /// Counts this pill's field sends: a stopped send that finishes late ends only itself.
+    @State private var fieldSendCount = 0
     /// The input's words and the reply field's state. `ChatFieldFill.apply` is the only way the words
     /// change; no AI text is ever written into them (`ChatFieldFill`). A pill about an email changes
     /// its chat's one fill, which every pill on the chat shares (`ChatFieldWords`, ADR-IOS-117); the
@@ -1144,6 +1146,7 @@ struct DynamicIslandChat: View {
                     .frame(width: ChatViewLayout.fieldTapSize, height: ChatViewLayout.fieldTapSize)
                     .contentShape(Rectangle())
             }
+            .accessibilityIdentifier("chatStop")
         } else if spinnerPlace == .send {
             DictationSpinner(isRetrying: dictation.isRetrying)
                 .frame(width: ChatViewLayout.fieldTapSize, height: ChatViewLayout.fieldTapSize)
@@ -1190,6 +1193,7 @@ struct DynamicIslandChat: View {
                     .contentShape(Rectangle())
             }
             .disabled(!canTapSend)
+            .accessibilityLabel("Send")
             .accessibilityIdentifier("chatSend")
         }
     }
@@ -1930,6 +1934,8 @@ struct DynamicIslandChat: View {
         // The closed field writes the user's email: not an answer in the panel, so its end starts
         // no dictation, even with the panel opened meanwhile.
         turnEndStartsNothing = true
+        fieldSendCount += 1
+        let thisSend = fieldSendCount
         isWorking = true
         ActiveAgentTracker.shared.setWorking(sessionKey)
         resetStatusQueue()
@@ -1943,7 +1949,8 @@ struct DynamicIslandChat: View {
         activeChatTask = Task {
             let written = await compose(invocation)
             if Task.isCancelled {
-                ended(nil)
+                // A newer send holds the field's words by now: they are not this one's to give back.
+                if fieldSendCount == thisSend { ended(nil) }
                 return
             }
             ended(written)
@@ -2339,7 +2346,8 @@ struct DynamicIslandChat: View {
 
                 BackgroundSyncLogger.logDebug("[DynamicIslandChat] Inline edit applied, editHistory=\(editHistory.count) turns")
                 confirmSubscriptionActive()
-            } catch is CancellationError {
+            } catch where error is CancellationError || (error as? URLError)?.code == .cancelled {
+                // URLSession reports the timeout's cancel as `URLError.cancelled`.
                 timeoutTask.cancel()
                 guard !Task.isCancelled else { return }
                 chatMessages.append(ChatMessage(
@@ -2360,9 +2368,10 @@ struct DynamicIslandChat: View {
                     // As the chat's turn: nothing of the stopped round or answer was sent or shown.
                     chatMessages.append(ChatMessage(role: .agent, content: Self.privacyStoppedMessage, timestamp: Date()))
                 } else {
+                    BackgroundSyncLogger.logChatError("Edit failed: \(error.localizedDescription)")
                     chatMessages.append(ChatMessage(
                         role: .agent,
-                        content: "Edit failed: \(error.localizedDescription)",
+                        content: Self.failedRequestLine(error),
                         timestamp: Date()
                     ))
                 }
@@ -3095,7 +3104,7 @@ struct DynamicIslandChat: View {
                     lastFailedSend = .init(text: text, turn: userTurn)
                     chatMessages.append(ChatMessage(
                         role: .agent,
-                        content: "Couldn't connect. (\(error.localizedDescription))",
+                        content: Self.failedRequestLine(error),
                         timestamp: Date()
                     ))
                 }
@@ -3109,6 +3118,18 @@ struct DynamicIslandChat: View {
             resetStatusQueue()
             lastChatActivity = Date()
             BackgroundSyncLogger.logDebug("[AIChatRender] sendAgentChat complete")
+        }
+    }
+
+    /// The line the chat shows for a failed request: plain words, never a server's or the system's own
+    /// error text, which goes to the chat's error log. An error the app words itself for the user keeps
+    /// its sentence.
+    static func failedRequestLine(_ error: any Error) -> String {
+        switch error {
+        case is AIOffError, is InlineEditFailure, is ChatConnectionLostError, DemoError.callBudgetExhausted:
+            return error.localizedDescription
+        default:
+            return "Something went wrong. Please try again."
         }
     }
 
@@ -3253,7 +3274,7 @@ struct DynamicIslandChat: View {
                     BackgroundSyncLogger.logChatError("Resume failed: \(error.localizedDescription)")
                     chatMessages.append(ChatMessage(
                         role: .agent,
-                        content: "Couldn't connect. (\(error.localizedDescription))",
+                        content: Self.failedRequestLine(error),
                         timestamp: Date()
                     ))
                 }
