@@ -274,7 +274,7 @@ enum ExternalDraftAdoption {
             isForward: false,
             editHistoryJSON: nil,
             createdAt: now,
-            updatedAt: now,
+            updatedAt: min(content.savedAt ?? now, now),
             serverDraftId: nil,
             serverPushStatus: "pushed",
             rfc822MessageId: header.rfc822MessageId,
@@ -367,7 +367,8 @@ enum ExternalDraftAdoption {
         draft.subject = content.subject
         draft.body = content.body
         draft.attachmentsDirName = content.attachmentsDirName
-        draft.updatedAt = now
+        // Never later than now: a save older than the row is skipped (`DraftStore.applySave`).
+        draft.updatedAt = min(content.savedAt ?? draft.updatedAt, now)
         draft.serverPushStatus = "pushed"
         draft.serverCopyNamesParent = MessageIdentity.comparableRfc822Identity(content.inReplyTo) != nil
         if let messageId = content.gmailMessageId {
@@ -435,6 +436,9 @@ enum ExternalDraftAdoption {
         /// The Gmail copy's message id (`Draft.serverDraftMessageId`); nil for other
         /// providers. Another app's edit gives the copy a new one.
         var gmailMessageId: String? = nil
+        /// When the draft was last saved, which the row keeps as its `updatedAt` and the chat
+        /// shows (#1218): for a reload `savedAt(of:opening:)`, for an adoption the copy's own time.
+        var savedAt: Double? = nil
     }
 
     /// The file name an adopted inline image is carried under. The body is edited
@@ -458,6 +462,39 @@ enum ExternalDraftAdoption {
         let inReplyTo: String?
         /// The Gmail copy's message id, which keys its Drafts entry; nil for other providers.
         let gmailMessageId: String?
+        /// When the server says the copy was last saved.
+        let savedAt: Date
+    }
+
+    /// When the draft a reload brings was last saved (#1218): the row's own time while the copy is
+    /// what the row holds, so opening a draft never makes it look newly saved; else the server's.
+    /// Gmail gives a draft a new message at every save, so its id tells; an Outlook draft keeps its
+    /// id, so its content is compared. Only this time depends on it: the content is always the
+    /// copy's (ADR-IOS-091).
+    static func savedAt(of copy: ReadCopy, opening row: Draft) -> Double {
+        let unchanged: Bool
+        if let copyId = copy.gmailMessageId, let rowId = row.serverDraftMessageId {
+            unchanged = copyId == rowId
+        } else {
+            unchanged = holdsSameContent(copy, row)
+        }
+        return unchanged ? row.updatedAt : copy.savedAt.timeIntervalSince1970
+    }
+
+    /// Whether `copy` has the row's subject, words, addresses and attachment names.
+    private static func holdsSameContent(_ copy: ReadCopy, _ row: Draft) -> Bool {
+        func addresses(_ entries: [String]) -> [String] {
+            RecipientEntry(entries).addresses.map { $0.lowercased() }.sorted()
+        }
+        func words(_ body: String) -> String { body.trimmingCharacters(in: .whitespacesAndNewlines) }
+        guard copy.subject == row.subject, words(copy.body) == words(row.body),
+              addresses([copy.to]) == addresses(row.toArray),
+              addresses([copy.cc]) == addresses(row.ccArray),
+              addresses([copy.bcc]) == addresses(row.bccArray),
+              let files = try? DraftAttachmentStorage.loadAttachments(dirName: row.attachmentsDirName) else {
+            return false
+        }
+        return copy.attachments.map(\.filename).sorted() == files.map(\.filename).sorted()
     }
 
     private static func read(
@@ -517,11 +554,12 @@ enum ExternalDraftAdoption {
             subject: copy.header.subject,
             to: copy.header.to, cc: copy.header.cc, bcc: copy.header.bcc,
             body: body, attachments: attachments, inReplyTo: copy.header.inReplyTo,
-            gmailMessageId: { if case .gmail = identity { return copy.header.messageId } else { return nil } }())
+            gmailMessageId: { if case .gmail = identity { return copy.header.messageId } else { return nil } }(),
+            savedAt: copy.draftSavedAt ?? copy.header.providerOrderDate)
     }
 
-    /// Writes a read copy's attachments to a new staging directory.
-    private static func stage(_ read: ReadCopy) throws -> ServerContent {
+    /// Writes a read copy's attachments to a new staging directory. `savedAt`: `ServerContent.savedAt`.
+    private static func stage(_ read: ReadCopy, savedAt: Double) throws -> ServerContent {
         let dirName: String? = read.attachments.isEmpty ? nil : DraftAttachmentStorage.newStagingDirName()
         if let dirName {
             do {
@@ -534,7 +572,7 @@ enum ExternalDraftAdoption {
         return ServerContent(
             subject: read.subject, to: read.to, cc: read.cc, bcc: read.bcc, body: read.body,
             attachmentsDirName: dirName, attachmentCount: read.attachments.count,
-            inReplyTo: read.inReplyTo, gmailMessageId: read.gmailMessageId)
+            inReplyTo: read.inReplyTo, gmailMessageId: read.gmailMessageId, savedAt: savedAt)
     }
 
     /// Read the server copy at `address`, then insert the adopted row.
@@ -568,9 +606,10 @@ enum ExternalDraftAdoption {
             }
             return
         }
-        let content = try stage(try await read(
+        let readCopy = try await read(
             copy, accountId: header.accountId, identity: identity,
-            bodyEmptyConfirmed: header.bodyEmptyConfirmed))
+            bodyEmptyConfirmed: header.bodyEmptyConfirmed)
+        let content = try stage(readCopy, savedAt: readCopy.savedAt.timeIntervalSince1970)
         let dirName = content.attachmentsDirName
         let insertedId: String?
         do {
@@ -657,7 +696,7 @@ enum ExternalDraftAdoption {
                     copy, accountId: accountId, identity: identity, bodyEmptyConfirmed: false)
             }
             guard let readCopy else { return .open }
-            let content = try stage(readCopy)
+            let content = try stage(readCopy, savedAt: savedAt(of: readCopy, opening: row))
             let dirName = content.attachmentsDirName
             let written: ReloadWrite
             do {

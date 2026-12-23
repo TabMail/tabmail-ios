@@ -330,7 +330,7 @@ enum ThreadUtils {
     }
 
     /// Known "no subject" sentinels — must not form thread groups.
-    private static let noSubjectSentinels: Set<String> = ["(no subject)"]
+    static let noSubjectSentinels: Set<String> = ["(no subject)"]
 
     /// Compute a deterministic subject-based threadId for IMAP messages (which lack native threading).
     /// Returns nil if the normalized subject is empty or a "no subject" sentinel.

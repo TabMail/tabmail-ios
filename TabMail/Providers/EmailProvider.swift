@@ -255,6 +255,9 @@ struct FullMessageInfo: Sendable {
     /// when the read already downloaded them (an IMAP draft copy, read in full under
     /// its proven UIDVALIDITY). nil = fetch each attachment on its own.
     let attachmentData: [String: Data]?
+    /// When a draft copy (`fetchDraftCopy`) was last saved on the server, for a provider whose
+    /// header date is not that time (Outlook edits a draft in place). nil: the header's date.
+    var draftSavedAt: Date? = nil
 
     init(header: MessageHeaderInfo, htmlBody: String?, textBody: String?, attachments: [AttachmentInfo] = [], inlineImages: [InlineImage] = [], icsData: Data? = nil, attachmentData: [String: Data]? = nil) {
         self.header = header

@@ -82,6 +82,16 @@
 > back."), like every other refused move Undo. The refusal itself is unchanged, and
 > `IOS-EPOCH-001` D6(a) (no dialog, no toast) still holds for new gestures.
 >
+> **AMENDMENT (2026-12-23, tabmail-ios #521) — an Undo that waited behind its move and then could not
+> run is told too.** It was shown as taking when tapped; when the move finished with no proven address,
+> `materializeDeferredMoveSuccessors` dropped it and the email went back to where the move put it with
+> no word. It now shows "Couldn't undo" with "1 email was not moved back." (`UndoService.reportLostUndo`).
+> An Undo refused when it is queued counts too (`waitingUndoRefusedAtAdmissionIsTold`).
+> No notice for a plain waiting move, for an Undo the user has since replaced by another move, or when
+> the first move moved nothing (`dropDeferredMoveSuccessors`, `MoveFinishResult.movedNothing`): the email
+> is then back in the folder the Undo wanted. Pins: `UndoProviderIdentitySafetyTests.lostWaitingUndoIsTold`,
+> `IMAPRetiredMovePutBackTests.undoBehindADroppedMoveEndsInTheSource`.
+>
 > **AMENDMENT (2026-11-25, tabmail-ios #814) — an admitted move that a reset drops is reported
 > too.** The 2026-11-11 report covered only a move refused before admission. A move admitted under
 > the old epoch and then dropped by the reset with no provider-confirmed result (exit 4: the step-5

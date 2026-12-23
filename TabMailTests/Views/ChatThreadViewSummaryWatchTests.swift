@@ -430,8 +430,10 @@ extension ChatThreadViewLifecycleTests {
 
     /// #2049: the body fetch of a sent copy posts nothing, and the row already has its summary, so
     /// nothing else tells the open chat that its file can be opened now.
-    @Test("In an open chat, a just-sent file's chip opens the file once the sent copy's body is fetched")
-    func aSentFileCanBeOpenedOnceItsBodyLands() async throws {
+    /// A read that fails then changes nothing on screen (#1241).
+    @Test("In an open chat, a just-sent file's chip opens the file once the sent copy's body is fetched; if the chat cannot be read then, it stays as it was",
+          arguments: [false, true])
+    func aSentFileCanBeOpenedOnceItsBodyLands(readFails: Bool) async throws {
         #expect(HostedAccessibility.isAvailable, "control: the test can read the hosted chat")
         try await HostedAccessibility.withAutomation {
             try await withWatchDatabase { pool, _ in
@@ -461,9 +463,19 @@ extension ChatThreadViewLifecycleTests {
                 #expect(before == [false], "control: the sent file shows, with nothing to tap: \(before)")
 
                 try await pool.write { try ChatExtras.write($0, headerId: sent.id, extras: serverFile) }
+                if readFails {
+                    // The chat's context reads the labels; without their table its next read fails.
+                    try await pool.write { try $0.rename(table: "messageUserLabel", to: "messageUserLabelGone") }
+                }
                 await Self.landBody(of: sent)
                 let landed = try await pool.read { try MessageHeader.fetchOne($0, key: sent.id)?.bodyComplete }
                 #expect(landed == true, "control: the body landed")
+                if readFails {
+                    try await Task.sleep(for: .seconds(1))
+                    let kept = chips()
+                    #expect(kept == [false], "the chip stays as it was: \(kept)")
+                    return
+                }
                 try await Self.pollWatch { chips() == [true] }
                 let after = chips()
                 #expect(after == [true], "the chip opens its file: \(after)")

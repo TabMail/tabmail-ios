@@ -1230,6 +1230,7 @@ extension AccountManager {
                         + roleActionOverlayDiagnostic(id: successorHeaderId))
             } else {
                 successor.desiredDestinationPath = destinationPath
+                successor.isUndo = false
                 deferredMoveSuccessors[successorHeaderId] = successor
                 admission.set(.retainedForRetry, id: headerId)
                 BackgroundSyncLogger.logInbox(
@@ -1340,9 +1341,11 @@ extension AccountManager {
             return rows
         }) ?? [:]
 
+        var lostUndoCount = 0
         for (destinationPath, successors) in Dictionary(
             grouping: waiting, by: \.desiredDestinationPath
         ) {
+            let undos = successors.filter(\.isUndo)
             let rows = successors.compactMap { rowsByOldId[$0.oldHeaderId] }
             guard rows.count == successors.count else {
                 BackgroundSyncLogger.logInbox(
@@ -1354,9 +1357,15 @@ extension AccountManager {
                 // gesture took. A group that does reach `move` below is
                 // settled by `move` itself.
                 await Self.announceMovesRefused(Set(successors.map(\.oldHeaderId)))
+                lostUndoCount += undos.count
                 continue
             }
             let admission = await move(rows, to: destinationPath)
+            // Not admitted is lost, a `pendingIds` answer included: nothing here
+            // retries, and the waiting record is already gone.
+            lostUndoCount += undos.count {
+                rowsByOldId[$0.oldHeaderId].map { !admission.admittedIds.contains($0.id) } ?? true
+            }
             BackgroundSyncLogger.logInbox(
                 "[RoleActionTrace] manager deferred.materialize.admission "
                     + "predecessor=\(predecessor.id.prefix(8)) "
@@ -1366,6 +1375,11 @@ extension AccountManager {
 
         // The forward is already retired. Any inverse that could not be
         // admitted is deliberately dropped; the next sync exposes server truth.
+        // An Undo among them was shown as taking, so the user is told (#521),
+        // unless the server refused the move: the emails never left.
+        if lostUndoCount > 0, !result.movedNothing {
+            await UndoService.shared.reportLostUndo(emailCount: lostUndoCount)
+        }
         let completedOldIds = waiting.map(\.oldHeaderId)
         for oldId in completedOldIds {
             releaseOverlayEntry(id: oldId)
@@ -2484,6 +2498,7 @@ extension AccountManager {
                                 predecessorDestinationPath: forwardDestinationPath,
                                 oldHeaderId: member.originalHeaderId,
                                 desiredDestinationPath: sourcePath,
+                                isUndo: true,
                                 messageIdentity: ExpectedMessageIdentity(
                                     capturedRfc822MessageId: row.rfc822MessageId))
                         })
@@ -2793,13 +2808,15 @@ extension AccountManager {
         header.bcc = bcc
         header.snippet = snippet
         header.date = Date(timeIntervalSince1970: draft.updatedAt)
-        // On a date-windowed provider, sync judges this placeholder stale
-        // only when its provider date is at or above the oldest draft on
-        // a partial Drafts page, which holds the newest drafts. Following
-        // each save keeps it there; left at its first save, it falls
-        // below that page once enough newer drafts exist and is not
-        // reconciled away while that lasts.
-        header.providerDate = header.date
+        // On a date-windowed provider, sync judges a row stale only when its
+        // provider date is at or above the oldest draft on a partial Drafts
+        // page, which holds the newest drafts. A placeholder follows each
+        // save, which keeps it there; left at its first save, it falls below
+        // that page once enough newer drafts exist and is not reconciled away
+        // while that lasts. The row of an uploaded copy keeps the server's
+        // date: the phone's would put a copy the server lists further down
+        // inside that page, and sync would delete its row (#545).
+        if nativeHeader == nil { header.providerDate = header.date }
         header.isRead = true
         if nativeHeader == nil { header.observedUidValidity = nil }
         try header.save(db)
@@ -2968,17 +2985,6 @@ extension AccountManager {
                 if try MessageHeader.deleteOne(db, key: exactHeaderId) {
                     _ = try MessageBody.deleteOne(
                         db, key: ContentKey(rawValue: exactHeaderId))
-                }
-                if let draftId, let instanceEpoch {
-                    let placeholder = PendingOperation.draftPlaceholderHeaderPK(
-                        accountId: accountId,
-                        draftsFolderPath: folderPath,
-                        draftId: draftId,
-                        instanceEpoch: instanceEpoch)
-                    if try MessageHeader.deleteOne(db, key: placeholder) {
-                        _ = try MessageBody.deleteOne(
-                            db, key: ContentKey(rawValue: placeholder))
-                    }
                 }
 
                 var deleteDraftOp = PendingOperation(

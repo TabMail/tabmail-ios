@@ -306,9 +306,24 @@ enum IMAPFetchMapping {
             filename: part.filename ?? part.suggestedFilename,
             contentType: part.contentType,
             section: part.section.description,
-            size: part.data?.count ?? 0,
+            size: part.data?.count ?? listedSize(part),
             encoding: part.encoding
         )
+    }
+
+    /// The file's size in bytes from BODYSTRUCTURE, which counts the part as encoded (RFC 9051
+    /// section 7.5.2); 0 when it is not known. Never above the real size, so a size limit never
+    /// refuses a file that fits: base64 is counted as lines of 60 characters and a line break, 45
+    /// bytes each, the shortest lines mail programs write (the usual 76 come out under 1% low), less
+    /// what the last line's padding and break can add.
+    static func listedSize(_ part: MessagePart) -> Int {
+        guard let encoded = part.size else { return 0 }
+        switch part.encoding?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+        // In two steps, so that no size a server sends overflows.
+        case "base64": return max(0, encoded / 62 * 45 + encoded % 62 * 45 / 62 - 4)
+        case nil, "", "7bit", "8bit", "binary": return encoded
+        default: return 0
+        }
     }
 
     /// The inline images of a fetched message, so each is shown or listed, never

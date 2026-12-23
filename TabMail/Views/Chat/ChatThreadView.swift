@@ -18,6 +18,8 @@ extension Notification.Name {
     /// Test seam only: a choice in the reply field's paperclip menu (a
     /// `ChatNewEmailField.AttachSource`), which opens its picker as the menu does.
     static let chatPaperclipOpenForTesting = Notification.Name("chatPaperclipOpenForTesting")
+    /// Test seam only: a new email's chat adds its current model to the `NSMutableArray` posted.
+    static let chatNewEmailModelForTesting = Notification.Name("chatNewEmailModelForTesting")
 }
 #endif
 
@@ -295,11 +297,12 @@ struct ChatThreadView: View {
     }
 
     /// Who the reply goes to is known: the thread's emails are in and its context read, with every
-    /// email's account and its folders in it (`isLoaded` alone is also set when the context read
-    /// failed, or before the context is read again for emails that just came in). Until then the
-    /// reply's people could list nobody, the user beside the other person, or only the people of a
-    /// draft in another account: "Reply to" (`ChatReplyToSheet`, from `ChatThread.replyPeople`) shows a
-    /// spinner, while the header already shows who the chat is with, and the paperclip waits.
+    /// email's account and its folders in it (`isLoaded` alone is also set before the context is
+    /// read again for emails that just came in). Until then the reply's people could list nobody,
+    /// the user beside the other person, or only the people of a draft in another account: "Reply
+    /// to" (`ChatReplyToSheet`, from `ChatThread.replyPeople`) shows a spinner, while the header
+    /// already shows who the chat is with; the AI Suggestion and the paperclip wait, and a pick
+    /// that lands then opens no card (#1241).
     static func knowsReplyAudience(hasLoadedThread: Bool, contextLoaded: Bool, accountsRead: Bool) -> Bool {
         hasLoadedThread && contextLoaded && accountsRead
     }
@@ -981,7 +984,9 @@ struct ChatThreadView: View {
             // A member change cancels this load and starts the next. A cancelled read comes back
             // empty, maybe after the next load has shown its context: never show it.
             guard !Task.isCancelled else { return }
-            context.wrappedValue = loaded
+            // A read that failed changes nothing on screen, the accounts a reply leaves out
+            // included (#1241); it still ends the open's wait, so the chat lands.
+            if loaded.isLoaded { context.wrappedValue = loaded }
             reads.wrappedValue += 1
             await followSentFiles(of: emails, shown: loaded, context: context)
         }
@@ -1001,7 +1006,7 @@ struct ChatThreadView: View {
             for try await states in ChatSummaryState.changes(ids: sent) where states.contains(where: \.bodyComplete) {
                 let loaded = await ChatThreadContext.load(members: emails, pool: AppDatabase.dbPool)
                 guard !Task.isCancelled else { return }
-                context.wrappedValue = loaded
+                if loaded.isLoaded { context.wrappedValue = loaded }
             }
         } catch {
             BackgroundSyncLogger.logDebug("[Chat] sent file observation ended: \(error)")
@@ -1059,7 +1064,7 @@ struct ChatThreadView: View {
     /// The first scroll, once the thread and its extras are in: to the opened email when it came
     /// from search or a notification, else to the Unread line, else the bottom.
     private func scrollOnceLoaded() {
-        guard !didInitialScroll, viewModel.hasLoadedThread, context.isLoaded else { return }
+        guard !didInitialScroll, viewModel.hasLoadedThread, context.isLoaded || contextReads > 0 else { return }
         // The thread's emails arrive with `hasLoadedThread`, and SwiftUI runs that change and the
         // members change in either order: record their unread state first, or the Unread line can
         // be missing and the chat opens at the bottom.
@@ -1382,10 +1387,7 @@ struct ChatThreadView: View {
     /// open its own compose card), or while a compose card is open: one that became ready meanwhile
     /// shows when the card closes without sending.
     private func shownSuggestion(on newest: MessageHeader, thread: ChatThread) -> ReplyResult? {
-        // `isLoaded` is also set when the context read failed: the email's own account, read,
-        // is the proof the audience can leave the user out.
-        guard viewModel.hasLoadedThread, context.isLoaded,
-              context.accounts.contains(where: { $0.id == newest.accountId }) else { return nil }
+        guard knowsReplyAudience else { return nil }
         let usersTurn = (thread.items.last?.isOwn ?? false) || !unsentReplies.isEmpty
         let cardOpen = readyReply != nil || agentCompose != nil || forwardMessage != nil
         return ChatReplyField.shown(
@@ -1413,10 +1415,7 @@ struct ChatThreadView: View {
     /// accounts have loaded, or while the agent works on a request from the field.
     private func suggestionPhase(on newest: MessageHeader, shown: ReplyResult?, thread: ChatThread) -> ChatSuggestionPhase? {
         if let text = shown?.textMessage { return .ready(text) }
-        // `isLoaded` is also set when the context read failed: the email's own account, read,
-        // is the proof the audience can leave the user out.
-        guard viewModel.hasLoadedThread, context.isLoaded, !chatWorking,
-              context.accounts.contains(where: { $0.id == newest.accountId }) else { return nil }
+        guard knowsReplyAudience, !chatWorking else { return nil }
         let usersTurn = (thread.items.last?.isOwn ?? false) || !unsentReplies.isEmpty
         let subscribed = AISubscriptionGate.shared.isActive
         let aiSourceEnabled = AIWorkingRule.anyAISourceEnabled(
@@ -1817,9 +1816,11 @@ struct ChatThreadView: View {
     /// Something picked with the paperclip: the reply's compose card with it, read as the pick
     /// lands, as a send from the field is: on the newest email, to whom the field's reply goes, with
     /// the suggestion the chat shows (`ChatReadyReply(attaching:)`). It opens once the picker has
-    /// closed (`openPendingAttachCard`), at once if it already has.
+    /// closed (`openPendingAttachCard`), at once if it already has. No card while the chat does not
+    /// know who the reply goes to (`knowsReplyAudience`), checked again here: an email that came in
+    /// while the picker was open can have changed that (#1241).
     private func attachPicked(_ pick: ComposeAttachmentPick) {
-        guard let newest = thread.newest else { return }
+        guard knowsReplyAudience, let newest = thread.newest else { return }
         if DebugModeManager.isLoggingEnabled() {
             BackgroundSyncLogger.logDebug("[Chat] paperclip pick message=\(newest.id) onlyTo=\(replyTarget.only?.count ?? -1)")
         }

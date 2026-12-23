@@ -398,6 +398,81 @@ struct IMAPRetiredMovePutBackTests {
         }
     }
 
+    /// An Undo made while the archive was on the wire, when that archive then
+    /// moves nothing (#521): the email is back in INBOX, where the Undo wanted
+    /// it, so no notice says otherwise.
+    @Test("An Undo behind a move that is dropped ends with the email in its folder and no failure notice (#521)",
+          arguments: HeldReadExit.allCases)
+    @MainActor
+    func undoBehindADroppedMoveEndsInTheSource(_ exit: HeldReadExit) async throws {
+        try await W.withWorld("putback-undo-\(exit.rawValue)", capabilities: Self.caps,
+                              archive: [50], local: ["Archive": [50]], tracked: []) { _ in } _: { w in
+            defer { UndoService.shared.dismissUndoFailure() }
+            UndoService.shared.dismissUndoFailure()
+            let answering = MockEmailProvider(staleWindowMode: .uid)
+            for path in ["INBOX", "Archive"] { await answering.setMockedUidValidity(UInt32(W.epoch), folderPath: path) }
+            switch exit {
+            case .notFound:
+                await answering.setMoveThrows(ProviderError.messageNotFound)
+            case .uidValidityChanged:
+                await answering.setMoveThrows(ProviderError.uidValidityChanged(
+                    folderPath: "INBOX", stored: UInt32(W.epoch), live: UInt32(W.epoch + 1)))
+            case .identityRefused:
+                await answering.setMoveThrows(ProviderError.actionIdentityResolutionFailed("88"))
+            }
+            let seeded = try w.seeded()
+            let accountId = w.accountId
+            let waited = Mutex(false)
+            await answering.setMoveHook {
+                _ = await AccountManager.shared.undoMove(
+                    accountId: accountId, forwardDestinationPath: "Archive", members: [UndoMember(header: seeded)])
+                let count = await AccountManager.shared.deferredMoveSuccessorCountForTesting()
+                waited.withLock { $0 = count == 1 }
+            }
+            await AccountManager.shared.unregisterProviderForTesting(accountId: accountId)
+            await AccountManager.shared.move([seeded], to: "Archive")
+            await AccountManager.shared.registerProviderForTesting(accountId: accountId, provider: answering)
+            try await w.drain()
+            await AccountManager.shared.awaitWriteQueueDrain()
+            #expect(waited.withLock { $0 }, "setup: the Undo waited behind the archive")
+            #expect(await AccountManager.shared.deferredMoveSuccessorCountForTesting() == 0)
+
+            await AccountManager.shared.unregisterProviderForTesting(accountId: accountId)
+            await AccountManager.shared.registerProviderForTesting(accountId: accountId, provider: w.provider)
+            try await Self.listEveryFolderOnce(w)
+            try w.expectHeldOnceWhereTheServerHoldsIt("undo behind \(exit.rawValue)")
+            #expect(try w.heldTarget().map(\.folderPath) == ["INBOX"])
+            #expect(UndoService.shared.undoFailureMessage == nil)
+        }
+    }
+
+    @Test("An Undo behind a move the server refuses ends with the email in its folder and no failure notice (#521)")
+    @MainActor
+    func undoBehindARefusedMoveEndsInTheSource() async throws {
+        try await W.withWorld("putback-undo-refused", capabilities: Self.caps,
+                              archive: [50], local: ["Archive": [50]], tracked: []) { server in
+            // The step right before the UID MOVE: the server answers an injected
+            // refusal before it looks at a hold, so the MOVE itself cannot be held.
+            server.holdNextCommand(containing: "UID STORE 88")
+            server.failNextCommand(containing: "UID MOVE", message: "[NOPERM] Permission denied")
+        } _: { w in
+            defer { UndoService.shared.dismissUndoFailure() }
+            UndoService.shared.dismissUndoFailure()
+            let seeded = try w.seeded()
+            await AccountManager.shared.move([seeded], to: "Archive")
+            #expect(await W.eventually { w.server.isHoldingCommand(containing: "UID STORE 88") }, "setup: the archive is on the wire")
+            _ = await AccountManager.shared.undoMove(
+                accountId: w.accountId, forwardDestinationPath: "Archive", members: [UndoMember(header: seeded)])
+            #expect(await AccountManager.shared.deferredMoveSuccessorCountForTesting() == 1, "setup: the Undo waits")
+            w.server.releaseHeldCommand(containing: "UID STORE 88")
+            try await w.drain()
+            await AccountManager.shared.awaitWriteQueueDrain()
+            #expect(w.server.uids(in: "INBOX", rfc822MessageId: W.target) == [88], "setup: the server refused the move")
+            #expect(try w.heldTarget().map(\.folderPath) == ["INBOX"], "back in INBOX without a listing")
+            #expect(UndoService.shared.undoFailureMessage == nil)
+        }
+    }
+
     @Test("A read made while a move reached its retry limit reaches the email back in its folder (#939)")
     @MainActor
     func readDuringRetryLimitedMoveReachesTheSource() async throws {

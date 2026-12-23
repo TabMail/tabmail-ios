@@ -132,6 +132,7 @@ struct UndoProviderIdentitySafetyTests {
 
     @MainActor
     private func uninstall(_ fixture: Fixture) {
+        UndoService.shared.dismissUndoFailure()
         MessageHeaderRekey.clearAddressHandoffsForTesting()
         // See `UndoDestructiveActionTests.uninstall` for the full reasoning.
         // Short version: the old comment named a real hazard (unlinking
@@ -313,6 +314,7 @@ struct UndoProviderIdentitySafetyTests {
             (try MessageHeader.fetchOne(db, key: newHeaderId), try PendingOperation.fetchAll(db))
         }
         #expect(state.0?.folderPath == "INBOX", "Undo stays optimistic after the forward re-key")
+        #expect(UndoService.shared.undoFailureMessage == nil, "the Undo took")
         #expect(state.0?.observedUidValidity == nil, "destination UID must not be paired with the INBOX epoch")
         #expect(state.1.count == 1)
         guard state.1.count == 1 else { return }
@@ -416,6 +418,129 @@ struct UndoProviderIdentitySafetyTests {
         #expect(state.0?.folderPath == "Archive", "the Undo moved the replacement re-seated at the proven destination")
         #expect(state.1.isEmpty, "an inverse was queued for the replacement: \(state.1.map(\.messageIds))")
         #expect(await AccountManager.shared.deferredMoveSuccessorCountForTesting() == 0)
+    }
+
+    /// What the user did after an archive that is still on the wire, and whether
+    /// its loss is told as an Undo that did not take (#521).
+    enum WaitingGesture: String, CaseIterable, Sendable {
+        /// Undo, then nothing else.
+        case undo
+        /// Undo, then a move to Trash: the newest wish is Trash, not the Undo.
+        case undoThenTrash
+        /// A plain move back to the inbox: no Undo was shown as taking.
+        case moveBack
+    }
+
+    @Test("An Undo that waited behind its move and then could not run is told to the user; another waiting move is not",
+          arguments: WaitingGesture.allCases)
+    @MainActor
+    func lostWaitingUndoIsTold(_ gesture: WaitingGesture) async throws {
+        let fixture = try install(provider: .imap, accountId: "undo-lost-\(gesture.rawValue)")
+        defer { uninstall(fixture) }
+        let manager = AccountManager.shared
+        await manager.clearDeferredMoveSuccessorsForTesting()
+        UndoService.shared.dismissUndoFailure()
+
+        let original = sourceHeader(fixture, providerId: "101", rfc: "move@example.com")
+        try installOptimisticallyMoved(original, pool: fixture.pool)
+        let forward = try await insertInFlightMove(
+            fixture, messageIds: ["101"], from: "INBOX", to: "Archive", epoch: 41)
+        let stored = try await fixture.pool.read { db in try MessageHeader.fetchOne(db, key: original.id) }
+        let row = try #require(stored)
+        if gesture == .moveBack {
+            await manager.move([row], to: "INBOX")
+        } else {
+            _ = await manager.undoMove(
+                accountId: fixture.accountId, forwardDestinationPath: "Archive",
+                members: [UndoMember(header: original)])
+        }
+        if gesture == .undoThenTrash { await manager.move([row], to: "Trash") }
+        #expect(await manager.deferredMoveSuccessorCountForTesting() == 1, "setup: one move waits behind the archive")
+        #expect(UndoService.shared.undoFailureMessage == nil, "nothing is lost yet")
+
+        // The server finished the archive but did not name the new address.
+        await manager.materializeDeferredMoveSuccessors(after: forward, result: .empty)
+        await manager.awaitWriteQueueDrain()
+
+        #expect(await manager.deferredMoveSuccessorCountForTesting() == 0)
+        #expect(UndoService.shared.undoFailureMessage == (gesture == .undo ? "1 email was not moved back." : nil))
+    }
+
+    @Test("Two emails whose waiting Undo could not run are both counted in the notice")
+    @MainActor
+    func lostWaitingUndoCountsEveryEmail() async throws {
+        let fixture = try install(provider: .imap, accountId: "undo-lost-two")
+        defer { uninstall(fixture) }
+        let manager = AccountManager.shared
+        await manager.clearDeferredMoveSuccessorsForTesting()
+        UndoService.shared.dismissUndoFailure()
+
+        let originals = ["101", "102"].map { sourceHeader(fixture, providerId: $0, rfc: "move-\($0)@example.com") }
+        for original in originals { try installOptimisticallyMoved(original, pool: fixture.pool) }
+        let forward = try await insertInFlightMove(
+            fixture, messageIds: ["101", "102"], from: "INBOX", to: "Archive", epoch: 41)
+        _ = await manager.undoMove(
+            accountId: fixture.accountId, forwardDestinationPath: "Archive",
+            members: originals.map { UndoMember(header: $0) })
+        #expect(await manager.deferredMoveSuccessorCountForTesting() == 2, "setup: both wait behind the archive")
+
+        await manager.materializeDeferredMoveSuccessors(after: forward, result: .empty)
+        await manager.awaitWriteQueueDrain()
+
+        #expect(UndoService.shared.undoFailureMessage == "2 emails were not moved back.")
+    }
+
+    /// Why the move back is refused once the archive has finished.
+    enum AdmissionRefusal: String, CaseIterable, Sendable {
+        /// Archive was renumbered: UID 901 of the old numbering is no address any more.
+        case renumbered
+        /// Archive's numbering is not known yet, so no address in it is proven. The
+        /// refusal reads "still outstanding", but no one retries it.
+        case numberingUnknown
+    }
+
+    @Test("An Undo that waited behind its move and is then refused when it is queued is told to the user",
+          arguments: AdmissionRefusal.allCases)
+    @MainActor
+    func waitingUndoRefusedAtAdmissionIsTold(_ refusal: AdmissionRefusal) async throws {
+        let fixture = try install(provider: .imap, accountId: "undo-lost-admission-\(refusal.rawValue)")
+        defer { uninstall(fixture) }
+        let manager = AccountManager.shared
+        await manager.clearDeferredMoveSuccessorsForTesting()
+        UndoService.shared.dismissUndoFailure()
+
+        let original = sourceHeader(fixture, providerId: "101", rfc: "move@example.com")
+        try installOptimisticallyMoved(original, pool: fixture.pool)
+        let forward = try await insertInFlightMove(
+            fixture, messageIds: ["101"], from: "INBOX", to: "Archive", epoch: 41)
+        _ = await manager.undoMove(
+            accountId: fixture.accountId, forwardDestinationPath: "Archive",
+            members: [UndoMember(header: original)])
+        let archiveId = MessageIdentity.folderId(accountId: fixture.accountId, folderPath: "Archive")
+        if refusal == .numberingUnknown {
+            try await fixture.pool.write { db in
+                _ = try Folder.filter(key: archiveId).updateAll(db, Column("lastKnownUidValidity").set(to: nil as Int?))
+            }
+        }
+        let result = try await finishMove(
+            fixture, operation: forward, sourceId: "101", destinationId: "901", destinationEpoch: 52)
+        if refusal == .renumbered {
+            try await fixture.pool.write { db in
+                _ = try Folder.filter(key: archiveId).updateAll(db, Column("lastKnownUidValidity").set(to: 53))
+            }
+        }
+
+        await manager.materializeDeferredMoveSuccessors(after: forward, result: result)
+        await manager.awaitWriteQueueDrain()
+
+        let newHeaderId = MessageIdentity.headerId(
+            accountId: fixture.accountId, folderPath: "Archive", messageId: "901")
+        let state = try await fixture.pool.read { db in
+            (try MessageHeader.fetchOne(db, key: newHeaderId), try PendingOperation.fetchCount(db))
+        }
+        #expect(state.0?.folderPath == "Archive", "setup: the email stays where the move put it")
+        #expect(state.1 == 0, "setup: the move back was refused")
+        #expect(UndoService.shared.undoFailureMessage == "1 email was not moved back.")
     }
 
     /// **THE INVARIANT: a deferred move successor registered against a

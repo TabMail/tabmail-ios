@@ -39,7 +39,9 @@ extension SyncEngine {
 
     /// The one optimistic-placeholder dedup statement shared by full sync,
     /// Gmail delta sync, and Exchange delta sync. Named so plan and consumer
-    /// coverage execute the same SQL as production.
+    /// coverage execute the same SQL as production. Its callers replace the row
+    /// only when it is a placeholder (`isSyntheticPlaceholderId`): two emails the
+    /// server holds under one Message-ID are two rows (#525).
     nonisolated static let optimisticDedupSQL = """
         SELECT * FROM messageHeader INDEXED BY messageHeader_rfc822MessageId
         WHERE folderId = ? AND rfc822MessageId = ? AND messageId <> ?
@@ -2230,6 +2232,9 @@ extension SyncEngine {
                         // lines. The aggregate count is the diagnostic; the per-id detail
                         // isn't worth holding the writer.
                         existing.observedUidValidity = recon.sourceAddressProven ? sourceBoundEpoch : nil
+                        // The order date is no shown content: the stale check compares
+                        // it with server dates, so it is the server's (#545).
+                        if recon.sourceAddressProven { existing.providerDate = info.providerOrderDate }
                         if try existing.updateChanges(db, from: original) {
                             upsUpdated += 1
                         }
@@ -2390,7 +2395,8 @@ extension SyncEngine {
                    let rfc822 = header.rfc822MessageId, !rfc822.isEmpty,
                    let optimistic = try MessageHeader.fetchOne(
                     db, sql: Self.optimisticDedupSQL,
-                    arguments: [folderId, rfc822, header.messageId]) {
+                    arguments: [folderId, rfc822, header.messageId]),
+                   isSyntheticPlaceholderId(optimistic.messageId) {
                     let oldId = optimistic.id
                     // RFC-only placeholder adoption is not native ownership.
                     header.observedUidValidity = nil

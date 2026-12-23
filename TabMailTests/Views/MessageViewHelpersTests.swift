@@ -65,11 +65,12 @@ struct MessageViewHelpersTests {
 
     @Test("formatShortDate returns time for today")
     func formatShortDateToday() {
-        let result = MessageViewHelpers.formatShortDate(Date())
-        // Should be a time string like "3:45 PM", not a date
-        #expect(!result.contains("Yesterday"))
-        #expect(!result.contains("Jan"))
-        #expect(!result.contains("Feb"))
+        let now = Date()
+        let result = MessageViewHelpers.formatShortDate(now, now: now)
+        let time = DateFormatter()
+        time.dateStyle = .none
+        time.timeStyle = .short
+        #expect(result == time.string(from: now), "the time, not a date")
     }
 
     @Test("formatShortDate returns Yesterday for yesterday")

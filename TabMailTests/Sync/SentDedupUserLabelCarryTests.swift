@@ -195,7 +195,7 @@ struct SentDedupUserLabelCarryTests {
             provider: .gmail,
             historyCursor: "1000",
             sentPath: sentPath,
-            optimisticMessageId: "optimistic-outbox-1",
+            optimisticMessageId: "sent-outbox-1",
             rfc822Raw: rfc822Raw,
             providerLabelId: "Label_R18",
             pool: pool
@@ -303,7 +303,7 @@ struct SentDedupUserLabelCarryTests {
             provider: .outlook,
             historyCursor: "",
             sentPath: sentPath,
-            optimisticMessageId: "optimistic-outbox-2",
+            optimisticMessageId: "sent-outbox-2",
             rfc822Raw: rfc822Raw,
             providerLabelId: "Receipts",
             pool: pool

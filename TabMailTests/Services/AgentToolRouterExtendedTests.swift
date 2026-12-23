@@ -347,17 +347,17 @@ struct ActionConfirmationEdgeCaseTests {
         let allTypes: [AgentToolRouter.ActionConfirmation.ActionType] = [
             .archive, .delete, .contactEdit, .contactDelete,
             .calendarEventCreate, .calendarEventEdit, .calendarEventDelete,
-            .templateCreate, .templateEdit, .templateDelete, .templateShare, .templateDownload,
+            .templateCreate, .templateEdit, .templateDelete, .templateShare, .templateDownload, .attachmentOpen,
         ]
         for t in allTypes {
             switch t {
             case .archive, .delete, .contactEdit, .contactDelete,
                  .calendarEventCreate, .calendarEventEdit, .calendarEventDelete,
-                 .templateCreate, .templateEdit, .templateDelete, .templateShare, .templateDownload:
+                 .templateCreate, .templateEdit, .templateDelete, .templateShare, .templateDownload, .attachmentOpen:
                 break
             }
         }
-        #expect(allTypes.count == 12)
+        #expect(allTypes.count == 13)
     }
 
     @Test("ContactDetail with empty changes array")

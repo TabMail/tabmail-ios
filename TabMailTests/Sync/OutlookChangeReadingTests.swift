@@ -992,6 +992,25 @@ struct OutlookChangeReadingTests {
         }
     }
 
+    /// Two emails under one Message-ID (a draft copied in another app, an email
+    /// sent twice by a script) are two emails: the second does not take the
+    /// first one's row (#525).
+    @Test("A second email with the same Message-ID gets its own row in a tracked folder", arguments: [sent, drafts])
+    func secondCopyUnderOneMessageIdGetsItsOwnRow(path: String) async throws {
+        try await Self.withWorld { w in
+            try await w.foregroundPass()
+            try await w.foregroundPass()
+            #expect(try FolderChangeState(raw: w.folder(path).changeState).tracking, "precondition: the folder is tracked")
+            for id in ["srv-1", "srv-2"] {
+                w.server.deliver(StatefulExchangeActionServer.Seed(
+                    rfc822MessageId: "shared@example.com", providerMessageId: id, folderId: path,
+                    isRead: true, isFlagged: false, receivedAt: Date()))
+                try await w.read()
+            }
+            #expect(try w.rowIds(in: path) == ["srv-1", "srv-2"])
+        }
+    }
+
     @Test("The legacy category strip finds the Inbox in a process whose full sync skipped discovery")
     func inboxIdComesFromTheRequest() async throws {
         try await Self.withWorld(seeds: [Self.seed("tagged", in: Self.inbox)]) { w in
@@ -1193,6 +1212,12 @@ struct OutlookChangeReadingTests {
             try await w.read()
             let drafts = try w.folder(Self.drafts)
             #expect(try w.cursor(Self.drafts)?.phase == .tracking, "precondition: the Drafts folder tracks")
+            // The order date the row had when the phone, its clock ahead, saved it.
+            let draftsId = w.folderId(Self.drafts)
+            try await w.pool.write { db in
+                _ = try MessageHeader.filter(Column("folderId") == draftsId)
+                    .updateAll(db, Column("providerDate").set(to: Date().addingTimeInterval(3_600)))
+            }
             let held = try #require(try w.row("d-1", in: Self.drafts))
             try await Self.index(held, folderId: drafts.id)
 
@@ -1208,7 +1233,8 @@ struct OutlookChangeReadingTests {
             #expect(row.cc == Self.text(cc), "the list row's Cc: \(row.cc)")
             #expect(row.bcc == Self.text(bcc), "the list row's Bcc: \(row.bcc)")
             #expect(row.date == held.date, "the draft's date is its last local edit; the read does not move it")
-            #expect(row.providerDate == held.providerDate)
+            #expect(row.providerDate < Date().addingTimeInterval(60),
+                    "the order date is the server's, not the phone's: \(row.providerDate)")
             // Outlook's header read carries no preview (the body sets it): the
             // stored one stays rather than going blank.
             #expect(row.snippet == held.snippet, "the list row's preview was blanked: \(row.snippet)")

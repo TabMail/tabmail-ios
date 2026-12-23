@@ -241,6 +241,9 @@ struct MoveFinishResult: Sendable, Equatable {
     /// (`stampProvenCopy`). The id did not change; the caller refreshes the
     /// views' copies of these rows.
     var stampedHeaderIds: [String] = []
+    /// The server refused the move (`MoveOutcome.copiedNothing`): the emails are
+    /// still in the source folder, where an Undo waiting on the move wanted them.
+    var movedNothing = false
 
     static let empty = MoveFinishResult()
 }
@@ -756,6 +759,7 @@ enum MessageHeaderRekey {
         let safeDestinations = Dictionary(uniqueKeysWithValues: safeDestinationPairs)
 
         var result = MoveFinishResult.empty
+        result.movedNothing = copiedNothing
         // ADR-IOS-111 exit rule: the IMAP folders whose local view this
         // retirement leaves possibly wrong. Each one's change bookmark is dropped
         // in this transaction, so the folder is listed again (a tracked folder

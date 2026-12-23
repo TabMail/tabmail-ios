@@ -333,7 +333,8 @@ final class UndoService {
     private var undoInProgressRefusedAny = false
 
     /// Set when `AccountManager.undoMove` refused a move Undo, or a part of
-    /// one, whatever the reason: the refused messages stay where the move put
+    /// one, whatever the reason, or when one that waited behind its move could
+    /// not run (`reportLostUndo`): the refused messages stay where the move put
     /// them. RootView shows it as one short "Couldn't undo" notice;
     /// `dismissUndoFailure()` clears it.
     private(set) var undoFailureMessage: String? {
@@ -346,6 +347,17 @@ final class UndoService {
     static let moveUndoRefusedMessage = "Nothing was moved back."
     /// An Undo that moved some members back and was refused for others.
     static let moveUndoPartlyRefusedMessage = "Some messages were not moved back."
+
+    /// An Undo that waited behind its move, and was shown as taking, could not run after the move
+    /// finished: its emails stay where the move put them. The count is this move's own; other
+    /// parts of the same Undo may have moved back.
+    func reportLostUndo(emailCount: Int) {
+        undoFailureMessage = Self.lostUndoMessage(emailCount: emailCount)
+    }
+
+    static func lostUndoMessage(emailCount: Int) -> String {
+        emailCount == 1 ? "1 email was not moved back." : "\(emailCount) emails were not moved back."
+    }
 
     func dismissUndoFailure() {
         undoFailureMessage = nil

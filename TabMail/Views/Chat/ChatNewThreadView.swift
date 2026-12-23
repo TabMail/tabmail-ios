@@ -42,7 +42,9 @@ struct ChatNewThreadView: View {
     /// A save that did not happen, Back's or the background's: shown until the user chooses.
     @State private var saveRefusal: String?
     @State private var isLeaving = false
-    /// "Leave without saving" was chosen: the screen closes with no save.
+    /// Back waited for photos that are still loading: asks whether to leave without them.
+    @State private var asksToLeavePhotos = false
+    /// "Leave without saving" was chosen: the screen closes with no further save.
     @State private var leavesWithoutSaving = false
     /// Between the screen's opening and its closing; the camera's cover does not close it.
     @State private var isOpen = false
@@ -118,6 +120,8 @@ struct ChatNewThreadView: View {
     static let hintId = "chatNewEmailHint"
     static let savedLineId = "chatNewEmailSaved"
     static let backId = "chatNewEmailBack"
+    static let photosLoadingTitle = "Photos are still loading"
+    static let photosLoadingMessage = "If you leave now, your draft is saved without them."
     static let ccLineId = "chatNewEmailCc"
     static let bccLineId = "chatNewEmailBcc"
 
@@ -178,7 +182,33 @@ struct ChatNewThreadView: View {
                 }
             }
         }
+        // What Back can answer with, on the container: Back stays when the chat becomes the sent
+        // email's thread, and the next email may still have a photo loading or failed then (#1202).
+        .alert("This draft couldn't be saved", isPresented: refusalShown) {
+            Button("Leave without saving", role: .destructive) { leaveWithoutSaving() }
+            Button("Stay", role: .cancel) {}
+        } message: {
+            Text(saveRefusal ?? "")
+        }
+        .alert(Self.photosLoadingTitle, isPresented: $asksToLeavePhotos) {
+            Button("Leave without them", role: .destructive) { leaveWithoutPhotos() }
+            Button("Stay", role: .cancel) {}
+        } message: {
+            Text(Self.photosLoadingMessage)
+        }
+        .alert("Couldn't add", isPresented: importFailureShown) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(model.failedImports.joined(separator: ", "))
+        }
         .undoOutcomesPresented(by: modalId)
+        #if DEBUG
+        // Test seam: a hosted test cannot drive the photo picker, and the next email's model is this
+        // screen's own, so the test is handed the model here. Production never posts it.
+        .onReceive(NotificationCenter.default.publisher(for: .chatNewEmailModelForTesting)) { note in
+            (note.object as? NSMutableArray)?.add(model)
+        }
+        #endif
         // Followed only until the chat is the sent email's thread on a row no sync replaces
         // (`followsSend`): then its read of the Sent folder's headers ends (memory 021).
         .task(id: followsSend ? sendKey : nil) { await followSend() }
@@ -265,21 +295,10 @@ struct ChatNewThreadView: View {
         } message: {
             Text(ChatNewThreadView.askMessage)
         }
-        .alert("This draft couldn't be saved", isPresented: refusalShown) {
-            Button("Leave without saving", role: .destructive) { leaveWithoutSaving() }
-            Button("Stay", role: .cancel) {}
-        } message: {
-            Text(saveRefusal ?? "")
-        }
         .alert(Self.attachmentLoadTitle, isPresented: $showsAttachmentLoadFailure) {
             Button("OK", role: .cancel) {}
         } message: {
             Text(ChatNewThreadModel.attachmentLoadMessage)
-        }
-        .alert("Couldn't add", isPresented: importFailureShown) {
-            Button("OK", role: .cancel) {}
-        } message: {
-            Text(model.failedImports.joined(separator: ", "))
         }
         .photosPicker(isPresented: $showsPhotoPicker, selection: $photoPickerItems, matching: .any(of: [.images, .videos]))
         .onChange(of: photoPickerItems) { _, items in addPicked(items) }
@@ -515,6 +534,7 @@ struct ChatNewThreadView: View {
     private func goOnAsNextEmail() -> ChatNewThreadModel {
         let previous = model
         let next = ChatNewThreadModel(after: previous)
+        previous.letGo()
         model = next
         DraftSessionRegistry.shared.register(next.draftId)
         ChatPillState.shared.endSession(for: previous.sessionKey)
@@ -632,15 +652,43 @@ struct ChatNewThreadView: View {
     }
 
     /// Back: the draft is saved when there is something to keep, then the chat leaves. A save
-    /// that does not happen keeps the chat open and says why.
+    /// that does not happen keeps the chat open and says why, and so does a picked item that could
+    /// not be added while Back waited for it: the user sees which one before leaving (#1202). Back
+    /// waits only so long for photos still loading, then asks (`photosSettle`).
     private func leave() {
         guard !isLeaving else { return }
         isLeaving = true
         Task {
+            guard await model.photosSettle() else {
+                isLeaving = false
+                // Another picked item failed meanwhile: that is on screen, and only one alert can be;
+                // the next Back asks.
+                asksToLeavePhotos = model.failedImports.isEmpty
+                return
+            }
             let outcome = await model.saveIfNeeded()
             isLeaving = false
             switch outcome {
-            case .saved: dismiss()
+            case .saved: if model.failedImports.isEmpty { dismiss() }
+            // Under an item that could not be added, the next Back saves again and says why.
+            case .refused(let message): if model.failedImports.isEmpty { saveRefusal = message }
+            }
+        }
+    }
+
+    /// "Leave without them": the draft is saved with what the email holds now, then the chat leaves;
+    /// a photo that lands later is not added to it. Words entered while it was saved are saved as the
+    /// chat closes. A refused save keeps the chat open, as Back's does.
+    private func leaveWithoutPhotos() {
+        guard !isLeaving else { return }
+        isLeaving = true
+        Task {
+            let outcome = await model.saveIfNeeded(waitsForPhotos: false)
+            isLeaving = false
+            switch outcome {
+            case .saved:
+                model.leavesOutLoadingPhotos = true
+                dismiss()
             case .refused(let message): saveRefusal = message
             }
         }
@@ -649,14 +697,14 @@ struct ChatNewThreadView: View {
     /// "Leave without saving", after a save was refused: the chat closes and nothing is saved.
     private func leaveWithoutSaving() {
         leavesWithoutSaving = true
+        model.letGo()
         dismiss()
     }
 
-    /// The app went to the background: the draft is saved as Back saves it; the chat stays.
+    /// The app went to the background: the draft is saved (`ChatNewThreadModel.saveInBackground`);
+    /// the chat stays.
     private func saveInBackground() async {
-        if case .refused(let message) = await model.saveIfNeeded() {
-            saveRefusal = message
-        }
+        if case .refused(let message) = await model.saveInBackground() { saveRefusal = message }
     }
 
     /// The screen opened: the draft is kept from eviction while the user writes it, as one open in
@@ -664,6 +712,7 @@ struct ChatNewThreadView: View {
     private func opened() {
         guard !isOpen else { return }
         isOpen = true
+        model.isLeft = false
         DraftSessionRegistry.shared.register(model.draftId)
         if model.attachmentLoadFailed { showsAttachmentLoadFailure = true }
     }
@@ -676,10 +725,11 @@ struct ChatNewThreadView: View {
         guard isOpen else { return }
         isOpen = false
         let model = model
+        model.isLeft = true
         let saves = !leavesWithoutSaving
         ChatPillState.shared.endSession(for: model.sessionKey)
         Task { @MainActor in
-            if saves, case .refused(let message) = await model.saveIfNeeded(),
+            if saves, case .refused(let message) = await model.saveAsClosed(),
                DebugModeManager.isLoggingEnabled() {
                 BackgroundSyncLogger.logDebug("[ChatNewEmail] save on close refused for \(model.draftId): \(message)")
             }
