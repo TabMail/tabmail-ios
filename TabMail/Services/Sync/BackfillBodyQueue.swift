@@ -1342,7 +1342,7 @@ actor BackfillBodyQueue {
     }
 
     /// Drain-time self-repopulate: re-run the work-remaining query and enqueue any
-    /// hits. Called only by the last batch to end, with the queue empty and before it
+    /// hits. Called only by the last batch to end, with no downloadable email waiting and before it
     /// gives up its count (`finishBatch`), so no in-flight overlap; the caller
     /// dispatches what it admits, after the inter-batch delay. `QueueStorage.enqueue`
     /// dedups against `enqueued` (already contains any in-flight items) as a safety net.
