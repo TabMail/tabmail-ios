@@ -473,6 +473,9 @@ actor AccountManager {
         let predecessorDestinationPath: String
         let oldHeaderId: String
         var desiredDestinationPath: String
+        /// An Undo recorded it, and no later move sent the email elsewhere: if it
+        /// cannot run, the user is told that the Undo did not take (#521).
+        var isUndo = false
         /// The email this successor moves: the Message-ID of its row when the
         /// successor was recorded, nil when that row has no usable Message-ID.
         /// An Undo cancels a successor only for the same email; another email
@@ -1617,6 +1620,12 @@ actor AccountManager {
         providers[accountId]
     }
 
+    /// Every account's mail provider, by account id. An account whose password cannot be read, one just
+    /// removed and one not connected yet are not in it: the body queues pass over their emails (#1174).
+    var connectedMailProviders: [String: any EmailProvider] {
+        workQueues.mapValues(\.provider)
+    }
+
     /// IDLE follows the provider (#1331): every place that makes a connected mail
     /// provider the account's live one calls this (`connectAccount`, the IMAP and
     /// iCloud adds, a password update), and `connectAccount` also after a connect
@@ -1625,8 +1634,15 @@ actor AccountManager {
     /// scheduler starts that provider's IDLE now, so a provider that goes live
     /// after the foreground start does not wait for the next return. Not
     /// awaited: installing a provider never waits for the main actor.
+    ///
+    /// Both body queues look once for the same reason (#1174): a queue that looked before the account had
+    /// its provider passed over the account's emails, and nothing else makes it look again.
     func liveProviderConnected(_ account: Account) {
         Task { @MainActor in await SyncScheduler.shared.accountConnected(account) }
+        Task {
+            await ActiveBodyQueue.shared.accountConnected()
+            await BackfillBodyQueue.shared.accountConnected()
+        }
     }
 
     func connectAccount(_ account: Account) async throws {

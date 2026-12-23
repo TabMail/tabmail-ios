@@ -1,5 +1,9 @@
 # An edit of every occurrence reaches the series
 
+> **Superseded in part 2026-12-23 (ADR-IOS-128, `CalendarSeriesRefusal`):** the edit tool refuses `this_and_following`, and a new date
+> for every occurrence no longer becomes a split but is refused. `askWhichOccurrences` offers one occurrence, or a new time
+> for all of them, past ones too. The routes below hold for an edit an earlier version queued.
+
 **Keywords:** `edit_scope` all, whole series, every occurrence, occurrence id, `CalendarSeriesScope`,
 `CalendarSeriesScope.read`, `Named`, `route`, `routeEvery`, `fromHere`, `Routed`, `movedToFirst`,
 `askWhichOccurrences`, `laterOccurrenceRefusal`, `dayMoveRefusal`, `namedDayParts`, `namesNoOccurrence`,

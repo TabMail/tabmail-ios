@@ -1,3 +1,8 @@
+<!-- COMPANION-CURRENT-NOTE-BEGIN -->
+**Added 2026-12-23:**
+
+- **The assistant's second Google client** (`GOOGLE_ASSISTANT_CLIENT_ID`, same project, same bundle ID): kept beside the account's own sign-in and never mixed with it (ADR-IOS-129). ⚠️ Never call `oauth2.googleapis.com/revoke` for either: Google ends the whole project's access to the account, so the other sign-in dies too (measured 2026-12-23). Its servers check three headers against the body before they look at the token: `MCP-Protocol-Version`, `Mcp-Method`, `Mcp-Name`; one missing or different is a 400 with `-32020`.
+<!-- COMPANION-CURRENT-NOTE-END -->
 
 ## OAuth / Google Cloud
 

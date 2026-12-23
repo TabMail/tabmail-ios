@@ -86,7 +86,7 @@ struct PlainErrorLineTests {
     }
 
     /// An SMTP session that signs in and refuses every message with `error`.
-    private struct RefusingSession: SMTPSubmissionSession {
+    struct RefusingSession: SMTPSubmissionSession {
         let error: any Error
         func openConnection() async throws {}
         func authenticate(username: String, password: String) async throws {}
@@ -182,6 +182,144 @@ struct PlainErrorLineTests {
         }
     }
 
+    // MARK: - The user's own API key (ios#2082)
+
+    /// Part of a key, as a provider repeats it in its error.
+    nonisolated private static let keyPart = "sk-made-up-7f3"
+
+    /// The backend's last event when the provider of the user's own key answers with an error.
+    nonisolated private static func ownKeyRefusal(_ code: String, detail: String, error: String?) throws -> FakeHTTP.CannedResponse {
+        let event = try JSONSerialization.data(withJSONObject: [
+            "assistant": NSNull(), "error": error.map { $0 as Any } ?? NSNull(), "byok_routed": true, "byok_provider": "openai",
+            "byok_tier": "interactive", "error_code": code, "error_detail": detail,
+        ])
+        return .bytes(Data("event: final\ndata: ".utf8) + event + Data("\n\n".utf8), contentType: "text/event-stream")
+    }
+
+    nonisolated private static let keyDetail = #"{"error": {"message": "Incorrect API key \"\#(keyPart)\" provided.", "type": "invalid_request_error"}}"#
+    nonisolated private static let keyLine = "OpenAI didn't accept the request. It said: \"Incorrect API key \"\(keyPart)\" provided\". Check your key in TabMail Settings > Manage API Keys."
+
+    @Test("What the provider of the user's own key says is shown, cut short or not; a refused key points to Settings, and waiting is advised only where it helps", arguments: [
+        ("byok_key_rejected", keyDetail, keyLine),
+        ("byok_rate_limited", #"{"type": "error", "error": {"type": "rate_limit_error", "message": "Your credit balance is too low."}, "more": "abc… [truncated]"#,
+         "OpenAI didn't accept the request. It said: \"Your credit balance is too low\"."),
+        ("byok_rate_limited", #"{"error": {"message": "You exceeded your current quota.", "type": "insufficient_quota"}}"#,
+         "OpenAI didn't accept the request. It said: \"You exceeded your current quota\"."),
+        ("byok_rate_limited", #"{"error": {"message": "Rate limit reached.", "type": "requests"}}"#,
+         "OpenAI didn't accept the request. It said: \"Rate limit reached\"."),
+        ("byok_rate_limited", #"{"error": {"code": 429, "message": "Your prepayment credits are depleted.", "status": "RESOURCE_EXHAUSTED"}}"#,
+         "OpenAI didn't accept the request. It said: \"Your prepayment credits are depleted\"."),
+        ("byok_other", #"{"error": {"message": "You exceeded these limits:\n* Requests per day\n* Requests per min… [truncated]"#,
+         "OpenAI didn't accept the request. It said: \"You exceeded these limits:\n* Requests per day\n* Requests per min…\"."),
+        ("byok_provider_down", "upstream status 503", "OpenAI didn't accept the request. Please try again later."),
+        ("byok_other", #"{"error": {"message": "The model does not exist"}}"#, "OpenAI didn't accept the request. It said: \"The model does not exist\"."),
+        ("byok_other", "upstream status 400", "OpenAI didn't accept the request."),
+        ("byok_key_rejected", #"{"error": {"message": " "}}"#, "OpenAI didn't accept the request. Check your key in TabMail Settings > Manage API Keys."),
+    ])
+    func ownKeyRefusalLine(_ code: String, _ detail: String, _ line: String) throws {
+        func answer(_ text: String?, _ code: String?) -> CompletionsResponse {
+            CompletionsResponse(assistant: text, token_usage: nil, error: nil, byok_provider: "openai", error_code: code, error_detail: detail)
+        }
+        let refusal = try #require(OwnKeyRefusal(answer(nil, code)))
+        #expect(DynamicIslandChat.failedRequestLine(refusal) == line)
+        // What an error is logged by holds the code alone.
+        for logged in ["\(refusal)", String(reflecting: refusal), String(describing: refusal), refusal.localizedDescription] {
+            #expect(logged.contains(code))
+            #expect(!logged.contains(Self.keyPart) && !logged.contains("It said"), "\(logged)")
+        }
+        // Only a rate limit that says how long to wait is worth trying again.
+        let timed = try #require(OwnKeyRefusal(CompletionsResponse(
+            assistant: nil, token_usage: nil, error: nil, byok_provider: "openai", error_code: code, error_detail: detail, retry_after_seconds: 20)))
+        #expect(timed.line == (code == "byok_rate_limited" ? line + " Please try again later." : line))
+        #expect(OwnKeyRefusal(answer("Done.", code)) == nil, "an answer with text is an answer")
+        #expect(OwnKeyRefusal(answer(nil, nil)) == nil, "an empty answer without a code keeps its own line")
+    }
+
+    @Test("The chat shows why the user's own key was refused, on a new message and on a resumed one; nothing of it is saved as an answer or logged",
+          arguments: [false, true], ["internal_error", nil])
+    func chatShowsWhyTheKeyWasRefused(resumed: Bool, error: String?) async throws {
+        #expect(HostedAccessibility.isAvailable, "control: the test can press the hosted chat")
+        let url = Self.useOwnLog()
+        defer { Self.dropLog(url) }
+        let http = FakeHTTP.Scenario()
+        defer { http.close() }
+        let refusal = try Self.ownKeyRefusal("byok_key_rejected", detail: Self.keyDetail, error: error)
+        let calls = Mutex(0)
+        http.register(path: "/completions/chat", method: "POST") { _ in
+            calls.withLock { $0 += 1; return $0 } == 1 && resumed ? .transportError(.networkConnectionLost) : refusal
+        }
+        try await ChatPrivacyRuntimeTests().withInboxPill(http) { view, session in
+            try await ChatPrivacyRuntimeTests.send("Move the lunch to Friday", in: view)
+            if resumed {
+                try await ChatReplyRecoveryTests.waitUntil { HostedAccessibility.identifiers(in: view).contains("chatRetry") }
+                #expect(HostedAccessibility.activate("chatRetry", in: view), "control: Retry takes a tap")
+            }
+            try await ChatReplyRecoveryTests.waitUntil { session.chatMessages.last.map { $0.role != .user } ?? false }
+            #expect(session.chatMessages.last?.content == Self.keyLine)
+            #expect(session.chatMessages.last?.role == .providerError, "a line that stays on this screen")
+            #expect(HostedAccessibility.labels(in: view).contains(Self.keyLine), "the line is on screen")
+            #expect(session.sessionTurns.map(\.role) == ["user"], "no answer is saved")
+        }
+        let log = AppLogStore.read(channel: .chatError)
+        #expect(log.contains("byok_key_rejected"), "control: the log has the code")
+        #expect(!log.contains(Self.keyPart), "the provider's words are never logged")
+    }
+
+    @Test("A dictation after a refusal sends the chat along without the provider's words")
+    func dictationLeavesTheProvidersWordsOut() throws {
+        let refusal = try #require(OwnKeyRefusal(CompletionsResponse(
+            assistant: nil, token_usage: nil, error: nil, error_code: "byok_key_rejected", error_detail: Self.keyDetail)))
+        let messages = [
+            ChatMessage(role: .user, content: "Move the lunch", timestamp: Date()),
+            DynamicIslandChat.failedRequestMessage(refusal),
+            DynamicIslandChat.failedRequestMessage(URLError(.timedOut)),
+        ]
+        #expect(messages[1].content.contains(Self.keyPart), "control: the line holds the provider's words")
+        let context = DictationContext.chatPill(title: "Chat", header: [], messages: messages, input: "")
+        #expect(context.screen == "Me: Move the lunch\nTabMail: Something went wrong. Please try again.")
+        #expect(!context.termsText.contains(Self.keyPart) && !context.termsText.contains("It said"))
+    }
+
+    @Test("The provider's words get no report button, and the two debug lines about a refused key name the code only")
+    func providersWordsGoNowhereElse() throws {
+        let bubble = try ChatNewEmailRequestTests.source("TabMail/Views/Agent/AgentChatSheet.swift")
+        let start = try #require(bubble.range(of: "message.role == .providerError"))
+        let end = try #require(bubble.range(of: "else if", range: start.upperBound..<bubble.endIndex))
+        let branch = bubble[start.upperBound..<end.lowerBound]
+        #expect(branch.contains("Text(message.content)") && !branch.contains("reportConcern"))
+        let client = try ChatNewEmailRequestTests.source("TabMail/Services/BackendClient.swift")
+        #expect(client.contains("response_error_code=") && !client.contains("response_error_detail="))
+        let settings = try ChatNewEmailRequestTests.source("TabMail/Views/Settings/ProviderSettingsView.swift")
+        #expect(settings.contains("list-models failed for") && !settings.contains("error_detail"))
+    }
+
+    // MARK: - Send with nothing to send (ios#928)
+
+    @Test("A field of line breaks only sends nothing, and after a failed request it still offers Retry")
+    func lineBreaksAreNothingToSend() async throws {
+        #expect(HostedAccessibility.isAvailable, "control: the test can press the hosted chat")
+        let http = FakeHTTP.Scenario()
+        defer { http.close() }
+        http.register(path: "/completions/chat", method: "POST", response: .status(500))
+        try await ChatPrivacyRuntimeTests().withInboxPill(http) { view, session in
+            try await ChatReplyRecoveryTests.waitUntil { ThreadChatTests.type("\n\n", in: view) }
+            try await Task.sleep(for: .milliseconds(300))
+            let send = try #require(HostedAccessibility.elements(under: view).first { HostedAccessibility.identifier(of: $0) == "chatSend" })
+            #expect(send.accessibilityTraits.contains(.notEnabled), "Send stays off")
+            _ = HostedAccessibility.activate("chatSend", in: view)
+            try await Task.sleep(for: .milliseconds(300))
+            #expect(session.chatMessages.isEmpty && http.recordedCalls().isEmpty, "line breaks are not sent")
+
+            try await ChatPrivacyRuntimeTests.send("Move the lunch to Friday\n", in: view)
+            try await ChatReplyRecoveryTests.waitUntil { session.lastFailedSend != nil }
+            #expect(session.lastFailedSend?.text == "Move the lunch to Friday", "control: words are sent, without the line break after them")
+            #expect(ThreadChatTests.type("\n\n", in: view))
+            try await Task.sleep(for: .milliseconds(300))
+            let offered = HostedAccessibility.identifiers(in: view)
+            #expect(offered.contains("chatRetry") && !offered.contains("chatSend"), "\(offered)")
+        }
+    }
+
     // MARK: - An edit in compose
 
     /// The compose screen's chat, open on a new email.
@@ -202,6 +340,7 @@ struct PlainErrorLineTests {
         (FakeHTTP.CannedResponse.status(500), "Something went wrong. Please try again.", true),
         (.transportError(.notConnectedToInternet), "Connection lost. Please try again.", true),
         (.transportError(.cancelled), "Edit timed out. Please try again.", false),
+        (try! ownKeyRefusal("byok_key_rejected", detail: keyDetail, error: "internal_error"), keyLine, true),
     ])
     func composeEditShowsThePlainLine(_ response: FakeHTTP.CannedResponse, _ line: String, _ logged: Bool) async throws {
         #expect(HostedAccessibility.isAvailable, "control: the test can press the hosted chat")
@@ -217,10 +356,13 @@ struct PlainErrorLineTests {
                     for: ActiveAgentTracker.composeSessionKey(draftId: "plain-error-draft", epoch: cursor.newEpoch))
                 try await Task.sleep(for: .milliseconds(600))
                 try await ChatPrivacyRuntimeTests.send("Move it to Friday", in: view)
-                try await ChatReplyRecoveryTests.waitUntil { session.chatMessages.last?.role == .agent }
+                try await ChatReplyRecoveryTests.waitUntil { session.chatMessages.last.map { $0.role != .user } ?? false }
                 #expect(session.chatMessages.last?.content == line)
+                #expect(session.chatMessages.last?.role == (line == Self.keyLine ? .providerError : .agent))
                 #expect(!http.recordedCalls().isEmpty, "control: the edit went out")
-                #expect(AppLogStore.read(channel: .chatError).contains("Edit failed: ") == logged)
+                let log = AppLogStore.read(channel: .chatError)
+                #expect(log.contains("Edit failed: ") == logged)
+                #expect(!log.contains(Self.keyPart), "the provider's words are never logged")
             }
         }
     }
@@ -238,13 +380,16 @@ struct PlainErrorLineTests {
         http.register(path: "/completions/chat", method: "POST", response: .bytes(
             Data("event: final\ndata: {\"\(field)\": \"\(Self.technical)\"}\n\n".utf8), contentType: "text/event-stream"))
         let service = AIService(backendClient: BackendClient(llmSession: http.session), peerProbe: { _ in nil })
+        // An error code is the user's own provider's answer; without its words the line only names the provider.
+        let line = field == "error" ? "The edit couldn't be made. Please try again."
+            : "Your AI provider didn't accept the request."
         do {
             _ = try await service.performInlineEdit(
                 currentSubject: "Lunch", currentBody: "See you Thursday.", context: ComposeEditMarkerTests.context,
                 instruction: "Move it to Friday", chatHistory: [], privacy: try .job())
             Issue.record("control: the edit fails")
         } catch {
-            #expect(DynamicIslandChat.failedRequestLine(error) == "The edit couldn't be made. Please try again.")
+            #expect(DynamicIslandChat.failedRequestLine(error) == line)
         }
         #expect(AppLogStore.read(channel: .chatError).contains(Self.technical), "the server's reason is in the log")
     }

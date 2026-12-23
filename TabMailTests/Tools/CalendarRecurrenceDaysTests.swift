@@ -506,6 +506,8 @@ struct RecurrenceDaysToolTests {
 
     @MainActor
     private final class RecordingConfirmSink: AgentUISink {
+        // The user has answered: these tests are about what comes after.
+        func seriesQuestionAnswered(_ series: String) -> Bool { true }
         var calendarEvents: [AgentToolRouter.ActionConfirmation.CalendarEventDetail] = []
         func deliverConfirmation(_ confirmation: AgentToolRouter.ActionConfirmation) {
             calendarEvents.append(contentsOf: confirmation.calendarEvents)
@@ -574,25 +576,16 @@ struct RecurrenceDaysToolTests {
             arguments: args(fields), invocation: ToolInvocation(uiSink: sink, sessionKey: "rd-create"))
     }
 
-    private func edit(_ pool: DatabasePool, _ fields: [String: JSONValue], sink: RecordingConfirmSink) async throws -> String {
-        try await CalendarEventEditTool(context: ToolContext(db: pool, translator: MockChatIdTranslator())).execute(
-            arguments: ["event_id": .string("evt-series"), "recurrence": .dictionary(fields)],
-            invocation: ToolInvocation(uiSink: sink, sessionKey: "rd-edit"))
-    }
-
-    @Test("the create and edit cards name the days", arguments: RecurrenceDaysCase.all)
+    @Test("the create card names the days", arguments: RecurrenceDaysCase.all)
     func cardsNameTheDays(_ c: RecurrenceDaysCase) async throws {
         let mock = MockCalendarProvider()
         await mock.setCreateEventResult(Self.event(id: "evt-created"))
-        await mock.setGetEventResult(Self.event(id: "evt-series"))
         try await withCalendar(mock) { pool in
             let sink = RecordingConfirmSink()
             _ = try await create(pool, c.fields, sink: sink)
-            _ = try await edit(pool, c.fields, sink: sink)
-            #expect(sink.calendarEvents.count == 2, "cards shown: \(sink.calendarEvents.count)")
-            guard sink.calendarEvents.count == 2 else { return }
+            #expect(sink.calendarEvents.count == 1, "cards shown: \(sink.calendarEvents.count)")
+            guard sink.calendarEvents.count == 1 else { return }
             #expect(sink.calendarEvents[0].changes.contains("recurrence: \(c.card)"), "create card: \(sink.calendarEvents[0].changes)")
-            #expect(sink.calendarEvents[1].changes.contains("recurrence → \(c.card)"), "edit card: \(sink.calendarEvents[1].changes)")
             let created = await mock.createdEvents
             #expect(created.count == 1)
             guard created.count == 1 else { return }
@@ -600,14 +593,14 @@ struct RecurrenceDaysToolTests {
         }
     }
 
-    @Test("an invalid field is refused before the create and edit cards, naming it, with nothing sent",
+    @Test("an invalid field is refused before the create card, naming it, with nothing sent",
           arguments: InvalidRecurrenceCase.all)
     func invalidFieldRefusedBeforeTheCard(_ c: InvalidRecurrenceCase) async throws {
         let mock = MockCalendarProvider()
         await mock.setGetEventResult(Self.event(id: "evt-series"))
         try await withCalendar(mock) { pool in
             let sink = RecordingConfirmSink()
-            for output in [try await create(pool, c.fields, sink: sink), try await edit(pool, c.fields, sink: sink)] {
+            for output in [try await create(pool, c.fields, sink: sink)] {
                 #expect(output.contains("recurrence.\(c.field)"), "tool said: \(output)")
                 #expect(output.contains(c.value.replacingOccurrences(of: "\"", with: "\\\"")) || output.contains(c.value),
                         "the refusal does not name the value: \(output)")
@@ -636,7 +629,7 @@ struct RecurrenceDaysToolTests {
         }
     }
 
-    @Test("an invalid until is refused before the create and edit cards on Google, Outlook and CalDAV, with nothing sent",
+    @Test("an invalid until is refused before the create card on Google, Outlook and CalDAV, with nothing sent",
           arguments: ["google", "outlook", "caldav"])
     func invalidUntilRefusedOnEveryCalendar(_ calendar: String) async throws {
         let http = FakeHTTP.Scenario()
@@ -661,7 +654,7 @@ struct RecurrenceDaysToolTests {
         try await withCalendar(provider) { pool in
             for c in InvalidRecurrenceCase.until {
                 let sink = RecordingConfirmSink()
-                for output in [try await create(pool, c.fields, sink: sink), try await edit(pool, c.fields, sink: sink)] {
+                for output in [try await create(pool, c.fields, sink: sink)] {
                     #expect(output.contains("recurrence.until"), "\(calendar) \(c.value): \(output)")
                     #expect(output.contains(c.value.replacingOccurrences(of: "\"", with: "\\\"")) || output.contains(c.value),
                             "\(calendar): the refusal does not name \(c.value): \(output)")
@@ -673,7 +666,7 @@ struct RecurrenceDaysToolTests {
         #expect(writes.isEmpty, "\(calendar): sent \(writes)")
     }
 
-    @Test("a rule Outlook can't hold is refused before the create and edit cards, naming the field")
+    @Test("a rule Outlook can't hold is refused before the create card, naming the field")
     func outlookRefusalBeforeTheCard() async throws {
         let http = FakeHTTP.Scenario()
         defer { http.close() }
@@ -683,7 +676,7 @@ struct RecurrenceDaysToolTests {
         let fields: [String: JSONValue] = ["freq": .string("MONTHLY"), "byMonthDay": .array([.int(1), .int(15)])]
         try await withCalendar(provider) { pool in
             let sink = RecordingConfirmSink()
-            for output in [try await create(pool, fields, sink: sink), try await edit(pool, fields, sink: sink)] {
+            for output in [try await create(pool, fields, sink: sink)] {
                 #expect(output.contains("recurrence.byMonthDay [1,15]"), "tool said: \(output)")
             }
             #expect(sink.calendarEvents.isEmpty, "a card was shown for a rule Outlook can't hold")
@@ -749,12 +742,12 @@ struct RecurrenceDaysToolTests {
         return String(decoding: data, as: UTF8.self)
     }
 
-    /// **INVARIANT.** *A rule the read tools show, given back to the edit tool unchanged, keeps the
+    /// **INVARIANT.** *A rule the read tools show, given back unchanged by a queued edit, keeps the
     /// series as it is.* Outlook keeps "the second Tuesday of each month" as a position over one
     /// weekday (`BYDAY=TU;BYSETPOS=2`); the read shows it as `"byDay":["2TU"]`, the same days
-    /// (RFC 5545), so the whole-series edit that restates it is shown on a card, writes no rule and
+    /// (RFC 5545), so the whole-series edit that restates it writes no rule and
     /// resets none of the series' exceptions.
-    @Test("an Outlook series on the second Tuesday, read and given back to the edit tool, keeps its rule (#552)")
+    @Test("an Outlook series on the second Tuesday, read and given back by an edit an earlier version queued, keeps its rule (#552)")
     func outlookSecondTuesdayRestates() async throws {
         let (series, la) = try Self.outlookPositionSeries(id: "ser-2tu", days: ["tuesday"])
         let http = FakeHTTP.Scenario()
@@ -774,12 +767,6 @@ struct RecurrenceDaysToolTests {
             "event_id": .string("ser-2tu"), "edit_scope": .string("all"), "title": .string("Planning renamed"),
             "timezone": .string(la.identifier), "recurrence": .dictionary(rule.fields),
         ]
-        try await withCalendar(provider) { pool in
-            let sink = RecordingConfirmSink()
-            let output = try await CalendarEventEditTool(context: ToolContext(db: pool, translator: MockChatIdTranslator(), deviceZone: la)).execute(
-                arguments: arguments, invocation: ToolInvocation(uiSink: sink, sessionKey: "rd-edit-2tu"))
-            #expect(sink.calendarEvents.count == 1, "no card: \(output)")
-        }
         var queued = arguments
         queued.removeValue(forKey: "event_id")
         let rows = try await drainEdit(accountId: "rd-2tu", eventId: "ser-2tu", calendarId: "primary",
@@ -796,9 +783,8 @@ struct RecurrenceDaysToolTests {
     /// **INVARIANT.** *A rule the fields cannot say is never rewritten without the parts they
     /// cannot say.* "The second Tuesday or Thursday" (a position over two weekdays) is shown with
     /// `BYSETPOS` in `other`; a whole-series edit that gives a rule for it, which would replace the
-    /// stored rule and drop the position, is refused before the card with nothing sent. The same
-    /// edit without a rule is not refused (control).
-    @Test("a whole-series edit giving a rule for a series whose rule the fields cannot say is refused before the card (#552)")
+    /// stored rule and drop the position, is refused. The same edit without a rule gets its card.
+    @Test("a rule given for a series whose rule the fields cannot say is refused, and an edit without one is not (#552)")
     func positionOverSeveralDaysRefusesARule() async throws {
         let (series, la) = try Self.outlookPositionSeries(id: "ser-2tuth", days: ["tuesday", "thursday"])
         let http = FakeHTTP.Scenario()
@@ -812,80 +798,19 @@ struct RecurrenceDaysToolTests {
         #expect(printed.contains(CalendarRecurrenceFormat.otherPartsNote), "the read does not say to omit recurrence: \(printed)")
 
         // A rule Outlook can hold ("the second Tuesday"), so only the stored rule's `other` part
-        // can refuse it: written, it would drop the position over two weekdays. (The fields read
-        // back without `other`, `byDay` [TU,TH], Outlook refuses on its own as a pattern it can't hold.)
+        // refuses it: written, it would drop the position over two weekdays.
         var given = rule.fields
         given.removeValue(forKey: "other")
         given["byDay"] = .array([.string("2TU")])
+        let stored = try await provider.getEvent(eventId: "ser-2tuth")
+        #expect(CalendarRecurrenceFormat.storedOtherRefusal(["recurrence": .dictionary(given)], series: stored, zone: la)?.contains("cannot express (BYSETPOS=2)") == true)
         try await withCalendar(provider) { pool in
-            let refusedSink = RecordingConfirmSink()
-            let refused = try await CalendarEventEditTool(context: ToolContext(db: pool, translator: MockChatIdTranslator(), deviceZone: la)).execute(
-                arguments: ["event_id": .string("ser-2tuth"), "edit_scope": .string("all"), "timezone": .string(la.identifier),
-                            "recurrence": .dictionary(given)],
-                invocation: ToolInvocation(uiSink: refusedSink, sessionKey: "rd-edit-2tuth-rule"))
-            #expect(refused.contains("cannot express (BYSETPOS=2)") && refused.contains("NOT changed"), "tool said: \(refused)")
-            #expect(refusedSink.calendarEvents.isEmpty, "a card was shown for a rule that drops BYSETPOS")
-            #expect(graph.writes.isEmpty, "sent \(graph.writes)")
-
-            // Control: no rule given, the stored one is kept, and the card is shown.
+            // No rule given: the stored one is kept, and the card is shown.
             let sink = RecordingConfirmSink()
             let output = try await CalendarEventEditTool(context: ToolContext(db: pool, translator: MockChatIdTranslator(), deviceZone: la)).execute(
-                arguments: ["event_id": .string("ser-2tuth"), "edit_scope": .string("all"), "title": .string("Planning renamed")],
+                arguments: ["event_id": .string("ser-2tuth"), "which_ones": .string("every_one"), "title": .string("Planning renamed")],
                 invocation: ToolInvocation(uiSink: sink, sessionKey: "rd-edit-2tuth-title"))
             #expect(sink.calendarEvents.count == 1, "no card for an edit without a rule: \(output)")
-        }
-    }
-
-    /// The refusal covers every edit that writes the series' rule: the whole series, and a change
-    /// of an occurrence and the following ones (whose new series takes the rule given). An edit
-    /// that gives no rule keeps the stored one, and one occurrence's edit writes no series rule:
-    /// neither is refused for it (controls).
-    @Test("a rule given for a series with parts the fields cannot say is refused for the whole series and for this and following (#552)",
-          arguments: ["all", "this_and_following", "this_only", "no rule", "empty rule"])
-    func storedOtherRefusalCoversEveryRuleWrite(_ scope: String) async throws {
-        var utc = Calendar(identifier: .gregorian)
-        utc.timeZone = .gmt
-        let firstDay = try #require(utc.date(byAdding: .day, value: 7, to: utc.startOfDay(for: Date())))
-        let first = try #require(utc.date(bySettingHour: 10, minute: 0, second: 0, of: firstDay))
-        let weekday = CalendarToolHelpers.rruleWeekdays[utc.component(.weekday, from: first) - 1]
-        let series = GCalEvent(
-            id: "evt-series", summary: "Sync", location: nil, description: nil,
-            start: GCalDateTime(dateTime: first.iso8601String(), date: nil, timeZone: "UTC"),
-            end: GCalDateTime(dateTime: first.addingTimeInterval(3_600).iso8601String(), date: nil, timeZone: "UTC"),
-            attendees: nil, organizer: nil, recurrence: ["RRULE:FREQ=WEEKLY;BYDAY=\(weekday);BYHOUR=10"],
-            transparency: nil, status: "confirmed", htmlLink: nil, created: nil, updated: nil
-        )
-        let mock = MockCalendarProvider()
-        await mock.setGetEventResult(series)
-        var arguments: [String: JSONValue] = ["event_id": .string("evt-series"), "timezone": .string("UTC"), "title": .string("Sync renamed")]
-        if scope == "empty rule" {
-            arguments["edit_scope"] = .string("all")
-            arguments["recurrence"] = .dictionary([:])
-        } else if scope != "no rule" {
-            arguments["edit_scope"] = .string(scope)
-            arguments["recurrence"] = .dictionary(["freq": .string("WEEKLY"), "byDay": .array([.string(weekday)])])
-        } else {
-            arguments["edit_scope"] = .string("all")
-        }
-        if scope == "this_and_following" || scope == "this_only" {
-            arguments["recurrence_id"] = .string(OccurrenceFixture.naive(first.addingTimeInterval(OccurrenceFixture.days(14)), .gmt))
-        }
-        try await withCalendar(mock) { pool in
-            let sink = RecordingConfirmSink()
-            let output = try await CalendarEventEditTool(context: ToolContext(db: pool, translator: MockChatIdTranslator(), deviceZone: .gmt)).execute(
-                arguments: arguments, invocation: ToolInvocation(uiSink: sink, sessionKey: "rd-edit-other-\(scope)"))
-            let refused = output.contains("cannot express (BYHOUR=10)")
-            if scope == "all" || scope == "this_and_following" {
-                #expect(refused && output.contains("NOT changed"), "\(scope): \(output)")
-                #expect(sink.calendarEvents.isEmpty, "\(scope): a card was shown")
-                let updated = await mock.updatedEvents
-                #expect(updated.isEmpty)
-            } else if scope == "this_only" {
-                #expect(!refused, "\(scope): \(output)")
-            } else {
-                #expect(!refused, "\(scope): \(output)")
-                #expect(sink.calendarEvents.count == 1, "\(scope): no card: \(output)")
-            }
         }
     }
 
@@ -927,7 +852,7 @@ struct RecurrenceDaysToolTests {
         try await withCalendar(provider) { pool in
             let sink = RecordingConfirmSink()
             let output = try await CalendarEventEditTool(context: ToolContext(db: pool, translator: MockChatIdTranslator())).execute(
-                arguments: arguments, invocation: ToolInvocation(uiSink: sink, sessionKey: "rd-edit-dst"))
+                arguments: WhichOnesArguments.edit(arguments), invocation: ToolInvocation(uiSink: sink, sessionKey: "rd-edit-dst"))
             #expect(sink.calendarEvents.count == 1, "no card: \(output)")
         }
         // The queued edit, drained as the queue drains it.

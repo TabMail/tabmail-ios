@@ -25,4 +25,4 @@ draft vanished from every device. The user meant to drop the word, not the draft
 
 **Consequences:** deleting a server draft from compose takes the explicit cleared-draft Delete (or
 the mailbox's delete); Discard never destroys server content. Edits an agent autosave already wrote
-in this session are saved edits and stay.
+in this session are saved edits and stay; they upload when the compose closes (ADR-IOS-126).

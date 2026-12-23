@@ -60,6 +60,39 @@ struct IMAPFetchMappingTests {
         )
     }
 
+    // MARK: - A listed file's size
+
+    /// The length of `count` bytes as base64 mail lines of `line` characters with CRLF breaks.
+    private func base64Length(_ count: Int, line: Int) -> Int {
+        let characters = (count + 2) / 3 * 4
+        return characters + (characters + line - 1) / line * 2
+    }
+
+    private func listedSize(_ size: Int?, _ encoding: String?) -> Int {
+        IMAPFetchMapping.fileRef(MessagePart(
+            sectionString: "2", contentType: "application/pdf", disposition: "attachment", encoding: encoding,
+            filename: "a.pdf", size: size)).size
+    }
+
+    @Test("A base64 file is listed at its size or up to 1% below, never above, whatever its line length",
+          arguments: [60, 64, 72, 76])
+    func base64Size(line: Int) {
+        let limit = AttachmentReadPdfTool.Config.maxFileBytes
+        for count in Array(0...400) + Array((limit - 200)...limit) {
+            let listed = listedSize(base64Length(count, line: line), "BASE64")
+            #expect(listed <= count, "\(count) bytes listed as \(listed)")
+            #expect(listed >= count - count / 100 - 6, "\(count) bytes listed as \(listed)")
+        }
+    }
+
+    @Test("A file sent as it is keeps the server's size; an unknown size or encoding is 0")
+    func otherSizes() {
+        for encoding in [nil, "7BIT", "8bit", "binary"] { #expect(listedSize(5_000, encoding) == 5_000) }
+        #expect(listedSize(5_000, "quoted-printable") == 0)
+        #expect(listedSize(nil, "base64") == 0)
+        #expect(listedSize(.max, "base64") > AttachmentReadPdfTool.Config.maxFileBytes, "an absurd size does not trap")
+    }
+
     // MARK: - hasTopLevelHTMLBodyPart (batch dropped-html-part guard)
 
     @Test("hasTopLevelHTMLBodyPart: true for a top-level text/html part")

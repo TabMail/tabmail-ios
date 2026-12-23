@@ -169,7 +169,7 @@ struct NSESummaryTextMessageCarryTests {
     func extensionBundleProtocolVersion() throws {
         let appex = try #require(Bundle.main.builtInPlugInsURL?.appendingPathComponent("TabMailNotificationService.appex"))
         let extensionVersion = try #require(Bundle(url: appex)?.infoDictionary?["TabMailProtocolVersion"] as? String)
-        #expect(extensionVersion == "2.0.1")
+        #expect(extensionVersion == "2.0.2")
         #expect(extensionVersion == BackendClient.clientVersion)
     }
 

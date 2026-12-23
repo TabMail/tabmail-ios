@@ -8,6 +8,10 @@
 
 ## Current shape
 
+- **It asks first (2026-12-23, ADR-IOS-127):** nothing is downloaded, and no evicted body is loaded, before the user
+  taps Open on the card. The add-on's tool does not ask. In tests, a call without an accepting sink (`ToolInvocation`)
+  is a decline, so `AttachmentReadPdfToolTests` answers the card through `AnsweringSink`.
+
 - `TabMail/Vendor/pdfjs/`: pdfjs-dist 6.3.289 legacy build, `cmaps/` and `LICENSE`, byte-identical
   to the add-on's `chat/libs/pdfjs/` and to the npm tarball (SHA-256 checked 2026-10-04). A folder
   reference in `project.yml`, excluded from the `TabMail` source glob, so `cmaps/` stays a
@@ -101,7 +105,8 @@ pins this.
 - `TabMail/Services/AI/Tools/AttachmentReadPdfTool.swift`: the tool. Arguments, limits, output
   lines and error strings are copied from TB's `chat/tools/attachment_read_pdf.js`. Change them
   in both places or the model sees two different tools under one name. The one intended
-  difference is the unresolved-id error, which follows `EmailReadTool`'s "message not found".
+  difference is the unresolved-id error, which follows `EmailReadTool`'s "message not found" (and, since
+  2026-12-23, the card, ADR-IOS-127).
 - `TabMail/Services/AI/Tools/PDFTextExtractor.swift` ports TB's `chat/modules/pdfText.js`
   onto PDFKit:
   - it uses only `PDFDocument(data:)` and `PDFPage.string`;

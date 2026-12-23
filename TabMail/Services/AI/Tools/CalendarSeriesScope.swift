@@ -305,6 +305,26 @@ enum CalendarSeriesScope {
         return Routed(scope: "all", args: written, eventId: named.seriesId)
     }
 
+    /// Whether an edit of every occurrence moves the series to another date: its new start, in the
+    /// series' own zone, is not on the date of the occurrence it names. False when it names none
+    /// (`route` then has the assistant ask which one is meant) and for an event that does not
+    /// repeat. Throws `notSupported` when the dates can't be told: a start that can't be read is no
+    /// other date, and the assistant is told how to give it.
+    static func movesSeriesToAnotherDate(_ args: [String: JSONValue], scope: String, named: Named, zone: TimeZone) throws -> Bool {
+        guard scope == "all", let start = CalendarToolHelpers.stringArgOpt(args, "start_iso") else { return false }
+        let series = try named.readSeries()
+        guard !(series.recurrence ?? []).isEmpty, let occurrence = named.occurrence else { return false }
+        let now = try currentPlace(occurrence)
+        let isAllDay = if case .date = now { true } else { false }
+        guard CalendarToolHelpers.toolInstant(start, timeZone: zone, allDay: isAllDay) != nil else {
+            throw CalendarProviderError.notSupported(unreadableTimeForAll)
+        }
+        if !isAllDay, series.seriesZone == nil {
+            throw CalendarProviderError.notSupported(unreadableSeriesZone)
+        }
+        return !sameDate(start, as: now, series: series, zone: zone)
+    }
+
     /// Where a delete of an occurrence and every later one (`delete_scope` "this_and_following")
     /// cuts the series, as Google Calendar and the Thunderbird add-on cut it.
     struct FollowingDelete: Sendable, Equatable {
@@ -370,23 +390,22 @@ enum CalendarSeriesScope {
         }
     }
 
-    /// Why a time change of every occurrence, no occurrence named, is refused on a timed series
+    /// Why a time change of every occurrence is refused on a timed series
     /// whose zone TabMail can't read (`GCalEvent.seriesZone` nil).
     static let unreadableSeriesZone =
         "This series' time zone isn't one TabMail can read, so its time can't be changed for the whole series."
 
     /// What the assistant is told when an edit of every occurrence gives a new date but names no
-    /// occurrence. The words of the Thunderbird add-on's `ASK_WHICH_OCCURRENCES`; both scopes it names
-    /// take a `recurrence_id`.
+    /// occurrence. A whole series can't be moved to another date (`CalendarSeriesRefusal`).
     static let askWhichOccurrences =
-        "ask the user whether they mean just that date, or that date and every later one; then pass recurrence_id (the occurrence's start_iso as calendar_event_read shows it) with edit_scope 'this_only' or 'this_and_following'"
+        "ask the user whether they mean just that one, or a new time for all of them, past ones too; then pass recurrence_id (that occurrence's start_iso as calendar_event_read shows it) with which_ones 'one', or with 'every_one' and start_iso on that occurrence's own date. A whole series can't be moved to another day"
 
     /// Why the queue does not write an edit of every occurrence that `route` makes a
-    /// `this_and_following` edit. The edit tool makes it one before its card, so one reaches the
+    /// `this_and_following` edit. The edit tool refuses it before its card, so one reaches the
     /// queue as "all" only when the series changed after the card. It is not changed there: the
     /// user confirmed a change of every occurrence.
     static func laterOccurrenceRefusal(_ recurrenceId: String) -> String {
-        "the edit names a later occurrence (\(recurrenceId)) of a repeating event and moves it to another date: a move from it on is edit_scope 'this_and_following' with recurrence_id '\(recurrenceId)'; a move of every occurrence names the first one"
+        "the series changed since the user confirmed: the new time is now on another date than the occurrence it names (\(recurrenceId)), and a whole series can't be moved to another date"
     }
 
     /// 🚨 **THE ONE PLACE A MOVE OF A SERIES TO ANOTHER DAY IS DECIDED: a series whose rule names its
@@ -436,7 +455,7 @@ enum CalendarSeriesScope {
             slot = now
         }
         let unknownZone = CalendarProviderError.notSupported(
-            "this repeating event repeats on named days (\(namedDays(series).joined(separator: ";"))), and it can't be told whether the new start (\(start)) keeps its date, as its own time zone is not known; give the new repeat rule (recurrence) with the move, or change just that date (edit_scope 'this_only' with recurrence_id)")
+            "this repeating event repeats on named days (\(namedDays(series).joined(separator: ";"))), and it can't be told whether the new start (\(start)) keeps its date, as its own time zone is not known; change just that date (which_ones 'one' with recurrence_id)")
         guard let now, let current = dates(of: start, and: now, series: series, zone: zone) else { throw unknownZone }
         guard current.given != current.place else { return nil }
         guard let slot, let dates = dates(of: start, and: slot, series: series, zone: zone),
@@ -659,6 +678,11 @@ enum CalendarSeriesScope {
         CalendarProviderError.notSupported(
             "the new end (\(end)) is not after the start of the occurrence named (\(start)), so it gives the repeating event no length; give an end after its start, or a new start with it")
     }
+
+    /// What the assistant is told when the new time of every occurrence can't be worked out from
+    /// the one it names.
+    static let unreadableTimeForAll =
+        "the new time can't be worked out for every occurrence of this repeating event; give start_iso, and end_iso if the length changes, as yyyy-MM-ddTHH:mm:ss"
 
     /// Why an end given alone for every occurrence is refused when it can't be read.
     private static func unreadableEnd(_ end: String) -> String {

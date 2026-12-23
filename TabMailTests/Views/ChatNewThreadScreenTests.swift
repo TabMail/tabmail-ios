@@ -8,6 +8,7 @@ import SwiftUI
 import Synchronization
 import Testing
 import UIKit
+import UniformTypeIdentifiers
 @testable import TabMail
 
 /// A new email's chat on screen, signed in, pushed in a navigation as the mailbox list pushes it,
@@ -180,6 +181,609 @@ struct ChatNewThreadScreenTests {
             #expect(DraftSessionRegistry.shared.isActive(model.draftId), "still open, still kept from eviction")
             try await Self.settle()
             #expect(Self.topPresented(screen) == nil, "a save that worked says nothing")
+        }
+    }
+
+    /// The bug these two guard (#1202): the background's save waited for a loading photo, so an app
+    /// ended meanwhile lost the words; and Back left as the photo failed, before the user saw it.
+    @Test("The app going to the background while a photo loads saves the words at once, then the photo once it lands")
+    func backgroundSavesWhileAPhotoLoads() async throws {
+        #expect(HostedAccessibility.isAvailable, "control: accessibility automation is available")
+        try await HostedAccessibility.withAutomation { try await backgroundSavesWhileAPhotoLoadsBody() }
+    }
+
+    private func backgroundSavesWhileAPhotoLoadsBody() async throws {
+        let fixture = try fixture()
+        defer { finish(fixture) }
+        let recorder = QueueRecorder()
+        let model = ChatNewThreadModel(account: fixture.account, queueDraftSave: { recorder.queue($0, $1) })
+        let (release, releaseNow) = AsyncStream<Void>.makeStream()
+        try await withScreen(model) { screen in
+            #expect(ThreadChatTests.type("Not lost", in: screen.view), "control: the field takes words")
+            try await Self.waitUntil { model.words == "Not lost" }
+            let loading = model.addPicked(["photo"]) { _ in
+                for await _ in release { break }
+                return (data: Data([7]) as Data?, type: UTType.png as UTType?)
+            }
+            screen.stage.phase = .background
+            try await Self.waitUntil { recorder.calls.count == 1 }
+            #expect(model.carryGate.outstanding == 1, "control: the photo is still loading")
+            let first = try await row(fixture, model.draftId)
+            #expect(first?.body == "Not lost", "the words are saved while the photo loads")
+            releaseNow.yield(())
+            await loading?.value
+            try await Self.waitUntil { recorder.calls.count == 2 }
+            let second = try await row(fixture, model.draftId)
+            let saved = try #require(second)
+            let names = try DraftAttachmentStorage.loadAttachments(dirName: saved.attachmentsDirName).map(\.filename)
+            #expect(names == ["photo_1.png"], "the photo joins the draft once it lands")
+            #expect(saved.body == "Not lost")
+        }
+    }
+
+    @Test("Back while a photo loads waits for it; a photo that fails is shown before the chat leaves, and the words are saved")
+    func backShowsAFailedPhotoBeforeLeaving() async throws {
+        #expect(HostedAccessibility.isAvailable, "control: accessibility automation is available")
+        try await HostedAccessibility.withAutomation { try await backShowsAFailedPhotoBeforeLeavingBody() }
+    }
+
+    private func backShowsAFailedPhotoBeforeLeavingBody() async throws {
+        let fixture = try fixture()
+        defer { finish(fixture) }
+        let recorder = QueueRecorder()
+        let model = ChatNewThreadModel(account: fixture.account, queueDraftSave: { recorder.queue($0, $1) })
+        let (release, releaseNow) = AsyncStream<Void>.makeStream()
+        try await withScreen(model) { screen in
+            #expect(ThreadChatTests.type("With a photo", in: screen.view), "control: the field takes words")
+            try await Self.waitUntil { model.words == "With a photo" }
+            let loading = model.addPicked(["photo"]) { _ in
+                for await _ in release { break }
+                return (data: nil, type: UTType.png as UTType?)
+            }
+            #expect(HostedAccessibility.activate(ChatNewThreadView.backId, in: screen.view), "Back takes a tap")
+            try await Self.settle()
+            #expect(screen.stage.pushed === model, "control: Back waits for the photo")
+            releaseNow.yield(())
+            await loading?.value
+            try await Self.waitUntil { Self.alert(screen)?.title == "Couldn't add" }
+            let failure = try #require(Self.alert(screen), "the failed photo is shown")
+            #expect(failure.message == DraftAttachmentImport.pickedFailureLabel(index: 0))
+            try await Self.waitUntil { recorder.calls.count == 1 }
+            try await Self.settle()
+            #expect(screen.stage.pushed === model, "the chat stays until the user has seen it")
+            let savedRow = try await row(fixture, model.draftId)
+            #expect(savedRow?.body == "With a photo", "the words are saved")
+            try Self.press("OK", on: failure)
+            try await Self.waitUntil { Self.alert(screen) == nil }
+            #expect(HostedAccessibility.activate(ChatNewThreadView.backId, in: screen.view), "Back takes a tap again")
+            try await Self.waitUntil { screen.stage.pushed == nil }
+            #expect(screen.stage.pushed == nil, "and now leaves")
+        }
+    }
+
+    /// A photo library that never answers held Back for good: the button stayed dimmed and the only
+    /// way out was to end the app.
+    @Test("Back does not wait for good for a photo that never lands: it asks, Stay keeps the email, and leaving saves the draft without the photo, which never joins it later")
+    func backAsksWhenAPhotoNeverLands() async throws {
+        #expect(HostedAccessibility.isAvailable, "control: accessibility automation is available")
+        try await HostedAccessibility.withAutomation { try await backAsksWhenAPhotoNeverLandsBody() }
+    }
+
+    private func backAsksWhenAPhotoNeverLandsBody() async throws {
+        let fixture = try fixture()
+        defer { finish(fixture) }
+        let recorder = QueueRecorder()
+        let model = ChatNewThreadModel(account: fixture.account, queueDraftSave: { recorder.queue($0, $1) })
+        let (release, releaseNow) = AsyncStream<Void>.makeStream()
+        try await withScreen(model) { screen in
+            #expect(ThreadChatTests.type("Still loading", in: screen.view), "control: the field takes words")
+            try await Self.waitUntil { model.words == "Still loading" }
+            let loading = model.addPicked(["photo"]) { _ in
+                for await _ in release { break }
+                return (data: Data([7]) as Data?, type: UTType.png as UTType?)
+            }
+            #expect(HostedAccessibility.activate(ChatNewThreadView.backId, in: screen.view), "Back takes a tap")
+            try await Self.waitUntil { Self.alert(screen)?.title == ChatNewThreadView.photosLoadingTitle }
+            let first = try #require(Self.alert(screen), "Back asks once it has waited")
+            #expect(first.message == ChatNewThreadView.photosLoadingMessage)
+            try Self.press("Stay", on: first)
+            try await Self.waitUntil { Self.alert(screen) == nil }
+            try await Self.settle()
+            #expect(screen.stage.pushed === model && model.words == "Still loading", "Stay keeps the email as it is")
+
+            #expect(HostedAccessibility.activate(ChatNewThreadView.backId, in: screen.view), "Back takes a tap again")
+            try await Self.waitUntil { Self.alert(screen)?.title == ChatNewThreadView.photosLoadingTitle }
+            try Self.press("Leave without them", on: try #require(Self.alert(screen), "Back asks again"))
+            try await Self.waitUntil { screen.stage.pushed == nil }
+            #expect(screen.stage.pushed == nil, "the chat leaves")
+            let left = try await row(fixture, model.draftId)
+            #expect(left?.body == "Still loading", "the words are saved")
+            releaseNow.yield(())
+            await loading?.value
+            try await Self.settle()
+            let later = try await row(fixture, model.draftId)
+            #expect(later != nil && later?.attachmentsDirName == nil, "the photo does not join the draft after the user left it out")
+            #expect(recorder.calls.count == 1)
+        }
+    }
+
+    @Test("A new email closed any other way while a photo never lands still saves its words")
+    func closingSavesTheWordsWhileAPhotoLoads() async throws {
+        let fixture = try fixture()
+        defer { finish(fixture) }
+        let recorder = QueueRecorder()
+        let model = ChatNewThreadModel(account: fixture.account, queueDraftSave: { recorder.queue($0, $1) })
+        let (release, releaseNow) = AsyncStream<Void>.makeStream()
+        try await withScreen(model) { screen in
+            #expect(ThreadChatTests.type("Closed over", in: screen.view), "control: the field takes words")
+            try await Self.waitUntil { model.words == "Closed over" }
+            let loading = model.addPicked(["photo"]) { _ in
+                for await _ in release { break }
+                return (data: Data([7]) as Data?, type: UTType.png as UTType?)
+            }
+            screen.stage.pushed = nil
+            try await Self.waitUntil { recorder.calls.count == 1 }
+            #expect(model.carryGate.outstanding == 1, "control: the photo is still loading")
+            let saved = try await row(fixture, model.draftId)
+            #expect(saved?.body == "Closed over", "the words are saved")
+            releaseNow.yield(())
+            await loading?.value
+            try await Self.waitUntil { recorder.calls.count == 2 }
+            let joinedRow = try await row(fixture, model.draftId)
+            let joined = try #require(joinedRow)
+            let names = try DraftAttachmentStorage.loadAttachments(dirName: joined.attachmentsDirName).map(\.filename)
+            #expect(names == ["photo_1.png"], "the photo joins the draft once it lands")
+            #expect(joined.updatedAt == saved?.updatedAt, "dated by the close, not by the photo")
+        }
+    }
+
+    /// The email each new email's chat holds, as the chats still in memory answer.
+    private static func newEmailModels() -> [ChatNewThreadModel] {
+        let models = NSMutableArray()
+        NotificationCenter.default.post(name: .chatNewEmailModelForTesting, object: models)
+        return models.compactMap { $0 as? ChatNewThreadModel }
+    }
+
+    /// A pick that loads until the test lets it go, with `data` (nil: it could not be loaded).
+    private static func heldPhoto(_ data: Data?, on model: ChatNewThreadModel) -> (loading: Task<Void, Never>?, release: @MainActor () -> Void) {
+        let (release, releaseNow) = AsyncStream<Void>.makeStream()
+        let loading = model.addPicked(["photo"]) { _ in
+            for await _ in release { break }
+            return (data: data, type: UTType.png as UTType?)
+        }
+        return (loading, { releaseNow.yield(()) })
+    }
+
+    /// The photo is still wanted by the save the background started, which must not add it to the
+    /// draft of a chat the user left without it.
+    @Test("A photo the user left out after the app was in the background never joins the draft")
+    func leftOutPhotoStaysOutAfterTheBackground() async throws {
+        #expect(HostedAccessibility.isAvailable, "control: accessibility automation is available")
+        try await HostedAccessibility.withAutomation {
+            let fixture = try fixture()
+            defer { finish(fixture) }
+            let recorder = QueueRecorder()
+            let model = ChatNewThreadModel(account: fixture.account, queueDraftSave: { recorder.queue($0, $1) })
+            try await withScreen(model) { screen in
+                #expect(ThreadChatTests.type("Without it", in: screen.view), "control: the field takes words")
+                try await Self.waitUntil { model.words == "Without it" }
+                let photo = Self.heldPhoto(Data([7]), on: model)
+                screen.stage.phase = .background
+                try await Self.waitUntil { recorder.calls.count == 1 }
+                screen.stage.phase = .active
+                #expect(HostedAccessibility.activate(ChatNewThreadView.backId, in: screen.view), "Back takes a tap")
+                try await Self.waitUntil { Self.alert(screen)?.title == ChatNewThreadView.photosLoadingTitle }
+                try Self.press("Leave without them", on: try #require(Self.alert(screen), "Back asks"))
+                try await Self.waitUntil { screen.stage.pushed == nil }
+                #expect(screen.stage.pushed == nil, "the chat leaves")
+                photo.release()
+                await photo.loading?.value
+                try await Self.settle()
+                try await Self.settle()
+                let later = try await row(fixture, model.draftId)
+                #expect(later?.body == "Without it", "the words are saved")
+                #expect(later != nil && later?.attachmentsDirName == nil, "without the photo")
+                #expect(recorder.calls.count == 1, "nothing is saved after the chat left")
+            }
+        }
+    }
+
+    /// The field still takes words while the draft is saved.
+    @Test("Words entered while the draft is saved without its photo are saved too, and the photo stays out")
+    func wordsEnteredWhileLeavingAreSaved() async throws {
+        #expect(HostedAccessibility.isAvailable, "control: accessibility automation is available")
+        try await HostedAccessibility.withAutomation {
+            let fixture = try fixture()
+            defer { finish(fixture) }
+            let recorder = QueueRecorder()
+            let (held, release) = AsyncStream<Void>.makeStream()
+            let model = ChatNewThreadModel(account: fixture.account, queueDraftSave: { id, account in
+                let answer = recorder.queue(id, account)
+                if recorder.calls.count == 1 { for await _ in held { break } }
+                return answer
+            })
+            try await withScreen(model) { screen in
+                #expect(ThreadChatTests.type("Early words", in: screen.view), "control: the field takes words")
+                try await Self.waitUntil { model.words == "Early words" }
+                let photo = Self.heldPhoto(Data([7]), on: model)
+                #expect(HostedAccessibility.activate(ChatNewThreadView.backId, in: screen.view), "Back takes a tap")
+                try await Self.waitUntil { Self.alert(screen)?.title == ChatNewThreadView.photosLoadingTitle }
+                try Self.press("Leave without them", on: try #require(Self.alert(screen), "Back asks"))
+                try await Self.waitUntil { recorder.calls.count == 1 && Self.alert(screen) == nil }
+                #expect(ThreadChatTests.type("Later words", in: screen.view), "the field still takes words")
+                try await Self.waitUntil { model.words.contains("Later words") }
+                let words = model.words
+                #expect(words.contains("Later words"), "control: entered while the save runs")
+                release.yield(())
+                try await Self.waitUntil { screen.stage.pushed == nil && !DraftSessionRegistry.shared.isActive(model.draftId) }
+                #expect(!DraftSessionRegistry.shared.isActive(model.draftId), "the draft is closed without waiting for the photo")
+                #expect(try await row(fixture, model.draftId)?.body == words, "the later words are saved")
+                photo.release()
+                await photo.loading?.value
+                try await Self.settle()
+                let later = try await row(fixture, model.draftId)
+                #expect(later?.body == words && later?.attachmentsDirName == nil, "the photo stays out")
+                #expect(recorder.calls.count == 2)
+            }
+        }
+    }
+
+    /// The closed chat's save still waits for its photo while the user goes on in the reopened draft.
+    @Test("A photo landing after its chat closed never puts the old words back over a draft reopened and saved since",
+          arguments: [false, true])
+    func latePhotoKeepsTheNewerWords(wentToBackground: Bool) async throws {
+        let fixture = try fixture()
+        defer { finish(fixture) }
+        let recorder = QueueRecorder()
+        let model = ChatNewThreadModel(account: fixture.account, queueDraftSave: { recorder.queue($0, $1) })
+        try await withScreen(model) { screen in
+            #expect(ThreadChatTests.type("Old words", in: screen.view), "control: the field takes words")
+            try await Self.waitUntil { model.words == "Old words" }
+            let photo = Self.heldPhoto(Data([7]), on: model)
+            if wentToBackground {
+                screen.stage.phase = .background
+                try await Self.waitUntil { recorder.calls.count == 1 }
+                screen.stage.phase = .active
+                try await Self.settle()
+            }
+            screen.stage.pushed = nil
+            // The screen closes only once it has slid away, and the draft is reopened after that.
+            try await Self.waitUntil { model.isLeft && recorder.calls.count == 1 }
+            #expect(model.isLeft, "control: the chat closed")
+            try await Self.settle()
+            #expect(model.carryGate.outstanding == 1, "control: the photo is still loading")
+            let closedRow = try await row(fixture, model.draftId)
+            let closed = try #require(closedRow, "control: the close saved the words")
+            #expect(closed.body == "Old words")
+
+            let reopened = ChatNewThreadModel(reopening: closed, account: fixture.account, queueDraftSave: { recorder.queue($0, $1) })
+            reopened.words = "New words"
+            let outcome = await reopened.saveIfNeeded()
+            #expect(outcome == .saved, "control: the reopened draft is saved")
+            photo.release()
+            await photo.loading?.value
+            try await Self.settle()
+            try await Self.settle()
+            let later = try await row(fixture, model.draftId)
+            #expect(later?.body == "New words", "the newer words stay")
+            #expect(recorder.calls.count == 2, "the late photo queues no push: \(recorder.calls)")
+        }
+    }
+
+    /// The close's save still waits for the photo when the chat is shown again and goes on.
+    @Test("A photo landing after the chat was hidden, shown again and its email sent or discarded changes no draft",
+          arguments: [false, true])
+    func latePhotoAfterTheChatWentOnChangesNoDraft(sends: Bool) async throws {
+        #expect(HostedAccessibility.isAvailable, "control: accessibility automation is available")
+        try await HostedAccessibility.withAutomation {
+            try await Self.withChatView(true) {
+                // Discarded: a draft saved before. Sent: nothing was saved.
+                let reopening: @MainActor (Fixture) async throws -> Draft = { fixture in
+                    try await self.savedDraft(fixture, body: "Lunch on Friday?")
+                }
+                try await withCardSend(reopening: sends ? nil : reopening) { fixture, model, screen in
+                    let nothingSaved = try await row(fixture, model.draftId) == nil
+                    #expect(nothingSaved == sends, "control: only the reopened draft is saved")
+                    let photo = Self.heldPhoto(Data([7]), on: model)
+                    try await Self.hideAndShow(model, screen)
+                    // Read here: hiding the chat saved the reopened draft with its new recipient.
+                    let before = try await sends ? nil : row(fixture, model.draftId)
+                    if sends {
+                        _ = try await Self.sendFromTheCard("Lunch on Friday?", screen: screen, fixture: fixture)
+                    } else {
+                        try await Self.discardFromTheCard(screen: screen)
+                    }
+                    try await Self.waitUntil { Self.topPresented(screen) == nil && model.words.isEmpty }
+                    try await Self.settle()
+                    #expect(model.words.isEmpty, "control: the chat went on to the next email")
+                    #expect(model.carryGate.outstanding == 1, "control: the photo is still loading")
+                    photo.release()
+                    await photo.loading?.value
+                    try await Self.settle()
+                    try await Self.settle()
+                    let after = try await row(fixture, model.draftId)
+                    let stillNone = after == nil
+                    #expect(stillNone == nothingSaved)
+                    #expect(after?.body == before?.body, "the saved draft keeps its words, and a sent email leaves none")
+                    #expect(after?.updatedAt == before?.updatedAt)
+                    #expect(after?.attachmentsDirName == nil)
+                }
+            }
+        }
+    }
+
+    @Test("A photo landing after \"Leave without saving\" is not saved by the close from when the chat was hidden")
+    func latePhotoAfterLeavingWithoutSaving() async throws {
+        #expect(HostedAccessibility.isAvailable, "control: accessibility automation is available")
+        try await HostedAccessibility.withAutomation {
+            let fixture = try fixture()
+            defer { finish(fixture) }
+            // The save fails before anything is written, and would work again by the time the photo
+            // lands. (After a save that was written, the hidden chat's older one is skipped anyway.)
+            try await fixture.pool.write { db in
+                try db.execute(sql: """
+                    CREATE TRIGGER test_draft_save_fails BEFORE INSERT ON \(Draft.databaseTableName)
+                    BEGIN SELECT RAISE(ABORT, 'test: draft save fails'); END
+                    """)
+            }
+            let recorder = QueueRecorder()
+            let model = ChatNewThreadModel(account: fixture.account, queueDraftSave: { recorder.queue($0, $1) })
+            try await withScreen(model) { screen in
+                let photo = Self.heldPhoto(Data([7]), on: model)
+                try await Self.hideAndShow(model, screen)
+                #expect(ThreadChatTests.type("Lunch?", in: screen.view), "control: the field takes words")
+                try await Self.waitUntil { model.words == "Lunch?" }
+                #expect(HostedAccessibility.activate(ChatNewThreadView.backId, in: screen.view), "Back takes a tap")
+                try await Self.waitUntil { Self.alert(screen)?.title == ChatNewThreadView.photosLoadingTitle }
+                try Self.press("Leave without them", on: try #require(Self.alert(screen), "Back asks"))
+                try await Self.waitUntil { Self.alert(screen).map { $0.title != ChatNewThreadView.photosLoadingTitle } ?? false }
+                try Self.press("Leave without saving", on: try #require(Self.alert(screen), "the failed save is shown"))
+                try await Self.waitUntil { screen.stage.pushed == nil }
+                #expect(screen.stage.pushed == nil, "control: the chat closed")
+                #expect(model.carryGate.outstanding == 1, "control: the photo is still loading")
+                #expect(try await row(fixture, model.draftId) == nil, "control: nothing was saved")
+                try await fixture.pool.write { db in try db.execute(sql: "DROP TRIGGER test_draft_save_fails") }
+                photo.release()
+                await photo.loading?.value
+                try await Self.settle()
+                try await Self.settle()
+                #expect(try await row(fixture, model.draftId) == nil, "neither the words nor the photo are saved")
+                #expect(recorder.calls.isEmpty)
+            }
+        }
+    }
+
+    /// The chat closes a moment after the choice; its last save must not take the photo along.
+    @Test("A photo landing between \"Leave without them\" and the close stays out of the draft")
+    func photoLandingAsTheChatClosesStaysOut() async throws {
+        let fixture = try fixture()
+        defer { finish(fixture) }
+        let recorder = QueueRecorder()
+        let model = ChatNewThreadModel(account: fixture.account, queueDraftSave: { recorder.queue($0, $1) })
+        model.words = "Lunch?"
+        let photo = Self.heldPhoto(Data([7]), on: model)
+        #expect(await model.saveIfNeeded(waitsForPhotos: false) == .saved)
+        model.leavesOutLoadingPhotos = true
+        photo.release()
+        await photo.loading?.value
+        #expect(await model.saveAsClosed() == .saved)
+        let saved = try await row(fixture, model.draftId)
+        #expect(saved?.body == "Lunch?", "the words are saved")
+        #expect(saved != nil && saved?.attachmentsDirName == nil, "without the photo")
+        #expect(recorder.calls.count == 1, "nothing is left to save")
+    }
+
+    @Test("A photo picked after the chat was hidden and shown again is saved when it lands in the background")
+    func photoPickedAfterTheChatIsShownAgainIsSavedInTheBackground() async throws {
+        let fixture = try fixture()
+        defer { finish(fixture) }
+        let recorder = QueueRecorder()
+        let model = ChatNewThreadModel(account: fixture.account, queueDraftSave: { recorder.queue($0, $1) })
+        try await withScreen(model) { screen in
+            screen.stage.covered = true
+            try await Self.waitUntil { !DraftSessionRegistry.shared.isActive(model.draftId) }
+            #expect(!DraftSessionRegistry.shared.isActive(model.draftId), "control: the chat was hidden")
+            screen.stage.covered = false
+            try await Self.waitUntil { DraftSessionRegistry.shared.isActive(model.draftId) }
+            #expect(ThreadChatTests.type("Lunch?", in: screen.view), "control: the field takes words")
+            try await Self.waitUntil { model.words == "Lunch?" }
+            let photo = Self.heldPhoto(Data([7]), on: model)
+            screen.stage.phase = .background
+            try await Self.waitUntil { recorder.calls.count == 1 }
+            #expect(try await row(fixture, model.draftId)?.body == "Lunch?", "control: the words are saved at once")
+            photo.release()
+            await photo.loading?.value
+            try await Self.waitUntil { recorder.calls.count == 2 }
+            #expect(try await row(fixture, model.draftId)?.attachmentsDirName != nil, "the photo is saved")
+        }
+    }
+
+    /// Another screen is opened over the chat and closed again: the chat closes and opens, and the
+    /// close's save goes on waiting for a photo still loading.
+    private static func hideAndShow(_ model: ChatNewThreadModel, _ screen: Screen) async throws {
+        screen.stage.covered = true
+        try await waitUntil { model.isLeft }
+        #expect(model.isLeft, "control: the chat was hidden")
+        try await settle()
+        screen.stage.covered = false
+        try await waitUntil { !model.isLeft && fieldText(in: screen.view) != nil }
+        #expect(!model.isLeft, "control: the chat is shown again")
+        #expect(model.carryGate.outstanding == 1, "control: the photo is still loading")
+        try await settle()
+    }
+
+    /// The background's save still waits for the photo when the card's Send discards the draft.
+    @Test("A photo landing after the email was sent says nothing about the draft the send discarded")
+    func latePhotoAfterTheSendSaysNothing() async throws {
+        #expect(HostedAccessibility.isAvailable, "control: accessibility automation is available")
+        try await HostedAccessibility.withAutomation {
+            try await Self.withChatView(true) {
+                try await withCardSend(reopening: { try await savedDraft($0, body: "Lunch?") }) { fixture, model, screen in
+                    let photo = Self.heldPhoto(Data([7]), on: model)
+                    screen.stage.phase = .background
+                    try await Self.waitUntil { try await row(fixture, model.draftId)?.toArray.isEmpty == false }
+                    let savedRow = try await row(fixture, model.draftId)
+                    #expect(savedRow?.toArray.isEmpty == false, "control: the background saved the draft to Maria")
+                    screen.stage.phase = .active
+                    _ = try await Self.sendFromTheCard("Lunch on Friday?", screen: screen, fixture: fixture)
+                    try await Self.waitUntil { try await row(fixture, model.draftId) == nil }
+                    let discarded = try await row(fixture, model.draftId)
+                    #expect(discarded == nil, "control: the send discarded the draft")
+                    photo.release()
+                    await photo.loading?.value
+                    try await Self.settle()
+                    try await Self.settle()
+                    #expect(Self.alert(screen) == nil, "no refused save is shown: \(String(describing: Self.alert(screen)?.message))")
+                    let later = try await row(fixture, model.draftId)
+                    #expect(later == nil, "and no draft comes back")
+                }
+            }
+        }
+    }
+
+    /// Back stays on screen when the chat becomes the sent email's thread, with the next email's
+    /// photo still loading or failed: its answers must show there too, or Back does nothing.
+    @Test("On the sent email's thread, Back still answers for the next email's photo: it asks for one that never lands, and shows one that failed, then leaves",
+          arguments: [false, true])
+    func backAnswersOnTheSentEmailsThread(photoFails: Bool) async throws {
+        #expect(HostedAccessibility.isAvailable, "control: accessibility automation is available")
+        try await HostedAccessibility.withAutomation {
+            try await Self.withChatView(true) {
+                try await withCardSend { fixture, model, screen in
+                    // A chat an earlier test closed can still answer; only this one changes its email.
+                    let earlier = Set(Self.newEmailModels().map { ObjectIdentifier($0) })
+                    #expect(earlier.contains(ObjectIdentifier(model)), "control: this chat answers")
+                    let sent = try await Self.sendFromTheCard("Lunch on Friday?", screen: screen, fixture: fixture)
+                    try await Self.waitUntil { Self.hasUndo(screen) }
+                    let changed = Self.newEmailModels().filter { !earlier.contains(ObjectIdentifier($0)) }
+                    #expect(changed.count == 1, "control: only this chat went on: \(changed.count) of \(earlier.count)")
+                    let next = try #require(changed.first, "control: the chat went on to the next email")
+                    let photo = Self.heldPhoto(nil, on: next)
+                    let messageId = try #require(sent.sentMessageId, "control: the row names its Message-ID")
+                    let copy = Self.sentFolderHeader("screen-sent-copy-photo-\(photoFails)", rfc822MessageId: EmailFilter.normalizeMessageId(messageId))
+                    try await fixture.pool.write { try copy.insert($0) }
+                    try await Self.waitUntil { Self.isThread(screen) }
+                    #expect(Self.isThread(screen), "control: the chat is the sent email's thread")
+
+                    if photoFails {
+                        photo.release()
+                        await photo.loading?.value
+                        try await Self.waitUntil { Self.alert(screen)?.title == "Couldn't add" }
+                        try Self.press("OK", on: try #require(Self.alert(screen), "the failed photo is shown"))
+                        try await Self.waitUntil { Self.alert(screen) == nil }
+                        #expect(HostedAccessibility.activate(ChatNewThreadView.backId, in: screen.view), "Back takes a tap")
+                    } else {
+                        #expect(HostedAccessibility.activate(ChatNewThreadView.backId, in: screen.view), "Back takes a tap")
+                        try await Self.waitUntil { Self.alert(screen)?.title == ChatNewThreadView.photosLoadingTitle }
+                        try Self.press("Leave without them", on: try #require(Self.alert(screen), "Back asks"))
+                    }
+                    try await Self.waitUntil { screen.stage.pushed == nil }
+                    #expect(screen.stage.pushed == nil, "and leaves")
+                    photo.release()
+                }
+            }
+        }
+    }
+
+    @Test("Leaving without a photo whose draft cannot be saved keeps the chat open and says why")
+    func leavingWithoutThePhotoShowsARefusedSave() async throws {
+        #expect(HostedAccessibility.isAvailable, "control: accessibility automation is available")
+        try await HostedAccessibility.withAutomation {
+            let fixture = try fixture()
+            defer { finish(fixture) }
+            let recorder = QueueRecorder()
+            recorder.answer = .refused
+            let model = ChatNewThreadModel(account: fixture.account, queueDraftSave: { recorder.queue($0, $1) })
+            try await withScreen(model) { screen in
+                #expect(ThreadChatTests.type("Refused", in: screen.view), "control: the field takes words")
+                try await Self.waitUntil { model.words == "Refused" }
+                let photo = Self.heldPhoto(Data([7]), on: model)
+                #expect(HostedAccessibility.activate(ChatNewThreadView.backId, in: screen.view), "Back takes a tap")
+                try await Self.waitUntil { Self.alert(screen)?.title == ChatNewThreadView.photosLoadingTitle }
+                try Self.press("Leave without them", on: try #require(Self.alert(screen), "Back asks"))
+                try await Self.waitUntil { Self.alert(screen)?.title == "This draft couldn't be saved" }
+                let refusal = try #require(Self.alert(screen), "the refusal is shown")
+                #expect(refusal.message == ChatNewDraftSave.notQueuedMessage)
+                #expect(screen.stage.pushed === model && model.words == "Refused", "the chat and its words stay")
+                try Self.press("Leave without saving", on: refusal)
+                try await Self.waitUntil { screen.stage.pushed == nil }
+                photo.release()
+            }
+        }
+    }
+
+    /// Only one alert can be up: each thing Back or a pick has to say is shown in its turn, so Back
+    /// never waits on an alert that is not there.
+    @Test("A photo that fails while Back waits for another, and one that fails under Back's question, are each shown, and Back then leaves")
+    func eachPhotoAlertIsShownInItsTurn() async throws {
+        #expect(HostedAccessibility.isAvailable, "control: accessibility automation is available")
+        try await HostedAccessibility.withAutomation {
+            let fixture = try fixture()
+            defer { finish(fixture) }
+            let recorder = QueueRecorder()
+            let model = ChatNewThreadModel(account: fixture.account, queueDraftSave: { recorder.queue($0, $1) })
+            try await withScreen(model) { screen in
+                #expect(ThreadChatTests.type("Two photos", in: screen.view), "control: the field takes words")
+                try await Self.waitUntil { model.words == "Two photos" }
+                let first = Self.heldPhoto(nil, on: model)
+                let second = Self.heldPhoto(nil, on: model)
+                #expect(HostedAccessibility.activate(ChatNewThreadView.backId, in: screen.view), "Back takes a tap")
+                first.release()
+                await first.loading?.value
+                try await Self.waitUntil { Self.alert(screen)?.title == "Couldn't add" }
+                // Past Back's wait for the other photo.
+                try await Task.sleep(for: .seconds(ChatViewConfig.newEmailPhotoWaitSeconds + 0.5))
+                try Self.press("OK", on: try #require(Self.alert(screen), "the failure stays until it is read"))
+                try await Self.settle()
+                try await Self.settle()
+                #expect(Self.alert(screen) == nil && screen.stage.pushed === model, "the chat is as it was")
+
+                #expect(HostedAccessibility.activate(ChatNewThreadView.backId, in: screen.view), "Back takes a tap again")
+                try await Self.waitUntil { Self.alert(screen)?.title == ChatNewThreadView.photosLoadingTitle }
+                let question = try #require(Self.alert(screen), "and asks about the other photo")
+                second.release()
+                await second.loading?.value
+                try await Self.settle()
+                try Self.press("Stay", on: question)
+                try await Self.waitUntil { Self.alert(screen)?.title == "Couldn't add" }
+                try Self.press("OK", on: try #require(Self.alert(screen), "the second failure is shown after the question"))
+                try await Self.waitUntil { Self.alert(screen) == nil }
+                #expect(HostedAccessibility.activate(ChatNewThreadView.backId, in: screen.view), "Back takes a last tap")
+                try await Self.waitUntil { screen.stage.pushed == nil }
+                #expect(screen.stage.pushed == nil, "and leaves")
+            }
+        }
+    }
+
+    @Test("A refused save under a failed photo is shown by the next Back")
+    func aRefusedSaveWaitsForTheFailedPhoto() async throws {
+        #expect(HostedAccessibility.isAvailable, "control: accessibility automation is available")
+        try await HostedAccessibility.withAutomation {
+            let fixture = try fixture()
+            defer { finish(fixture) }
+            let recorder = QueueRecorder()
+            recorder.answer = .refused
+            let model = ChatNewThreadModel(account: fixture.account, queueDraftSave: { recorder.queue($0, $1) })
+            try await withScreen(model) { screen in
+                #expect(ThreadChatTests.type("Both", in: screen.view), "control: the field takes words")
+                try await Self.waitUntil { model.words == "Both" }
+                let photo = Self.heldPhoto(nil, on: model)
+                #expect(HostedAccessibility.activate(ChatNewThreadView.backId, in: screen.view), "Back takes a tap")
+                photo.release()
+                await photo.loading?.value
+                try await Self.waitUntil { recorder.calls.count == 1 && Self.alert(screen) != nil }
+                try await Self.settle()
+                let failure = try #require(Self.alert(screen), "the failed photo is shown")
+                #expect(failure.title == "Couldn't add")
+                try Self.press("OK", on: failure)
+                try await Self.settle()
+                try await Self.settle()
+                #expect(Self.alert(screen) == nil && screen.stage.pushed === model, "nothing else is up, and the chat stays")
+                #expect(HostedAccessibility.activate(ChatNewThreadView.backId, in: screen.view), "Back takes a tap again")
+                try await Self.waitUntil { Self.alert(screen)?.title == "This draft couldn't be saved" }
+                #expect(Self.alert(screen)?.title == "This draft couldn't be saved", "the next Back says why it stays")
+                #expect(screen.stage.pushed === model, "the chat stays")
+            }
         }
     }
 
@@ -1565,6 +2169,26 @@ struct ChatNewThreadScreenTests {
         }
         try await waitUntil { topPresented(screen) == nil }
         return row
+    }
+
+    /// Opens the card on the field's words, closes it and answers Discard.
+    private static func discardFromTheCard(screen: Screen) async throws {
+        try await waitUntil { fieldText(in: screen.view)?.isEmpty == false }
+        try await settle()
+        #expect(HostedAccessibility.activate("chatSend", in: screen.view), "the field's Send takes a tap")
+        try await waitUntil { topPresented(screen) != nil }
+        let card = try #require(topPresented(screen), "the card opens over the chat")
+        func written() -> Bool {
+            HostedAccessibility.elements(under: card.view).contains {
+                HostedAccessibility.identifier(of: $0) == ComposeView.sendButtonId && !$0.accessibilityTraits.contains(.notEnabled)
+            }
+        }
+        try await waitUntil { written() }
+        let close = try #require(HostedAccessibility.elements(under: card.view).first { $0.accessibilityLabel == "Close" })
+        #expect(close.accessibilityActivate(), "Close takes a tap")
+        try await waitUntil { alert(screen)?.title == "Save Draft?" }
+        let ask = try #require(alert(screen), "Close asks whether to save the draft")
+        try press("Discard", on: ask)
     }
 
     /// Sends the card's queued email through the real outbox with a mock provider: its hold is

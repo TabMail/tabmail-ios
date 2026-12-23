@@ -182,4 +182,11 @@ final class InboxNotificationObserver: TransactionObserver, @unchecked Sendable 
     func forgetInboxRows() {
         currentlyInInbox.removeAll()
     }
+
+    /// Drops one account's rows from the map. Called inside the write that deletes a renumbered inbox's rows
+    /// (`AccountManager.uidValidityResetPurgeTxn`): the new numbering reuses their ids, so clearing by them could
+    /// remove a new email's banner (#1996). Writer queue only, as above.
+    func forgetInboxRows(accountId: String) {
+        currentlyInInbox = currentlyInInbox.filter { $0.value.accountId != accountId }
+    }
 }

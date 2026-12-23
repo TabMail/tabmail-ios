@@ -156,18 +156,19 @@ struct ChatThreadViewLifecycleTests {
     /// `then` runs after that, and the queue is read again once it settles.
     private func open(
         unreadFrom: Int?, openedIndex: Int, highlights: Bool, landsAway: Bool = false, tall: Int? = nil,
-        height: CGFloat = 852,
+        height: CGFloat = 852, contextFails: Bool = false,
         then action: (@MainActor (UIScrollView) async throws -> Void)? = nil
     ) async throws -> Opened {
         try await HostedAccessibility.withAutomation {
             try await openWithAutomation(unreadFrom: unreadFrom, openedIndex: openedIndex,
                                          highlights: highlights, landsAway: landsAway, tall: tall,
-                                         height: height, then: action)
+                                         height: height, contextFails: contextFails, then: action)
         }
     }
 
     private func openWithAutomation(
         unreadFrom: Int?, openedIndex: Int, highlights: Bool, landsAway: Bool, tall: Int?, height: CGFloat,
+        contextFails: Bool,
         then action: (@MainActor (UIScrollView) async throws -> Void)?
     ) async throws -> Opened {
         let saved = ChatSummaryQueueTests.SavedChatViewState()
@@ -181,6 +182,12 @@ struct ChatThreadViewLifecycleTests {
         }
         saved.setChatView(on: true)
         let headers = try Self.insertThread(unreadFrom: unreadFrom, tall: tall, pool: pool)
+        if contextFails {
+            // The chat's context reads the labels; without their table every read of it fails.
+            try await pool.write { try $0.rename(table: "messageUserLabel", to: "messageUserLabelGone") }
+            let context = await ChatThreadContext.load(members: headers, pool: AppDatabase.dbPool)
+            #expect(!context.isLoaded, "control: the context cannot be read")
+        }
 
         let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let window = UIWindow(windowScene: scene)
@@ -246,6 +253,15 @@ struct ChatThreadViewLifecycleTests {
         #expect(opened.older.isEmpty,
                 "at the bottom every email on screen is among the newest asked for, so no older one asks: \(opened.older) vs \(opened.partlyShown.sorted())")
         #expect(!opened.queued.contains(0), "the oldest email waits for a scroll")
+    }
+
+    /// A failed read is not a loaded context (#1241), but the chat must not wait for one: it would
+    /// never scroll and never ask for a summary.
+    @Test("A chat whose context cannot be read still lands and asks for the newest emails' summaries")
+    func aFailedContextReadStillLands() async throws {
+        #expect(HostedAccessibility.isAvailable, "control: the test can read the hosted chat")
+        let opened = try await open(unreadFrom: nil, openedIndex: Self.length - 1, highlights: false, contextFails: true)
+        Self.expectOpenRequest(opened)
     }
 
     /// SwiftUI reports a bubble's visibility only when it changes, so an older email already on

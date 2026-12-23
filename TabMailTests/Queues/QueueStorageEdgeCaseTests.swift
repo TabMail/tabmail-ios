@@ -26,6 +26,16 @@ struct QueueStorageEdgeCaseTests {
         #expect(added == 0)
     }
 
+    @Test("collectCandidates passes over refused items, which keep their place and take no slot")
+    func collectCandidatesPassesOverRefused() {
+        var storage = QueueStorage<Int>()
+        storage.enqueueBatch([1, 3, 2, 5, 4, 6])
+        #expect(storage.collectCandidates(maxJobs: 2, where: { $0.isMultiple(of: 2) }) == [2, 4])
+        #expect(storage.inFlight == [2, 4])
+        #expect(storage.queue == [1, 3, 5, 6, 2, 4])
+        #expect(storage.collectCandidates(maxJobs: 9) == [1, 3, 5, 6], "a later look without the refusal takes them in order")
+    }
+
     @Test("collectCandidates with empty queue returns empty")
     func collectCandidatesEmpty() {
         var storage = QueueStorage<String>()

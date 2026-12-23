@@ -103,13 +103,16 @@ enum DraftAttachmentImport {
         return DraftAttachment(filename: url.lastPathComponent, mimeType: mimeType, data: data)
     }
 
-    /// The failure label of a file that could not be opened or read: its own name.
+    /// The failure label of a file that could not be added: its own name, or what a name the
+    /// attachment store refuses shows as (`AttachmentFilename.displayLabel`).
     static func fileFailureLabel(_ url: URL) -> String {
-        url.lastPathComponent
+        AttachmentFilename.displayLabel(url.lastPathComponent)
     }
 
     /// The files the Files picker returned, read in order: each one that reads is an attachment,
-    /// each one that does not is a failure label, so the caller reports every failure at once.
+    /// each one that does not is a failure label, so the caller reports every failure at once. A
+    /// file whose name the attachment store refuses is not added: every later save of its draft
+    /// would fail (#1227).
     /// `read` opens one file (`readSecurityScoped` for the picker's URLs).
     static func importFiles(
         _ urls: [URL],
@@ -118,6 +121,10 @@ enum DraftAttachmentImport {
         var attachments: [DraftAttachment] = []
         var failures: [String] = []
         for url in urls {
+            guard AttachmentFilename.isSafeFileComponent(url.lastPathComponent) else {
+                failures.append(fileFailureLabel(url))
+                continue
+            }
             do {
                 attachments.append(fileAttachment(data: try read(url), url: url))
             } catch {

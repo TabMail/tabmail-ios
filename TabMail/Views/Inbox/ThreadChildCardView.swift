@@ -13,6 +13,10 @@ struct ThreadChildCardView: View {
     let message: MessageSnapshot
     var onTagAction: (() -> Void)?
     var onRetag: ((ActionTag) -> Void)?
+    /// As on the thread's own row (`MessageRowView`): the recipients in Drafts and Sent, and the
+    /// subject line of a draft that has none.
+    var showsRecipientInsteadOfSender: Bool = false
+    var isDraftsFolder: Bool = false
 
     var body: some View {
         HStack(spacing: 0) {
@@ -48,7 +52,8 @@ struct ThreadChildCardView: View {
                 VStack(alignment: .leading, spacing: 2) {
                     // Line 1: sender + date
                     HStack {
-                        Text(message.from)
+                        Text(MessageRowView.senderDisplay(from: message.from, to: message.to,
+                                                          showsRecipient: showsRecipientInsteadOfSender))
                             .font(.caption)
                             .fontWeight(message.isRead ? .regular : .semibold)
                             .foregroundStyle(Theme.textPrimary)
@@ -60,7 +65,7 @@ struct ThreadChildCardView: View {
                     }
 
                     // Line 2: subject
-                    Text(message.subject)
+                    Text(MessageRowView.subjectLine(message.subject, isDraftsFolder: isDraftsFolder))
                         .font(.caption)
                         .foregroundStyle(Theme.textPrimary)
                         .lineLimit(1)

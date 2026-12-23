@@ -52,6 +52,8 @@
 	<string>$(DEMO_CLIENT_SECRET)</string>
 	<key>GOOGLE_CLIENT_ID</key>
 	<string>$(GOOGLE_CLIENT_ID)</string>
+	<key>GOOGLE_ASSISTANT_CLIENT_ID</key>
+	<string>$(GOOGLE_ASSISTANT_CLIENT_ID)</string>
 	<key>GOOGLE_REDIRECT_SCHEME</key>
 	<string>$(GOOGLE_REDIRECT_SCHEME)</string>
 	<key>ITSAppUsesNonExemptEncryption</key>

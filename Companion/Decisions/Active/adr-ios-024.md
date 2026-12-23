@@ -1,6 +1,6 @@
 <!-- COMPANION-CURRENT-NOTE-BEGIN -->
 > **Amendment, 2026-12-23: the assistant asks before it saves a fact.** `contacts_add`, `kb_add`, `kb_del` and
-> `change_setting` turning web search on now confirm on this card too, on every account; sixteen tools call the gate.
+> `change_setting` turning web search on now confirm on this card too, on every account; seventeen tools call the gate.
 > What goes into the user's contacts or knowledge base is what the user has seen.
 > - **The card shows all of what is saved:** a contact's every field, read from the contact about to be saved; a
 >   knowledge base entry whole, in a text row, decoded. No row of a contact or a text is cut to one line.
@@ -17,11 +17,11 @@
 > - An accepted change that could not be made says so on its card (`failureReason`). A card whose turn was stopped is
 >   answered as cancelled and takes no tap after.
 >
-> Where the note below counts twelve tools, or lists `contacts_add`, `kb_add`, `kb_del` and `change_setting` as asking
+> Where the note below counts thirteen tools, or lists `contacts_add`, `kb_add`, `kb_del` and `change_setting` as asking
 > nothing, this amendment wins.
 >
 > **⚠️ CURRENT ROUTING NOTE (2026-08-07) — the `Currently applies to:` line below is STALE. It names
-> FOUR tools; the real set is TWELVE.** The body is preserved unedited because its bytes are pinned by
+> FOUR tools; the real set is THIRTEEN.** The body is preserved unedited because its bytes are pinned by
 > `Companion/Decisions/manifest.tsv` and reconstruct `v1.6.38:DECISIONS.md`; read this note in its
 > place. The correction was first written *inside* the body on 2026-08-06 (`7c143daa5`) and is moved
 > here unchanged — that inline edit is what broke `ruby Scripts/compact_companion_docs.rb verify` for
@@ -29,13 +29,14 @@
 >
 > **Applies to every tool that calls the gate — re-derived by that property 2026-08-06 (round-15
 > FIX-9), not by editing names into a list.** The predicate is `rg -l 'awaitConfirmation'` over
-> `TabMail/Services/AI/Tools/`, mapped to each type's `let name = "…"`. **Twelve tools:**
+> `TabMail/Services/AI/Tools/`, mapped to each type's `let name = "…"`. **Thirteen tools:**
 >
 > - mail — `email_archive`, `email_delete`
 > - contacts — `contacts_edit`, `contacts_delete`
 > - calendar — `calendar_event_create`, `calendar_event_edit`, `calendar_event_delete`
 > - templates — `template_create`, `template_edit`, `template_delete`, `template_share`,
 >   `template_download`
+> - attachments — `attachment_read_pdf` (2026-12-23, ADR-IOS-127)
 >
 > ⚠️ **This list said four — `email_archive`, `email_delete`, `contacts_edit`, `contacts_delete` —
 > until 2026-08-06, and the calendar and template families had been confirming for a long time.** The

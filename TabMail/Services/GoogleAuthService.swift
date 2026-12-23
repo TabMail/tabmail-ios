@@ -15,6 +15,10 @@ enum OAuthConfig {
     static var googleRedirectScheme: String {
         Bundle.main.object(forInfoDictionaryKey: "GOOGLE_REDIRECT_SCHEME") as? String ?? ""
     }
+    /// The assistant's own Google client (`GoogleOAuthClient.assistant`). Empty when the build has none.
+    static var googleAssistantClientId: String {
+        Bundle.main.object(forInfoDictionaryKey: "GOOGLE_ASSISTANT_CLIENT_ID") as? String ?? ""
+    }
     static var microsoftClientId: String {
         Bundle.main.object(forInfoDictionaryKey: "MICROSOFT_CLIENT_ID") as? String ?? ""
     }
@@ -30,11 +34,38 @@ enum OAuthConfig {
     // client ID needed.
 }
 
+/// One of the app's two Google sign-ins: its client ID, and the scheme of the address Google sends the
+/// user back to.
+struct GoogleOAuthClient: Sendable, Equatable {
+    let id: String
+    let redirectScheme: String
+
+    /// Mail, calendar and the identity step.
+    static var app: GoogleOAuthClient {
+        .init(id: OAuthConfig.googleClientId, redirectScheme: OAuthConfig.googleRedirectScheme)
+    }
+
+    /// The assistant's calls to Google's servers for assistants (`GoogleAssistantConnection`). Google
+    /// derives an iPhone client's return scheme from its ID: the parts between the dots, reversed.
+    static var assistant: GoogleOAuthClient { .init(assistantId: OAuthConfig.googleAssistantClientId) }
+
+    init(id: String, redirectScheme: String) {
+        self.id = id
+        self.redirectScheme = redirectScheme
+    }
+
+    init(assistantId: String) {
+        self.init(id: assistantId, redirectScheme: assistantId.split(separator: ".").reversed().joined(separator: "."))
+    }
+}
+
 struct OAuthTokens: Codable, Sendable {
     let accessToken: String
     let refreshToken: String?
     let expiresAt: Date?
     let idToken: String?
+    /// The permissions Google says it gave, separated by spaces. Set by a Google code exchange only.
+    var scope: String? = nil
 }
 
 @MainActor
@@ -62,14 +93,19 @@ final class OAuthService: NSObject {
     /// passes one that fails or fills fixed bytes.
     let randomFill: RandomFill
 
+    /// The assistant's Google client; a test passes a made-up one.
+    let assistantClient: GoogleOAuthClient
+
     init(
         tokenSession: URLSession = sharedEphemeralSession,
         signInBrowser: SignInBrowser? = nil,
-        randomFill: @escaping RandomFill = { SecRandomCopyBytes(kSecRandomDefault, $0, $1) }
+        randomFill: @escaping RandomFill = { SecRandomCopyBytes(kSecRandomDefault, $0, $1) },
+        assistantClient: GoogleOAuthClient = .assistant
     ) {
         self.tokenSession = tokenSession
         self.signInBrowser = signInBrowser
         self.randomFill = randomFill
+        self.assistantClient = assistantClient
         super.init()
     }
 
@@ -110,14 +146,28 @@ final class OAuthService: NSObject {
         )
     }
 
+    /// The assistant's own sign-in, for the account the user already has in the app (`loginHint`). It asks
+    /// only for permissions the mail sign-in has too, never for sending. The caller checks that it is the
+    /// same Google account (`AccountManager.signInAssistant`).
+    func authenticateGoogleAssistant(loginHint: String) async throws -> OAuthTokens {
+        try await runGoogleAuth(
+            client: assistantClient,
+            scope: (["openid", "email"] + GoogleAssistantPermission.allCases.map(\.rawValue)).joined(separator: " "),
+            loginHint: loginHint,
+            includeGrantedScopes: false,
+            accessTypeOffline: true
+        )
+    }
+
     private func runGoogleAuth(
+        client: GoogleOAuthClient = .app,
         scope: String,
         loginHint: String?,
         includeGrantedScopes: Bool,
         accessTypeOffline: Bool
     ) async throws -> OAuthTokens {
-        let clientId = OAuthConfig.googleClientId
-        let redirectScheme = OAuthConfig.googleRedirectScheme
+        let clientId = client.id
+        let redirectScheme = client.redirectScheme
         BackgroundSyncLogger.logDebug("[OAuth] clientId: \(clientId)")
         BackgroundSyncLogger.logDebug("[OAuth] redirectScheme: \(redirectScheme)")
         guard !clientId.isEmpty else {
@@ -137,6 +187,8 @@ final class OAuthService: NSObject {
             URLQueryItem(name: "code_challenge", value: codeChallenge),
             URLQueryItem(name: "code_challenge_method", value: "S256"),
             URLQueryItem(name: "state", value: state),
+            // Without it Google may give no refresh token to someone who has signed in before, and a
+            // sign-in the app only forgot on the device could never be made again.
             URLQueryItem(name: "prompt", value: "consent"),
         ]
         if accessTypeOffline {
@@ -155,7 +207,7 @@ final class OAuthService: NSObject {
 
         let callbackURL = try await openSignInPage(authURL, callbackScheme: redirectScheme, logPrefix: "[OAuth]")
         let code = try Self.authorizationCode(from: callbackURL, state: state)
-        return try await exchangeGoogleCode(code, codeVerifier: codeVerifier)
+        return try await exchangeGoogleCode(code, codeVerifier: codeVerifier, client: client)
     }
 
     /// Shows a provider's sign-in `page` (the system sign-in sheet, or a
@@ -198,8 +250,10 @@ final class OAuthService: NSObject {
         return ["code", "state", "error"].map { "\($0)=\(names.contains($0))" }.joined(separator: ", ")
     }
 
-    func exchangeGoogleCode(_ code: String, codeVerifier: String) async throws -> OAuthTokens {
-        let request = Self.googleCodeExchangeRequest(code: code, codeVerifier: codeVerifier)
+    func exchangeGoogleCode(
+        _ code: String, codeVerifier: String, client: GoogleOAuthClient = .app
+    ) async throws -> OAuthTokens {
+        let request = Self.googleCodeExchangeRequest(code: code, codeVerifier: codeVerifier, client: client)
         let (data, _) = try await tokenSession.data(for: request)
         let response = try JSONDecoder().decode(GoogleTokenResponse.self, from: data)
 
@@ -211,12 +265,17 @@ final class OAuthService: NSObject {
             accessToken: accessToken,
             refreshToken: response.refresh_token,
             expiresAt: response.expires_in.map { Date().addingTimeInterval(TimeInterval($0)) },
-            idToken: response.id_token
+            idToken: response.id_token,
+            scope: response.scope
         )
     }
 
-    func refreshGoogleToken(refreshToken: String) async throws -> OAuthTokens {
-        let request = Self.googleRefreshRequest(refreshToken: refreshToken)
+    func refreshGoogleAssistantToken(refreshToken: String) async throws -> OAuthTokens {
+        try await refreshGoogleToken(refreshToken: refreshToken, client: assistantClient)
+    }
+
+    func refreshGoogleToken(refreshToken: String, client: GoogleOAuthClient = .app) async throws -> OAuthTokens {
+        let request = Self.googleRefreshRequest(refreshToken: refreshToken, client: client)
         let (data, _) = try await tokenSession.data(for: request)
         let response = try JSONDecoder().decode(GoogleTokenResponse.self, from: data)
 
@@ -309,13 +368,15 @@ final class OAuthService: NSObject {
 
     // MARK: - Google User Info
 
-    func fetchGoogleUserInfo(accessToken: String) async throws -> (email: String, name: String) {
+    /// `id` is Google's own number for the account: the same for every sign-in with it, also under
+    /// another of its addresses.
+    func fetchGoogleUserInfo(accessToken: String) async throws -> (email: String, name: String, id: String?) {
         var request = URLRequest(url: URL(string: "https://www.googleapis.com/oauth2/v2/userinfo")!)
         request.setValue("Bearer \(accessToken)", forHTTPHeaderField: "Authorization")
 
-        let (data, _) = try await sharedEphemeralSession.data(for: request)
+        let (data, _) = try await tokenSession.data(for: request)
         let info = try JSONDecoder().decode(GoogleUserInfo.self, from: data)
-        return (info.email, info.name ?? info.email)
+        return (info.email, info.name ?? info.email, info.id)
     }
 
     // MARK: - Token requests
@@ -334,20 +395,24 @@ final class OAuthService: NSObject {
     nonisolated static let googleTokenURL = URL(string: "https://oauth2.googleapis.com/token")!
 
     /// The token request exchanging a Google authorization code.
-    nonisolated static func googleCodeExchangeRequest(code: String, codeVerifier: String) -> URLRequest {
+    nonisolated static func googleCodeExchangeRequest(
+        code: String, codeVerifier: String, client: GoogleOAuthClient = .app
+    ) -> URLRequest {
         tokenRequest(url: googleTokenURL, fields: [
-            ("client_id", OAuthConfig.googleClientId),
+            ("client_id", client.id),
             ("code", code),
             ("code_verifier", codeVerifier),
             ("grant_type", "authorization_code"),
-            ("redirect_uri", "\(OAuthConfig.googleRedirectScheme):/oauthredirect"),
+            ("redirect_uri", "\(client.redirectScheme):/oauthredirect"),
         ])
     }
 
     /// The token request refreshing a Google access token.
-    nonisolated static func googleRefreshRequest(refreshToken: String) -> URLRequest {
+    nonisolated static func googleRefreshRequest(
+        refreshToken: String, client: GoogleOAuthClient = .app
+    ) -> URLRequest {
         tokenRequest(url: googleTokenURL, fields: [
-            ("client_id", OAuthConfig.googleClientId),
+            ("client_id", client.id),
             ("refresh_token", refreshToken),
             ("grant_type", "refresh_token"),
         ])
@@ -425,9 +490,11 @@ private struct GoogleTokenResponse: Decodable {
     let id_token: String?
     let expires_in: Int?
     let error: String?
+    let scope: String?
 }
 
 private struct GoogleUserInfo: Decodable {
+    let id: String?
     let email: String
     let name: String?
 }

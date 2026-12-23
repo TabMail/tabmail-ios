@@ -275,8 +275,15 @@ final class ChatNewThreadModel: Hashable {
     private(set) var isSaving = false
 
     let cursor: ComposeGenerationCursor
-    /// Picked photos still loading: a save waits for them.
+    /// Picked photos still loading: a save waits for them, but for the first one as the app goes to
+    /// the background or the chat closes (`saveIfNeeded(waitsForPhotos:)`).
     let carryGate = ComposeAttachmentCarryGate()
+    /// The chat no longer writes this email: it closed, or it sent the email and went on to the
+    /// next. Kept here, not in the screen's state: the save that reads it may outlive the screen.
+    @ObservationIgnored var isLeft = false
+    /// A photo still loading is not added when it lands: "Leave without them" saved the email, or
+    /// the chat let it go (`letGo`).
+    @ObservationIgnored var leavesOutLoadingPhotos = false
     /// What the saved row holds, as last read or written here; nil while there is no row.
     @ObservationIgnored private var saved: ChatNewDraft.Content?
     /// The row holds `saved` on the device but the queue refused its push: the next save writes
@@ -442,7 +449,7 @@ final class ChatNewThreadModel: Hashable {
             await DraftAttachmentImport.loadPicked(
                 items, load: load,
                 existingCount: { self.attachments.count },
-                add: { self.addAttachment($0) },
+                add: { if !self.leavesOutLoadingPhotos { self.addAttachment($0) } },
                 fail: { self.failedImports.append($0) },
                 settled: { self.carryGate.completeOne(succeeded: $0) })
         }
@@ -514,9 +521,10 @@ final class ChatNewThreadModel: Hashable {
     /// Saves the draft when leaving or going to the background requires it (`needsSave`), after
     /// any picked photo still loading has landed, or when the last version saved on the device
     /// still waits for its push (`pushPending`). One save at a time: a second waits for the first
-    /// and then decides again. Returns `.saved` when nothing needed saving.
-    func saveIfNeeded(now: () -> Date = Date.init) async -> ChatNewDraftSave.Outcome {
-        await carryGate.waitUntilSettled()
+    /// and then decides again. Returns `.saved` when nothing needed saving. `waitsForPhotos` false
+    /// saves what the email holds now; a photo that lands later is saved by the next save.
+    func saveIfNeeded(waitsForPhotos: Bool = true, now: () -> Date = Date.init) async -> ChatNewDraftSave.Outcome {
+        if waitsForPhotos { await carryGate.waitUntilSettled() }
         // No suspension between this loop and the save's start below, so no two saves overlap.
         while let running = inFlight { _ = await running.value }
         let snapshot = content
@@ -552,5 +560,47 @@ final class ChatNewThreadModel: Hashable {
         inFlight = task
         isSaving = true
         return await task.value
+    }
+
+    /// The app went to the background: saves what the email holds at once, since the app may be ended
+    /// while a photo is still loading, then again once that photo is in, unless the chat was left by
+    /// then (`isLeft`): the user may have left the photo out, or sent the email (#1202).
+    func saveInBackground() async -> ChatNewDraftSave.Outcome {
+        let outcome = await saveIfNeeded(waitsForPhotos: false)
+        guard outcome == .saved else { return outcome }
+        await carryGate.waitUntilSettled()
+        return isLeft ? .saved : await saveIfNeeded()
+    }
+
+    /// The chat closed: saves what the email holds at once, then again with the photos still loading
+    /// once they are in, since a photo may never land (#1202). Both carry the time the chat closed:
+    /// the draft may be reopened and saved meanwhile, and a save older than the row is skipped
+    /// (`DraftStore.applySave`), so a late photo never puts the older words back.
+    func saveAsClosed(at closed: Date = Date()) async -> ChatNewDraftSave.Outcome {
+        let outcome = await saveIfNeeded(waitsForPhotos: false, now: { closed })
+        guard outcome == .saved, !leavesOutLoadingPhotos else { return outcome }
+        await carryGate.waitUntilSettled()
+        // The chat may have been shown again meanwhile, and the email sent or discarded.
+        return leavesOutLoadingPhotos ? .saved : await saveIfNeeded(now: { closed })
+    }
+
+    /// The email was sent, discarded or left without saving: a save still waiting for a photo no
+    /// longer writes it.
+    func letGo() {
+        isLeft = true
+        leavesOutLoadingPhotos = true
+    }
+
+    /// Whether every picked photo has landed or failed within `seconds`. A photo fetched from
+    /// iCloud can take minutes, or never land.
+    func photosSettle(within seconds: TimeInterval = ChatViewConfig.newEmailPhotoWaitSeconds) async -> Bool {
+        guard carryGate.outstanding > 0 else { return true }
+        let gate = carryGate
+        do {
+            try await withTimeout(seconds: seconds) { await gate.waitUntilSettled() }
+            return true
+        } catch {
+            return false
+        }
     }
 }

@@ -9,6 +9,8 @@ import Synchronization
 /// Mirrors `GoogleCalendarProvider` actor pattern — same `accessToken` closure, same retry logic.
 /// Conforms to `CalendarProvider` protocol — maps Graph responses to shared `GCalEvent`/`GCalCalendar` models.
 actor ExchangeCalendarProvider: CalendarProvider {
+    nonisolated var calendarAppName: String { "Outlook" }
+
     private let accessToken: @Sendable (_ forceRefresh: Bool) async throws -> String
     private let baseURL = "https://graph.microsoft.com/v1.0/me"
     /// The mailbox's Graph concurrency limit (#426): the same gate as the

@@ -12,6 +12,9 @@ struct ChatMessage: Identifiable {
     var animate: Bool = false
     /// Non-nil when this message is a confirmation card (archive/delete).
     var actionConfirmation: AgentToolRouter.ActionConfirmation?
+    /// The repeating events the app wrote this line for (`CalendarSeriesQuestion`): nothing was
+    /// changed, and the assistant asks which occurrences the user means. Empty for any other row.
+    var asksAboutSeries: Set<String> = []
 
     enum Role {
         case user
@@ -19,6 +22,9 @@ struct ChatMessage: Identifiable {
         case warning
         /// The app's own line, never the assistant's words: what a tool saved or removed without a card.
         case notice
+        /// Why the provider of the user's own API key refused a request, in its own words (`OwnKeyRefusal`). They can
+        /// repeat part of the key, so they stay on this screen: no dictation sends them along and no report offers to.
+        case providerError
     }
 }
 
@@ -47,6 +53,11 @@ struct ChatBubble: View {
                 }
                 .font(.caption)
                 .foregroundStyle(Theme.textSecondary)
+                Spacer(minLength: 20)
+            } else if message.role == .providerError {
+                // As an agent's line, but plain text: the words are the provider's, so no Markdown link of theirs is one.
+                Text(message.content)
+                    .font(.subheadline)
                 Spacer(minLength: 20)
             } else if message.role == .agent {
                 // Agent messages: flat/transparent, left-aligned, wide
@@ -147,12 +158,12 @@ struct ActionConfirmationCard: View {
         if failed { return .orange }
         switch confirmation.action {
         case .archive, .contactCreate, .contactEdit, .calendarEventCreate, .calendarEventEdit, .templateCreate, .templateEdit, .templateShare, .templateDownload,
-             .knowledgeAdd, .settingTurnOn: return Theme.accent
+             .knowledgeAdd, .settingTurnOn, .attachmentOpen: return Theme.accent
         case .delete, .contactDelete, .calendarEventDelete, .templateDelete, .knowledgeRemove: return .red
         }
     }
 
-    private var actionVerb: String {
+    var actionVerb: String {
         switch confirmation.action {
         case .archive: return "Archive"
         case .delete, .contactDelete, .calendarEventDelete: return "Delete"
@@ -165,6 +176,7 @@ struct ActionConfirmationCard: View {
         case .knowledgeAdd: return "Save"
         case .knowledgeRemove: return "Remove"
         case .settingTurnOn: return "Turn on"
+        case .attachmentOpen: return "Open"
         }
     }
 
@@ -179,6 +191,7 @@ struct ActionConfirmationCard: View {
         case .knowledgeAdd: return "Saved"
         case .knowledgeRemove: return "Removed"
         case .settingTurnOn: return "Turned on"
+        case .attachmentOpen: return "Opened"
         }
     }
 
@@ -200,12 +213,14 @@ struct ActionConfirmationCard: View {
         case .knowledgeAdd: return "brain"
         case .knowledgeRemove: return "minus.circle"
         case .settingTurnOn: return "globe"
+        case .attachmentOpen: return "doc.richtext"
         }
     }
 
     private var itemNoun: String {
         if confirmation.action == .settingTurnOn { return "setting" }
         if confirmation.text != nil { return "knowledge base entry" }
+        if confirmation.action == .attachmentOpen { return "file" }
         if isTemplateAction { return "template" }
         if isCalendarAction { return "event" }
         if isContactAction { return "contact" }
@@ -214,6 +229,7 @@ struct ActionConfirmationCard: View {
 
     private var itemCount: Int {
         if confirmation.text != nil { return 1 }
+        if confirmation.action == .attachmentOpen { return confirmation.files.count }
         if isTemplateAction { return confirmation.templates.count }
         if isCalendarAction { return confirmation.calendarEvents.count }
         if isContactAction { return confirmation.contacts.count }
@@ -257,6 +273,14 @@ struct ActionConfirmationCard: View {
                     ForEach(Array(confirmation.contacts.enumerated()), id: \.element.contactId) { index, contact in
                         if index > 0 { Divider() }
                         contactRow(contact)
+                    }
+                }
+                .clipShape(RoundedRectangle(cornerRadius: 6))
+            } else if confirmation.action == .attachmentOpen {
+                VStack(spacing: 0) {
+                    ForEach(Array(confirmation.files.enumerated()), id: \.offset) { index, file in
+                        if index > 0 { Divider() }
+                        fileRow(file)
                     }
                 }
                 .clipShape(RoundedRectangle(cornerRadius: 6))
@@ -338,7 +362,7 @@ struct ActionConfirmationCard: View {
         )
     }
 
-    private var headerText: String {
+    var headerText: String {
         if responded {
             if failed {
                 return itemCount == 1
@@ -358,7 +382,7 @@ struct ActionConfirmationCard: View {
             : "\(actionVerb) \(itemCount) \(itemNoun)s?"
     }
 
-    private var resultText: String {
+    var resultText: String {
         if accepted {
             return itemCount == 1
                 ? "\(pastTenseVerb) 1 \(itemNoun)."
@@ -523,6 +547,30 @@ struct ActionConfirmationCard: View {
                             .font(.caption2)
                             .foregroundStyle(Theme.textSecondary.opacity(0.6))
                     }
+                }
+            }
+            Spacer()
+        }
+        .padding(.vertical, 6)
+        .padding(.horizontal, 8)
+    }
+
+    /// The whole name: the user opens what the card names.
+    private func fileRow(_ file: AgentToolRouter.ActionConfirmation.FileDetail) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: "paperclip")
+                .font(.caption2)
+                .foregroundStyle(accentColor.opacity(0.6))
+                .frame(width: 14)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(file.name)
+                    .font(.caption)
+                    .fontWeight(.medium)
+                    .foregroundStyle(responded ? Theme.textSecondary : Theme.textPrimary)
+                ForEach(Array(file.details.enumerated()), id: \.offset) { _, detail in
+                    Text(detail)
+                        .font(.caption2)
+                        .foregroundStyle(Theme.textSecondary)
                 }
             }
             Spacer()

@@ -2,6 +2,9 @@
 
 **Status:** Active (2026-11-14, #718).
 
+**Superseded in part 2026-12-23 (ADR-IOS-128):** the assistant's edit tool refuses `this_and_following`, a `recurrence`
+and a new date for every occurrence. What is said below about them holds for an edit an earlier version queued.
+
 **Context:** An edit of every occurrence that changes only the end ("make the standup 45 minutes")
 was judged by the shown occurrence's end, so an end past midnight or a longer all-day series was
 refused after the card. On Outlook, the series `PATCH` that moves its time resets every occurrence

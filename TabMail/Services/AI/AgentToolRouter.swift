@@ -448,6 +448,7 @@ final class AgentToolRouter {
         let templates: [TemplateDetail]
         /// What a card about neither shows: the knowledge base entry, or the setting.
         let text: TextDetail?
+        let files: [FileDetail]
         /// Resume the tool's continuation. `true` = accept, `false` = decline.
         /// Safe to call multiple times — only the first call takes effect.
         let onRespond: @MainActor (Bool) -> Void
@@ -464,6 +465,7 @@ final class AgentToolRouter {
             calendarEvents: [CalendarEventDetail],
             templates: [TemplateDetail],
             text: TextDetail? = nil,
+            files: [FileDetail] = [],
             onRespond: @escaping @MainActor (Bool) -> Void,
             responseState: ResponseState = ResponseState()
         ) {
@@ -473,6 +475,7 @@ final class AgentToolRouter {
             self.calendarEvents = calendarEvents
             self.templates = templates
             self.text = text
+            self.files = files
             self.onRespond = onRespond
             self.responseState = responseState
         }
@@ -505,6 +508,7 @@ final class AgentToolRouter {
             case templateDelete
             case templateShare
             case templateDownload
+            case attachmentOpen
             case knowledgeAdd
             case knowledgeRemove
             case settingTurnOn
@@ -550,6 +554,9 @@ final class AgentToolRouter {
             /// accepting. Nil = no description argument provided (event keeps
             /// existing notes on edit; empty on create).
             var notes: String?
+            /// The repeating event the card is about (`CalendarSeriesQuestion.series`). Nil for one
+            /// that does not repeat.
+            var series: String?
         }
 
         struct TemplateDetail: Sendable {
@@ -559,6 +566,12 @@ final class AgentToolRouter {
             let exampleReplyPreview: String
             /// Human-readable change descriptions for edit confirmations.
             var changes: [String] = []
+        }
+
+        /// An attachment the user is asked to open (ADR-IOS-127).
+        struct FileDetail: Sendable, Equatable {
+            let name: String
+            let details: [String]
         }
 
         /// Suspends the calling tool until the user accepts or declines (email actions).
@@ -615,6 +628,15 @@ final class AgentToolRouter {
             await awaitConfirmationInternal(action: action, emails: [], contacts: [], calendarEvents: [], templates: [], text: text, via: sink)
         }
 
+        /// Suspends the calling tool until the user opens the files or declines.
+        static func awaitConfirmation(
+            action: ActionType,
+            files: [FileDetail],
+            via sink: (any AgentUISink)?
+        ) async -> (accepted: Bool, state: ResponseState) {
+            await awaitConfirmationInternal(action: action, emails: [], contacts: [], calendarEvents: [], templates: [], files: files, via: sink)
+        }
+
         private static func awaitConfirmationInternal(
             action: ActionType,
             emails: [EmailDetail],
@@ -622,6 +644,7 @@ final class AgentToolRouter {
             calendarEvents: [CalendarEventDetail],
             templates: [TemplateDetail],
             text: TextDetail? = nil,
+            files: [FileDetail] = [],
             via sink: (any AgentUISink)?
         ) async -> (accepted: Bool, state: ResponseState) {
             // Build the state up front so the caller's tuple carries the same
@@ -655,6 +678,7 @@ final class AgentToolRouter {
                         calendarEvents: calendarEvents,
                         templates: templates,
                         text: text,
+                        files: files,
                         onRespond: { accepted in
                             guard_.resume(returning: accepted)
                         },

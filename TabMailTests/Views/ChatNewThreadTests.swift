@@ -235,6 +235,9 @@ struct ChatNewThreadTests {
         #expect(spaces == "Draft (no subject yet)")
         #expect(titled == "Plans")
         #expect(elsewhere == "", "only Drafts gets the fallback")
+        // Sync stores a synced draft's empty subject as the text a list shows for it (ios#1228).
+        #expect(MessageRowView.subjectLine("(no subject)", isDraftsFolder: true) == "Draft (no subject yet)")
+        #expect(MessageRowView.subjectLine("(no subject)", isDraftsFolder: false) == "(no subject)")
         let row = try Self.source("TabMail/Views/Inbox/MessageRowView.swift")
         #expect(Self.count("Text(Self.subjectLine(message.subject, isDraftsFolder: isDraftsFolder))", in: row) == 1)
         #expect(Self.count("Text(message.subject)", in: row) == 0, "the row's subject goes through the fallback")
@@ -616,7 +619,7 @@ struct ChatNewThreadTests {
         #expect(Self.count(".background(ChatBackSwipeGate { [model] in !model.savesBeforeLeaving })", in: view) == 1,
                 "the system's back swipes go back only with nothing to save (ios#1891)")
         #expect(Self.count("Button { leave() } label:", in: view) == 1)
-        #expect(Self.count("let outcome = await model.saveIfNeeded() isLeaving = false switch outcome { case .saved: dismiss() case .refused(let message): saveRefusal = message }", in: view) == 1)
+        #expect(Self.count("let outcome = await model.saveIfNeeded() isLeaving = false switch outcome { case .saved: if model.failedImports.isEmpty { dismiss() } // Under an item that could not be added, the next Back saves again and says why. case .refused(let message): if model.failedImports.isEmpty { saveRefusal = message } }", in: view) == 1)
         #expect(Self.count("if phase == .background { Task { await saveInBackground() } }", in: view) == 1)
         #expect(Self.count("Button(\"Leave without saving\", role: .destructive) { leaveWithoutSaving() }", in: view) == 1)
         #expect(Self.count(".onAppear { opened() }", in: view) == 1)
@@ -638,7 +641,7 @@ struct ChatNewThreadTests {
         #expect(Self.count(".defaultScrollAnchor(.bottom) .scrollDismissesKeyboard(.interactively) .frame(maxWidth: .infinity, maxHeight: .infinity) .background(Palette.previewPaneBg) .dismissKeyboardOnTap()", in: view) == 1,
                 "a tap on the stream, or a drag, dismisses the keyboard")
         let registry = try Self.source("TabMail/Services/AI/DraftSessionRegistry.swift")
-        #expect(registry.contains("(5 production files:"), "the registry's census names the chat as a producer")
+        #expect(registry.contains("(7 production files:"), "the registry's census names the chat as a producer")
     }
 
     /// The only delete of a sent new email's draft (`ChatNewThreadModel.discardSavedDraft`, which

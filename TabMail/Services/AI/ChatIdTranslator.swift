@@ -122,6 +122,10 @@ actor ChatIdTranslator {
         /// saved turn's text (a model reply can repeat any digits an email carries)
         /// would leave the counter no room to allocate.
         static let maxNamedNumericId = Int(Int32.max)
+        /// Handed out for every new link while the stored mappings cannot be read. Real
+        /// numbers start at 1, so this one names nothing: its link opens nothing and the
+        /// tools answer "not found".
+        static let unresolvableNumericId = 0
     }
 
     // Core bidirectional maps
@@ -196,9 +200,13 @@ actor ChatIdTranslator {
     /// `ChatStore.enforceTurnBudgets`); nothing on app launch. Unlike `buildRefCounts`
     /// the load frees nothing and deletes no row: a stored number no saved turn names
     /// stays until the sweep at `Config.maxMappings` frees it, as before.
-    private func ensureLoadedFromDB() {
-        guard !hasLoadedFromDB else { return }
-        hasLoadedFromDB = true
+    ///
+    /// Returns whether the stored mappings are loaded. A failed read leaves the translator
+    /// unloaded, so the next use reads again; until then no number is allocated and no row
+    /// written, because the numbers already in use are not known (#1894).
+    @discardableResult
+    private func ensureLoadedFromDB() -> Bool {
+        guard !hasLoadedFromDB else { return true }
         do {
             let (rows, savedTurns) = try AppDatabase.dbPool.read { db in
                 (try Row.fetchAll(db, sql: "SELECT numericId, realId FROM chatIdMapping"),
@@ -211,6 +219,7 @@ actor ChatIdTranslator {
                 reverseMap[realId] = numericId
                 nextId = max(nextId, numericId + 1)
             }
+            hasLoadedFromDB = true
             refCounts = Self.countRefs(in: savedTurns)
             if let highestNamed = refCounts.keys.filter({ $0 <= Config.maxNamedNumericId }).max() {
                 nextId = max(nextId, highestNamed + 1)
@@ -221,6 +230,15 @@ actor ChatIdTranslator {
         } catch {
             BackgroundSyncLogger.logDebug("[ChatIdTranslator] Failed to load persisted ID mappings: \(error)")
         }
+        return hasLoadedFromDB
+    }
+
+    /// The first load, run before a chat turn is saved. The save can evict older turns, whose
+    /// references `cleanupEvictedIds` then subtracts: a load that read the turns after the
+    /// save never counted them, and the subtraction would free a number a saved turn still
+    /// names (#1900). It is the once-per-process load, only earlier in the same send.
+    func loadBeforeSavingTurn() {
+        ensureLoadedFromDB()
     }
 
     /// Persist a single ID mapping to GRDB.
@@ -285,7 +303,7 @@ actor ChatIdTranslator {
     /// returns it as-is (identity, no mapping created). This is a defensive guard —
     /// tool output should never contain pre-translated numeric IDs for ID fields.
     func toNumericId(_ realId: String) -> Int {
-        ensureLoadedFromDB()
+        let isLoaded = ensureLoadedFromDB()
 
         // TB parity: if realId is already numeric, return as-is (no mapping created).
         // This should never happen — tools should always output real IDs.
@@ -297,6 +315,11 @@ actor ChatIdTranslator {
         if let existing = reverseMap[realId] {
             lastAccessed = Date()
             return existing
+        }
+
+        guard isLoaded else {
+            BackgroundSyncLogger.logDebug("[ChatIdTranslator] Stored mappings unread: no number for a new link")
+            return Config.unresolvableNumericId
         }
 
         // Sweep unreferenced orphans if map is at capacity
@@ -423,9 +446,10 @@ actor ChatIdTranslator {
     }
 
     /// Register refs for a newly created turn. Increments refCounts.
-    /// Matches TB's `registerTurnRefs()`.
+    /// Matches TB's `registerTurnRefs()`. Nothing to count while unloaded: the load counts
+    /// the saved turns itself.
     func registerTurnRefs(_ refs: [Int]) {
-        guard !refs.isEmpty else { return }
+        guard hasLoadedFromDB, !refs.isEmpty else { return }
         for id in refs {
             refCounts[id, default: 0] += 1
         }
@@ -457,8 +481,10 @@ actor ChatIdTranslator {
         }
     }
 
-    /// Batch unregister refs for evicted turns. Matches TB's `cleanupEvictedIds()`.
+    /// Batch unregister refs for evicted turns. Matches TB's `cleanupEvictedIds()`. Nothing
+    /// to subtract while unloaded: the load will not see the evicted turns.
     func cleanupEvictedIds(evictedTurns: [ChatTurn]) {
+        guard hasLoadedFromDB else { return }
         var totalFreed = 0
         var freedIds: [Int] = []
         for turn in evictedTurns {
@@ -752,6 +778,7 @@ actor ChatIdTranslator {
         // Cheap: entries are re-derived on the next render.
         displayCache.removeAll()
         deletePersistedMappingsStillNaming(matches)
+        Self.postPillsRetired()
         if DebugModeManager.isLoggingEnabled() {
             BackgroundSyncLogger.logDebug("[ChatIdTranslator] Purged \(matches.count) mapping(s) for folder \(accountId.prefix(8)):\(folderPath)")
         }
@@ -789,12 +816,13 @@ actor ChatIdTranslator {
         }
     }
 
-    /// True when the pill's mapping was retired by an unproven move. The chat
-    /// renders such a pill as unavailable (the same look as a history pill)
-    /// and a tap opens nothing.
+    /// True when the pill names no email: its mapping was retired by an unproven move, or
+    /// is gone (its folder was reset or removed). The chat renders such a pill as
+    /// unavailable (the same look as a history pill) and a tap opens nothing.
     func isRetiredPill(_ numericId: Int) -> Bool {
         ensureLoadedFromDB()
-        return idMap[numericId]?.hasPrefix(Self.retiredRealIdPrefix) ?? false
+        guard let realId = idMap[numericId] else { return true }
+        return realId.hasPrefix(Self.retiredRealIdPrefix)
     }
 
     /// The in-memory half of retiring the pills of rows a move dropped without
@@ -891,7 +919,10 @@ actor ChatIdTranslator {
         // rather than failing there, so the scan never retries from each field name or space before a handle: a
         // subject of that shape would make that take time that grows with the square of its length. So an ID that shares a
         // line with a later handle is not translated; no tool that records pieces writes such a line.
-        let pattern = /(event_id|new_series_event_id|calendar_id|contact_id|addressbook_id):\s+([^\n\u{E000}]+?)(?=\n|\u{E000}|$)/
+        // A field starts its line, or follows the tab the grouped calendar list puts before it. The same words inside a
+        // line are an email's or an event's own text (a subject `Update contact_id: please`), and an output on one line
+        // would lose everything after them (#1881).
+        let pattern = /(^|\n|\t)(event_id|new_series_event_id|calendar_id|contact_id|addressbook_id):\s+([^\n\u{E000}]+?)(?=\n|\u{E000}|$)/
         let matches = Array(output.matches(of: pattern))
         guard !matches.isEmpty else { return output }
 
@@ -903,8 +934,8 @@ actor ChatIdTranslator {
         var result = output
         for match in matches.reversed() {
             if output[match.range.upperBound...].unicodeScalars.first == "\u{E000}" { continue }
-            let fieldName = String(match.1)
-            let realId = String(match.2).trimmingCharacters(in: .whitespaces)
+            let fieldName = String(match.2)
+            let realId = String(match.3).trimmingCharacters(in: .whitespaces)
             guard !realId.isEmpty else { continue }
             // TB parity: pass ALL values through toNumericId() — numeric guard is inside toNumericId itself.
             let numericId = toNumericId(realId)
@@ -918,7 +949,7 @@ actor ChatIdTranslator {
                 translatedEventIds[realId] = numericId
             }
             BackgroundSyncLogger.logDebug("[AIChatDebug] processToolOutputForLLM: \(fieldName) '\(realId.prefix(30))...' → \(numericId)")
-            result.replaceSubrange(match.range, with: "\(fieldName): \(numericId)")
+            result.replaceSubrange(match.range, with: "\(match.1)\(fieldName): \(numericId)")
         }
 
         // Populate event title cache with extracted titles
@@ -967,7 +998,7 @@ actor ChatIdTranslator {
                             // Strip the recurrence marker — both the bare `(↻)`
                             // and the richer `(↻ {...})` form (the rule in the
                             // tools' fields, #552; `(↻ RRULE:…)` from v1.5.21)
-                            // so the LLM can reason about edit_scope. The chip
+                            // so the LLM can reason about which_ones. The chip
                             // title shown to the USER should never carry the
                             // rule's text.
                             title = title

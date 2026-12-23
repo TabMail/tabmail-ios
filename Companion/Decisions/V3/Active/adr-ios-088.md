@@ -1,6 +1,6 @@
 ## ADR-IOS-088: PDF Attachment Text Is Read by the Bundled pdf.js in a Hidden Web View, Not PDFKit
 
-**Status:** Active (2026-10-04)
+**Status:** Active (2026-10-04). Since 2026-12-23 the tool downloads a PDF only after the user taps Open (ADR-IOS-127).
 
 **Context:** `attachment_read_pdf` (tabmail-ios#189, memory topic 131) first shipped on PDFKit.
 PDFKit and CoreGraphics parse inside the app, have no memory bound of their own, and a PDF from any

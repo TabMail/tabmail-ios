@@ -55,8 +55,9 @@ struct VanishedFolderAddressLinkTests {
 
         // Another client deleted Projects: the folder list no longer holds it.
         try db.write { db in
-            _ = try SyncEngine.applyFolderList(
+            let applied = try SyncEngine.applyFolderList(
                 [folder("INBOX", .inbox), folder("Archive", .archive)], account: account, db: db)
+            try SyncEngine.deleteFolderRows(applied.vanished, accountId: accountId, db: db)
         }
 
         let intoAfter = MessageHeaderRekey.currentHeaderId(afterHandoffFrom: intoOld)

@@ -44,14 +44,12 @@ struct CalDAVOccurrenceEditToolToWireTests {
 
     /// How much of the series a card says the edit changes.
     private enum Extent {
-        case whole, one, fromHereOn
+        case whole, one
 
         /// Read off the card's scope line, as the user reads it.
         init(changes: [String]) {
             if changes.contains(where: { $0.hasPrefix("scope → just this occurrence") }) {
                 self = .one
-            } else if changes.contains(where: { $0.hasPrefix("scope → this and all future occurrences") }) {
-                self = .fromHereOn
             } else {
                 self = .whole
             }
@@ -61,7 +59,6 @@ struct CalDAVOccurrenceEditToolToWireTests {
             switch self {
             case .whole: return true
             case .one: return start == cardStart
-            case .fromHereOn: return start >= cardStart
             }
         }
     }
@@ -74,7 +71,7 @@ struct CalDAVOccurrenceEditToolToWireTests {
         let refused: Bool
     }
 
-    /// Every scope the tool takes, by each id kind. None is refused: the whole event by one
+    /// Every scope the tool takes, by each id kind (from one date on it refuses). None is refused: the whole event by one
     /// occurrence's id is an edit of the series (#560).
     static let cases: [Case] = [false, true].flatMap { byOccurrence in
         [
@@ -82,7 +79,6 @@ struct CalDAVOccurrenceEditToolToWireTests {
             Case(label: "no edit_scope", occurrenceId: byOccurrence, editScope: nil, givesRecurrenceId: false, refused: false),
             Case(label: "no edit_scope, a recurrence_id", occurrenceId: byOccurrence, editScope: nil, givesRecurrenceId: true, refused: false),
             Case(label: "edit_scope this_only", occurrenceId: byOccurrence, editScope: "this_only", givesRecurrenceId: true, refused: false),
-            Case(label: "edit_scope this_and_following", occurrenceId: byOccurrence, editScope: "this_and_following", givesRecurrenceId: true, refused: false),
         ]
     }
 
@@ -94,15 +90,13 @@ struct CalDAVOccurrenceEditToolToWireTests {
         try W.makeMoved(week: movedFromWeek, toWeek: movedToWeek)
     }
 
-    /// Every scope by each id kind, on the moved occurrence. A split at it by either id is made at
-    /// its place, as Google Calendar does.
+    /// Every scope by each id kind, on the moved occurrence.
     static let movedCases: [Case] = [false, true].flatMap { byOccurrence in
         [
             Case(label: "edit_scope all", occurrenceId: byOccurrence, editScope: "all", givesRecurrenceId: false, refused: false),
             Case(label: "no edit_scope", occurrenceId: byOccurrence, editScope: nil, givesRecurrenceId: false, refused: false),
             Case(label: "no edit_scope, a recurrence_id", occurrenceId: byOccurrence, editScope: nil, givesRecurrenceId: true, refused: false),
             Case(label: "edit_scope this_only", occurrenceId: byOccurrence, editScope: "this_only", givesRecurrenceId: true, refused: false),
-            Case(label: "edit_scope this_and_following", occurrenceId: byOccurrence, editScope: "this_and_following", givesRecurrenceId: true, refused: false),
         ]
     }
 
@@ -162,7 +156,7 @@ struct CalDAVOccurrenceEditToolToWireTests {
 
         let sink = H.ConfirmingSink(http: harness.http)
         let output = try await CalendarEventEditTool(context: ToolContext(db: harness.pool, translator: translator, deviceZone: fixture.zone)).execute(
-            arguments: arguments, invocation: ToolInvocation(uiSink: sink, sessionKey: session))
+            arguments: WhichOnesArguments.edit(arguments), invocation: ToolInvocation(uiSink: sink, sessionKey: session))
         await AccountManager.shared.drainCalendarQueue()
 
         let (cards, confirmedAt) = await MainActor.run {
@@ -200,11 +194,19 @@ struct CalDAVOccurrenceEditToolToWireTests {
             // What an edit of the whole event does to an occurrence moved on its own is not
             // this property's, so a moved occurrence is not checked for it.
             if extent == .whole, start == shown, start != (try fixture.occurrence(week)) { continue }
-            // A split at a moved occurrence changes it and what is shown after it (owner rule).
             let changed = extent.covers(start, cardStart: card.startDate)
             #expect(row.summary == (changed ? Self.newTitle : "Standup"),
                     "\(label): the occurrence at \(row.start?.dateTime ?? "nil") \(changed ? "does not show" : "shows") the edit; the card named \(extent) from \(card.startDate)")
         }
+    }
+
+    /// An edit as an earlier version's tool queued it: the queue still finishes a change from one
+    /// occurrence on, which the tool refuses now.
+    private static func queueEdit(_ harness: H.Harness, eventId: String, _ arguments: [String: JSONValue]) async throws {
+        let op = PendingCalendarOperation(
+            operationType: .edit, accountId: harness.accountId, eventId: eventId, calendarId: W.calendarId,
+            arguments: CalendarToolHelpers.stampingRecurrenceIdZone(arguments, harness.fixture.zone))
+        try await harness.pool.write { db in try op.insert(db) }
     }
 
     // MARK: A change of the moved first occurrence and the following ones
@@ -224,27 +226,15 @@ struct CalDAVOccurrenceEditToolToWireTests {
             let eventId = byOccurrence ? try fixture.occurrenceId(0) : W.seriesPath
             let before = try await Self.listing(fixture, http: harness.http)
 
-            let translator = ChatIdTranslator.createIsolated()
-            let compound = CompoundEventId.make(accountId: harness.accountId, eventId: eventId)
-            let forModel = await translator.processToolOutputForLLM("event_id: \(compound)")
-            let numericId = try #require(H.eventIds(in: forModel).first.flatMap { Int($0) }, "\(label): no numeric event id for the model: \(forModel)")
-            await H.recordCalendar(of: eventId, accountId: harness.accountId, translator: translator)
             let arguments: [String: JSONValue] = [
-                "event_id": .string(String(numericId)),
                 "edit_scope": .string("this_and_following"),
                 "recurrence_id": .string(OccurrenceFixture.naive(shown, fixture.zone)),
                 "title": .string(Self.newTitle),
                 "timezone": .string(fixture.zone.identifier),
             ]
-            let sink = H.ConfirmingSink(http: harness.http)
-            let output = try await CalendarEventEditTool(context: ToolContext(db: harness.pool, translator: translator, deviceZone: fixture.zone)).execute(
-                arguments: arguments, invocation: ToolInvocation(uiSink: sink, sessionKey: session))
+            try await Self.queueEdit(harness, eventId: eventId, arguments)
             await AccountManager.shared.drainCalendarQueue()
 
-            let cards = await MainActor.run { sink.confirmations.flatMap(\.calendarEvents) }
-            #expect(cards.count == 1 && cards.first.map { Extent(changes: $0.changes) } == .whole,
-                    "\(label): not shown as the whole series: \(cards.map(\.changes)): \(output)")
-            #expect(!output.contains("NOT changed") && output.contains("edit_scope: all"), "\(label): \(output)")
             #expect(harness.store.recordedPuts().map(\.path) == [W.seriesPath],
                     "\(label): not one write of the series: \(harness.store.recordedPuts().map(\.path))")
             #expect(H.deletes(harness.http).isEmpty, "\(label): deleted: \(H.deletes(harness.http))")
@@ -300,7 +290,7 @@ struct CalDAVOccurrenceEditToolToWireTests {
         ]
         let sink = H.ConfirmingSink(http: harness.http)
         let output = try await CalendarEventEditTool(context: ToolContext(db: harness.pool, translator: translator, deviceZone: fixture.zone)).execute(
-            arguments: arguments, invocation: ToolInvocation(uiSink: sink, sessionKey: session))
+            arguments: WhichOnesArguments.edit(arguments), invocation: ToolInvocation(uiSink: sink, sessionKey: session))
         // The first attempt's response is lost, so the edit is retried by a later drain.
         await AccountManager.shared.drainCalendarQueue()
         await AccountManager.shared.drainCalendarQueue()
@@ -347,28 +337,19 @@ extension CalDAVOccurrenceEditToolToWireTests {
             return lose ? .transportError(.networkConnectionLost) : response
         }
 
-        let translator = ChatIdTranslator.createIsolated()
-        let compound = CompoundEventId.make(accountId: harness.accountId, eventId: W.seriesPath)
-        let forModel = await translator.processToolOutputForLLM("event_id: \(compound)")
-        let numericId = try #require(H.eventIds(in: forModel).first.flatMap { Int($0) }, "no numeric event id for the model: \(forModel)")
-        await H.recordCalendar(of: W.seriesPath, accountId: harness.accountId, translator: translator)
-
         let arguments: [String: JSONValue] = [
-            "event_id": .string(String(numericId)),
             "edit_scope": .string("this_and_following"),
             "recurrence_id": .string(OccurrenceFixture.naive(slot, fixture.zone)),
             "title": .string(Self.newTitle),
             "timezone": .string(fixture.zone.identifier),
         ]
-        let sink = H.ConfirmingSink(http: harness.http)
-        let output = try await CalendarEventEditTool(context: ToolContext(db: harness.pool, translator: translator, deviceZone: fixture.zone)).execute(
-            arguments: arguments, invocation: ToolInvocation(uiSink: sink, sessionKey: session))
+        try await Self.queueEdit(harness, eventId: W.seriesPath, arguments)
         // The first attempt's cap response is lost, so the split is retried by a later drain.
         await AccountManager.shared.drainCalendarQueue()
         await AccountManager.shared.drainCalendarQueue()
 
         let ops = try await harness.pool.read { db in try PendingCalendarOperation.fetchAll(db) }
-        #expect(ops.isEmpty, "the split did not end complete: \(ops.map { "\($0.status) \($0.failureReason ?? "")" }), tool said: \(output)")
+        #expect(ops.isEmpty, "the split did not end complete: \(ops.map { "\($0.status) \($0.failureReason ?? "")" })")
         #expect(lostOnce.withLock { !$0 }, "the cap was never written")
 
         // Every occurrence is listed once, where it was, and the edit is on exactly those from the
@@ -393,7 +374,7 @@ extension CalDAVOccurrenceEditToolToWireTests {
 /// PROPERTY (memory 146 invariant 4, with "the series is not in this calendar" as a dimension): the
 /// edit is refused before its card (no card, nothing queued, nothing written), or, once the queue has
 /// drained, the calendar holds what the card said. One occurrence (`this_only`, or a `recurrence_id`
-/// with no scope) is written to that occurrence alone; every occurrence or a split is refused before
+/// with no scope) is written to that occurrence alone; every occurrence is refused before
 /// the card, the resource byte for byte as it was, so an edit of the series never reaches a write of
 /// the resource that names no series.
 extension CalDAVOccurrenceEditToolToWireTests {
@@ -413,7 +394,6 @@ extension CalDAVOccurrenceEditToolToWireTests {
             OverrideOnlyCase(form: form, scope: nil, givesRecurrenceId: true),
             OverrideOnlyCase(form: form, scope: "all", givesRecurrenceId: false),
             OverrideOnlyCase(form: form, scope: nil, givesRecurrenceId: false),
-            OverrideOnlyCase(form: form, scope: "this_and_following", givesRecurrenceId: true),
         ]
     }
 
@@ -422,7 +402,7 @@ extension CalDAVOccurrenceEditToolToWireTests {
         ics.components(separatedBy: .newlines).filter { $0.hasPrefix("\(name):") || $0.hasPrefix("\(name);") }
     }
 
-    @Test("an occurrence in a resource that holds only changed occurrences: one occurrence is written as its card said, every occurrence or a split is refused before the card with nothing written",
+    @Test("an occurrence in a resource that holds only changed occurrences: one occurrence is written as its card said, every occurrence is refused before the card with nothing written",
           arguments: overrideOnlyCases)
     func overrideOnlyResourceWriteMatchesTheCardOrIsRefusedBeforeIt(_ entry: OverrideOnlyCase) async throws {
         let session = "caldav-override-only-\(entry.form)-\(entry.scope ?? "none")-\(entry.givesRecurrenceId)"
@@ -458,7 +438,7 @@ extension CalDAVOccurrenceEditToolToWireTests {
 
         let sink = H.ConfirmingSink(http: harness.http)
         let output = try await CalendarEventEditTool(context: ToolContext(db: harness.pool, translator: translator, deviceZone: fixture.zone)).execute(
-            arguments: arguments, invocation: ToolInvocation(uiSink: sink, sessionKey: session))
+            arguments: WhichOnesArguments.edit(arguments), invocation: ToolInvocation(uiSink: sink, sessionKey: session))
         await AccountManager.shared.drainCalendarQueue()
 
         let cards = await MainActor.run { sink.confirmations.flatMap(\.calendarEvents) }
@@ -467,7 +447,7 @@ extension CalDAVOccurrenceEditToolToWireTests {
 
         guard entry.written else {
             #expect(cards.isEmpty, "\(label): a card was shown for an edit the resource can't take: \(cards.map(\.changes)): \(output)")
-            #expect(output.contains("NOT changed") && output.contains("this_only"),
+            #expect(output.contains("NOT changed") && output.contains("which_ones 'one'"),
                     "\(label): not refused, or the refusal does not say one occurrence can be changed: \(output)")
             #expect(ops.isEmpty, "\(label): queued: \(ops.map(\.status))")
             #expect(harness.store.recordedPuts().isEmpty, "\(label): written: \(harness.store.recordedPuts().map(\.path))")

@@ -77,22 +77,30 @@ extension Date {
 
     /// Format date for inbox/search UI display.
     /// Today → time, Yesterday → "Yesterday", This week → day name,
-    /// This year → "MMM d", Older → "MMM d, yyyy".
-    func formattedForInbox() -> String {
-        let calendar = Calendar.current
-        if calendar.isDateInToday(self) {
+    /// This year → "MMM d", Older → "MMM d, yyyy". `calendar` (the phone's) decides only the day
+    /// boundaries, which fall at the same instants in every calendar.
+    func formattedForInbox(now: Date = Date(), calendar: Calendar = .current) -> String {
+        if calendar.isDate(self, inSameDayAs: now) {
             let formatter = DateFormatter()
             formatter.dateStyle = .none
             formatter.timeStyle = .short
             return formatter.string(from: self)
-        } else if calendar.isDateInYesterday(self) {
+        } else if let yesterday = calendar.date(byAdding: .day, value: -1, to: now), calendar.isDate(self, inSameDayAs: yesterday) {
             return "Yesterday"
-        } else if let weekAgo = calendar.date(byAdding: .day, value: -6, to: calendar.startOfDay(for: Date())),
+        } else if let weekAgo = calendar.date(byAdding: .day, value: -6, to: calendar.startOfDay(for: now)),
                   self >= weekAgo {
             return FixedDateFormat.formatter("EEEE", timeZone: .current).string(from: self)
         } else {
-            let format = calendar.isDate(self, equalTo: Date(), toGranularity: .year) ? "MMM d" : "MMM d, yyyy"
+            let format = isInGregorianYear(of: now, timeZone: .current) ? "MMM d" : "MMM d, yyyy"
             return FixedDateFormat.formatter(format, timeZone: .current).string(from: self)
         }
+    }
+
+    /// Whether both dates fall in the same Gregorian year, the year a fixed-format date shows, whatever
+    /// calendar the phone is set to.
+    func isInGregorianYear(of other: Date, timeZone: TimeZone) -> Bool {
+        var gregorian = Calendar(identifier: .gregorian)
+        gregorian.timeZone = timeZone
+        return gregorian.isDate(self, equalTo: other, toGranularity: .year)
     }
 }

@@ -309,7 +309,7 @@ enum CalDAVOccurrences {
             switch shape(of: master, overrides: overrides, floatingZone: zone) {
             case .single:
                 throw CalendarProviderError.notSupported(
-                    "This event does not repeat, so it has no single occurrence to change. Nothing was changed. Edit the whole event with edit_scope all.")
+                    "This event does not repeat, so it has no single occurrence to change. Nothing was changed. Edit the event itself, without recurrence_id.")
             case .unexpandable:
                 throw CalendarProviderError.notSupported(
                     "TabMail can't work out the occurrences of this repeating event, so it can't change one of them or split the series at one. Nothing was changed.")

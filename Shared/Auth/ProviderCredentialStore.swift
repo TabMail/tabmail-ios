@@ -15,6 +15,8 @@ final class ProviderCredentialStore: @unchecked Sendable {
         let accessToken: String
         let refreshToken: String?
         let expiresAt: Date?
+        /// The permissions the provider gave, kept for the assistant's Google sign-in only.
+        var scope: String? = nil
     }
 
     struct Activation: Codable, Sendable, Equatable {
@@ -36,6 +38,10 @@ final class ProviderCredentialStore: @unchecked Sendable {
         self.backend = backend
         gate = CredentialRefreshGate(backend: backend, storageLock: storageLock)
     }
+
+    /// The name an account's second sign-in, the assistant's at Google, is kept under. The difference stands
+    /// in front: `sweep` deletes every grant whose name begins with the account's own and isn't the active one.
+    static func assistantEntry(_ accountId: String) -> String { "assistant:" + accountId }
 
     static func isProviderAccount(_ key: String) -> Bool {
         key.hasPrefix(pointerPrefix) || key.hasPrefix(lineagePrefix)
@@ -60,7 +66,7 @@ final class ProviderCredentialStore: @unchecked Sendable {
         // An older refresh can rotate the retained grant after interactive login.
         // Keep its refresh token while selecting the newer interactive access.
         return Tokens(accessToken: active.tokens.accessToken, refreshToken: grant.tokens.refreshToken,
-                      expiresAt: active.tokens.expiresAt)
+                      expiresAt: active.tokens.expiresAt, scope: active.tokens.scope)
     }
 
     /// Called only by the app's lifecycle owner, in one synchronous actor turn.
@@ -89,9 +95,10 @@ final class ProviderCredentialStore: @unchecked Sendable {
         let lineage = sameGrant ? previous!.lineage : UUID().uuidString
         let installedTokens = Tokens(accessToken: tokens.accessToken,
                                      refreshToken: tokens.refreshToken ?? (sameGrant ? previousTokens?.refreshToken : nil),
-                                     expiresAt: tokens.expiresAt)
+                                     expiresAt: tokens.expiresAt, scope: tokens.scope)
         let active = Activation(generation: generation, lineage: lineage,
-            tokens: Tokens(accessToken: tokens.accessToken, refreshToken: nil, expiresAt: tokens.expiresAt))
+            tokens: Tokens(accessToken: tokens.accessToken, refreshToken: nil, expiresAt: tokens.expiresAt,
+                           scope: tokens.scope))
         do {
             if !sameGrant {
                 try requireSuccess(backend.addShared(account: lineageKey(accountId, lineage),
@@ -181,7 +188,8 @@ final class ProviderCredentialStore: @unchecked Sendable {
             }
             return try JSONEncoder().encode(Grant(generation: generation,
                 tokens: Tokens(accessToken: tokens.accessToken,
-                               refreshToken: tokens.refreshToken ?? consumed, expiresAt: tokens.expiresAt)))
+                               refreshToken: tokens.refreshToken ?? consumed, expiresAt: tokens.expiresAt,
+                               scope: tokens.scope ?? inputGrant.tokens.scope)))
         }
         guard completion.persisted else {
             CredentialRefreshGate.diagnostic?("stage=authorization outcome=refused_not_persisted")
@@ -198,9 +206,22 @@ final class ProviderCredentialStore: @unchecked Sendable {
         return result
     }
 
+    /// Removes both of an account's sign-ins, its own and the assistant's, each also when the other fails.
+    func remove(accountId: String) throws {
+        let own = Result { try removeEntry(accountId) }
+        try removeAssistantSignIn(accountId: accountId)
+        try own.get()
+    }
+
+    /// Only forgets it on this device. The app never ends it at Google: that would end the account's own
+    /// sign-in too, since both belong to one Google project.
+    func removeAssistantSignIn(accountId: String) throws {
+        try removeEntry(Self.assistantEntry(accountId))
+    }
+
     /// Deactivation is independent of an old lineage lock. A failed deletion is
     /// surfaced to the existing account-cleanup retry instead of claiming success.
-    func remove(accountId: String) throws {
+    private func removeEntry(_ accountId: String) throws {
         try requireDeletion(backend.deleteShared(account: Self.pointerPrefix + accountId))
         guard activation(accountId: accountId) == nil else { throw CredentialRefreshError.unavailable }
         for key in ["accessToken:", "refreshToken:"] {

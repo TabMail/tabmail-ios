@@ -18,6 +18,8 @@ import GRDB
 /// Confirms every card.
 @MainActor
 private final class ConfirmEveryCard: AgentUISink {
+    // The user has answered: these tests are about what comes after.
+    func seriesQuestionAnswered(_ series: String) -> Bool { true }
     nonisolated init() {}
     func deliverConfirmation(_ confirmation: AgentToolRouter.ActionConfirmation) {
         confirmation.onRespond(true)

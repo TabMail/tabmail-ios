@@ -20,17 +20,22 @@ next newest window, and successive refills still reach every waiting row.
 
 There are two refills. A full refill (`repopulateFromDatabase`) runs at launch, on a return to the app,
 in the background processing job and at sync recovery. The drain-time refill (`repopulateOnDrain`) runs
-when the last batch ends with the queue empty, before that batch gives up its count, so the queue does
+when the last batch ends with no downloadable row waiting, before that batch gives up its count, so the queue does
 not look idle while rows wait (`isIdle`, `awaitDrain`). The window moves only as its rows leave the read.
 Three cases slow or stop it:
 
-1. **A row of an account with no provider.** The dispatch finds no provider for the account and hands
-   the row back to pending (`releaseInFlightOnly`): it spends no retry and never completes. An account
-   has no provider when it has no host or no password (`createIMAPProvider` throws), or before its first
-   connection. One such row anywhere in the window keeps the queue from emptying, so the drain-time
-   refill never runs; the window then moves only at full refills, each admitting newer waiting rows into
-   the slots the completed rows freed. A refused sign-in is NOT this case: the account keeps its
-   provider, and its rows fail as in case 2.
+1. **Rows of accounts with no provider that fill the window.** An account has no provider when it has no
+   host or no password (`createIMAPProvider` throws), or before its first connection. The queues pass over
+   its rows (`AccountManager.connectedMailProviders`) and the drain-time refill runs although such rows are
+   left (#1174), so a few of them hold back nobody. Each still takes a slot of the window: while
+   `SyncConfig.bodyFetchRepopulateLimit` or more of them are newer than another account's waiting rows,
+   every refill reads the same rows, and that account's older rows are not loaded until the first account
+   gets its provider. Rows the running header walk or new mail hands to a queue directly are not affected;
+   the rows left over when the queue is rebuilt from the database (launch, return, background job) are.
+   For older mail this is within reach: two large accounts on a new phone, one of which loses its password
+   during the first download. When the account gets its provider, both queues look once
+   (`accountConnected`). A refused sign-in is NOT this case: the account keeps its provider, and its rows
+   fail as in case 2.
 2. **Rows whose fetch fails every time** (for example an account whose sign-in is refused). Each row
    uses up its retries (`SyncConfig.maxQueueRetries`) and leaves the queue.
    - `ActiveBodyQueue` remembers it for the rest of that drain (`retryExhaustedThisDrain`), so its
@@ -59,9 +64,8 @@ waiting rows are older. A typical case is a first backfill of two accounts, one 
 password changed. A window with any fetchable rows keeps moving: its fetchable rows complete, and a later
 refill admits older rows in their place.
 
-Case 1 needs an account with no host or password (a broken account), or a refill that runs before the
-account's first connection. While it lasts, the other accounts' older rows in that queue's scope move
-one window per full refill instead of continuously.
+Case 1 needs an account with no host or password (a broken account) that holds a whole window of waiting
+rows. During a first download of older mail one account can hold that many; in the Inbox list it is unlikely. The state before an account's first connection ends with that connection.
 
 Not affected: mail sync hands to the queues directly (new inbox mail, and the rows the backfill walk
 loads), which does not go through the refill; a message the user opens, whose body the reader fetches on
@@ -83,6 +87,6 @@ message still loads its body.
 `repopulateOnDrain`; `finishBatch`; `SyncConfig.bodyFetchRepopulateLimit`;
 `messageHeader_bodyRepopulateV2`; body queue refill window; newest window; drain-time refill; full
 refill; `ORDER BY date DESC LIMIT`; body backfill stalls behind a failing account; no provider; no
-password; sign-in refused; `releaseInFlightOnly`; `retryExhaustedThisDrain`; `recentlyCompleted`;
+password; sign-in refused; `connectedMailProviders`; `accountConnected`; `hasDownloadsLeft`; #1174; `retryExhaustedThisDrain`; `recentlyCompleted`;
 `interCycleActiveDelay`; #1455; notification extension merge without a body; ADR-IOS-027 (ever-rolling FIFO
 queues, boot-time recovery); ADR-IOS-078 (the AI window, which this does not change); #1400.
