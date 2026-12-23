@@ -1232,6 +1232,28 @@ final class AccountOperationExecutor {
         }
     }
 
+    /// The kinds whose retirement for a refused change puts their ids on the re-read
+    /// lists: the read, flag and label changes of the app-update recheck
+    /// (`SyncEngine.retiredActionKindsReadAgain`) without the moves, which are left to
+    /// `retireMoveWithoutResult` (put back on IMAP while the source's numbering holds).
+    nonisolated static let readAgainWhenRetired = SyncEngine.retiredActionKindsReadAgain
+        .subtracting(PendingOperationSnapshot.destructiveTypes)
+
+    /// Tells the user, in an inbox banner, that the change was given up (owner ruling on
+    /// ios#946): its emails' subjects, read by primary key after the retirement (a retired
+    /// move's rows are put back under these ids). A read that fails warns without subjects.
+    private static func warnRefused(_ op: PendingOperation, using manager: isolated AccountManager) async {
+        guard let action = RefusedMailChangeStore.action(for: op.type) else { return }
+        let ids = op.messageIds.map {
+            MessageIdentity.headerId(accountId: op.accountId, folderPath: op.folderPath, messageId: $0)
+        }
+        let subjects = (try? await manager.dbPool.read { db in
+            try String.fetchAll(db, MessageHeader.filter(ids.contains(Column("id"))).select(Column("subject")))
+        }) ?? []
+        await RefusedMailChangeStore.shared.record(
+            accountId: op.accountId, action: action, subjects: subjects, emailCount: op.messageIds.count)
+    }
+
     /// Consume one eligible failure against the LIVE durable count. Accounting
     /// and terminal deletion share one transaction; the scheduler must not charge
     /// again. A refused transaction keeps this one event in the existing owner.
@@ -1242,7 +1264,20 @@ final class AccountOperationExecutor {
                 guard let live = try PendingOperation.fetchOne(db, key: op.id),
                       live.status != PendingStatus.cancelled.rawValue else { return nil }
                 if live.retryCount >= SyncConfig.pendingOperationServerRefusalRetryLimit - 1 {
-                    return try Self.retireMoveWithoutResult(live, db: db)
+                    let retired = try Self.retireMoveWithoutResult(live, db: db)
+                    // A read, flag or label change the server refused for good left
+                    // its optimistic state on the stored row, which a folder read
+                    // through changes never reads again (the server copy did not
+                    // change): its ids go on the re-read lists, as at an app update's
+                    // retirement (ios#946). A move keeps the put-back above.
+                    if retired, Self.readAgainWhenRetired.contains(live.type) {
+                        _ = try SyncEngine.recheckRetired(operationRows: [Row([
+                            "accountId": live.accountId, "folderPath": live.folderPath,
+                            "destinationPath": live.destinationPath, "type": live.type.rawValue,
+                            "messageIdsJSON": live.messageIdsJSON,
+                        ])], db: db)
+                    }
+                    return retired
                 }
                 try db.execute(sql: "UPDATE pendingOperation SET retryCount = retryCount + 1 WHERE id = ?",
                     arguments: [live.id])
@@ -1259,6 +1294,7 @@ final class AccountOperationExecutor {
                         : "repeat the gesture to try again."),
                 source: "actionQueue")
             await manager.releaseMoveFollowers(of: op)
+            await Self.warnRefused(op, using: manager)
             // A retired move's rows may be back in the source
             // (`retireMoveWithoutResult`): release the rows its gesture hid, as
             // the other exits with no provider result do (#814).
