@@ -203,7 +203,14 @@ struct EmailBannerOpenClearWiringTests {
         let text = try Self.source("TabMail/Services/Account/AccountManagerAI.swift")
         let body = try Self.body(of: text, from: "private func postReplyNotificationIfNeeded(", to: "if outcome == .dropped")
         #expect(body.contains("post: { try await UNUserNotificationCenter.current().add(request) },"))
+        let record = try #require(body.range(of: "record: {"))
+        let withdraw = try #require(body.range(of: "withdraw: {"))
         let older = try #require(body.range(of: "removeOlder: {"))
+        try #require(record.upperBound < withdraw.lowerBound && withdraw.upperBound < older.lowerBound)
+        #expect(body[record.upperBound..<withdraw.lowerBound].contains("msg.notified = true"))
+        let withdrawn = body[withdraw.upperBound..<older.lowerBound]
+        #expect(withdrawn.contains("removeDeliveredNotifications(withIdentifiers: [notificationId])"))
+        #expect(withdrawn.contains("removePendingNotificationRequests(withIdentifiers: [notificationId])"))
         #expect(body[older.upperBound...].contains(
             "await NotificationCleanupService.removeEmailBanners(naming: [email], keeping: notificationId)"))
         #expect(Self.count("removeEmailBanners", in: body) == 1)
