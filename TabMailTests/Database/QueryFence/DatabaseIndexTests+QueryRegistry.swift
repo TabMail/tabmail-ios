@@ -36,6 +36,11 @@ import Testing
 ///   AI email search and the chat memory search read every candidate by design), `shipped
 ///   migration` (a registered migration: frozen once released), `inherent: <why>`, or
 ///   `shipped one-shot: <name>` (a startup one-shot every device past it already ran).
+/// - `CALLS <verdict>`: calls a query function of `TabMail/Database/Queries` or
+///   `Shared/Persistence/Queries`, or passes a `Database` on to one. `<verdict>` is `SEEK`,
+///   `BOUNDED`, `N+1` or `STOPS`, and says how often this caller runs it (a loop makes it
+///   `N+1`, a caller that ends the walk `STOPS`). The function's own row carries the
+///   statement's verdict, which is also the `Cost:` line of its doc comment.
 /// - `NOT-A-QUERY`: runs no statement (transaction control, a pass-through, a same-named
 ///   method that is not GRDB's).
 ///
@@ -167,7 +172,7 @@ extension DatabaseIndexTests {
     // MARK: - Verdicts are from the vocabulary
 
     static let verdictGrammar = QueryPlanRules.regex(
-        #"^(SEEK|NOT-A-QUERY|SCAN #[0-9]+|STOPS: [A-Za-z_]\w*\.[A-Za-z_]\w*|(BOUNDED|N\+1|SIM): \S.*|EXEMPT: (wipe|user rebuild|debug/test scene|debug tool|demo|test-only|search by method|shipped migration|(inherent|shipped one-shot): \S.*))$"#)
+        #"^((CALLS )?(SEEK|STOPS: [A-Za-z_]\w*\.[A-Za-z_]\w*|(BOUNDED|N\+1): \S.*)|NOT-A-QUERY|SCAN #[0-9]+|SIM: \S.*|EXEMPT: (wipe|user rebuild|debug/test scene|debug tool|demo|test-only|search by method|shipped migration|(inherent|shipped one-shot): \S.*))$"#)
 
     static func isWellFormed(_ verdict: String) -> Bool { QueryPlanRules.matches(verdictGrammar, verdict) }
 
@@ -188,20 +193,23 @@ extension DatabaseIndexTests {
                         "SIM: does the range seek", "EXEMPT: wipe", "EXEMPT: user rebuild", "EXEMPT: debug/test scene",
                         "EXEMPT: debug tool", "EXEMPT: demo", "EXEMPT: test-only", "EXEMPT: search by method",
                         "EXEMPT: shipped migration", "EXEMPT: inherent: why", "EXEMPT: shipped one-shot: name",
-                        "STOPS: WalkTests.walkStops"] {
+                        "STOPS: WalkTests.walkStops", "CALLS SEEK", "CALLS BOUNDED: folders",
+                        "CALLS N+1: the page size", "CALLS STOPS: WalkTests.walkStops"] {
             #expect(Self.isWellFormed(verdict), "\(verdict) is part of the vocabulary")
         }
         for verdict in ["", "SEEK ", " SEEK", "SCAN", "SCAN #", "SCAN #12a", "SCAN-CANDIDATE: messageHeader", "BOUNDED:",
                         "BOUNDED: ", "EXEMPT: other", "EXEMPT: inherent:", "EXEMPT: wipe ", "seek", "SIM:question",
                         "N+1 the page size", "STOPS:", "STOPS: ", "STOPS: walkStops", "STOPS: WalkTests.",
-                        "STOPS: WalkTests.walkStops()", "STOPS: WalkTests.walkStops extra", "STOPS: A.b.c"] {
+                        "STOPS: WalkTests.walkStops()", "STOPS: WalkTests.walkStops extra", "STOPS: A.b.c",
+                        "CALLS", "CALLS ", "CALLS  SEEK", "CALLS CALLS SEEK", "CALLS NOT-A-QUERY", "CALLS SCAN #1364",
+                        "CALLS SIM: does the range seek", "CALLS EXEMPT: wipe", "CALLS STOPS: walkStops"] {
             #expect(!Self.isWellFormed(verdict), "\(verdict) is not part of the vocabulary")
         }
     }
 
     // MARK: - A STOPS verdict names its workload test
 
-    static let stopsVerdict = QueryPlanRules.regex(#"^STOPS: ([A-Za-z_]\w*)\.([A-Za-z_]\w*)$"#)
+    static let stopsVerdict = QueryPlanRules.regex(#"^(?:CALLS )?STOPS: ([A-Za-z_]\w*)\.([A-Za-z_]\w*)$"#)
 
     /// Whether `source` declares or extends `suite` and has a `@Test` function named `test`:
     /// the nearest `@Test` before that `func` comes after every earlier `func`, so the
@@ -228,6 +236,19 @@ extension DatabaseIndexTests {
             sources.append(try String(contentsOf: url, encoding: .utf8))
         }
         return sources
+    }
+
+    /// A caller of a query function that ends its walk names the test too.
+    @Test("The STOPS check reads a verdict after CALLS")
+    func stopsVerdictIsReadAfterCalls() throws {
+        for verdict in ["STOPS: WalkTests.walkStops", "CALLS STOPS: WalkTests.walkStops"] {
+            let groups = try #require(QueryPlanRules.firstMatch(Self.stopsVerdict, verdict), "\(verdict) is not read")
+            #expect(groups.count == 3)
+            guard groups.count == 3 else { return }
+            #expect(groups[1] == "WalkTests")
+            #expect(groups[2] == "walkStops")
+        }
+        #expect(!QueryPlanRules.matches(Self.stopsVerdict, "CALLS SEEK"))
     }
 
     @Test("Every STOPS verdict names a @Test function of its suite in TabMailTests")

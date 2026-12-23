@@ -252,11 +252,11 @@ extension AccountManager {
             source: "CalendarQueue")
         do {
             let retired = try await retryWrite(dbPool, label: "CalendarQueue") { db -> PendingCalendarOperation? in
-                guard var row = try PendingCalendarOperation.fetchOne(db, key: op.id) else { return nil }
+                guard var row = try PendingCalendarOperationQueries.row(db, id: op.id) else { return nil }
                 row.status = PendingStatus.failed.rawValue
                 row.failureReason = reason
                 row.setReservedArguments([PendingCalendarOperation.failureKindKey: .string(kind.rawValue)])
-                try row.update(db)
+                try PendingCalendarOperationQueries.updateRow(db, row)
                 return row
             }
             // Retired holding no saved files (#718, `CalendarPutBackFiles.held`): its series' write
@@ -323,9 +323,9 @@ extension AccountManager {
         if told {
             do {
                 try await retryWrite(dbPool, label: "CalendarQueue") { db in
-                    guard var row = try PendingCalendarOperation.fetchOne(db, key: op.id) else { return }
+                    guard var row = try PendingCalendarOperationQueries.row(db, id: op.id) else { return }
                     row.setReservedArguments([PendingCalendarOperation.failureSeenKey: .bool(true)])
-                    try row.update(db, columns: ["argumentsJSON"])
+                    try PendingCalendarOperationQueries.updateArguments(db, row)
                 }
             } catch {
                 // The row stays unseen, so the inbox also shows a failure the card
@@ -397,7 +397,7 @@ extension AccountManager {
         try await retryWrite(dbPool, label: "CalendarQueue") { db in
             // A row that is gone fails the split before its cap with an error no terminal arm
             // claims; the requeue then finds no row and writes nothing.
-            guard var row = try PendingCalendarOperation.fetchOne(db, key: opId) else {
+            guard var row = try PendingCalendarOperationQueries.row(db, id: opId) else {
                 throw SplitRecord.OperationGone()
             }
             guard let data = row.argumentsJSON.data(using: .utf8),
@@ -410,7 +410,7 @@ extension AccountManager {
                 throw CalendarProviderError.notSupported("the queued calendar edit's arguments can't be written, so its split was not finished")
             }
             row.argumentsJSON = text
-            try row.update(db, columns: ["argumentsJSON"])
+            try PendingCalendarOperationQueries.updateArguments(db, row)
             return result
         }
     }
@@ -421,7 +421,7 @@ extension AccountManager {
     private func sweepCalendarPutBackFiles() async {
         do {
             let ids = try await dbPool.read { db in
-                try String.fetchSet(db, sql: "SELECT id FROM pendingCalendarOperation")
+                try PendingCalendarOperationQueries.allIds(db)
             }
             CalendarPutBackFiles.sweep(keeping: ids)
         } catch {
@@ -469,7 +469,7 @@ extension AccountManager {
     /// operation of its own.
     func queueCalendarOperations(_ ops: [PendingCalendarOperation]) async throws {
         try await dbPool.write { db in
-            for op in ops { try op.insert(db) }
+            for op in ops { try PendingCalendarOperationQueries.addRow(db, op) }
         }
         for op in ops {
             BackgroundSyncLogger.logDebug("[CalendarQueue] Queued \(op.operationType) for account \(op.accountId) (id: \(op.id))")
@@ -506,10 +506,7 @@ extension AccountManager {
             let ops: [PendingCalendarOperation]
             do {
                 ops = try await dbPool.read { db in
-                    try PendingCalendarOperation
-                        .filter(Column("status") == PendingStatus.queued.rawValue)
-                        .order(Column("createdAt").asc)
-                        .fetchAll(db)
+                    try PendingCalendarOperationQueries.queuedRows(db)
                 }
             } catch {
                 BackgroundSyncLogger.logDebug("[CalendarQueue] ERROR: Failed to fetch pending ops: \(error)")
@@ -534,7 +531,7 @@ extension AccountManager {
                 let currentOp: PendingCalendarOperation
                 do {
                     guard let fetched = try await dbPool.read({ db in
-                        try PendingCalendarOperation.fetchOne(db, key: op.id)
+                        try PendingCalendarOperationQueries.row(db, id: op.id)
                     }) else {
                         BackgroundSyncLogger.logDebug("[CalendarQueue] Op \(op.id) vanished — skipping")
                         continue
@@ -557,7 +554,7 @@ extension AccountManager {
                     try await dbPool.write { db in
                         var updated = currentOp
                         updated.status = PendingStatus.inFlight.rawValue
-                        _ = try updated.save(db)
+                        try PendingCalendarOperationQueries.saveRow(db, updated)
                     }
                 } catch {
                     BackgroundSyncLogger.logDebug("[CalendarQueue] WARNING: Could not mark \(currentOp.id) in-flight — skipping: \(error)")
@@ -606,7 +603,7 @@ extension AccountManager {
                     // (`MIS-005`, and Outbox rule 4 — "prefer double-send over drop").
                     do {
                         try await retryWrite(dbPool, label: "CalendarQueue") { db in
-                            _ = try PendingCalendarOperation.deleteOne(db, key: currentOp.id)
+                            try PendingCalendarOperationQueries.deleteRow(db, id: currentOp.id)
                         }
                         // Its put-back files' directory, only when empty: every file a put-back
                         // saved was released once it read back (#718); one still saved stays.
@@ -806,15 +803,13 @@ extension AccountManager {
                     // on that fresh read, and `argumentsJSON` is written only when it changed.
                     do {
                         try await retryWrite(dbPool, label: "CalendarQueue") { db in
-                            guard var updated = try PendingCalendarOperation.fetchOne(db, key: currentOp.id) else { return }
+                            guard var updated = try PendingCalendarOperationQueries.row(db, id: currentOp.id) else { return }
                             updated.status = PendingStatus.queued.rawValue
                             updated.retryCount += 1
-                            var columns = ["status", "retryCount"]
-                            if updated.waitReason != waitReason {
-                                updated.setWaitReason(waitReason)
-                                columns.append("argumentsJSON")
-                            }
-                            try updated.update(db, columns: columns)
+                            let waitReasonChanged = updated.waitReason != waitReason
+                            if waitReasonChanged { updated.setWaitReason(waitReason) }
+                            try PendingCalendarOperationQueries.updateForRetry(
+                                db, updated, argumentsChanged: waitReasonChanged)
                         }
                     } catch {
                         BackgroundSyncLogger.logError(
@@ -1387,11 +1382,7 @@ extension AccountManager {
         let rows: [PendingCalendarOperation]
         do {
             rows = try await dbPool.read { db in
-                try PendingCalendarOperation
-                    .filter(Column("accountId") == accountId)
-                    .filter([PendingStatus.queued.rawValue, PendingStatus.inFlight.rawValue].contains(Column("status")))
-                    .order(Column("createdAt").asc)
-                    .fetchAll(db)
+                try PendingCalendarOperationQueries.waitingRowsOfAccount(db, accountId: accountId)
             }
         } catch {
             BackgroundSyncLogger.logDebug("[CalendarQueue] Could not read the calendar queue of \(accountId): \(error)")

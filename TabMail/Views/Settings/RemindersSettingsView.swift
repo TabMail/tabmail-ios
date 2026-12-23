@@ -143,7 +143,8 @@ struct RemindersSettingsView: View {
             scheduleTime: reminder.scheduleTime,
             timezone: reminder.timezone,
             rawLine: reminder.rawLine,
-            values: reminder.values
+            values: reminder.values,
+            email: reminder.email
         )
     }
 

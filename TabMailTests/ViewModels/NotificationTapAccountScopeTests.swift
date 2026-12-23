@@ -15,7 +15,7 @@ import Testing
 /// match predicate applies it.
 ///
 /// T4.V2: a tap that carries NO accountId (legacy tray payload, bare watchdog
-/// fallback, scheduled/overdue proactive reminder) FAILS CLOSED at every tier —
+/// fallback, a reminder from an old build) FAILS CLOSED at every tier —
 /// nav routing, the init seed, the staged-publish seed, and both ladder tiers.
 /// Even a single unambiguous match is refused, because the row a tap opens is
 /// the row `markReadOnOpenIfNeeded` durably marks read; the tap pops to the

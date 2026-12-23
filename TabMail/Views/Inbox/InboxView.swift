@@ -492,8 +492,16 @@ struct InboxView: View {
                 }
 
                 // Calendar changes that failed after their chat turn ended, one banner
-                // each, until dismissed (`LateCalendarFailureStore`). Inbox only.
+                // each, until dismissed (`LateCalendarFailureStore`); email changes the
+                // mail server refused for good, one banner per account
+                // (`RefusedMailChangeStore`, ios#946). Inbox only.
                 if isInboxView {
+                    ForEach(RefusedMailChangeBanner.shown(RefusedMailChangeStore.shared.accounts,
+                                                         accounts: navigationStore.accounts)) { shown in
+                        RefusedMailChangeBanner(entry: shown.entry, email: shown.email) {
+                            RefusedMailChangeStore.shared.dismiss(shown.entry)
+                        }
+                    }
                     ForEach(LateCalendarFailureStore.shared.failures) { failure in
                         LateCalendarFailureBanner(
                             failure: failure,

@@ -18,8 +18,8 @@ verdict in review, and the plan check keeps a `SEEK` verdict from outliving the 
    (`file`, `context`, `kind`, `ordinal`, `<verdict>`, `<note>`, full `text`) and replace `<verdict>` and
    `<note>` with a verdict and a note that says why. The vocabulary is in the doc
    comment of `DatabaseIndexTests+QueryRegistry.swift`: `SEEK`, `BOUNDED: <bound>`, `N+1: <bound>`,
-   `SIM: <question>`, `SCAN #<issue>`, `STOPS: <Suite.test>`, `EXEMPT: <reason>` from a fixed list, and
-   `NOT-A-QUERY`. Rows are sorted by file, in scan order within a file. A `request` row (a function or
+   `SIM: <question>`, `SCAN #<issue>`, `STOPS: <Suite.test>`, `EXEMPT: <reason>` from a fixed list,
+   `CALLS <verdict>` and `NOT-A-QUERY`. Rows are sorted by file, in scan order within a file. A `request` row (a function or
    computed property returning a request or a filter expression) carries what the request reads, as a
    `sql` row does; a filter expression alone is `NOT-A-QUERY`.
 2. **A stale row** (its site is gone or changed) is updated or removed in the same change. An edit above a
@@ -44,6 +44,12 @@ verdict in review, and the plan check keeps a `SEEK` verdict from outliving the 
    runs with no planner statistics (a fresh install: no `sqlite_stat1` row that informs the planner, only
    the "0 0" rows `ANALYZE` leaves for partial indexes) and with large-mailbox statistics, and
    `regimesCarryTheirStatistics` proves each regime reaches the planner.
+6. **The query layer (#1451).** Queries move, one table at a time, into one `enum <Table>Queries` per table in
+   `TabMail/Database/Queries/` or `Shared/Persistence/Queries/`. The layer function's row carries the
+   statement's verdict, and its doc comment repeats it as `Cost:`. The caller's row carries `CALLS <verdict>`:
+   how often it runs the function (`SEEK`, `BOUNDED: …`, `N+1: …`, `STOPS: …`). A new query on a table that
+   has its enum goes into it. `QueryTiming.measure` writes each function's time and row count to the console
+   while debug logging is on.
 
 Related: [ADR-IOS-029](../../Decisions/Active/adr-ios-029.md) (purpose-built indexes, drop what is superseded),
 [159](159-prove-a-query-change-with-the-dbproof-harness.md) (proving a query change with numbers).

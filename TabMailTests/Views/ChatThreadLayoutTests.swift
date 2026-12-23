@@ -268,27 +268,23 @@ struct ChatThreadLayoutTests {
                 let id = ChatThreadView.replyPillId
                 let name = ChatViewConfig.showChatActionName
                 try await Self.waitFor { Self.frame(of: id, in: controller.view) != nil }
-                let carriers = HostedAccessibility.elements(under: controller.view)
-                    .filter { $0.accessibilityCustomActions?.contains { $0.name == name } ?? false }
+                @MainActor func carriers() -> [NSObject] {
+                    HostedAccessibility.elements(under: controller.view)
+                        .filter { $0.accessibilityCustomActions?.contains { $0.name == name } ?? false }
+                }
                 @MainActor func describe(_ element: NSObject) -> String {
                     "\(type(of: element)) isAccessibilityElement=\(element.isAccessibilityElement) id=\(HostedAccessibility.identifier(of: element) ?? "none")"
                 }
-                // VoiceOver offers an element's actions only while that element has its focus: some
-                // element VoiceOver can focus (the reply field's text field) carries it. SwiftUI may
-                // also put it on a wrapper node that is no element; that one alone would not do.
+                // VoiceOver offers an element's actions only while that element has its focus, so an
+                // element it can focus (the reply field's text field) must carry the action. UIKit makes
+                // the text field an element shortly after the tree is first read (measured under 0.2 s),
+                // so wait for that before judging: a read at once finds the field with the action but
+                // not yet focusable.
+                try await Self.waitFor { carriers().contains { $0.isAccessibilityElement } }
                 // Plain values only inside the macro: closures in its arguments do not compile.
-                let focusable = carriers.first(where: { $0.isAccessibilityElement })
-                let carrierList = carriers.map { describe($0) }.joined(separator: "; ")
-                // Known issue tabmail-ios#1169: the action can sit only on SwiftUI's VerticalTextView,
-                // which VoiceOver cannot focus. Intermittent: which element carries the action depends
-                // on when the hosted accessibility tree is read after the field appears (since the
-                // reply field's layout change in #1466 some runs find a focusable carrier, others only
-                // the VerticalTextView). Remove this wrapper when #1169 is fixed and checked with
-                // VoiceOver on a device.
-                withKnownIssue("#1169 the action sits on an element VoiceOver cannot focus", isIntermittent: true) {
-                    #expect(focusable != nil, "an element VoiceOver can focus carries the action; carriers: \(carrierList)")
-                }
-                let carrier = try #require(focusable ?? carriers.first, "the action is offered; carriers: \(carrierList)")
+                let carrierList = carriers().map { describe($0) }.joined(separator: "; ")
+                let focusable = carriers().first { $0.isAccessibilityElement }
+                let carrier = try #require(focusable, "an element VoiceOver can focus carries the action; carriers: \(carrierList)")
                 #expect(HostedAccessibility.identifier(of: carrier) != id, "not the field's container")
                 #expect(Self.frame(of: "chatClose", in: controller.view) == nil, "control: the panel starts closed")
                 // Run it as VoiceOver's actions rotor does (the text field has no identifier to

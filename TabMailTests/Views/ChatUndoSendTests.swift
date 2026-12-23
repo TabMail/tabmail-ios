@@ -931,14 +931,16 @@ struct ChatUndoSendTests {
 
     private func reopenBody() async throws {
         let (pool, directory, previous) = try FolderEpochTestFixture.makeAppDB()
-        let service = PendingSendService.shared
+        // A service of its own (#1574): a closed cover clears its presenter's binding a moment late, so on
+        // `shared` the cover of an earlier test's window could remove this test's first reopen, and the test
+        // host's own RootView presents the same reopens. The app has one RootView, so one presenter.
+        let service = PendingSendService()
         defer {
             service.dismiss()
             service.resetUndoOwnersForTesting()
             while service.reopenSnapshot != nil { service.finishReopen() }
             InstalledTestDatabaseLifetime.finish(previous: previous, pool: pool, directory: directory)
         }
-        while service.reopenSnapshot != nil { service.finishReopen() }
         let fixture = try await Self.makeFixture(pool)
         let email = try await Self.queueReply(fixture, draftId: "draft-root-1", newEmail: true, body: "First reopened words")
         let reply = try await Self.queueReply(fixture, draftId: "draft-root-2", body: "Second reopened words")
@@ -952,7 +954,7 @@ struct ChatUndoSendTests {
         // RootView's reopen presenter (`UndoReopenPresenter`, its mounting fenced in `rootViewWiring`) on an
         // inert view: no RootView, so none of its startup work runs.
         window.rootViewController = UIHostingController(
-            rootView: Color.clear.modifier(UndoReopenPresenter()).environment(Self.navigationStore(fixture)))
+            rootView: Color.clear.modifier(UndoReopenPresenter(service: service)).environment(Self.navigationStore(fixture)))
         window.makeKeyAndVisible()
         defer {
             window.rootViewController?.dismiss(animated: false)
