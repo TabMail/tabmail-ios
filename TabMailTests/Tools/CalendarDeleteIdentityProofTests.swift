@@ -44,6 +44,8 @@ struct CalendarDeleteIdentityProofTests {
     /// inline. Mirrors `CoordinatedToolActionTests.AutoConfirmSink`.
     @MainActor
     private final class AutoConfirmSink: AgentUISink {
+        // The user has answered: these tests are about what comes after.
+        func seriesQuestionAnswered(_ series: String) -> Bool { true }
         func deliverConfirmation(_ confirmation: AgentToolRouter.ActionConfirmation) {
             confirmation.onRespond(true)
         }

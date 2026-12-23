@@ -164,6 +164,19 @@ struct ComposeOrigin: Hashable, Sendable {
 /// `.onChange`. See ADR-IOS-053.
 protocol AgentUISink: Sendable {
     @MainActor func deliverConfirmation(_ confirmation: AgentToolRouter.ActionConfirmation)
+    /// A line the app itself writes into the chat, not the assistant. Default: none.
+    @MainActor func deliverNote(_ text: String)
+    /// The app's line above the assistant's question about `series` (`CalendarSeriesQuestion`).
+    /// Default: none.
+    @MainActor func deliverSeriesQuestion(_ series: String)
+    /// Whether the chat holds the user's answer to that question. Default: no.
+    @MainActor func seriesQuestionAnswered(_ series: String) -> Bool
+}
+
+extension AgentUISink {
+    @MainActor func deliverNote(_ text: String) {}
+    @MainActor func deliverSeriesQuestion(_ series: String) {}
+    @MainActor func seriesQuestionAnswered(_ series: String) -> Bool { false }
 }
 
 /// Production `AgentUISink` bound to a `ChatPillState.Session`. Holds the session
@@ -187,5 +200,23 @@ struct SessionUISink: AgentUISink {
         session.chatMessages.append(
             ChatMessage(role: .agent, content: "", timestamp: Date(), actionConfirmation: confirmation)
         )
+    }
+
+    @MainActor func deliverNote(_ text: String) {
+        session.chatMessages.append(ChatMessage(role: .agent, content: text, timestamp: Date()))
+    }
+
+    @MainActor func deliverSeriesQuestion(_ series: String) {
+        // Held twice in a row, for one series or for several, it is one line.
+        if let last = session.chatMessages.indices.last, !session.chatMessages[last].asksAboutSeries.isEmpty {
+            session.chatMessages[last].asksAboutSeries.insert(series)
+            return
+        }
+        session.chatMessages.append(ChatMessage(
+            role: .agent, content: CalendarSeriesQuestion.chatLine, timestamp: Date(), asksAboutSeries: [series]))
+    }
+
+    @MainActor func seriesQuestionAnswered(_ series: String) -> Bool {
+        CalendarSeriesQuestion.isAnswered(series, in: session.chatMessages)
     }
 }

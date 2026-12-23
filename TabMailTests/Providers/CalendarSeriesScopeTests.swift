@@ -304,7 +304,7 @@ struct GoogleCalendarSeriesScopeTests {
         #expect(instant(r.calendar.event(GoogleSeries.id)?["start"]) == utcAt("\(day(0))T09:00:00"))
         #expect(r.rows.count == 1 && r.rows.first?.status == PendingStatus.failed.rawValue, "rows: \(reasons(r.rows))")
         #expect(r.rows.first?.failureReason?.contains(
-            "a move from it on is edit_scope 'this_and_following' with recurrence_id '\(day(7))T09:00:00'") == true,
+            CalendarSeriesScope.laterOccurrenceRefusal("\(day(7))T09:00:00")) == true,
                 "reason: \(r.rows.first?.failureReason ?? "<none>")")
     }
 
@@ -436,7 +436,7 @@ struct GoogleCalendarSeriesScopeTests {
             "start_iso": .string("\(day(8))T09:00:00"), "timezone": .string("UTC"),
         ], account: "series-g-rid-later")
         #expect(r.calendar.writes.isEmpty, "writes: \(r.calendar.writes)")
-        #expect(r.rows.first?.failureReason?.contains("this_and_following") == true, "rows: \(reasons(r.rows))")
+        #expect(r.rows.first?.failureReason?.contains("a whole series can't be moved to another date") == true, "rows: \(reasons(r.rows))")
     }
 
     @Test("recurrence_id before the series' first occurrence is refused as not found")
@@ -490,8 +490,8 @@ struct ExchangeCalendarSeriesScopeTests {
         ], account: "series-x-later")
         #expect(graph.patches("ser-1").isEmpty && graph.patches(GraphSeries.later).isEmpty,
                 "patched: series \(graph.patches("ser-1").count), occurrence \(graph.patches(GraphSeries.later).count)")
-        #expect(rows.first?.failureReason?.contains(
-            "recurrence_id '\(GraphFixture.naive(GraphFixture.occurrenceStart))'") == true, "rows: \(reasons(rows))")
+        #expect(rows.first?.failureReason?.contains("a whole series can't be moved to another date") == true,
+                "rows: \(reasons(rows))")
     }
 
     @Test("a new date with no occurrence named is refused, asking the user which occurrences")
@@ -1034,13 +1034,27 @@ struct CalendarSeriesDayMoveTests {
 @MainActor
 private final class RecordingCardSink: AgentUISink {
     var cards: [AgentToolRouter.ActionConfirmation.CalendarEventDetail] = []
+    /// The lines the app wrote into the chat itself.
+    var notes: [String] = []
     private let beforeConfirming: (@Sendable () -> Void)?
-    nonisolated init(beforeConfirming: (@Sendable () -> Void)? = nil) { self.beforeConfirming = beforeConfirming }
+    /// The chat the tool is called from. Without one, the user has answered about every series.
+    private let chat: SessionUISink?
+    nonisolated init(beforeConfirming: (@Sendable () -> Void)? = nil, chat: ChatPillState.Session? = nil) {
+        self.beforeConfirming = beforeConfirming
+        self.chat = chat.map { SessionUISink(session: $0) }
+    }
+    func deliverSeriesQuestion(_ series: String) {
+        notes.append(CalendarSeriesQuestion.chatLine)
+        chat?.deliverSeriesQuestion(series)
+    }
+    func seriesQuestionAnswered(_ series: String) -> Bool { chat?.seriesQuestionAnswered(series) ?? true }
     func deliverConfirmation(_ confirmation: AgentToolRouter.ActionConfirmation) {
+        chat?.deliverConfirmation(confirmation)
         cards.append(contentsOf: confirmation.calendarEvents)
         beforeConfirming?()
         confirmation.onRespond(true)
     }
+    func deliverNote(_ text: String) { notes.append(text) }
 }
 
 private struct ToolRun {
@@ -1049,13 +1063,16 @@ private struct ToolRun {
     let queued: [PendingCalendarOperation]
     /// Declined before anything was read (`ToolDeclinedError`): the tool's own argument check.
     var declined: Bool = false
+    /// The lines the app wrote into the chat itself.
+    var notes: [String] = []
 }
 
 /// Runs `calendar_event_edit` for `eventId` on `account`, with `provider` registered for it and the
 /// app's database installed (the tool queues its edit there, and waits for the drain to write it).
 private func runTool(_ arguments: [String: JSONValue], eventId: String, account: String,
                      provider: any CalendarProvider,
-                     beforeConfirming: (@Sendable () -> Void)? = nil) async throws -> ToolRun {
+                     beforeConfirming: (@Sendable () -> Void)? = nil,
+                     chat: ChatPillState.Session? = nil) async throws -> ToolRun {
     let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
     var config = Configuration()
@@ -1078,7 +1095,7 @@ private func runTool(_ arguments: [String: JSONValue], eventId: String, account:
     let db = try TestDatabase.make()
     var args = arguments
     args["event_id"] = .string(CompoundEventId.make(accountId: account, eventId: eventId))
-    let sink = RecordingCardSink(beforeConfirming: beforeConfirming)
+    let sink = RecordingCardSink(beforeConfirming: beforeConfirming, chat: chat)
     let out: String
     var declined = false
     do {
@@ -1086,13 +1103,13 @@ private func runTool(_ arguments: [String: JSONValue], eventId: String, account:
         // device's zone (#794): the zone each edit names, so the device is in that zone here.
         let printedZone = CalendarToolHelpers.stringArgOpt(args, "timezone").flatMap { CalendarTimeZoneResolver.zone(named: $0, in: .none) }
         out = try await CalendarEventEditTool(context: ToolContext(db: db, translator: MockChatIdTranslator(), deviceZone: printedZone))
-            .execute(arguments: args, invocation: ToolInvocation(uiSink: sink, sessionKey: "series-tool-\(account)"))
+            .execute(arguments: WhichOnesArguments.edit(args), invocation: ToolInvocation(uiSink: sink, sessionKey: "series-tool-\(account)"))
     } catch let error as ToolDeclinedError {
         out = error.output
         declined = true
     }
     let queued = try await pool.read { try PendingCalendarOperation.fetchAll($0) }
-    return ToolRun(out: out, cards: await sink.cards, queued: queued, declined: declined)
+    return ToolRun(out: out, cards: await sink.cards, queued: queued, declined: declined, notes: await sink.notes)
 }
 
 private func googleTool(_ arguments: [String: JSONValue], eventId: String, account: String,
@@ -1149,6 +1166,34 @@ private func calDAVTool(_ store: FakeCalDAVStore, _ arguments: [String: JSONValu
     return try await runTool(arguments, eventId: eventId, account: account, provider: provider)
 }
 
+/// An edit as the edit tool of an earlier version left it in the queue: the tool refuses it now
+/// (`CalendarSeriesRefusal`), and the queue still finishes one that waits when the app is updated.
+private func asQueued(_ arguments: [String: JSONValue]) -> [String: JSONValue] {
+    let zone = CalendarToolHelpers.stringArgOpt(arguments, "timezone").flatMap { CalendarTimeZoneResolver.zone(named: $0, in: .none) }
+    return CalendarToolHelpers.stampingRecurrenceIdZone(arguments, zone ?? .current)
+}
+
+private func queuedRun(_ rows: [PendingCalendarOperation]) -> ToolRun {
+    ToolRun(out: "rows left: \(reasons(rows))", cards: [], queued: rows)
+}
+
+private func googleQueued(_ arguments: [String: JSONValue], eventId: String, account: String,
+                          rule: String = GoogleSeries.weekly, seed: [[String: Any]]? = nil)
+    async throws -> (calendar: FakeGoogleCalendar, run: ToolRun) {
+    let r = try await google(seed ?? GoogleSeries.calendar(rule: rule), eventId: eventId, asQueued(arguments), account: account)
+    return (r.calendar, queuedRun(r.rows))
+}
+
+private func outlookQueued(_ graph: FakeGraphCalendar, _ arguments: [String: JSONValue], eventId: String,
+                           account: String) async throws -> ToolRun {
+    queuedRun(try await outlook(graph, eventId: eventId, asQueued(arguments), account: account))
+}
+
+private func calDAVQueued(_ store: FakeCalDAVStore, _ arguments: [String: JSONValue], eventId: String,
+                          account: String) async throws -> ToolRun {
+    queuedRun(try await calDAV(store, eventId: eventId, asQueued(arguments), account: account))
+}
+
 /// A Graph recurrence as written, read back as the RRULE the card shows: the week start is named
 /// only for a weekly series every few weeks, as Graph keeps it.
 private func shownRule(_ recurrence: Any?) throws -> String {
@@ -1163,7 +1208,8 @@ struct CalendarEditToolSeriesScopeTests {
     @Test("Google: named from a later occurrence, that occurrence and the following ones change, and the earlier ones stay")
     func laterOccurrenceIsSplitOnGoogle() async throws {
         let rid = "\(day(7))T09:00:00"
-        let r = try await googleTool([
+        let r = try await googleQueued([
+            "edit_scope": .string("this_and_following"), "recurrence_id": .string("\(day(7))T09:00:00"),
             "start_iso": .string("\(day(8))T09:00:00"), "timezone": .string("UTC"),
         ], eventId: GoogleSeries.later, account: "series-tool-g-later")
         let successorId = GoogleCalendarProvider.deterministicSplitEventId(masterId: GoogleSeries.id, recurrenceId: rid)
@@ -1175,9 +1221,6 @@ struct CalendarEditToolSeriesScopeTests {
                 "the earlier occurrences moved: \(master?["start"] ?? "none")")
         #expect((master?["recurrence"] as? [String])?.contains { $0.contains("UNTIL=\(compact(day(7)))") || $0.contains("UNTIL=\(compact(day(6)))") } == true,
                 "the earlier part does not end before the split: \(master?["recurrence"] ?? "none")")
-        #expect(r.run.cards.first?.changes.contains("scope → this and all future occurrences (starting \(rid))") == true,
-                "card: \(r.run.cards.first?.changes ?? [])")
-        #expect(r.run.out.contains("edit_scope: this_and_following"), "\(r.run.out)")
     }
 
     @Test("Google: a new date with no occurrence named is refused before the card, asking the user")
@@ -1190,15 +1233,14 @@ struct CalendarEditToolSeriesScopeTests {
                 "cards \(r.run.cards.count) queued \(r.run.queued.count) writes \(r.calendar.writes)")
     }
 
-    @Test("Google: named from the first occurrence's id, the card shows the series and the series moves to the new date")
-    func firstOccurrenceMovesTheSeriesThroughTheTool() async throws {
-        let r = try await googleTool([
+    @Test("Google: a new date for every occurrence named from the first occurrence's id moves the series")
+    func firstOccurrenceMovesTheSeriesFromTheQueue() async throws {
+        let r = try await googleQueued([
             "start_iso": .string("\(day(1))T09:00:00"), "timezone": .string("UTC"),
         ], eventId: GoogleSeries.first, account: "series-tool-g-first")
         #expect(instant(r.calendar.event(GoogleSeries.id)?["start"]) == utcAt("\(day(1))T09:00:00"),
                 "the series did not move; writes: \(r.calendar.writes); \(r.run.out)")
         #expect(r.calendar.writes == ["PATCH \(GoogleSeries.id)"], "writes: \(r.calendar.writes)")
-        #expect(r.run.out.contains("edit_scope: all"), "\(r.run.out)")
     }
 
     @Test("Google: a rename given a later occurrence's id shows the series on the card and renames it")
@@ -1228,7 +1270,7 @@ struct CalendarEditToolSeriesScopeTests {
         #expect(graph.patches(GraphSeries.later).isEmpty, "the occurrence was moved on its own")
         #expect(r.cards.first?.changes.contains("start → \(GraphFixture.naive(seriesStart))") == true,
                 "card: \(r.cards.first?.changes ?? [])")
-        #expect(r.out.contains("edit_scope: all"), "\(r.out)")
+        #expect(r.out.contains("the change applies to the whole event, every occurrence if it repeats"), "\(r.out)")
     }
 
     @Test("Outlook: named from a later occurrence, a new date changes it and the following ones, and the earlier ones stay")
@@ -1236,7 +1278,8 @@ struct CalendarEditToolSeriesScopeTests {
         // A series every seventh day names no days, so a move to another date is not refused for them.
         let graph = GraphSeries.calendar(daily: true)
         let newStart = GraphFixture.occurrenceStart.addingTimeInterval(86_400 + 3_600)
-        let r = try await outlookTool(graph, [
+        let r = try await outlookQueued(graph, [
+            "edit_scope": .string("this_and_following"), "recurrence_id": .string(GraphFixture.naive(GraphFixture.occurrenceStart)),
             "start_iso": .string(GraphFixture.naive(newStart)), "timezone": .string("UTC"),
         ], eventId: GraphSeries.later, account: "series-tool-x-later-day")
         #expect(graph.created.count == 1, "no following part was created: \(r.out)")
@@ -1247,7 +1290,6 @@ struct CalendarEditToolSeriesScopeTests {
         #expect(instant(graph.event("ser-1")?["start"]) == GraphFixture.start,
                 "the earlier occurrences moved: \(graph.event("ser-1")?["start"] ?? "none")")
         #expect(graph.patches(GraphSeries.later).isEmpty, "the occurrence was moved on its own")
-        #expect(r.out.contains("edit_scope: this_and_following"), "\(r.out)")
     }
 
     @Test("Google: named from a later occurrence, a new time of day on its date is the whole series' new time")
@@ -1262,21 +1304,18 @@ struct CalendarEditToolSeriesScopeTests {
         #expect(r.calendar.writes == ["PATCH \(GoogleSeries.id)"], "writes: \(r.calendar.writes)")
         #expect(r.run.cards.first?.changes.contains("start → \(day(0))T11:00:00") == true,
                 "card: \(r.run.cards.first?.changes ?? [])")
-        #expect(r.run.out.contains("edit_scope: all"), "\(r.run.out)")
+        #expect(r.run.out.contains("the change applies to the whole event, every occurrence if it repeats"), "\(r.run.out)")
     }
 
     @Test("Google: a change of an occurrence and the following ones named at the first occurrence moves the whole series")
-    func followingAtTheFirstOccurrenceMovesTheSeriesThroughTheTool() async throws {
-        let r = try await googleTool([
+    func followingAtTheFirstOccurrenceMovesTheSeriesFromTheQueue() async throws {
+        let r = try await googleQueued([
             "edit_scope": .string("this_and_following"), "recurrence_id": .string("\(day(0))T09:00:00"),
             "start_iso": .string("\(day(0))T10:00:00"), "timezone": .string("UTC"),
         ], eventId: GoogleSeries.id, account: "series-tool-g-following-first")
         #expect(instant(r.calendar.event(GoogleSeries.id)?["start"]) == utcAt("\(day(0))T10:00:00"),
                 "the series did not move; writes: \(r.calendar.writes); \(r.run.out)")
         #expect(r.calendar.writes == ["PATCH \(GoogleSeries.id)"], "writes: \(r.calendar.writes)")
-        #expect(r.run.out.contains("edit_scope: all"), "\(r.run.out)")
-        #expect(r.run.cards.first?.changes.contains { $0.hasPrefix("scope → this and all future") } == false,
-                "card: \(r.run.cards.first?.changes ?? [])")
     }
 
     @Test("Google: the card names an occurrence by one time, where it is now")
@@ -1299,12 +1338,10 @@ struct CalendarEditToolSeriesScopeTests {
     func followingAtAMovedLaterOccurrenceCarriesIt() async throws {
         // Day 14's occurrence, moved on its own to 13:00, named by its id and where it is now.
         let seed = GoogleSeries.calendar + [GoogleSeries.moved(day(14), start: "\(day(14))T13:00:00", end: "\(day(14))T13:30:00")]
-        let r = try await googleTool([
+        let r = try await googleQueued([
             "edit_scope": .string("this_and_following"), "recurrence_id": .string("\(day(14))T13:00:00"),
             "title": .string("Team standup"), "timezone": .string("UTC"),
         ], eventId: GoogleSeries.instanceId(day(14)), account: "series-tool-g-moved-following", seed: seed)
-        #expect(r.run.cards.count == 1 && r.run.cards.first.map { Extent(changes: $0.changes) } == .fromHereOn,
-                "no card for the split: \(r.run.cards.map(\.changes)); \(r.run.out)")
         #expect(r.run.queued.isEmpty, "rows: \(reasons(r.run.queued)); \(r.run.out)")
         // Moved to 13:00, it is shown after its own place: the cut is the next place, day 21, and
         // it is renamed where it is, on the series.
@@ -1320,7 +1357,7 @@ struct CalendarEditToolSeriesScopeTests {
         var changed = GoogleSeries.instance(day(21))
         changed["location"] = "Room 9"
         let seed = GoogleSeries.calendar + [GoogleSeries.deleted(day(14)), changed, GoogleSeries.instance(day(28))]
-        let r = try await googleTool([
+        let r = try await googleQueued([
             "edit_scope": .string("this_and_following"), "recurrence_id": .string("\(day(7))T09:00:00"),
             "title": .string("Team standup"), "timezone": .string("UTC"),
         ], eventId: GoogleSeries.later, account: "series-tool-g-carry-rename", seed: seed)
@@ -1656,29 +1693,14 @@ struct CalendarEditToolSeriesScopeTests {
          GoogleSeries.moved(day(7), start: "\(day(20))T09:00:00", end: "\(day(20))T09:30:00")]
     }
 
-    @Test("Google: a new start from an occurrence moved past the series' end resets nothing, so its card shows no reset note, and the answer names no new series")
-    func movedPastTheEndCardAndAnswerMatchTheWrite() async throws {
-        let r = try await googleTool([
+    @Test("Google: a new start from an occurrence moved past the series' end moves only that occurrence")
+    func movedPastTheEndMovesOnlyThat() async throws {
+        let r = try await googleQueued([
             "edit_scope": .string("this_and_following"), "recurrence_id": .string("\(day(20))T09:00:00"),
             "start_iso": .string("\(day(20))T10:00:00"), "timezone": .string("UTC"),
         ], eventId: GoogleSeries.instanceId(day(7)), account: "series-tool-g-past-end-card", seed: pastEndSeed)
-        #expect(r.run.cards.count == 1 && r.run.cards.first?.changes.contains(CalendarToolHelpers.exceptionsResetNote) == false,
-                "card: \(r.run.cards.first?.changes ?? []); \(r.run.out)")
         #expect(instant(r.calendar.event(GoogleSeries.instanceId(day(7)))?["start"]) == utcAt("\(day(20))T10:00:00"),
                 "the named occurrence did not move: \(r.calendar.writes); \(r.run.out)")
-        #expect(!r.run.out.contains("new_series_event_id") && !r.run.out.contains("only covers occurrences before"),
-                "an edit that made no new part named one: \(r.run.out)")
-    }
-
-    @Test("Google: a change of the repeat from an occurrence moved past the series' end is refused before the card, with nothing queued or written")
-    func movedPastTheEndRuleChangeRefusedBeforeTheCard() async throws {
-        let r = try await googleTool([
-            "edit_scope": .string("this_and_following"), "recurrence_id": .string("\(day(20))T09:00:00"),
-            "recurrence": .dictionary(["freq": .string("DAILY")]), "timezone": .string("UTC"),
-        ], eventId: GoogleSeries.instanceId(day(7)), account: "series-tool-g-past-end-rule", seed: pastEndSeed)
-        #expect(r.run.cards.isEmpty && r.run.queued.isEmpty && !r.calendar.writes.contains { !$0.hasPrefix("GET") },
-                "cards \(r.run.cards.count) queued \(r.run.queued.count) writes \(r.calendar.writes)")
-        #expect(r.run.out.contains(SplitCarry.pastEndRuleRefusal), "\(r.run.out)")
     }
 
     @Test("Google: an edit past the series' end keeps its record before its first write, and its retry tells the guests as the first attempt does")
@@ -1706,8 +1728,8 @@ struct CalendarEditToolSeriesScopeTests {
                 "a write did not tell the guests: \(patches.map(\.url))")
     }
 
-    @Test("Outlook: a new start from an occurrence moved past the series' end shows no reset note and answers with no new series")
-    func outlookMovedPastTheEndCardAndAnswerMatchTheWrite() async throws {
+    @Test("Outlook: a new start from an occurrence moved past the series' end makes no new part")
+    func outlookMovedPastTheEndMakesNoPart() async throws {
         // Two occurrences; the second moved a day later, past the series' last place.
         var series = GraphSeries.series()
         var recurrence = try #require(series["recurrence"] as? [String: Any])
@@ -1717,16 +1739,18 @@ struct CalendarEditToolSeriesScopeTests {
         recurrence["range"] = range
         series["recurrence"] = recurrence
         let movedTo = GraphFixture.occurrenceStart.addingTimeInterval(86_400)
-        let graph = FakeGraphCalendar([series, GraphSeries.occurrence(id: GraphSeries.first, at: GraphFixture.start),
-                                       GraphSeries.moved(id: GraphSeries.later, from: GraphFixture.occurrenceStart, to: movedTo)])
-        let r = try await outlookTool(graph, [
+        var moved = GraphSeries.moved(id: GraphSeries.later, from: GraphFixture.occurrenceStart, to: movedTo)
+        moved["type"] = "exception"
+        let graph = FakeGraphCalendar([series, GraphSeries.occurrence(id: GraphSeries.first, at: GraphFixture.start), moved])
+        graph.modelsExceptions.withLock { $0 = true }
+        let r = try await outlookQueued(graph, [
             "edit_scope": .string("this_and_following"), "recurrence_id": .string(GraphFixture.naive(movedTo)),
             "start_iso": .string(GraphFixture.naive(movedTo.addingTimeInterval(3_600))), "timezone": .string("UTC"),
         ], eventId: GraphSeries.later, account: "series-tool-x-past-end-card")
-        #expect(r.cards.count == 1 && r.cards.first?.changes.contains(CalendarToolHelpers.exceptionsResetNote) == false,
-                "card: \(r.cards.first?.changes ?? []); \(r.out)")
+        #expect(r.queued.isEmpty, "\(r.out)")
+        #expect(GraphFixture.instant(graph.event(GraphSeries.later)?["start"] as? [String: Any]) == movedTo.addingTimeInterval(3_600),
+                "the named occurrence did not move: \(graph.writes); \(r.out)")
         #expect(graph.created.isEmpty, "a new part was made: \(graph.created)")
-        #expect(!r.out.contains("new_series_event_id"), "\(r.out)")
     }
 
     private func isCapped(_ calendar: FakeGoogleCalendar) -> Bool {
@@ -1799,91 +1823,31 @@ struct CalendarEditToolSeriesScopeTests {
                 "the carried occurrence: \(carried ?? [:]); \(r.calendar.writes)")
     }
 
-    @Test("Google: a rename shows no reset note on its card, and a moved start does (card = write)")
-    func googleCarryCardShowsNoResetNote() async throws {
-        let r = try await googleTool([
-            "edit_scope": .string("this_and_following"), "recurrence_id": .string("\(day(7))T09:00:00"),
-            "title": .string("Team standup"), "timezone": .string("UTC"),
-        ], eventId: GoogleSeries.later, account: "series-tool-g-carry-card", seed: GoogleSeries.calendar)
-        #expect(r.run.cards.first?.changes.contains(CalendarToolHelpers.exceptionsResetNote) == false,
-                "a carrying split's card says it resets: \(r.run.cards.first?.changes ?? [])")
-    }
-
-    @Test("Google: a split that changes only the time zone (same instant) resets the later exceptions and its card says so, as Google's own split does")
+    @Test("Google: a split that changes only the time zone (same instant) resets the later exceptions, as Google's own split does")
     func zoneOnlySplitResets() async throws {
         let seed = GoogleSeries.calendar + [GoogleSeries.deleted(day(14))]
-        let r = try await googleTool([
+        let r = try await googleQueued([
             "edit_scope": .string("this_and_following"), "recurrence_id": .string("\(day(7))T09:00:00"),
             // Reykjavik keeps UTC's offset all year: the same instant, another zone.
             "start_iso": .string("\(day(7))T09:00:00"), "timezone": .string("Atlantic/Reykjavik"),
         ], eventId: GoogleSeries.later, account: "series-tool-g-zone-only", seed: seed)
-        #expect(r.run.cards.first?.changes.contains(CalendarToolHelpers.exceptionsResetNote) == true,
-                "card: \(r.run.cards.first?.changes ?? []); \(r.run.out)")
         let part = r.calendar.event(carriedPartId)
         let rules = part?["recurrence"] as? [String] ?? []
         #expect(part != nil && !rules.contains { $0.hasPrefix("EXDATE") }, "the deleted occurrence was kept deleted: \(rules); \(r.calendar.writes)")
     }
 
-    @Test("Outlook: a split that moves the start shows the reset note; a rename shows none (card = write)")
-    func outlookResetNoteFollowsTheMode() async throws {
-        let later = GraphFixture.naive(GraphFixture.occurrenceStart)
-        let moved = try await outlookTool(GraphSeries.calendar(), [
-            "edit_scope": .string("this_and_following"), "recurrence_id": .string(later),
-            "start_iso": .string(GraphFixture.naive(GraphFixture.occurrenceStart.addingTimeInterval(3_600))), "timezone": .string("UTC"),
-        ], eventId: GraphSeries.later, account: "series-tool-x-reset-note")
-        #expect(moved.cards.first?.changes.contains(CalendarToolHelpers.exceptionsResetNote) == true,
-                "card: \(moved.cards.first?.changes ?? []); \(moved.out)")
-        let renamed = try await outlookTool(GraphSeries.calendar(), [
-            "edit_scope": .string("this_and_following"), "recurrence_id": .string(later),
-            "title": .string("Team standup"), "timezone": .string("UTC"),
-        ], eventId: GraphSeries.later, account: "series-tool-x-carry-note")
-        #expect(renamed.cards.count == 1 && renamed.cards.first?.changes.contains(CalendarToolHelpers.exceptionsResetNote) == false,
-                "card: \(renamed.cards.first?.changes ?? []); \(renamed.out)")
-    }
-
-    @Test("Outlook: a series whose range names no zone is dated in the event's own zone on the card, as its write dates it: the same start restated in another zone shows the reset note, in the same zone none (card = write)")
-    func outlookCardReadsTheEventZone() async throws {
-        func calendar(eventZone: String) -> FakeGraphCalendar {
-            var series = GraphSeries.series()
-            if var recurrence = series["recurrence"] as? [String: Any], var range = recurrence["range"] as? [String: Any] {
-                range.removeValue(forKey: "recurrenceTimeZone")
-                recurrence["range"] = range
-                series["recurrence"] = recurrence
-            }
-            series["originalStartTimeZone"] = eventZone
-            return FakeGraphCalendar([series, GraphSeries.occurrence(id: GraphSeries.first, at: GraphFixture.start),
-                                      GraphSeries.occurrence(id: GraphSeries.later, at: GraphFixture.occurrenceStart)])
-        }
-        let later = GraphFixture.naive(GraphFixture.occurrenceStart)
-        let args: [String: JSONValue] = [
-            "edit_scope": .string("this_and_following"), "recurrence_id": .string(later),
-            "title": .string("Team standup"), "start_iso": .string(later), "timezone": .string("UTC"),
-        ]
-        // The event's zone is Tokyo, the edit's UTC: the same instant in another zone, which the write resets.
-        let tokyo = try await outlookTool(calendar(eventZone: "Tokyo Standard Time"), args, eventId: GraphSeries.later,
-                                          account: "series-tool-x-event-zone-reset")
-        #expect(tokyo.cards.first?.changes.contains(CalendarToolHelpers.exceptionsResetNote) == true,
-                "card: \(tokyo.cards.first?.changes ?? []); \(tokyo.out)")
-        // The event's zone is UTC: the same start in the same zone, which the write carries.
-        let same = try await outlookTool(calendar(eventZone: "UTC"), args, eventId: GraphSeries.later,
-                                         account: "series-tool-x-event-zone-carry")
-        #expect(same.cards.count == 1 && same.cards.first?.changes.contains(CalendarToolHelpers.exceptionsResetNote) == false,
-                "card: \(same.cards.first?.changes ?? []); \(same.out)")
-    }
-
-    @Test("Outlook: a new date of every occurrence named at a moved later occurrence splits at its place (#687)")
+    @Test("Outlook: a new date from a moved later occurrence on splits at its place (#687)")
     func everyOccurrenceToAnotherDateAtAMovedOccurrenceSplitsAtItsPlace() async throws {
         // The later occurrence, moved on its own two days on, named by its id; the series every seventh
         // day names no days. Its new date is a split at its place.
         let place = GraphFixture.occurrenceStart
         let now = place.addingTimeInterval(2 * 86_400)
         let graph = GraphSeries.calendar([GraphSeries.moved(id: GraphSeries.later, from: place, to: now)], daily: true)
-        let r = try await outlookTool(graph, [
-            "edit_scope": .string("all"), "start_iso": .string(GraphFixture.naive(now.addingTimeInterval(86_400))),
+        let r = try await outlookQueued(graph, [
+            "edit_scope": .string("this_and_following"), "recurrence_id": .string(GraphFixture.naive(now)),
+            "start_iso": .string(GraphFixture.naive(now.addingTimeInterval(86_400))),
             "timezone": .string("UTC"),
         ], eventId: GraphSeries.later, account: "series-tool-x-moved-all")
-        #expect(r.cards.count == 1 && r.cards.first.map { Extent(changes: $0.changes) } == .fromHereOn,
-                "no card for the split: \(r.cards.map(\.changes)); \(r.out)")
         #expect(graph.created.count == 1 && r.queued.isEmpty, "created \(graph.created.count); rows \(reasons(r.queued)); \(r.out)")
     }
 
@@ -1893,42 +1857,28 @@ struct CalendarEditToolSeriesScopeTests {
         // first occurrence on is every occurrence: no split is written, so its move does not matter.
         let seed = GoogleSeries.calendar.filter { $0["id"] as? String != GoogleSeries.first }
             + [GoogleSeries.moved(day(0), start: "\(day(1))T09:00:00", end: "\(day(1))T09:30:00")]
-        let r = try await googleTool([
+        let r = try await googleQueued([
             "edit_scope": .string("this_and_following"), "recurrence_id": .string("\(day(1))T09:00:00"),
             "title": .string("Team standup"), "timezone": .string("UTC"),
         ], eventId: GoogleSeries.first, account: "series-tool-g-moved-first-following", seed: seed)
-        #expect(r.run.cards.count == 1 && r.run.cards.first.map { Extent(changes: $0.changes) } == .whole,
-                "not shown as the whole series: \(r.run.cards.map(\.changes)); \(r.run.out)")
         #expect(r.calendar.event(GoogleSeries.id)?["summary"] as? String == "Team standup",
                 "the series was not renamed; writes: \(r.calendar.writes); \(r.run.out)")
         #expect(r.calendar.writes == ["PATCH \(GoogleSeries.id)"], "writes: \(r.calendar.writes)")
         #expect(r.run.queued.isEmpty, "rows: \(reasons(r.run.queued))")
-        #expect(r.run.out.contains("edit_scope: all"), "\(r.run.out)")
     }
 
-    @Test("Google: a series on named weekdays, named from a later occurrence and moved to another date, splits there onto the new weekday, the card saying so")
+    @Test("Google: a series on named weekdays, named from a later occurrence and moved to another date, splits there onto the new weekday")
     func laterOccurrenceToAnotherDateTurnsTheDaysOnNamedDays() async throws {
-        let r = try await googleTool([
+        let r = try await googleQueued([
+            "edit_scope": .string("this_and_following"), "recurrence_id": .string("\(day(7))T09:00:00"),
             "start_iso": .string("\(day(8))T09:00:00"), "timezone": .string("UTC"),
         ], eventId: GoogleSeries.later, account: "series-tool-g-byday", rule: GoogleSeries.onItsWeekday)
         let turned = "FREQ=WEEKLY;BYDAY=\(weekdayCode(day(8)))"
-        #expect(r.run.cards.count == 1 && r.run.cards.first?.changes.contains("repeat → \(turned)") == true,
-                "cards: \(r.run.cards.map(\.changes)); \(r.run.out)")
         let successor = r.calendar.event(
             GoogleCalendarProvider.deterministicSplitEventId(masterId: GoogleSeries.id, recurrenceId: "\(day(7))T09:00:00"))
         #expect(successor?["recurrence"] as? [String] == ["RRULE:" + turned],
                 "the following part: \(successor?["recurrence"] ?? "none"); writes \(r.calendar.writes); \(r.run.out)")
         #expect(r.run.queued.isEmpty, "rows: \(reasons(r.run.queued))")
-    }
-
-    @Test("Google: a whole series on named weekdays moved to another day says on its card that its exceptions are reset")
-    func googleWholeSeriesDayMoveCardSaysTheReset() async throws {
-        let r = try await googleTool([
-            "start_iso": .string("\(day(1))T09:00:00"), "timezone": .string("UTC"),
-        ], eventId: GoogleSeries.first, account: "series-tool-g-reset-note", rule: GoogleSeries.onItsWeekday)
-        let changes = r.run.cards.first?.changes ?? []
-        #expect(changes.contains(CalendarToolHelpers.exceptionsResetNote) && !changes.contains(CalendarToolHelpers.ruleChangeResetNote),
-                "card: \(changes); \(r.run.out)")
     }
 
     // A split onto another day of a series with a date added after the cut is refused on Google,
@@ -1944,7 +1894,8 @@ struct CalendarEditToolSeriesScopeTests {
             series["recurrence"] = [GoogleSeries.onItsWeekday, exdate, rdate]
             return series
         }
-        let r = try await googleTool([
+        let r = try await googleQueued([
+            "edit_scope": .string("this_and_following"), "recurrence_id": .string("\(day(7))T09:00:00"),
             "start_iso": .string("\(day(8))T09:00:00"), "timezone": .string("UTC"),
         ], eventId: GoogleSeries.later, account: "series-tool-g-split-exdate", seed: seed)
         let successor = r.calendar.event(
@@ -1955,11 +1906,9 @@ struct CalendarEditToolSeriesScopeTests {
         #expect(!written.contains { $0.uppercased().hasPrefix("RDATE") }, "an added date before the cut moved: \(written)")
         let kept = r.calendar.event(GoogleSeries.id)?["recurrence"] as? [String] ?? []
         #expect(kept.contains(rdate), "the series lost its added date: \(kept)")
-        #expect(r.run.cards.first?.changes.contains(CalendarToolHelpers.exceptionsResetNote) == true,
-                "card: \(r.run.cards.first?.changes ?? [])")
     }
 
-    @Test("Google: a split onto another day of a rule named by position keeps its rule, resets the new part's excluded dates, and its card says so (#563)")
+    @Test("Google: a split onto another day of a rule named by position keeps its rule, resets the new part's excluded dates (#563)")
     func positionalSplitOntoAnotherDayResetsExcludedDates() async throws {
         var cal = Calendar(identifier: .gregorian)
         cal.timeZone = utc
@@ -1972,7 +1921,8 @@ struct CalendarEditToolSeriesScopeTests {
             series["recurrence"] = [rule, exdate]
             return series
         }
-        let r = try await googleTool([
+        let r = try await googleQueued([
+            "edit_scope": .string("this_and_following"), "recurrence_id": .string("\(day(7))T09:00:00"),
             "start_iso": .string("\(day(8))T09:00:00"), "timezone": .string("UTC"),
         ], eventId: GoogleSeries.later, account: "series-tool-g-split-positional", seed: seed)
         let successor = r.calendar.event(
@@ -1980,43 +1930,23 @@ struct CalendarEditToolSeriesScopeTests {
         let written = try #require(successor?["recurrence"] as? [String], "no new part: \(r.calendar.writes); \(r.run.out)")
         // A new start resets the new part's exceptions, as Google Calendar does (#563), and the card says so.
         #expect(!written.contains { $0.uppercased().hasPrefix("EXDATE") }, "the excluded date was kept: \(written)")
-        let changes = r.run.cards.first?.changes ?? []
-        #expect(changes.contains(CalendarToolHelpers.exceptionsResetNote) && !changes.contains { $0.hasPrefix("repeat → ") },
-                "card: \(changes)")
     }
 
-    @Test("Google: the card of a split onto another day shows the rule the new part is written with, its count what is left")
-    func splitCardShowsTheWrittenRule() async throws {
+    @Test("Google: a split onto another day writes the new part's rule with the count that is left")
+    func splitWritesTheCountLeft() async throws {
         let rule = "RRULE:FREQ=WEEKLY;COUNT=10;BYDAY=\(weekdayCode(day(0)))"
-        let r = try await googleTool([
+        let r = try await googleQueued([
+            "edit_scope": .string("this_and_following"), "recurrence_id": .string("\(day(7))T09:00:00"),
             "start_iso": .string("\(day(8))T09:00:00"), "timezone": .string("UTC"),
         ], eventId: GoogleSeries.later, account: "series-tool-g-card-count", rule: rule)
         let successor = r.calendar.event(
             GoogleCalendarProvider.deterministicSplitEventId(masterId: GoogleSeries.id, recurrenceId: "\(day(7))T09:00:00"))
         let written = try #require((successor?["recurrence"] as? [String])?.first, "no new part: \(r.calendar.writes); \(r.run.out)")
         #expect(written == "RRULE:FREQ=WEEKLY;COUNT=9;BYDAY=\(weekdayCode(day(8)))", "written: \(written)")
-        let shown = r.run.cards.first?.changes.first { $0.hasPrefix("repeat → ") }
-        #expect(shown == "repeat → " + written.dropFirst("RRULE:".count), "card \(shown ?? "none"), written \(written)")
     }
 
-    @Test("Google: the card of a split onto another day named at a moved occurrence shows the rule the new part is written with")
-    func movedSplitCardShowsTheWrittenRule() async throws {
-        let rule = "RRULE:FREQ=WEEKLY;COUNT=10;BYDAY=\(weekdayCode(day(0)))"
-        // The occurrence placed on day 14 moved to day 16: the cut is day 21.
-        let seed = [GoogleSeries.series(rule: rule), GoogleSeries.moved(day(14), start: "\(day(16))T09:00:00", end: "\(day(16))T09:30:00")]
-        let r = try await googleTool([
-            "edit_scope": .string("this_and_following"), "recurrence_id": .string("\(day(16))T09:00:00"),
-            "start_iso": .string("\(day(17))T09:00:00"), "timezone": .string("UTC"),
-        ], eventId: GoogleSeries.instanceId(day(14)), account: "series-tool-g-moved-card-rule", seed: seed)
-        let successor = r.calendar.event(
-            GoogleCalendarProvider.deterministicSplitEventId(masterId: GoogleSeries.id, recurrenceId: "\(day(21))T09:00:00"))
-        let written = try #require((successor?["recurrence"] as? [String])?.first, "no new part: \(r.calendar.writes); \(r.run.out)")
-        let shown = r.run.cards.first?.changes.first { $0.hasPrefix("repeat → ") }
-        #expect(shown == "repeat → " + written.dropFirst("RRULE:".count), "card \(shown ?? "none"), written \(written)")
-    }
-
-    @Test("Outlook: the card of a split onto another day shows the week start Graph writes for a series every other week")
-    func outlookSplitCardShowsTheWrittenWeekStart() async throws {
+    @Test("Outlook: a split onto another day of a series every other week turns the week start with the days")
+    func outlookSplitTurnsTheWeekStart() async throws {
         var series = GraphSeries.series()
         var recurrence = try #require(series["recurrence"] as? [String: Any])
         var pattern = try #require(recurrence["pattern"] as? [String: Any])
@@ -2026,15 +1956,14 @@ struct CalendarEditToolSeriesScopeTests {
         series["recurrence"] = recurrence
         let graph = FakeGraphCalendar([series, GraphSeries.occurrence(id: GraphSeries.first, at: GraphFixture.start),
                                        GraphSeries.occurrence(id: GraphSeries.later, at: GraphFixture.occurrenceStart)])
-        let r = try await outlookTool(graph, [
+        let r = try await outlookQueued(graph, [
+            "edit_scope": .string("this_and_following"), "recurrence_id": .string(GraphFixture.naive(GraphFixture.occurrenceStart)),
             "start_iso": .string(GraphFixture.naive(GraphFixture.occurrenceStart.addingTimeInterval(86_400))),
             "timezone": .string("UTC"),
         ], eventId: GraphSeries.later, account: "series-tool-x-card-wkst")
         let written = (graph.created.first?["recurrence"] as? [String: Any])?["pattern"] as? [String: Any]
         let first = try #require(written?["firstDayOfWeek"] as? String, "no new part: \(r.out)")
         #expect(first == "monday", "Graph's week start did not turn with the days: \(first)")
-        let shown = r.cards.first?.changes.first { $0.hasPrefix("repeat → ") } ?? ""
-        #expect(shown.hasSuffix(";WKST=MO"), "card \(shown), written week start \(first)")
     }
 
     /// A whole-number UTC offset (hours) for the series' zone, chosen from the device's own: two to
@@ -2083,8 +2012,8 @@ struct CalendarEditToolSeriesScopeTests {
         #expect(rows.isEmpty, "rows: \(reasons(rows))")
     }
 
-    @Test("Outlook: the card of a numbered split onto another day shows the count the new part is written with")
-    func outlookCountSplitCard() async throws {
+    @Test("Outlook: a numbered split onto another day writes the count that is left")
+    func outlookCountSplit() async throws {
         var series = GraphSeries.series()
         var recurrence = try #require(series["recurrence"] as? [String: Any])
         var range = try #require(recurrence["range"] as? [String: Any])
@@ -2094,20 +2023,17 @@ struct CalendarEditToolSeriesScopeTests {
         series["recurrence"] = recurrence
         let graph = FakeGraphCalendar([series, GraphSeries.occurrence(id: GraphSeries.first, at: GraphFixture.start),
                                        GraphSeries.occurrence(id: GraphSeries.later, at: GraphFixture.occurrenceStart)])
-        let r = try await outlookTool(graph, [
+        let r = try await outlookQueued(graph, [
+            "edit_scope": .string("this_and_following"), "recurrence_id": .string(GraphFixture.naive(GraphFixture.occurrenceStart)),
             "start_iso": .string(GraphFixture.naive(GraphFixture.occurrenceStart.addingTimeInterval(86_400))),
             "timezone": .string("UTC"),
         ], eventId: GraphSeries.later, account: "series-tool-x-card-count")
         let written = try #require(graph.created.first?["recurrence"], "no new part: \(r.out)")
         #expect(((written as? [String: Any])?["range"] as? [String: Any])?["numberOfOccurrences"] as? Int == 9, "written: \(written)")
-        let shown = r.cards.first?.changes.first { $0.hasPrefix("repeat → ") }
-        #expect(shown == (try shownRule(written)), "card \(shown ?? "none"), written \(written)")
-        #expect(r.cards.first?.changes.contains(CalendarToolHelpers.exceptionsResetNote) == true,
-                "card: \(r.cards.first?.changes ?? [])")
     }
 
-    @Test("Outlook: a split moved past the end date of its series is refused before the card, with nothing queued")
-    func outlookSplitPastTheSeriesEndIsRefusedBeforeTheCard() async throws {
+    @Test("Outlook: a split moved past the end date of its series is refused at the queue, with no new part")
+    func outlookSplitPastTheSeriesEndIsRefused() async throws {
         // The series ends on its second occurrence's date; that occurrence and the following ones
         // are moved two days on, past the end, in the series' zone and in UTC alike.
         var series = GraphSeries.series()
@@ -2119,30 +2045,17 @@ struct CalendarEditToolSeriesScopeTests {
         series["recurrence"] = recurrence
         let graph = FakeGraphCalendar([series, GraphSeries.occurrence(id: GraphSeries.first, at: GraphFixture.start),
                                        GraphSeries.occurrence(id: GraphSeries.later, at: GraphFixture.occurrenceStart)])
-        let r = try await outlookTool(graph, [
+        let r = try await outlookQueued(graph, [
+            "edit_scope": .string("this_and_following"), "recurrence_id": .string(GraphFixture.naive(GraphFixture.occurrenceStart)),
             "start_iso": .string(GraphFixture.naive(GraphFixture.occurrenceStart.addingTimeInterval(2 * 86_400))),
             "timezone": .string("UTC"),
         ], eventId: GraphSeries.later, account: "series-tool-x-past-end")
-        #expect(r.out.contains("NOT changed") && r.out.contains("already ends before it"), "\(r.out)")
-        #expect(r.cards.isEmpty, "a card was shown: \(r.cards.map(\.changes))")
-        #expect(r.queued.isEmpty, "queued: \(r.queued.map(\.argumentsJSON))")
+        #expect(r.queued.first?.status == PendingStatus.failed.rawValue, "\(r.out)")
         #expect(graph.created.isEmpty, "a new part was written: \(graph.created)")
     }
 
-    @Test("Outlook: the card of a split every week onto another day names no week start, as Graph's rule has none")
-    func outlookWeeklySplitCardHasNoWeekStart() async throws {
-        let graph = GraphSeries.calendar()
-        let r = try await outlookTool(graph, [
-            "start_iso": .string(GraphFixture.naive(GraphFixture.occurrenceStart.addingTimeInterval(86_400))),
-            "timezone": .string("UTC"),
-        ], eventId: GraphSeries.later, account: "series-tool-x-card-no-wkst")
-        let written = try #require(graph.created.first?["recurrence"], "no new part: \(r.out)")
-        let shown = r.cards.first?.changes.first { $0.hasPrefix("repeat → ") }
-        #expect(shown == (try shownRule(written)) && shown?.contains("WKST") == false, "card \(shown ?? "none"), written \(written)")
-    }
-
-    @Test("Outlook: an all-day series kept in a zone TabMail does not recognize, moved to another day, shows the turned repeat the write makes")
-    func outlookUnrecognizedRangeZoneCardShowsTheTurn() async throws {
+    @Test("Outlook: an all-day series kept in a zone TabMail does not recognize, moved to another day, turns its repeat")
+    func outlookUnrecognizedRangeZoneTurns() async throws {
         var series = GraphFixture.event(id: "ser-ad", online: false, recurring: true, allDay: true)
         var recurrence = try #require(series["recurrence"] as? [String: Any])
         var range = try #require(recurrence["range"] as? [String: Any])
@@ -2154,23 +2067,21 @@ struct CalendarEditToolSeriesScopeTests {
         first["originalStart"] = GraphFixture.allDayPlace(GraphFixture.utcDay(GraphFixture.start), in: "UTC")
         let graph = FakeGraphCalendar([series, first], zones: ["Custom Server Zone": utc])
         let next = GraphFixture.utcDay(GraphFixture.start.addingTimeInterval(86_400))
-        let r = try await outlookTool(graph, [
+        let r = try await outlookQueued(graph, [
             "edit_scope": .string("all"), "start_iso": .string("\(next)T00:00:00"), "timezone": .string("UTC"),
         ], eventId: "ser-ad-occ", account: "series-tool-x-card-unknown-zone")
         let written = graph.event("ser-ad")?["recurrence"] as? [String: Any]
         let names = ExchangeCalendarProvider.graphWeekdays
         let turned = names.firstIndex(of: GraphFixture.weekday(GraphFixture.start)).map { [names[($0 + 1) % names.count]] }
         #expect((written?["pattern"] as? [String: Any])?["daysOfWeek"] as? [String] == turned, "written: \(written ?? [:]); \(r.out)")
-        let shown = r.cards.first?.changes.first { $0.hasPrefix("repeat → ") }
-        #expect(shown != nil && shown == (try? shownRule(written)), "card \(shown ?? "none"), written \(written ?? [:])")
     }
 
-    @Test("CalDAV: the card of a numbered split onto another day shows the rule the new part is written with, its count what is left")
-    func calDAVSplitCardShowsTheWrittenRule() async throws {
+    @Test("CalDAV: a numbered split onto another day writes the new part's rule with the count that is left")
+    func calDAVSplitWritesTheCountLeft() async throws {
         let store = FakeCalDAVStore(servesETags: true)
         store.seed(path: "/cal/wk-c.ics", ics: calDAVSeries(
             uid: "wk-c", rule: "RRULE:FREQ=WEEKLY;COUNT=10;BYDAY=\(weekdayCode(day(0)))", tzid: "Etc/UTC"))
-        let r = try await calDAVTool(store, [
+        let r = try await calDAVQueued(store, [
             "edit_scope": .string("this_and_following"), "recurrence_id": .string("\(day(7))T09:00:00"),
             "start_iso": .string("\(day(8))T09:00:00"), "timezone": .string("UTC"),
         ], eventId: "/cal/wk-c.ics", account: "series-tool-c-card-count")
@@ -2178,16 +2089,12 @@ struct CalendarEditToolSeriesScopeTests {
         let written = try #require(part.flatMap { store.storedICS(path: $0) }?.components(separatedBy: "\r\n")
             .first { $0.hasPrefix("RRULE:") }, "no new part: \(r.out)")
         #expect(written == "RRULE:FREQ=WEEKLY;COUNT=9;BYDAY=\(weekdayCode(day(8)))", "written: \(written)")
-        let shown = r.cards.first?.changes.first { $0.hasPrefix("repeat → ") }
-        #expect(shown == "repeat → " + written.dropFirst("RRULE:".count), "card \(shown ?? "none"), written \(written)")
-        #expect(r.cards.first?.changes.contains(CalendarToolHelpers.exceptionsResetNote) == true,
-                "card: \(r.cards.first?.changes ?? [])")
     }
 
     /// A CalDAV series repeating by `rule` from day 0, its occurrence on day 14 deleted (an EXDATE),
     /// the one on day 21 changed to an hour later (an override) and an extra one added on day 17
-    /// (an RDATE), moved as a whole a day on through the edit tool, or edited by `arguments` when
-    /// given: the resource's lines after the write, and the run.
+    /// (an RDATE), moved as a whole a day on by an edit an earlier version queued, or edited by
+    /// `arguments` through the edit tool when given: the resource's lines after the write, and the run.
     private func calDAVMoveWithExceptions(rule: String, account: String, split: Bool = false,
                                           splitTo: String = "\(day(8))T09:00:00",
                                           arguments: [String: JSONValue]? = nil) async throws -> (lines: [String], run: ToolRun) {
@@ -2205,19 +2112,24 @@ struct CalendarEditToolSeriesScopeTests {
         store.seed(path: "/cal/wk-x.ics", ics: series)
         // A split is made at day 7 and moved to day 8; its new part is the resource the split PUT
         // besides the series.
-        let r = try await calDAVTool(store, arguments ?? (split ? [
-            "edit_scope": .string("this_and_following"), "recurrence_id": .string("\(day(7))T09:00:00"),
-            "start_iso": .string(splitTo), "timezone": .string("UTC"),
-        ] : [
-            "edit_scope": .string("all"), "recurrence_id": .string("\(day(0))T09:00:00"),
-            "start_iso": .string("\(day(1))T09:00:00"), "timezone": .string("UTC"),
-        ]), eventId: "/cal/wk-x.ics", account: account)
+        let eventId = "/cal/wk-x.ics"
+        let r = if let arguments {
+            try await calDAVTool(store, arguments, eventId: eventId, account: account)
+        } else {
+            try await calDAVQueued(store, split ? [
+                "edit_scope": .string("this_and_following"), "recurrence_id": .string("\(day(7))T09:00:00"),
+                "start_iso": .string(splitTo), "timezone": .string("UTC"),
+            ] : [
+                "edit_scope": .string("all"), "recurrence_id": .string("\(day(0))T09:00:00"),
+                "start_iso": .string("\(day(1))T09:00:00"), "timezone": .string("UTC"),
+            ], eventId: eventId, account: account)
+        }
         let path = split ? store.recordedPuts().first { $0.path != "/cal/wk-x.ics" }?.path : "/cal/wk-x.ics"
         return (path.flatMap { store.storedICS(path: $0) }?.components(separatedBy: "\r\n") ?? [], r)
     }
 
-    @Test("CalDAV: a new start from an occurrence moved past the series' end shows no reset note, writes no new part and answers with no new series")
-    func calDAVMovedPastTheEndCardAndAnswerMatchTheWrite() async throws {
+    @Test("CalDAV: a new start from an occurrence moved past the series' end writes no new part")
+    func calDAVMovedPastTheEndMakesNoPart() async throws {
         // Two occurrences; the second, day 7's, moved to day 10, past the series' last place.
         let series = calDAVSeries(uid: "pe-x", rule: "RRULE:FREQ=WEEKLY;COUNT=2", tzid: "Etc/UTC")
             .replacingOccurrences(of: "END:VCALENDAR", with: [
@@ -2228,17 +2140,17 @@ struct CalendarEditToolSeriesScopeTests {
             ].joined(separator: "\r\n"))
         let store = FakeCalDAVStore(servesETags: true)
         store.seed(path: "/cal/pe-x.ics", ics: series)
-        let r = try await calDAVTool(store, [
+        let r = try await calDAVQueued(store, [
             "edit_scope": .string("this_and_following"), "recurrence_id": .string("\(day(10))T09:00:00"),
             "start_iso": .string("\(day(10))T10:00:00"), "timezone": .string("UTC"),
         ], eventId: "/cal/pe-x.ics", account: "series-tool-c-past-end-card")
-        #expect(r.cards.count == 1 && r.cards.first?.changes.contains(CalendarToolHelpers.exceptionsResetNote) == false,
-                "card: \(r.cards.first?.changes ?? []); \(r.out)")
+        #expect(r.queued.isEmpty, "\(r.out)")
+        #expect(store.storedICS(path: "/cal/pe-x.ics")?.contains("DTSTART;TZID=Etc/UTC:\(compact(day(10)))T100000") == true,
+                "the named occurrence did not move: \(r.out)")
         #expect(store.recordedPuts().allSatisfy { $0.path == "/cal/pe-x.ics" }, "a new part was written: \(store.recordedPuts().map(\.path))")
-        #expect(!r.out.contains("new_series_event_id"), "\(r.out)")
     }
 
-    @Test("CalDAV: a whole series moved to another day with its rule's days resets every exception, as Google does, and the card says so")
+    @Test("CalDAV: a whole series moved to another day with its rule's days resets every exception, as Google does")
     func calDAVDayMoveResetsExceptions() async throws {
         // The deleted week comes back on its new day and the changed one's edit is dropped.
         let (lines, r) = try await calDAVMoveWithExceptions(
@@ -2250,8 +2162,6 @@ struct CalendarEditToolSeriesScopeTests {
         // moved the day on with the series' start, as every date tied to the start is.
         #expect(lines.contains { $0.hasPrefix("RDATE") && $0.hasSuffix(":\(compact(day(18)))T090000") },
                 "the added date was dropped: \(lines)")
-        #expect(r.cards.first?.changes.contains(CalendarToolHelpers.exceptionsResetNote) == true,
-                "card: \(r.cards.first?.changes ?? [])")
     }
 
     @Test("CalDAV: a whole series made all-day resets every occurrence changed or deleted on its own, keeps its added date, and the card says so")
@@ -2373,7 +2283,7 @@ struct CalendarEditToolSeriesScopeTests {
         #expect(!changes.contains(CalendarToolHelpers.exceptionsResetNote), "card: \(changes)")
     }
 
-    @Test("CalDAV: a split onto another day that turns its rule drops the new part's exceptions, and the card says so")
+    @Test("CalDAV: a split onto another day that turns its rule drops the new part's exceptions")
     func calDAVSplitDayMoveResetsExceptions() async throws {
         let (lines, r) = try await calDAVMoveWithExceptions(
             rule: "RRULE:FREQ=WEEKLY;BYDAY=\(weekdayCode(day(0)))", account: "series-tool-c-split-resets", split: true)
@@ -2384,23 +2294,18 @@ struct CalendarEditToolSeriesScopeTests {
         // Kept, moved the day on with the new part's start.
         #expect(lines.contains { $0.hasPrefix("RDATE") && $0.hasSuffix(":\(compact(day(18)))T090000") },
                 "the added date was dropped from the new part: \(lines)")
-        #expect(r.cards.first?.changes.contains(CalendarToolHelpers.exceptionsResetNote) == true,
-                "card: \(r.cards.first?.changes ?? [])")
     }
 
-    @Test("CalDAV: a split that does not turn its rule but moves the start (a new time on its own day) resets the new part's exceptions, and the card says so (#563)")
+    @Test("CalDAV: a split that does not turn its rule but moves the start (a new time on its own day) resets the new part's exceptions (#563)")
     func calDAVUnturnedSplitWithNewTimeResetsExceptions() async throws {
         let (lines, r) = try await calDAVMoveWithExceptions(
             rule: "RRULE:FREQ=WEEKLY;BYDAY=\(weekdayCode(day(0)))", account: "series-tool-c-split-unturned", split: true,
             splitTo: "\(day(7))T11:00:00")
         #expect(!lines.contains { $0.hasPrefix("EXDATE") || $0.hasPrefix("RECURRENCE-ID") },
                 "an exception was kept in the new part: \(lines); \(r.out)")
-        let changes = r.cards.first?.changes ?? []
-        #expect(changes.contains(CalendarToolHelpers.exceptionsResetNote) && !changes.contains { $0.hasPrefix("repeat → ") },
-                "card: \(changes)")
     }
 
-    @Test("CalDAV: a whole series named by position moved to another day keeps its rule and every exception, and the card names neither")
+    @Test("CalDAV: a whole series named by position moved to another day keeps its rule and every exception")
     func calDAVPositionalMoveKeepsExceptions() async throws {
         var cal = Calendar(identifier: .gregorian)
         cal.timeZone = utc
@@ -2410,16 +2315,13 @@ struct CalendarEditToolSeriesScopeTests {
         #expect(lines.contains(rule), "the rule changed: \(lines); \(r.out)")
         #expect(lines.contains { $0.hasPrefix("EXDATE") } && lines.contains { $0.hasPrefix("RECURRENCE-ID") },
                 "an exception was dropped: \(lines)")
-        let changes = r.cards.first?.changes ?? []
-        #expect(!changes.contains(CalendarToolHelpers.exceptionsResetNote) && !changes.contains { $0.hasPrefix("repeat → ") },
-                "card: \(changes)")
     }
 
     @Test("Google: a split onto another day at an occurrence moved from its place cuts at the next place after where it is, moves it where it is, and the new part starts as far from the cut (owner rule)")
     func splitAtAMovedOccurrenceOntoAnotherDayIsMadeAtItsPlace() async throws {
         let seed = GoogleSeries.calendar(rule: GoogleSeries.onItsWeekday).filter { $0["id"] as? String != GoogleSeries.later }
             + [GoogleSeries.moved(day(7), start: "\(day(9))T09:00:00", end: "\(day(9))T09:30:00")]
-        let r = try await googleTool([
+        let r = try await googleQueued([
             "edit_scope": .string("this_and_following"), "recurrence_id": .string("\(day(9))T09:00:00"),
             "start_iso": .string("\(day(10))T09:00:00"), "timezone": .string("UTC"),
         ], eventId: GoogleSeries.later, account: "series-tool-g-moved-split-days", seed: seed)
@@ -2436,11 +2338,11 @@ struct CalendarEditToolSeriesScopeTests {
     @Test("Outlook: a weekly series (its weekday named), named from a later occurrence and moved to another date, splits there onto the new weekday")
     func laterOccurrenceToAnotherDateTurnsTheDaysOnOutlook() async throws {
         let graph = GraphSeries.calendar()
-        let r = try await outlookTool(graph, [
+        let r = try await outlookQueued(graph, [
+            "edit_scope": .string("this_and_following"), "recurrence_id": .string(GraphFixture.naive(GraphFixture.occurrenceStart)),
             "start_iso": .string(GraphFixture.naive(GraphFixture.occurrenceStart.addingTimeInterval(86_400))),
             "timezone": .string("UTC"),
         ], eventId: GraphSeries.later, account: "series-tool-x-byday")
-        #expect(r.cards.count == 1 && r.queued.isEmpty, "cards \(r.cards.count) queued \(reasons(r.queued)); \(r.out)")
         let names = ExchangeCalendarProvider.graphWeekdays
         let own = GraphFixture.weekday(GraphFixture.start)
         let next = names.firstIndex(of: own).map { names[($0 + 1) % names.count] }
@@ -2470,13 +2372,11 @@ struct CalendarSeriesScopeResetNoteTests {
         #expect(r.calendar.seriesResets == 1, "the write did not reset the series: \(r.calendar.writes)")
     }
 
-    @Test("Google: a plain shift named from the first occurrence's id warns on the card, and the series is reset")
-    func googleFirstOccurrenceShiftWarnsAndResets() async throws {
-        let r = try await googleTool([
+    @Test("Google: a plain shift named from the first occurrence's id resets the series")
+    func googleFirstOccurrenceShiftResets() async throws {
+        let r = try await googleQueued([
             "start_iso": .string("\(day(1))T09:00:00"), "timezone": .string("UTC"),
         ], eventId: GoogleSeries.first, account: "series-note-g-first")
-        #expect(r.run.cards.first?.changes.contains(CalendarToolHelpers.ruleChangeResetNote) == true,
-                "card: \(r.run.cards.first?.changes ?? [])")
         #expect(r.calendar.seriesResets == 1, "the write did not reset the series: \(r.calendar.writes)")
     }
 
@@ -2600,8 +2500,8 @@ struct CalendarSeriesScopeResetNoteTests {
     /// A change between all-day and timed of every occurrence, or of a split's new part, changes the
     /// series as a whole and resets its occurrences changed or deleted on their own; one occurrence's
     /// own change of kind resets nothing.
-    @Test("Google: a change of kind warns on the card on every occurrence and on a split, never on one occurrence",
-          arguments: ["all", "this_and_following", "this_only"])
+    @Test("Google: a change of kind warns on the card on every occurrence, never on one occurrence",
+          arguments: ["all", "this_only"])
     func googleKindChangeWarns(_ scope: String) async throws {
         var arguments: [String: JSONValue] = [
             "edit_scope": .string(scope), "all_day": .bool(true), "timezone": .string("UTC"),
@@ -3335,7 +3235,7 @@ struct CalDAVSeriesScopeTests {
     }
 
     static let zoneCases: [ZoneCase] = Form.allCases.flatMap { form in
-        ["all", "this_and_following", "this_only"].flatMap { scope in
+        ["all", "this_only"].flatMap { scope in
             [false, true].compactMap { moves in
                 // The occurrence's own id with no recurrence_id names no occurrence for one scope.
                 form == .occurrenceId && scope != "all" ? nil : ZoneCase(form: form, scope: scope, moves: moves)
@@ -3378,7 +3278,7 @@ struct CalDAVSeriesScopeTests {
         let before = harness.http.recordedCalls().count
         let sink = H.ConfirmingSink(http: harness.http)
         let output = try await CalendarEventEditTool(context: ToolContext(db: harness.pool, translator: translator, deviceZone: fixture.zone)).execute(
-            arguments: arguments, invocation: ToolInvocation(uiSink: sink, sessionKey: session))
+            arguments: WhichOnesArguments.edit(arguments), invocation: ToolInvocation(uiSink: sink, sessionKey: session))
         let cards = await MainActor.run { sink.confirmations.count }
         #expect(cards == 0, "a card was shown: \(output)")
         // The output is JSON, which may write the zone's slash escaped (`Not\/AZone`): read the error.
@@ -3443,11 +3343,11 @@ struct DeletedAfterTheCardTests {
         let store = harness.store
         let sink = RecordingCardSink(beforeConfirming: { store.seed(path: W.seriesPath, ics: deleted) })
         let output = try await CalendarEventEditTool(context: ToolContext(db: harness.pool, translator: translator, deviceZone: fixture.zone)).execute(
-            arguments: [
+            arguments: WhichOnesArguments.edit([
                 "event_id": .string(String(numericId)), "edit_scope": .string("this_only"),
                 "recurrence_id": .string(OccurrenceFixture.naive(occurrence, fixture.zone)),
                 "title": .string("Retitled"), "timezone": .string(fixture.zone.identifier),
-            ],
+            ]),
             invocation: ToolInvocation(uiSink: sink, sessionKey: session))
         let cards = await sink.cards
         #expect(cards.count == 1, "no card: \(output)")
@@ -3579,7 +3479,6 @@ struct RewrittenAfterTheCardTests {
     static let cases = [
         Case(scope: "this_only", written: true),
         Case(scope: "all", written: false),
-        Case(scope: "this_and_following", written: false),
     ]
 
     @Test("rewritten between the card and the drain: after one drain nothing is queued, the next operation ran, and the edit is written (this_only) or retired",
@@ -3611,7 +3510,7 @@ struct RewrittenAfterTheCardTests {
         let store = harness.store
         let sink = RecordingCardSink(beforeConfirming: { store.seed(path: W.seriesPath, ics: rewritten.ics) })
         let output = try await CalendarEventEditTool(context: ToolContext(db: harness.pool, translator: translator, deviceZone: fixture.zone)).execute(
-            arguments: arguments, invocation: ToolInvocation(uiSink: sink, sessionKey: session))
+            arguments: WhichOnesArguments.edit(arguments), invocation: ToolInvocation(uiSink: sink, sessionKey: session))
         let cards = await sink.cards
         #expect(cards.count == 1, "\(entry.scope): no card, so the edit never reached the queue: \(output)")
 
@@ -3691,6 +3590,7 @@ enum ChangeKind: String, CaseIterable, CustomTestStringConvertible, Sendable {
     case dateWithRule
     var testDescription: String { rawValue }
     var namesDays: Bool { self != .datePlain }
+    var movesTheDate: Bool { self == .dateNamedDays || self == .datePlain || self == .dateWithRule }
 }
 
 /// How much of the series an edit changes, as its card says; `refused` before any card.
@@ -3718,37 +3618,27 @@ struct InvariantCase: CustomTestStringConvertible, Sendable {
     /// The oracle: what Google Calendar does with the edit, or that it is refused before the card.
     var expected: Extent {
         if state == .deleted { return .refused }
-        // The tool requires recurrence_id for one occurrence, or it and the following ones.
+        // No change from one date on, no repeat rule, and no other date for the whole series
+        // (`CalendarSeriesRefusal`).
+        if scope == "this_and_following" || kind == .dateWithRule { return .refused }
+        if scope == "all", kind.movesTheDate { return .refused }
+        // The tool requires recurrence_id for one occurrence.
         if form == .ownId, scope != "all" { return .refused }
         // Two occurrences start at that time: the series' id with it names neither.
         if form == .seriesIdAndStart, state == .movedOntoAnother { return .refused }
-        switch scope {
-        case "this_only":
-            return .one
-        case "this_and_following":
-            // A series on named days moved to another date moves its days with it, as Google
-            // Calendar does: the same extent as a series naming none.
-            switch state {
-            case .unmoved: return .fromHereOn
-            // From the first occurrence on is every occurrence: an edit of the whole series.
-            case .firstMoved: return .whole
-            // A split at a later occurrence moved from its place is made at its place and carries
-            // it, as Google Calendar does (#687).
-            case .movedFar, .movedOntoAnother: return .fromHereOn
-            case .deleted: return .refused
-            }
-        default:
-            switch kind {
-            case .rename, .timeOfDay: return .whole
-            case .dateNamedDays, .datePlain, .dateWithRule:
-                switch state {
-                case .unmoved: return .fromHereOn
-                case .firstMoved: return .whole
-                // A new date from a later occurrence is a split at its place (#687).
-                case .movedFar, .movedOntoAnother: return .fromHereOn
-                case .deleted: return .refused
-                }
-            }
+        return scope == "this_only" ? .one : .whole
+    }
+
+    /// The oracle for a change from one occurrence on that an earlier version queued: from the
+    /// first occurrence on is every occurrence; from a later one, moved from its place or not, is a
+    /// split (#687).
+    var expectedOfTheQueue: Extent { state == .firstMoved ? .whole : .fromHereOn }
+
+    /// The changes from one occurrence on that an earlier version's tool queued.
+    static func queued(states: [OccurrenceState]) -> [InvariantCase] {
+        all(states: states).filter {
+            $0.scope == "this_and_following" && $0.form != .ownId && $0.state != .deleted
+                && !($0.form == .seriesIdAndStart && $0.state == .movedOntoAnother)
         }
     }
 
@@ -3840,9 +3730,10 @@ struct GoogleSeriesScopeInvariantTests {
         let r = try await googleTool(invariantArguments(entry, now: now), eventId: eventId,
                                      account: "inv-g-\(entry.testDescription)", seed: seed)
         // A deleted occurrence is refused as one the edit names none of: the lookup finds no
-        // deleted occurrence. (Its own id with no recurrence_id is refused for one occurrence, or
-        // it and the following ones, by the tool's argument check first.)
-        if entry.state == .deleted, entry.form != .ownId || entry.scope == "all" {
+        // deleted occurrence. (Its own id with no recurrence_id is refused for one occurrence by
+        // the tool's argument check first, and what no calendar can be asked for before that.)
+        if entry.state == .deleted, entry.form != .ownId || entry.scope == "all",
+           entry.scope != "this_and_following", entry.kind != .dateWithRule {
             let error = (try? JSONSerialization.jsonObject(with: Data(r.run.out.utf8)) as? [String: Any])?["error"] as? String ?? ""
             let recurrenceId = entry.form == .ownId ? nil : GraphFixture.naive(now)
             #expect(error.contains(CalendarSeriesScope.namesNoOccurrence(recurrenceId)),
@@ -3875,23 +3766,38 @@ struct GoogleSeriesScopeInvariantTests {
             }
             #expect(instant(series?["start"]) == utcAt("\(day(0))T09:00:00") && series?["summary"] as? String == "Standup",
                     "\(label): the series changed")
-        case .fromHereOn:
-            // The cut is the first place at or after where the occurrence is now (owner rule); the
-            // new part is named by it and starts there, or as far from it as the typed start is
-            // from the occurrence.
-            let cutText = try #require([0, 7, 14, 21, 28, 35].map { "\(day($0))T09:00:00" }.first { (utcAt($0) ?? .distantPast) >= now })
-            let cut = try #require(utcAt(cutText))
-            let successor = r.calendar.event(GoogleCalendarProvider.deterministicSplitEventId(masterId: GoogleSeries.id, recurrenceId: cutText))
-            #expect(successor != nil, "\(label): no following part; writes \(r.calendar.writes)")
-            #expect(card.startDate == now, "\(label): the card shows \(card.startDate), the occurrence is at \(now)")
-            let typed = invariantArguments(entry, now: now)["start_iso"].flatMap { if case .string(let s) = $0 { utcAt(s) } else { nil } }
-            let expectedStart = typed.map { cut.addingTimeInterval($0.timeIntervalSince(now)) } ?? cut
-            #expect(instant(successor?["start"]) == expectedStart, "\(label): the following part starts \(successor?["start"] ?? "none")")
-            #expect((series?["recurrence"] as? [String])?.contains { $0.contains("UNTIL=") } == true, "\(label): the series was not capped")
-            #expect(instant(series?["start"]) == utcAt("\(day(0))T09:00:00"), "\(label): the earlier occurrences moved")
-        case .refused:
-            break
+        case .fromHereOn, .refused:
+            Issue.record("\(label): a change from here on got a card")
         }
+    }
+
+    @Test("the queue finishes a change from one occurrence on that an earlier version queued, in every state",
+          arguments: InvariantCase.queued(states: OccurrenceState.allCases))
+    func queuedChangeFromHereOnIsWritten(_ entry: InvariantCase) async throws {
+        let (seed, occurrenceId, nowText) = Self.seed(entry.state, rule: entry.kind.namesDays ? GoogleSeries.onItsWeekday : GoogleSeries.weekly)
+        let now = try #require(utcAt(nowText))
+        let arguments = invariantArguments(entry, now: now)
+        let r = try await googleQueued(arguments, eventId: entry.form == .seriesIdAndStart ? GoogleSeries.id : occurrenceId,
+                                       account: "inv-g-queue-\(entry.testDescription)", seed: seed)
+        let label = entry.testDescription
+        #expect(r.run.queued.isEmpty, "\(label): \(r.run.out)")
+        let series = r.calendar.event(GoogleSeries.id)
+        if entry.expectedOfTheQueue == .whole {
+            #expect(r.calendar.writes == ["PATCH \(GoogleSeries.id)"], "\(label): writes \(r.calendar.writes)")
+            return
+        }
+        // The cut is the first place at or after where the occurrence is now (owner rule); the
+        // new part is named by it and starts there, or as far from it as the typed start is
+        // from the occurrence.
+        let cutText = try #require([0, 7, 14, 21, 28, 35].map { "\(day($0))T09:00:00" }.first { (utcAt($0) ?? .distantPast) >= now })
+        let cut = try #require(utcAt(cutText))
+        let successor = r.calendar.event(GoogleCalendarProvider.deterministicSplitEventId(masterId: GoogleSeries.id, recurrenceId: cutText))
+        #expect(successor != nil, "\(label): no following part; writes \(r.calendar.writes)")
+        let typed = arguments["start_iso"].flatMap { if case .string(let s) = $0 { utcAt(s) } else { nil } }
+        let expectedStart = typed.map { cut.addingTimeInterval($0.timeIntervalSince(now)) } ?? cut
+        #expect(instant(successor?["start"]) == expectedStart, "\(label): the following part starts \(successor?["start"] ?? "none")")
+        #expect((series?["recurrence"] as? [String])?.contains { $0.contains("UNTIL=") } == true, "\(label): the series was not capped")
+        #expect(instant(series?["start"]) == utcAt("\(day(0))T09:00:00"), "\(label): the earlier occurrences moved")
     }
 }
 
@@ -3959,20 +3865,33 @@ struct ExchangeSeriesScopeInvariantTests {
                 #expect(instant(occurrence?["start"]) == start, "\(label): the occurrence starts \(occurrence?["start"] ?? "none")")
             }
             #expect(instant(series?["start"]) == instant(seriesBefore?["start"]), "\(label): the series moved")
-        case .fromHereOn:
-            #expect(graph.created.count == 1, "\(label): no following part")
-            #expect(card.startDate == now, "\(label): the card shows \(card.startDate), the occurrence is at \(now)")
-            // The new part starts at the first place at or after where the occurrence is now, or as
-            // far from it as the typed start is from the occurrence (owner rule).
-            let cut = try #require((0...5).map(Self.place).first { $0 >= now })
-            let typed = invariantArguments(entry, now: now)["start_iso"].flatMap { if case .string(let s) = $0 { utcAt(s) } else { nil } }
-            let expectedStart = typed.map { cut.addingTimeInterval($0.timeIntervalSince(now)) } ?? cut
-            #expect(instant(graph.created.first?["start"]) == expectedStart, "\(label): the following part starts \(graph.created.first?["start"] ?? "none")")
-            let range = (series?["recurrence"] as? [String: Any])?["range"] as? [String: Any]
-            #expect(range?["type"] as? String == "endDate", "\(label): the series was not capped")
-        case .refused:
-            break
+        case .fromHereOn, .refused:
+            Issue.record("\(label): a change from here on got a card")
         }
+    }
+
+    @Test("the queue finishes a change from one occurrence on that an earlier version queued, in every state Outlook holds",
+          arguments: InvariantCase.queued(states: OccurrenceState.allCases.filter { $0 != .movedOntoAnother }))
+    func queuedChangeFromHereOnIsWritten(_ entry: InvariantCase) async throws {
+        let (graph, occurrenceId, now) = Self.calendar(entry.state, daily: !entry.kind.namesDays)
+        let arguments = invariantArguments(entry, now: now)
+        let run = try await outlookQueued(graph, arguments, eventId: entry.form == .seriesIdAndStart ? "ser-1" : occurrenceId,
+                                          account: "inv-x-queue-\(entry.testDescription)")
+        let label = entry.testDescription
+        #expect(run.queued.isEmpty, "\(label): \(run.out)")
+        if entry.expectedOfTheQueue == .whole {
+            #expect(graph.created.isEmpty && !graph.patches("ser-1").isEmpty, "\(label): not a write of the series: \(graph.writes)")
+            return
+        }
+        #expect(graph.created.count == 1, "\(label): no following part")
+        // The new part starts at the first place at or after where the occurrence is now, or as
+        // far from it as the typed start is from the occurrence (owner rule).
+        let cut = try #require((0...5).map(Self.place).first { $0 >= now })
+        let typed = arguments["start_iso"].flatMap { if case .string(let s) = $0 { utcAt(s) } else { nil } }
+        let expectedStart = typed.map { cut.addingTimeInterval($0.timeIntervalSince(now)) } ?? cut
+        #expect(instant(graph.created.first?["start"]) == expectedStart, "\(label): the following part starts \(graph.created.first?["start"] ?? "none")")
+        let range = (graph.event("ser-1")?["recurrence"] as? [String: Any])?["range"] as? [String: Any]
+        #expect(range?["type"] as? String == "endDate", "\(label): the series was not capped")
     }
 }
 
@@ -5386,7 +5305,7 @@ struct SeriesLengthKeepsExceptionsTests {
     }
 
     /// Graph's series `ser-1` and its first occurrence and a later one, its range naming no zone.
-    private static func zonelessOutlookCalendar() throws -> FakeGraphCalendar {
+    fileprivate static func zonelessOutlookCalendar() throws -> FakeGraphCalendar {
         var series = GraphSeries.series()
         var recurrence = try #require(series["recurrence"] as? [String: Any])
         var range = try #require(recurrence["range"] as? [String: Any])
@@ -5857,12 +5776,8 @@ extension SeriesLengthKeepsExceptionsTests {
         return args
     }
 
-    @Test("Outlook: a new length with an earlier series end is a rule change, no length change: its card warns of the reset, and nothing is saved or put back")
+    @Test("Outlook: a new length with an earlier series end is a rule change, no length change: nothing is saved or put back")
     func outlookEarlierSeriesEndIsARuleChange() async throws {
-        let card = try await outlookTool(Self.outlookCalendarWithOneFile(), Self.endAndEarlierSeriesEnd, eventId: "ser-1",
-                                         account: "series-length-x-earlier-end-card")
-        #expect(card.cards.count == 1 && card.cards.first?.changes.contains(CalendarToolHelpers.ruleChangeResetNote) == true,
-                "cards \(card.cards.count): \(card.cards.first?.changes ?? []); \(card.out)")
         let graph = Self.outlookCalendarWithOneFile()
         let disk = SavedOnDevice()
         let rows = try await outlook(graph, eventId: "ser-1", Self.endAndEarlierSeriesEnd, account: "series-length-x-earlier-end",
@@ -5916,18 +5831,8 @@ extension SeriesLengthKeepsExceptionsTests {
          "recurrence": .dictionary(["freq": .string("WEEKLY"), "until": .string(seriesDay(week(n)))])]
     }
 
-    @Test("Outlook: an earlier last date alone keeps the changed and deleted occurrences, and its card counts the meetings it removes, not a reset")
+    @Test("Outlook: an earlier last date alone keeps the changed and deleted occurrences up to it")
     func outlookEarlierSeriesEndAloneKeepsExceptions() async throws {
-        let card = try await outlookTool(try Self.outlookSeriesEndingOnADate(), Self.seriesEndOnly(week: 3), eventId: "ser-1",
-                                         account: "series-end-only-card")
-        let changes = card.cards.first?.changes ?? []
-        let after = FixedDateFormat.formatter("MMMM d, yyyy", timeZone: GraphSeries.eventZone).string(from: Self.week(3))
-        // Weeks 4 (changed) and 5 (plain) are after the new last date; week 6 is deleted already.
-        #expect(card.cards.count == 1 && !changes.contains(CalendarToolHelpers.ruleChangeResetNote)
-                && !changes.contains(CalendarToolHelpers.exceptionsResetNote),
-                "cards \(card.cards.count): \(changes); \(card.out)")
-        #expect(changes.contains("2 meetings after \(after) are removed."), "card: \(changes)")
-
         let graph = try Self.outlookSeriesEndingOnADate()
         let disk = SavedOnDevice()
         let rows = try await outlook(graph, eventId: "ser-1", Self.seriesEndOnly(week: 3), account: "series-end-only",
@@ -5948,15 +5853,8 @@ extension SeriesLengthKeepsExceptionsTests {
         #expect(disk.files == 0 && disk.directories == 0, "saved: \(disk.counts.withLock { $0 })")
     }
 
-    @Test("Outlook: a later last date alone keeps every occurrence as it is, and its card names no reset and no removal")
+    @Test("Outlook: a later last date alone keeps every occurrence as it is")
     func outlookLaterSeriesEndAloneKeepsExceptions() async throws {
-        let card = try await outlookTool(try Self.outlookSeriesEndingOnADate(), Self.seriesEndOnly(week: 9), eventId: "ser-1",
-                                         account: "series-end-later-card")
-        let changes = card.cards.first?.changes ?? []
-        #expect(card.cards.count == 1 && !changes.contains(CalendarToolHelpers.ruleChangeResetNote)
-                && !changes.contains { $0.contains("removed") },
-                "cards \(card.cards.count): \(changes); \(card.out)")
-
         let graph = try Self.outlookSeriesEndingOnADate()
         let rows = try await outlook(graph, eventId: "ser-1", Self.seriesEndOnly(week: 9), account: "series-end-later")
         #expect(rows.isEmpty, "rows: \(reasons(rows))")
@@ -5966,15 +5864,8 @@ extension SeriesLengthKeepsExceptionsTests {
         #expect(graph.isDeletedOccurrence("ser-1-w2") && graph.isDeletedOccurrence("ser-1-w6"), "a deleted occurrence came back")
     }
 
-    @Test("Outlook: a new last date alone of a series stored under another name of its zone (the same instants) is a reset: its card warns of it, and still counts the meetings removed")
+    @Test("Outlook: a new last date alone of a series stored under another name of its zone (the same instants) is a reset")
     func outlookEarlierSeriesEndRelabelledIsAReset() async throws {
-        let card = try await outlookTool(try Self.outlookSeriesEndingOnADate(label: "America/Los_Angeles"), Self.seriesEndOnly(week: 3),
-                                         eventId: "ser-1", account: "series-end-relabel-card")
-        let changes = card.cards.first?.changes ?? []
-        let after = FixedDateFormat.formatter("MMMM d, yyyy", timeZone: GraphSeries.eventZone).string(from: Self.week(3))
-        #expect(card.cards.count == 1 && changes.contains(CalendarToolHelpers.ruleChangeResetNote)
-                && changes.contains("2 meetings after \(after) are removed."),
-                "cards \(card.cards.count): \(changes); \(card.out)")
         // The write labels the start with the series' range zone: the fake counts the relabel as a
         // moved time, which Graph resets on (a relabel alone is not measured).
         let graph = try Self.outlookSeriesEndingOnADate(label: "America/Los_Angeles")
@@ -6429,7 +6320,8 @@ private struct CheckedCalendar {
 /// Runs `calendar_event_delete` for `eventId` on `account` as `runTool` runs an edit, the device in
 /// UTC.
 private func runDeleteTool(_ arguments: [String: JSONValue], eventId: String, account: String,
-                           provider: any CalendarProvider) async throws -> ToolRun {
+                           provider: any CalendarProvider,
+                           chat: ChatPillState.Session? = nil) async throws -> ToolRun {
     let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
     var config = Configuration()
@@ -6452,18 +6344,18 @@ private func runDeleteTool(_ arguments: [String: JSONValue], eventId: String, ac
     let db = try TestDatabase.make()
     var args = arguments
     args["event_id"] = .string(CompoundEventId.make(accountId: account, eventId: eventId))
-    let sink = RecordingCardSink()
+    let sink = RecordingCardSink(chat: chat)
     let out: String
     var declined = false
     do {
         out = try await CalendarEventDeleteTool(context: ToolContext(db: db, translator: MockChatIdTranslator(), deviceZone: utc))
-            .execute(arguments: args, invocation: ToolInvocation(uiSink: sink, sessionKey: "series-delete-\(account)"))
+            .execute(arguments: WhichOnesArguments.delete(args), invocation: ToolInvocation(uiSink: sink, sessionKey: "series-delete-\(account)"))
     } catch let error as ToolDeclinedError {
         out = error.output
         declined = true
     }
     let queued = try await pool.read { try PendingCalendarOperation.fetchAll($0) }
-    return ToolRun(out: out, cards: await sink.cards, queued: queued, declined: declined)
+    return ToolRun(out: out, cards: await sink.cards, queued: queued, declined: declined, notes: await sink.notes)
 }
 
 @Suite("A series write the queue would refuse before writing is refused before its card, in the same words (#718)", .serialized, .processGlobalState)
@@ -6666,7 +6558,7 @@ struct SeriesWriteCheckedBeforeTheCardTests {
         }
     }
 
-    @Test("T5.1: a series write is refused before its card exactly when the queue's write refuses it before writing, in the same words; otherwise it gets its card and is written",
+    @Test("T5.1: a write of every occurrence is refused before its card exactly when the queue's write refuses it before writing, in the same words, and otherwise gets its card and is written; one from an occurrence on is refused by the tool whatever the queue would do",
           arguments: Row.allCases)
     func cardAgreesWithDrain(_ row: Row) async throws {
         let s = Self.scene(row)
@@ -6686,6 +6578,19 @@ struct SeriesWriteCheckedBeforeTheCardTests {
             ? try await runDeleteTool(s.arguments, eventId: s.eventId, account: account, provider: tool.provider)
             : try await runTool(s.arguments, eventId: s.eventId, account: account, provider: tool.provider)
 
+        // From one date on: never through the tool, and the queue still finishes or refuses one an
+        // earlier version queued.
+        if ["edit_scope", "delete_scope"].contains(where: { CalendarToolHelpers.stringArgOpt(s.queuedArguments, $0) == "this_and_following" }) {
+            #expect(r.cards.isEmpty && r.queued.isEmpty && tool.writes().isEmpty && r.out.contains("from one date on"),
+                    "\(row): cards \(r.cards.count) queued \(reasons(r.queued)) writes \(tool.writes()); \(r.out)")
+            if let refusal = s.refusal {
+                #expect(rows.count == 1 && rows.first?.failureReason?.contains(refusal) == true && queue.writes().isEmpty,
+                        "\(row): the queue: \(reasons(rows)) writes \(queue.writes())")
+            } else {
+                #expect(rows.isEmpty && !queue.writes().isEmpty, "\(row): the queue did not write it: \(reasons(rows)) \(queue.writes())")
+            }
+            return
+        }
         guard let refusal = s.refusal else {
             #expect(rows.isEmpty && !queue.writes().isEmpty, "\(row): the queue did not write it: \(reasons(rows)) \(queue.writes())")
             #expect(r.cards.count == 1 && r.queued.isEmpty && !tool.writes().isEmpty,
@@ -6756,166 +6661,7 @@ struct SeriesWriteCheckedBeforeTheCardTests {
 @Suite("An earlier last date of every occurrence: the card says how many meetings it removes, on every calendar (#718)", .serialized, .processGlobalState)
 struct SeriesEndRemovalCardTests {
 
-    /// The card line for `count` meetings after `last` (a `yyyy-MM-dd` date), every one when
-    /// `count` is nil.
-    private static func line(_ count: Int?, after last: String) throws -> String {
-        let date = try #require(FixedDateFormat.formatter("yyyy-MM-dd", timeZone: utc).date(from: last))
-        let shown = FixedDateFormat.formatter("MMMM d, yyyy", timeZone: utc).string(from: date)
-        switch count {
-        case nil: return "All meetings after \(shown) are removed."
-        case 1?: return "1 meeting after \(shown) is removed."
-        case let n?: return "\(n) meetings after \(shown) are removed."
-        }
-    }
-
-    /// A Google edit of every occurrence of `seed`'s series giving `recurrence`, and its card.
-    private static func googleCard(_ seed: [[String: Any]], _ recurrence: [String: JSONValue], account: String)
-        async throws -> (changes: [String], cards: Int, out: String) {
-        let r = try await googleTool([
-            "edit_scope": .string("all"), "timezone": .string("UTC"), "recurrence": .dictionary(recurrence),
-        ], eventId: GoogleSeries.id, account: account, seed: seed)
-        return (r.run.cards.first?.changes ?? [], r.run.cards.count, r.run.out)
-    }
-
-    @Test("Google: an occurrence moved 30 days past the stored end counts once, at its place in the series")
-    func googleFarMovedOccurrenceCountsOnceAtItsPlace() async throws {
-        let rule = "RRULE:FREQ=WEEKLY;UNTIL=\(compact(day(42)))T090000Z"
-        let card = try await Self.googleCard([
-            GoogleSeries.series(rule: rule), GoogleSeries.instance(day(0)), GoogleSeries.instance(day(21)),
-            GoogleSeries.moved(day(28), start: "\(day(58))T09:00:00", end: "\(day(58))T09:30:00"),
-            GoogleSeries.instance(day(35)), GoogleSeries.instance(day(42)),
-        ], ["freq": .string("WEEKLY"), "until": .string(day(21))], account: "series-end-g-far")
-        // Weeks 4 (moved to day 58), 5 and 6 are after the new last date.
-        let expected = try Self.line(3, after: day(21))
-        #expect(card.cards == 1 && card.changes.contains(expected), "card: \(card.changes); \(card.out)")
-    }
-
-    @Test("Google: a series ending after a count counts its occurrences up to the last one, less a deleted one")
-    func googleCountEndedSeries() async throws {
-        let card = try await Self.googleCard([
-            GoogleSeries.series(rule: "RRULE:FREQ=WEEKLY;COUNT=7"), GoogleSeries.instance(day(0)),
-            GoogleSeries.deleted(day(14)), GoogleSeries.instance(day(28)), GoogleSeries.deleted(day(35)),
-        ], ["freq": .string("WEEKLY"), "until": .string(day(21))], account: "series-end-g-count")
-        // Seven weekly occurrences end on day 42: weeks 4 and 6 are after the new last date, week 5 is deleted.
-        let expected = try Self.line(2, after: day(21))
-        #expect(card.cards == 1 && card.changes.contains(expected), "card: \(card.changes); \(card.out)")
-    }
-
-    @Test("Google: an edit ending the series after a count names the day of its last occurrence")
-    func googleEditGivingACount() async throws {
-        let rule = "RRULE:FREQ=WEEKLY;UNTIL=\(compact(day(42)))T090000Z"
-        let card = try await Self.googleCard([
-            GoogleSeries.series(rule: rule), GoogleSeries.instance(day(0)),
-        ], ["freq": .string("WEEKLY"), "count": .int(4)], account: "series-end-g-edit-count")
-        // The fourth occurrence is on day 21; weeks 4, 5 and 6 go.
-        let expected = try Self.line(3, after: day(21))
-        #expect(card.cards == 1 && card.changes.contains(expected), "card: \(card.changes); \(card.out)")
-    }
-
-    @Test("Google: a series with no end given one says every meeting after the new last date is removed")
-    func googleOpenSeriesGivenAnEnd() async throws {
-        let card = try await Self.googleCard([
-            GoogleSeries.series(rule: GoogleSeries.weekly), GoogleSeries.instance(day(0)),
-        ], ["freq": .string("WEEKLY"), "until": .string(day(21))], account: "series-end-g-open")
-        let expected = try Self.line(nil, after: day(21))
-        #expect(card.cards == 1 && card.changes.contains(expected), "card: \(card.changes); \(card.out)")
-    }
-
-    /// The whole refusal a series with dates added to it on their own (`RDATE`) gets for a new rule
-    /// that keeps an end (#880): it says plainly the change can't be made yet, and asks for no retry,
-    /// as a retry fails the same way every time. Full support is #881.
-    static let addedDatesRefusal = "calendar_event_edit failed: this repeating event has extra dates added outside its repeat pattern, and TabMail can't change the repeat pattern of such an event yet. The event was NOT changed."
-
-    /// The tool's error text in `out`, "" when there is none.
-    /// The tool's error text in `out`, "" when it answered with no error (a confirmed change).
-    private static func error(in out: String) -> String {
-        let answer = (try? JSONSerialization.jsonObject(with: Data(out.utf8))) as? [String: Any]
-        return answer?["error"] as? String ?? ""
-    }
-
-    struct AddedDatesCase: CustomTestStringConvertible, Sendable {
-        let name: String
-        let stored: String
-        let edited: [String: JSONValue]
-        var testDescription: String { name }
-    }
-
-    /// The three edits of #880 that change the rule and keep an end, on a series with an `RDATE`.
-    static let addedDatesCases: [AddedDatesCase] = [
-        AddedDatesCase(name: "an earlier end", stored: "RRULE:FREQ=WEEKLY;UNTIL=\(compact(day(42)))T090000Z",
-                       edited: ["freq": .string("WEEKLY"), "until": .string(day(21))]),
-        AddedDatesCase(name: "another weekday", stored: "RRULE:FREQ=WEEKLY;UNTIL=\(compact(day(42)))T090000Z",
-                       edited: ["freq": .string("WEEKLY"), "until": .string(day(42)), "byDay": .array([.string(weekdayCode(day(1)))])]),
-        AddedDatesCase(name: "a count turned into a date", stored: "RRULE:FREQ=WEEKLY;COUNT=7",
-                       edited: ["freq": .string("WEEKLY"), "until": .string(day(42))]),
-    ]
-
-    /// Every rule part the tool's fields express is one the expander places (a stored rule with any
-    /// other part is refused before this count, `storedOtherRefusal`), and a date added to the series
-    /// (`RDATE`) is one the rule does not place: refused before the card with its own plain message,
-    /// no "Retry" (#880).
-    @Test("Google: a series with a date added (RDATE) whose rule an edit changes keeping an end shows no card, queues nothing, and says plainly it can't be changed this way yet, with no Retry", arguments: Self.addedDatesCases)
-    func googleAddedDatesRefusedPlainly(_ c: AddedDatesCase) async throws {
-        var series = GoogleSeries.series(rule: c.stored)
-        series["recurrence"] = [c.stored, "RDATE:\(compact(day(31)))T090000Z"]
-        let r = try await googleTool([
-            "edit_scope": .string("all"), "timezone": .string("UTC"), "recurrence": .dictionary(c.edited),
-        ], eventId: GoogleSeries.id, account: "series-end-g-rdate", seed: [series, GoogleSeries.instance(day(0))])
-        let error = Self.error(in: r.run.out)
-        #expect(r.run.cards.isEmpty && r.run.queued.isEmpty, "cards \(r.run.cards.count) queued \(r.run.queued.count); \(r.run.out)")
-        #expect(error == Self.addedDatesRefusal && !error.contains("Retry"), "\(r.run.out)")
-    }
-
-    @Test("CalDAV: a series with a date added (RDATE) given an earlier end shows no card, writes nothing, and says plainly it can't be changed this way yet, with no Retry")
-    func calDAVAddedDatesRefusedPlainly() async throws {
-        let ics = [
-            "BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//TabMail//Test//EN",
-            "BEGIN:VEVENT", "UID:end-r", "DTSTAMP:\(compact(day(-14)))T000000Z",
-            "DTSTART:\(compact(day(0)))T090000Z", "DTEND:\(compact(day(0)))T093000Z",
-            "RRULE:FREQ=WEEKLY;UNTIL=\(compact(day(42)))T235959Z",
-            "RDATE:\(compact(day(31)))T090000Z",
-            "SUMMARY:Standup", "END:VEVENT", "END:VCALENDAR",
-        ].joined(separator: "\r\n")
-        let store = FakeCalDAVStore(servesETags: true)
-        store.seed(path: "/cal/end-r.ics", ics: ics)
-        let r = try await calDAVTool(store, [
-            "edit_scope": .string("all"), "timezone": .string("UTC"),
-            "recurrence": .dictionary(["freq": .string("WEEKLY"), "until": .string(day(21))]),
-        ], eventId: "/cal/end-r.ics", account: "series-end-c-rdate")
-        let error = Self.error(in: r.out)
-        #expect(r.cards.isEmpty && r.queued.isEmpty && store.recordedPuts().isEmpty, "cards \(r.cards.count) queued \(r.queued.count); \(r.out)")
-        #expect(error == Self.addedDatesRefusal && !error.contains("Retry"), "\(r.out)")
-    }
-
-    /// Only the added-dates case has its own message: any other reason the count can't be worked
-    /// out (here a date excluded from the series that can't be read) still gets the generic one,
-    /// with its reason and the retry.
-    @Test("Google: another reason the count can't be worked out (an unreadable EXDATE) keeps the generic message and its Retry")
-    func googleOtherUnreadableKeepsTheGenericMessage() async throws {
-        let rule = "RRULE:FREQ=WEEKLY;UNTIL=\(compact(day(42)))T090000Z"
-        var series = GoogleSeries.series(rule: rule)
-        series["recurrence"] = [rule, "EXDATE:NOTADATE"]
-        let card = try await Self.googleCard([
-            series, GoogleSeries.instance(day(0)),
-        ], ["freq": .string("WEEKLY"), "until": .string(day(21))], account: "series-end-g-unreadable")
-        let error = Self.error(in: card.out)
-        #expect(card.cards == 0 && error == "calendar_event_edit failed: could not read the repeating event to check this change (a date excluded from the repeating event can't be read). The event was NOT changed. Retry.", "\(card.out)")
-    }
-
-    @Test("Google: a rename that re-sends the stored end of a series with a date added (RDATE) shows its card with no removal line: nothing the count would need is read")
-    func googleRenameOfASeriesWithAnAddedDateGoesThrough() async throws {
-        let rule = "RRULE:FREQ=WEEKLY;UNTIL=\(compact(day(42)))T090000Z"
-        var series = GoogleSeries.series(rule: rule)
-        series["recurrence"] = [rule, "RDATE:\(compact(day(31)))T090000Z"]
-        let r = try await googleTool([
-            "edit_scope": .string("all"), "timezone": .string("UTC"), "title": .string("Retitled"),
-            "recurrence": .dictionary(["freq": .string("WEEKLY"), "until": .string(day(42))]),
-        ], eventId: GoogleSeries.id, account: "series-end-g-rdate-rename", seed: [series, GoogleSeries.instance(day(0))])
-        let changes = r.run.cards.first?.changes ?? []
-        #expect(r.run.cards.count == 1 && !changes.contains { $0.contains("removed") }, "card: \(changes); \(r.run.out)")
-    }
-
-    @Test("Outlook: a rename that re-sends the stored count of a timed series whose zone can't be read shows its card with no removal line, and is written")
+    @Test("Outlook: a rename that re-sends the stored count of a timed series whose zone can't be read is written")
     func outlookRenameOfAZonelessSeriesGoesThrough() async throws {
         var series = GraphSeries.series()
         var recurrence = try #require(series["recurrence"] as? [String: Any])
@@ -6928,12 +6674,11 @@ struct SeriesEndRemovalCardTests {
         let weekday = try #require((recurrence["pattern"] as? [String: Any])?["daysOfWeek"] as? [String]).first ?? ""
         let codes = ["sunday": "SU", "monday": "MO", "tuesday": "TU", "wednesday": "WE", "thursday": "TH", "friday": "FR", "saturday": "SA"]
         let graph = FakeGraphCalendar([series, GraphSeries.occurrence(id: GraphSeries.first, at: GraphFixture.start)])
-        let r = try await outlookTool(graph, [
+        let r = try await outlookQueued(graph, [
             "edit_scope": .string("all"), "timezone": .string("UTC"), "title": .string("Retitled"),
             "recurrence": .dictionary(["freq": .string("WEEKLY"), "count": .int(6), "byDay": .array([.string(codes[weekday] ?? "")])]),
         ], eventId: "ser-1", account: "series-end-o-zoneless-rename")
-        let changes = r.cards.first?.changes ?? []
-        #expect(r.cards.count == 1 && !changes.contains { $0.contains("removed") }, "card: \(changes); \(r.out)")
+        #expect(r.queued.isEmpty, "\(r.out)")
         #expect(graph.event("ser-1")?["subject"] as? String == "Retitled", "the series: \(graph.event("ser-1") ?? [:])")
     }
 
@@ -6968,107 +6713,7 @@ struct SeriesEndRemovalCardTests {
         #expect(CalendarSeriesEndRemoval.mayEndEarlier(stored: c.stored, edited: c.edited) == c.mayEndEarlier)
     }
 
-    @Test("Google: an earlier UNTIL counts the occurrences after it by their place, a moved one included and a deleted one not, with no reset note (an end-only change keeps them)")
-    func googleCardCountsTheMeetingsRemoved() async throws {
-        let rule = "RRULE:FREQ=WEEKLY;UNTIL=\(compact(day(42)))T090000Z"
-        let seed: [[String: Any]] = [
-            GoogleSeries.series(rule: rule), GoogleSeries.instance(day(0)),
-            GoogleSeries.moved(day(7), start: "\(day(7))T11:00:00", end: "\(day(7))T11:30:00"),
-            GoogleSeries.deleted(day(14)), GoogleSeries.instance(day(21)),
-            GoogleSeries.moved(day(28), start: "\(day(28))T11:00:00", end: "\(day(28))T11:30:00"),
-            GoogleSeries.instance(day(35)), GoogleSeries.deleted(day(42)),
-        ]
-        let r = try await googleTool([
-            "edit_scope": .string("all"), "timezone": .string("UTC"),
-            "recurrence": .dictionary(["freq": .string("WEEKLY"), "until": .string(day(21))]),
-        ], eventId: GoogleSeries.id, account: "series-end-g-card", seed: seed)
-        let changes = r.run.cards.first?.changes ?? []
-        let removal = try Self.line(2, after: day(21))
-        #expect(r.run.cards.count == 1 && changes.contains(removal)
-                && !changes.contains(CalendarToolHelpers.ruleChangeResetNote), "card: \(changes); \(r.run.out)")
-    }
-
-    @Test("Google: a series ending after a count given an earlier UNTIL shows the removal line and no reset note (an end-only change keeps them)")
-    func googleCountGivenAnEarlierUntilKeepsThem() async throws {
-        let r = try await googleTool([
-            "edit_scope": .string("all"), "timezone": .string("UTC"),
-            "recurrence": .dictionary(["freq": .string("WEEKLY"), "until": .string(day(21))]),
-        ], eventId: GoogleSeries.id, account: "series-end-g-count-until", seed: [
-            GoogleSeries.series(rule: "RRULE:FREQ=WEEKLY;COUNT=8"), GoogleSeries.instance(day(0)),
-            GoogleSeries.moved(day(7), start: "\(day(7))T11:00:00", end: "\(day(7))T11:30:00"),
-        ])
-        let changes = r.run.cards.first?.changes ?? []
-        // Eight weekly occurrences end on day 49: weeks 4 to 7 are after the new last date.
-        let removal = try Self.line(4, after: day(21))
-        #expect(r.run.cards.count == 1 && changes.contains(removal)
-                && !changes.contains(CalendarToolHelpers.ruleChangeResetNote), "card: \(changes); \(r.run.out)")
-    }
-
-    @Test("Google: an earlier UNTIL that also changes the pattern still says changed occurrences may be reset")
-    func googleEarlierEndWithANewPatternResets() async throws {
-        let rule = "RRULE:FREQ=WEEKLY;UNTIL=\(compact(day(42)))T090000Z"
-        let r = try await googleTool([
-            "edit_scope": .string("all"), "timezone": .string("UTC"),
-            "recurrence": .dictionary(["freq": .string("WEEKLY"), "interval": .int(2), "until": .string(day(21))]),
-        ], eventId: GoogleSeries.id, account: "series-end-g-pattern", seed: [
-            GoogleSeries.series(rule: rule), GoogleSeries.instance(day(0)),
-            GoogleSeries.moved(day(7), start: "\(day(7))T11:00:00", end: "\(day(7))T11:30:00"),
-        ])
-        let changes = r.run.cards.first?.changes ?? []
-        #expect(r.run.cards.count == 1 && changes.contains(CalendarToolHelpers.ruleChangeResetNote), "card: \(changes); \(r.run.out)")
-    }
-
-    @Test("Google: a later UNTIL shows no removal line")
-    func googleLaterEndHasNoLine() async throws {
-        let rule = "RRULE:FREQ=WEEKLY;UNTIL=\(compact(day(14)))T090000Z"
-        let r = try await googleTool([
-            "edit_scope": .string("all"), "timezone": .string("UTC"),
-            "recurrence": .dictionary(["freq": .string("WEEKLY"), "until": .string(day(35))]),
-        ], eventId: GoogleSeries.id, account: "series-end-g-later", seed: [
-            GoogleSeries.series(rule: rule), GoogleSeries.instance(day(0)), GoogleSeries.instance(day(7)), GoogleSeries.instance(day(14)),
-        ])
-        let changes = r.run.cards.first?.changes ?? []
-        #expect(r.run.cards.count == 1 && !changes.contains { $0.contains("removed") }, "card: \(changes); \(r.run.out)")
-    }
-
-    @Test("CalDAV, on a calendar other than the default one: an earlier UNTIL counts the occurrences after it by their place, one moved far included, an EXDATE and a cancelled one not, beside the reset note")
-    func calDAVCardCountsTheMeetingsRemoved() async throws {
-        let zone = "America/New_York"
-        func at(_ d: String, _ time: String) -> String { "TZID=\(zone):\(compact(d))T\(time)" }
-        let ics = [
-            "BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//TabMail//Test//EN",
-            "BEGIN:VEVENT", "UID:end-c", "DTSTAMP:\(compact(day(-14)))T000000Z",
-            "DTSTART;\(at(day(0), "090000"))", "DTEND;\(at(day(0), "093000"))",
-            "RRULE:FREQ=WEEKLY;UNTIL=\(compact(day(42)))T235959Z",
-            "EXDATE;\(at(day(14), "090000")),\(compact(day(42)))T090000",
-            "SUMMARY:Standup", "END:VEVENT",
-            "BEGIN:VEVENT", "UID:end-c", "DTSTAMP:\(compact(day(-14)))T000000Z",
-            "RECURRENCE-ID;\(at(day(7), "090000"))", "DTSTART;\(at(day(7), "110000"))", "DTEND;\(at(day(7), "113000"))",
-            "SUMMARY:Moved", "END:VEVENT",
-            "BEGIN:VEVENT", "UID:end-c", "DTSTAMP:\(compact(day(-14)))T000000Z",
-            "RECURRENCE-ID;\(at(day(28), "090000"))", "DTSTART;\(at(day(58), "110000"))", "DTEND;\(at(day(58), "113000"))",
-            "SUMMARY:Moved far", "END:VEVENT",
-            "BEGIN:VEVENT", "UID:end-c", "DTSTAMP:\(compact(day(-14)))T000000Z",
-            "RECURRENCE-ID;\(at(day(35), "090000"))", "DTSTART;\(at(day(35), "090000"))", "DTEND;\(at(day(35), "093000"))",
-            "STATUS:CANCELLED", "SUMMARY:Standup", "END:VEVENT",
-            "END:VCALENDAR",
-        ].joined(separator: "\r\n")
-        let store = FakeCalDAVStore(servesETags: true)
-        // The series is on a calendar other than the account's default one.
-        store.seed(path: "/cal/other/end-c.ics", ics: ics)
-        let r = try await calDAVTool(store, [
-            "edit_scope": .string("all"), "timezone": .string(zone),
-            "recurrence": .dictionary(["freq": .string("WEEKLY"), "until": .string(day(21))]),
-        ], eventId: "/cal/other/end-c.ics", account: "series-end-c-card", defaultCalendar: "/cal/main/")
-        let changes = r.cards.first?.changes ?? []
-        // After the new last date: week 4 (moved 30 days on), week 5 (cancelled on its own) and
-        // week 6 (an EXDATE): only week 4 counts.
-        let removal = try Self.line(1, after: day(21))
-        #expect(r.cards.count == 1 && changes.contains(removal)
-                && changes.contains(CalendarToolHelpers.ruleChangeResetNote), "card: \(changes); \(r.out)")
-    }
-
-    @Test("CalDAV: an earlier end drops, in the one PUT, the changed occurrences placed after the new last date, moved before it or not moved, keeps one placed before it but moved past it, and the card counts by place")
+    @Test("CalDAV: an earlier end drops, in the one PUT, the changed occurrences placed after the new last date, moved before it or not moved, keeps one placed before it but moved past it")
     func calDAVEarlierEndDropsOverridesPlacedAfterIt() async throws {
         let zone = "America/New_York"
         func at(_ d: String, _ time: String) -> String { "TZID=\(zone):\(compact(d))T\(time)" }
@@ -7093,14 +6738,11 @@ struct SeriesEndRemovalCardTests {
             + ["END:VCALENDAR"]).joined(separator: "\r\n")
         let store = FakeCalDAVStore(servesETags: true)
         store.seed(path: "/cal/end-x.ics", ics: ics)
-        let r = try await calDAVTool(store, [
+        let r = try await calDAVQueued(store, [
             "edit_scope": .string("all"), "timezone": .string(zone),
             "recurrence": .dictionary(["freq": .string("WEEKLY"), "until": .string(day(21))]),
         ], eventId: "/cal/end-x.ics", account: "series-end-c-drop")
-        let changes = r.cards.first?.changes ?? []
-        // Placed after day 21: day 28 (b), day 35 and day 42; day 14 (a) is placed before it.
-        let expected = try Self.line(3, after: day(21))
-        #expect(r.cards.count == 1 && changes.contains(expected), "card: \(changes); \(r.out)")
+        #expect(r.queued.isEmpty, "\(r.out)")
         let puts = store.recordedPuts()
         #expect(puts.count == 1, "one PUT expected, got \(puts.map(\.path))")
         let lines = (store.storedICS(path: "/cal/end-x.ics") ?? "").components(separatedBy: "\r\n")
@@ -7309,7 +6951,7 @@ private enum AddedDateSeries {
 struct SplitAtAnAddedDateTests {
 
     /// #880's plain message, the one text every refusal of a series with added dates gives.
-    private static let refusal = SeriesEndRemovalCardTests.addedDatesRefusal
+    private static let refusal = "calendar_event_edit failed: this repeating event has extra dates added outside its repeat pattern, and TabMail can't change the repeat pattern of such an event yet. The event was NOT changed."
 
     /// The tool's error text in `out`, "" when it answered with no error (a confirmed change).
     private static func error(in out: String) -> String {
@@ -7350,26 +6992,6 @@ struct SplitAtAnAddedDateTests {
 
     // MARK: Google
 
-    @Test("Google: a change from a date added outside the repeat pattern on shows no card, writes nothing, and says #880's plain message")
-    func googleCutNamedAtTheAddedDateIsRefused() async throws {
-        let r = try await googleTool(Self.rename("\(day(16))T09:00:00"), eventId: GoogleSeries.instanceId(day(16)),
-                                     account: "added-date-g-named", seed: AddedDateSeries.google([GoogleSeries.instance(day(16))]))
-        #expect(r.run.cards.isEmpty && r.run.queued.isEmpty && r.calendar.writes.isEmpty,
-                "cards \(r.run.cards.count) queued \(r.run.queued.count); \(Self.written(r.calendar)); \(r.run.out)")
-        #expect(Self.error(in: r.run.out) == Self.refusal, "\(r.run.out)")
-    }
-
-    @Test("Google: a change named at a moved meeting whose cut lands on the added date shows no card and writes nothing")
-    func googleMovedSplitCutAtTheAddedDateIsRefused() async throws {
-        // Day 14's meeting moved to day 15: the first place at or after it is the added day 16.
-        let seed = AddedDateSeries.google([GoogleSeries.moved(day(14), start: "\(day(15))T09:00:00", end: "\(day(15))T09:30:00")])
-        let r = try await googleTool(Self.rename("\(day(15))T09:00:00"), eventId: GoogleSeries.instanceId(day(14)),
-                                     account: "added-date-g-moved", seed: seed)
-        #expect(r.run.cards.isEmpty && r.run.queued.isEmpty && r.calendar.writes.isEmpty,
-                "cards \(r.run.cards.count) queued \(r.run.queued.count); \(Self.written(r.calendar)); \(r.run.out)")
-        #expect(Self.error(in: r.run.out) == Self.refusal, "\(r.run.out)")
-    }
-
     @Test("Google: the queued write refuses a cut on the added date too, named there or at a moved meeting, nothing written", arguments: [false, true])
     func googleQueuedSplitAtTheAddedDateIsRefused(_ moved: Bool) async throws {
         let seed = moved
@@ -7386,7 +7008,7 @@ struct SplitAtAnAddedDateTests {
 
     @Test("Google: a change from a regular meeting of a series with an added date on is written, and its two parts show the series' meetings")
     func googleSplitAtARegularMeetingKeepsTheMeetings() async throws {
-        let r = try await googleTool(Self.rename("\(day(14))T09:00:00"), eventId: GoogleSeries.instanceId(day(14)),
+        let r = try await googleQueued(Self.rename("\(day(14))T09:00:00"), eventId: GoogleSeries.instanceId(day(14)),
                                      account: "added-date-g-regular", seed: AddedDateSeries.google([GoogleSeries.instance(day(14))]))
         let partId = GoogleCalendarProvider.deterministicSplitEventId(masterId: GoogleSeries.id, recurrenceId: "\(day(14))T09:00:00")
         let part = AddedDateSeries.meetings(google: r.calendar.event(partId))
@@ -7398,16 +7020,6 @@ struct SplitAtAnAddedDateTests {
     }
 
     // MARK: A move of the following meetings (owner ruling 2026-11-14)
-
-    @Test("Google: a move to a new time or day from a regular meeting, with a date added after it, shows no card, writes nothing, and says #880's plain message: Google would leave the added date where it was",
-          arguments: ["\(day(14))T10:00:00", "\(day(15))T09:00:00"])
-    func googleMoveLeavingAnAddedDateBehindIsRefused(_ start: String) async throws {
-        let r = try await googleTool(Self.move(to: start), eventId: GoogleSeries.instanceId(day(14)),
-                                     account: "added-date-g-move-\(start.filter(\.isNumber))", seed: AddedDateSeries.google([GoogleSeries.instance(day(14))]))
-        #expect(r.run.cards.isEmpty && r.run.queued.isEmpty && r.calendar.writes.isEmpty,
-                "\(start): cards \(r.run.cards.count) queued \(r.run.queued.count); \(Self.written(r.calendar)); \(r.run.out)")
-        #expect(Self.error(in: r.run.out) == Self.refusal, "\(start): \(r.run.out)")
-    }
 
     @Test("Google: the queued write refuses that move too, nothing written")
     func googleQueuedMoveLeavingAnAddedDateBehindIsRefused() async throws {
@@ -7425,12 +7037,11 @@ struct SplitAtAnAddedDateTests {
         // a split that moves the start keeps the series' `UNTIL` as stored on Google.
         let rule = "RRULE:FREQ=WEEKLY;UNTIL=\(compact(day(42)))T235959Z"
         let seed = AddedDateSeries.google([GoogleSeries.instance(day(14))], recurrence: [rule, "RDATE:\(compact(day(3)))T090000Z"])
-        let r = try await googleTool(Self.move(to: "\(day(14))T10:00:00"), eventId: GoogleSeries.instanceId(day(14)),
+        let r = try await googleQueued(Self.move(to: "\(day(14))T10:00:00"), eventId: GoogleSeries.instanceId(day(14)),
                                      account: "added-date-g-move-before", seed: seed)
         let partId = GoogleCalendarProvider.deterministicSplitEventId(masterId: GoogleSeries.id, recurrenceId: "\(day(14))T09:00:00")
         let part = AddedDateSeries.meetings(google: r.calendar.event(partId))
         let series = AddedDateSeries.meetings(google: r.calendar.event(GoogleSeries.id))
-        #expect(r.run.queued.isEmpty && Self.error(in: r.run.out).isEmpty, "rows: \(reasons(r.run.queued)); \(r.run.out)")
         #expect(part == Self.following(at: "10", [14, 21, 28, 35, 42]), "the new part shows \(AddedDateSeries.describe(part))")
         #expect(series == Self.following(at: "09", [0, 3, 7]), "the series shows \(AddedDateSeries.describe(series))")
     }
@@ -7439,44 +7050,27 @@ struct SplitAtAnAddedDateTests {
     func calDAVMoveMovesTheAddedDate() async throws {
         let store = FakeCalDAVStore(servesETags: true)
         store.seed(path: AddedDateSeries.path, ics: AddedDateSeries.calDAV())
-        let r = try await calDAVTool(store, Self.move(to: "\(day(14))T10:00:00"), eventId: AddedDateSeries.path,
+        let r = try await calDAVQueued(store, Self.move(to: "\(day(14))T10:00:00"), eventId: AddedDateSeries.path,
                                      account: "added-date-c-move")
         let created = try #require(store.recordedPuts().first { $0.ifNoneMatch == "*" }?.path, "no new part: \(Self.written(store)); \(r.out)")
         let part = AddedDateSeries.meetings(ics: store.storedICS(path: created) ?? "", href: created)
         let series = AddedDateSeries.meetings(ics: store.storedICS(path: AddedDateSeries.path) ?? "", href: AddedDateSeries.path)
-        #expect(Self.error(in: r.out).isEmpty, "\(r.out)")
         #expect(part == Self.following(at: "10", [14, 16, 21, 28, 35, 42]), "the new part shows \(AddedDateSeries.describe(part))")
         #expect(series == Self.following(at: "09", [0, 7]), "the series shows \(AddedDateSeries.describe(series))")
     }
 
-    @Test("Google: a split that makes the following meetings all-day, with a date added after the cut, is refused in #880's plain message before the card and at the queue, nothing written")
+    @Test("Google: a split that makes the following meetings all-day, with a date added after the cut, is refused in #880's plain message at the queue, nothing written")
     func googleKindChangeLeavingAnAddedDateBehindIsRefused() async throws {
         let args: [String: JSONValue] = [
             "edit_scope": .string("this_and_following"), "recurrence_id": .string("\(day(14))T09:00:00"),
             "all_day": .bool(true), "start_iso": .string(day(14)), "end_iso": .string(day(15)), "timezone": .string("UTC"),
         ]
         let seed = AddedDateSeries.google([GoogleSeries.instance(day(14))])
-        let r = try await googleTool(args, eventId: GoogleSeries.instanceId(day(14)), account: "added-date-g-kind", seed: seed)
-        #expect(r.run.cards.isEmpty && r.run.queued.isEmpty && r.calendar.writes.isEmpty,
-                "cards \(r.run.cards.count) queued \(r.run.queued.count); \(Self.written(r.calendar)); \(r.run.out)")
-        #expect(Self.error(in: r.run.out) == Self.refusal, "\(r.run.out)")
         let q = try await google(seed, eventId: GoogleSeries.instanceId(day(14)), args, account: "added-date-g-kind-queue")
         #expect(q.calendar.writes.isEmpty, "\(Self.written(q.calendar))")
         #expect(q.rows.count == 1 && q.rows.first?.status == PendingStatus.failed.rawValue
                 && q.rows.first?.failureReason?.contains(CalendarSeriesEndRemoval.AddedDates().localizedDescription) == true,
                 "rows: \(reasons(q.rows))")
-    }
-
-    @Test("Google: a move of the following meetings is refused even when the added date after the cut was deleted (EXDATE): the new part's reset drops its excluded dates, so the deleted meeting would come back at the old time")
-    func googleMoveWithACancelledAddedDateAfterTheCutIsRefused() async throws {
-        let seed = AddedDateSeries.google(
-            [GoogleSeries.instance(day(14))],
-            recurrence: [AddedDateSeries.rule, AddedDateSeries.added, "EXDATE:\(compact(day(16)))T090000Z"])
-        let r = try await googleTool(Self.move(to: "\(day(14))T10:00:00"), eventId: GoogleSeries.instanceId(day(14)),
-                                     account: "added-date-g-move-cancelled", seed: seed)
-        #expect(r.run.cards.isEmpty && r.run.queued.isEmpty && r.calendar.writes.isEmpty,
-                "cards \(r.run.cards.count) queued \(r.run.queued.count); \(Self.written(r.calendar)); \(r.run.out)")
-        #expect(Self.error(in: r.run.out) == Self.refusal, "\(r.run.out)")
     }
 
     @Test("Google: a new length of the following meetings alone, with a date added after the cut, is written: the added date keeps its start and takes the new length")
@@ -7485,12 +7079,11 @@ struct SplitAtAnAddedDateTests {
             "edit_scope": .string("this_and_following"), "recurrence_id": .string("\(day(14))T09:00:00"),
             "end_iso": .string("\(day(14))T10:00:00"), "timezone": .string("UTC"),
         ]
-        let r = try await googleTool(args, eventId: GoogleSeries.instanceId(day(14)), account: "added-date-g-length",
+        let r = try await googleQueued(args, eventId: GoogleSeries.instanceId(day(14)), account: "added-date-g-length",
                                      seed: AddedDateSeries.google([GoogleSeries.instance(day(14))]))
         let partId = GoogleCalendarProvider.deterministicSplitEventId(masterId: GoogleSeries.id, recurrenceId: "\(day(14))T09:00:00")
         let part = AddedDateSeries.meetings(google: r.calendar.event(partId))
         let series = AddedDateSeries.meetings(google: r.calendar.event(GoogleSeries.id))
-        #expect(r.run.queued.isEmpty && Self.error(in: r.run.out).isEmpty, "rows: \(reasons(r.run.queued)); \(r.run.out)")
         #expect(part == Array(AddedDateSeries.meetings.dropFirst(2)), "the new part shows \(AddedDateSeries.describe(part))")
         #expect(instant(r.calendar.event(partId)?["end"]) == utcAt("\(day(14))T10:00:00"), "end: \(r.calendar.event(partId)?["end"] ?? "none")")
         #expect(series == Array(AddedDateSeries.meetings.prefix(2)), "the series shows \(AddedDateSeries.describe(series))")
@@ -7502,13 +7095,12 @@ struct SplitAtAnAddedDateTests {
         var changed = GoogleSeries.moved(day(16), start: "\(day(16))T11:00:00", end: "\(day(16))T11:30:00")
         changed["location"] = "Room 9"
         let added = form == "UTC" ? AddedDateSeries.added : "RDATE;TZID=Europe/London:\(AddedDateSeries.londonValue(day(16)))"
-        let r = try await googleTool(Self.rename("\(day(14))T09:00:00"), eventId: GoogleSeries.instanceId(day(14)),
+        let r = try await googleQueued(Self.rename("\(day(14))T09:00:00"), eventId: GoogleSeries.instanceId(day(14)),
                                      account: "added-date-g-carry-\(form)",
                                      seed: AddedDateSeries.google([GoogleSeries.instance(day(14)), changed], recurrence: [AddedDateSeries.rule, added]))
         let partId = GoogleCalendarProvider.deterministicSplitEventId(masterId: GoogleSeries.id, recurrenceId: "\(day(14))T09:00:00")
         let carriedId = "\(partId)_\(compact(day(16)))T090000Z"
         let carried = r.calendar.event(carriedId)
-        #expect(r.run.queued.isEmpty && Self.error(in: r.run.out).isEmpty, "rows: \(reasons(r.run.queued)); \(r.run.out)")
         #expect(r.calendar.writes.contains("PATCH \(carriedId)"), "not carried: \(r.calendar.writes)")
         #expect(instant(carried?["start"]) == utcAt("\(day(16))T11:00:00") && instant(carried?["end"]) == utcAt("\(day(16))T11:30:00"),
                 "the carried meeting is at \(carried?["start"] ?? "none")")
@@ -7540,17 +7132,6 @@ struct SplitAtAnAddedDateTests {
             return (GoogleSeries.first, ["edit_scope": .string("all"), "all_day": .bool(true), "start_iso": .string(day(0)),
                                          "end_iso": .string(day(1)), "timezone": .string("UTC")])
         }
-    }
-
-    @Test("Google: a move of every meeting (new time, day or kind) of a series with an added date shows no card, writes nothing, and says #880's plain message: Google would leave the added date where it was",
-          arguments: Self.everyOccurrenceMoves)
-    func googleEveryOccurrenceMoveIsRefused(_ how: String) async throws {
-        let edit = Self.everyOccurrence(how)
-        let r = try await googleTool(edit.arguments, eventId: edit.eventId, account: "added-date-g-all-\(how.filter(\.isLetter))",
-                                     seed: AddedDateSeries.google([]))
-        #expect(r.run.cards.isEmpty && r.run.queued.isEmpty && r.calendar.writes.isEmpty,
-                "\(how): cards \(r.run.cards.count) queued \(r.run.queued.count); writes \(r.calendar.writes); \(r.run.out)")
-        #expect(Self.error(in: r.run.out) == Self.refusal, "\(how): \(r.run.out)")
     }
 
     @Test("Google: the queued write refuses that move of every meeting too, nothing written", arguments: Self.everyOccurrenceMoves)
@@ -7598,7 +7179,7 @@ struct SplitAtAnAddedDateTests {
         #expect(shown == Self.following(at: "10", [0, 7, 14, 21, 28, 35, 42]), "the series shows \(AddedDateSeries.describe(shown))")
     }
 
-    @Test("Google: a move of every meeting to another day, the rule naming its weekday, is refused even when the added date was deleted (EXDATE, in UTC or TZID form): the write turns the rule's days and drops its excluded dates, so the deleted meeting would come back at its old time; before the card and at the queue, nothing written",
+    @Test("Google: a move of every meeting to another day, the rule naming its weekday, is refused even when the added date was deleted (EXDATE, in UTC or TZID form): the write turns the rule's days and drops its excluded dates, so the deleted meeting would come back at its old time; nothing written",
           arguments: ["UTC", "zoned"])
     func googleEveryOccurrenceDayMoveBringingBackADeletedAddedDateIsRefused(_ form: String) async throws {
         let rule = "RRULE:FREQ=WEEKLY;BYDAY=\(weekdayCode(day(0)));UNTIL=\(compact(day(42)))T235959Z"
@@ -7607,10 +7188,6 @@ struct SplitAtAnAddedDateTests {
             : ["RDATE;TZID=Europe/London:\(AddedDateSeries.londonValue(day(16)))", "EXDATE;TZID=Europe/London:\(AddedDateSeries.londonValue(day(16)))"]
         let seed = AddedDateSeries.google([], recurrence: [rule] + dates)
         let edit = Self.everyOccurrence("a new day")
-        let r = try await googleTool(edit.arguments, eventId: edit.eventId, account: "added-date-g-all-day-cancelled-\(form)", seed: seed)
-        #expect(r.run.cards.isEmpty && r.run.queued.isEmpty && r.calendar.writes.isEmpty,
-                "\(form): cards \(r.run.cards.count) queued \(r.run.queued.count); writes \(r.calendar.writes); the series shows \(AddedDateSeries.describe(AddedDateSeries.meetings(google: r.calendar.event(GoogleSeries.id)))); \(r.run.out)")
-        #expect(Self.error(in: r.run.out) == Self.refusal, "\(form): \(r.run.out)")
         let q = try await google(seed, eventId: edit.eventId, edit.arguments, account: "added-date-g-all-day-cancelled-queue-\(form)")
         #expect(q.calendar.writes.isEmpty,
                 "\(form): writes \(q.calendar.writes); the series shows \(AddedDateSeries.describe(AddedDateSeries.meetings(google: q.calendar.event(GoogleSeries.id))))")
@@ -7641,12 +7218,11 @@ struct SplitAtAnAddedDateTests {
             "edit_scope": .string("this_and_following"), "recurrence_id": .string("\(day(14))T09:00:00"),
             "start_iso": .string(AddedDateSeries.london(day(14))), "timezone": .string("Europe/London"),
         ]
-        let r = try await googleTool(args, eventId: GoogleSeries.instanceId(day(14)), account: "added-date-g-zone",
+        let r = try await googleQueued(args, eventId: GoogleSeries.instanceId(day(14)), account: "added-date-g-zone",
                                      seed: AddedDateSeries.google([GoogleSeries.instance(day(14))]))
         let partId = GoogleCalendarProvider.deterministicSplitEventId(masterId: GoogleSeries.id, recurrenceId: "\(day(14))T09:00:00")
         let part = AddedDateSeries.meetings(google: r.calendar.event(partId))
         let series = AddedDateSeries.meetings(google: r.calendar.event(GoogleSeries.id))
-        #expect(r.run.queued.isEmpty && Self.error(in: r.run.out).isEmpty, "rows: \(reasons(r.run.queued)); \(r.run.out)")
         #expect((r.calendar.event(partId)?["start"] as? [String: Any])?["timeZone"] as? String == "UTC",
                 "the new part's zone: \(r.calendar.event(partId)?["start"] ?? "none")")
         #expect(part == Array(AddedDateSeries.meetings.dropFirst(2)), "the new part shows \(AddedDateSeries.describe(part))")
@@ -7696,28 +7272,6 @@ struct SplitAtAnAddedDateTests {
 
     // MARK: CalDAV
 
-    @Test("CalDAV: a change from a date added outside the repeat pattern on shows no card, writes nothing, and says #880's plain message")
-    func calDAVCutNamedAtTheAddedDateIsRefused() async throws {
-        let store = FakeCalDAVStore(servesETags: true)
-        store.seed(path: AddedDateSeries.path, ics: AddedDateSeries.calDAV())
-        let r = try await calDAVTool(store, Self.rename("\(day(16))T09:00:00"), eventId: AddedDateSeries.path,
-                                     account: "added-date-c-named")
-        #expect(r.cards.isEmpty && r.queued.isEmpty && store.recordedPuts().isEmpty,
-                "cards \(r.cards.count) queued \(r.queued.count); \(Self.written(store)); \(r.out)")
-        #expect(Self.error(in: r.out) == Self.refusal, "\(r.out)")
-    }
-
-    @Test("CalDAV: a change named at a moved meeting whose cut lands on the added date shows no card and writes nothing")
-    func calDAVMovedSplitCutAtTheAddedDateIsRefused() async throws {
-        let store = FakeCalDAVStore(servesETags: true)
-        store.seed(path: AddedDateSeries.path, ics: AddedDateSeries.calDAV(AddedDateSeries.calDAVMoved(day(14), to: "\(day(15))T09:00:00")))
-        let r = try await calDAVTool(store, Self.rename("\(day(15))T09:00:00"), eventId: AddedDateSeries.path,
-                                     account: "added-date-c-moved")
-        #expect(r.cards.isEmpty && r.queued.isEmpty && store.recordedPuts().isEmpty,
-                "cards \(r.cards.count) queued \(r.queued.count); \(Self.written(store)); \(r.out)")
-        #expect(Self.error(in: r.out) == Self.refusal, "\(r.out)")
-    }
-
     @Test("CalDAV: the queued write refuses a cut on the added date too, named there or at a moved meeting, nothing written", arguments: [false, true])
     func calDAVQueuedSplitAtTheAddedDateIsRefused(_ moved: Bool) async throws {
         let store = FakeCalDAVStore(servesETags: true)
@@ -7736,7 +7290,7 @@ struct SplitAtAnAddedDateTests {
     func calDAVSplitAtARegularMeetingKeepsTheMeetings() async throws {
         let store = FakeCalDAVStore(servesETags: true)
         store.seed(path: AddedDateSeries.path, ics: AddedDateSeries.calDAV())
-        let r = try await calDAVTool(store, Self.rename("\(day(14))T09:00:00"), eventId: AddedDateSeries.path,
+        let r = try await calDAVQueued(store, Self.rename("\(day(14))T09:00:00"), eventId: AddedDateSeries.path,
                                      account: "added-date-c-regular")
         let created = try #require(store.recordedPuts().first { $0.ifNoneMatch == "*" }?.path, "no new part: \(Self.written(store)); \(r.out)")
         let part = AddedDateSeries.meetings(ics: store.storedICS(path: created) ?? "", href: created)
@@ -7744,5 +7298,399 @@ struct SplitAtAnAddedDateTests {
         #expect(store.storedICS(path: created)?.contains("SUMMARY:Renamed") == true, "\(r.out)")
         #expect(part == Array(AddedDateSeries.meetings.dropFirst(2)), "the new part shows \(AddedDateSeries.describe(part))")
         #expect(series == Array(AddedDateSeries.meetings.prefix(2)), "the series shows \(AddedDateSeries.describe(series))")
+    }
+}
+
+// MARK: - What no calendar can be asked for any more
+
+/// "From now on", a new repeat, another day for a series, and its end: refused before the card and
+/// the queue on every calendar, with nothing written, and the app says so in the chat itself.
+@Suite("The assistant refuses what changes a series from one date on or its repeat, and writes nothing", .serialized, .processGlobalState)
+struct CalendarSeriesRefusalTests {
+
+    enum Service: String, CaseIterable, Sendable {
+        case google, outlook, iCloud
+        var calendarName: String {
+            switch self {
+            case .google: "Google Calendar"
+            case .outlook: "Outlook"
+            case .iCloud: "iCloud Calendar"
+            }
+        }
+    }
+
+    enum Request: String, CaseIterable, Sendable {
+        case editFromOneDateOn, editFromTheFirstOn
+        case newRule, clearedRule, newEnd
+        case allToAnotherDayFromLater, allToAnotherDayFromFirst
+        case deleteFromOneDateOn
+
+        /// The words the user is to hear.
+        var sentence: String {
+            switch self {
+            case .editFromOneDateOn, .editFromTheFirstOn, .deleteFromOneDateOn:
+                "I can't change a series from one date on, so nothing was changed."
+            case .newRule, .clearedRule, .newEnd, .allToAnotherDayFromLater, .allToAnotherDayFromFirst:
+                "I can't change when a series repeats, so nothing was changed."
+            }
+        }
+    }
+
+    /// The first occurrence and the one a week later on each service: their starts as a
+    /// `recurrence_id` names them (the device in UTC).
+    private func occurrences(_ service: Service) -> (first: Date, later: Date) {
+        service == .outlook
+            ? (GraphFixture.start, GraphFixture.occurrenceStart)
+            : (utcAt("\(day(0))T09:00:00")!, utcAt("\(day(7))T09:00:00")!)
+    }
+
+    private func arguments(_ request: Request, _ service: Service) -> [String: JSONValue] {
+        let (first, later) = occurrences(service)
+        func at(_ date: Date, _ days: Double = 0, hours: Double = 0) -> JSONValue {
+            .string(GraphFixture.naive(date.addingTimeInterval(days * 86_400 + hours * 3_600)))
+        }
+        var args: [String: JSONValue] = ["timezone": .string("UTC")]
+        switch request {
+        case .editFromOneDateOn:
+            args["which_ones"] = .string("from_a_date_on"); args["recurrence_id"] = at(later); args["start_iso"] = at(later, hours: 1)
+        case .editFromTheFirstOn:
+            args["which_ones"] = .string("From_A_Date_On"); args["recurrence_id"] = at(first); args["title"] = .string("Team standup")
+        case .newRule:
+            args["which_ones"] = .string("every_one")
+            args["recurrence"] = .dictionary(["freq": .string("WEEKLY"), "interval": .int(2)])
+        case .clearedRule: args["recurrence"] = .dictionary([:])
+        case .newEnd:
+            args["title"] = .string("Team standup")
+            args["recurrence"] = .dictionary(["freq": .string("WEEKLY"), "until": .string(day(21))])
+        case .allToAnotherDayFromLater:
+            args["which_ones"] = .string("every_one"); args["recurrence_id"] = at(later); args["start_iso"] = at(later, 1)
+        case .allToAnotherDayFromFirst:
+            args["which_ones"] = .string("every_one"); args["recurrence_id"] = at(first); args["start_iso"] = at(first, 1)
+        case .deleteFromOneDateOn:
+            args["which_ones"] = .string("from_a_date_on"); args["recurrence_id"] = at(later)
+        }
+        return args
+    }
+
+    /// Runs the edit tool, or the delete tool for a delete, on `service`'s weekly series; `writes`
+    /// is every write the calendar got.
+    private func run(_ arguments: [String: JSONValue], _ service: Service, delete: Bool, account: String,
+                     chat: ChatPillState.Session? = nil, calDAVHost: String = "caldav.icloud.com") async throws -> (run: ToolRun, writes: [String]) {
+        let http = FakeHTTP.Scenario()
+        defer { http.close() }
+        func call(_ eventId: String, _ provider: any CalendarProvider) async throws -> ToolRun {
+            delete
+                ? try await runDeleteTool(arguments, eventId: eventId, account: account, provider: provider, chat: chat)
+                : try await runTool(arguments, eventId: eventId, account: account, provider: provider, chat: chat)
+        }
+        switch service {
+        case .google:
+            let calendar = FakeGoogleCalendar(GoogleSeries.calendar)
+            calendar.install(on: http)
+            let run = try await call(GoogleSeries.id, GoogleCalendarProvider(accessToken: { _ in "test-token" }, session: http.session))
+            return (run, calendar.writes)
+        case .outlook:
+            let graph = GraphSeries.calendar()
+            graph.install(on: http)
+            let run = try await call("ser-1", ExchangeCalendarProvider(
+                mailbox: "calendar@example.com", accessToken: { _ in "test-token" }, session: http.session))
+            return (run, graph.writes + graph.deleted.map { "DELETE \($0)" })
+        case .iCloud:
+            let store = FakeCalDAVStore(servesETags: true)
+            store.seed(path: "/cal/wk-1.ics", ics: calDAVSeries(uid: "wk-1", rule: "RRULE:FREQ=WEEKLY", tzid: "Etc/UTC"))
+            http.register(path: "/cal/", method: "GET") { store.handleGET($0) }
+            http.register(path: "/cal/", method: "PUT") { store.handlePUT($0) }
+            http.register(path: "/cal/", method: "DELETE") { store.handleDELETE($0) }
+            let home = URL(string: "https://\(calDAVHost)/cal/")!
+            let run = try await call("/cal/wk-1.ics", CalDAVProvider(
+                client: CalDAVClient(username: "user@example.com", password: "pw", session: http.session),
+                calendarHomeURL: home, serverBaseURL: home))
+            let reads: Set = ["GET", "PROPFIND", "REPORT"]
+            return (run, http.recordedCalls().filter { !reads.contains($0.method) }.map { "\($0.method) \($0.url)" })
+        }
+    }
+
+    @Test("Refused with no card, nothing queued and nothing written, and the chat says nothing was changed",
+          arguments: Service.allCases, Request.allCases)
+    func refused(service: Service, request: Request) async throws {
+        let r = try await run(arguments(request, service), service, delete: request == .deleteFromOneDateOn,
+                              account: "refuse-\(service.rawValue)-\(request.rawValue)")
+        #expect(r.run.cards.isEmpty, "a card was shown")
+        #expect(r.run.queued.isEmpty, "queued: \(r.run.queued.count)")
+        #expect(r.writes.isEmpty, "writes: \(r.writes)")
+        #expect(r.run.notes == ["Nothing was changed."], "notes: \(r.run.notes)")
+        #expect(r.run.out.contains(request.sentence), "\(r.run.out)")
+        #expect(r.run.out.contains("in \(service.calendarName)."), "\(r.run.out)")
+        #expect(!r.run.out.contains("'one'") && !r.run.out.contains("'every_one'"), "offers another scope: \(r.run.out)")
+    }
+
+    /// What the assistant sends when the user's words name no occurrences, or it does not say.
+    static let unsaid: [String?] = [nil, "not_said", "", "from_now_on", "all"]
+
+    @Test("When the user did not say which ones, a series is not changed or deleted: no card, nothing queued or written, and the assistant is told to ask",
+          arguments: Service.allCases, unsaid)
+    func unsaidIsAsked(service: Service, value: String?) async throws {
+        for delete in [false, true] {
+            // An old scope the assistant adds itself says nothing either.
+            var args: [String: JSONValue] = delete
+                ? ["delete_scope": .string("all")]
+                : ["edit_scope": .string("all"), "title": .string("Team standup"), "timezone": .string("UTC")]
+            args[CalendarWhichOnes.argument] = .string(value ?? "not_said")
+            if value == nil {
+                // `runTool` reads an absent `which_ones` as the test's own scope: an explicit null
+                // is what the tool gets for one the assistant left out.
+                args[CalendarWhichOnes.argument] = .null
+            }
+            let r = try await run(args, service, delete: delete, account: "ask-\(service.rawValue)-\(value ?? "nil")-\(delete)")
+            #expect(r.run.cards.isEmpty && r.run.queued.isEmpty && r.writes.isEmpty,
+                    "delete \(delete): cards \(r.run.cards.count), queued \(r.run.queued.count), writes \(r.writes)")
+            #expect(r.run.out.contains("Just this one, or all of them, past ones too?"), "delete \(delete): \(r.run.out)")
+            #expect(r.run.out.contains("Nothing was changed yet."), "delete \(delete): \(r.run.out)")
+            #expect(r.run.notes == ["Nothing was changed yet."], "delete \(delete): \(r.run.notes)")
+        }
+    }
+
+    @Test("Every occurrence, said at once or after the question: held with no card and nothing written until the user answers in the chat, then one card, and the next change is held again",
+          arguments: Service.allCases, [false, true])
+    @MainActor
+    func everyOneWaitsForTheAnswer(service: Service, delete: Bool) async throws {
+        for first in ["every_one", "not_said"] {
+            let chat = ChatPillState.Session()
+            func say(_ role: ChatMessage.Role, _ text: String) {
+                chat.chatMessages.append(ChatMessage(role: role, content: text, timestamp: Date()))
+            }
+            func call(_ which: String) async throws -> (run: ToolRun, writes: [String]) {
+                var args: [String: JSONValue] = ["which_ones": .string(which)]
+                if !delete { args["title"] = .string("Team standup"); args["timezone"] = .string("UTC") }
+                return try await run(args, service, delete: delete,
+                                     account: "answer-\(service.rawValue)-\(first)-\(delete)", chat: chat)
+            }
+            func expectHeld(_ r: (run: ToolRun, writes: [String]), _ step: String) {
+                #expect(r.run.cards.isEmpty && r.run.queued.isEmpty && r.writes.isEmpty,
+                        "\(first), \(step): cards \(r.run.cards.count), queued \(r.run.queued.count), writes \(r.writes)")
+                #expect(r.run.out.contains("Just this one, or all of them, past ones too?"), "\(first), \(step): \(r.run.out)")
+            }
+            say(.user, "every one of them, past ones too")
+            expectHeld(try await call(first), "at once")
+            // The assistant can't answer for the user, however often it calls.
+            expectHeld(try await call("every_one"), "again at once")
+            #expect(chat.chatMessages.count == 2, "\(first): \(chat.chatMessages.map(\.content))")
+            say(.agent, "Just this one, or all of them, past ones too?")
+            expectHeld(try await call("every_one"), "asked, not answered")
+            say(.agent, "Just this one, or all of them, past ones too?")
+            say(.user, "all of them")
+            let done = try await call("every_one")
+            #expect(done.run.cards.count == 1, "\(first), answered: cards \(done.run.cards.count), \(done.run.out)")
+            #expect(!done.writes.isEmpty, "\(first), answered: nothing written, \(done.run.out)")
+            #expect(done.run.cards.first?.series != nil)
+            expectHeld(try await call("every_one"), "after the card")
+        }
+    }
+
+    @Test("One occurrence needs no question", arguments: Service.allCases, [false, true])
+    @MainActor
+    func oneIsNotAsked(service: Service, delete: Bool) async throws {
+        var args: [String: JSONValue] = [
+            "which_ones": .string("one"), "recurrence_id": .string(GraphFixture.naive(occurrences(service).later)),
+        ]
+        if !delete { args["title"] = .string("Team standup"); args["timezone"] = .string("UTC") }
+        let r = try await run(args, service, delete: delete, account: "one-\(service.rawValue)-\(delete)", chat: ChatPillState.Session())
+        #expect(r.run.cards.count == 1 && r.run.notes.isEmpty, "cards \(r.run.cards.count), notes \(r.run.notes): \(r.run.out)")
+    }
+
+    /// How the assistant can change or delete part of a series.
+    enum Part: String, CaseIterable, Sendable {
+        case edit, delete, exdates
+    }
+
+    @Test("An answer that chose one occurrence is used up by that occurrence's card: every occurrence is then asked about again",
+          arguments: Service.allCases, Part.allCases)
+    @MainActor
+    func cardForOneUsesTheAnswerUp(service: Service, part: Part) async throws {
+        let chat = ChatPillState.Session(), later = JSONValue.string(GraphFixture.naive(occurrences(service).later))
+        func say(_ role: ChatMessage.Role, _ text: String) {
+            chat.chatMessages.append(ChatMessage(role: role, content: text, timestamp: Date()))
+        }
+        func call(_ args: [String: JSONValue], delete: Bool) async throws -> (run: ToolRun, writes: [String]) {
+            try await run(args, service, delete: delete, account: "part-\(service.rawValue)-\(part.rawValue)", chat: chat)
+        }
+        let everyOne: [String: JSONValue] = ["which_ones": .string("every_one"), "title": .string("Team standup"), "timezone": .string("UTC")]
+        say(.user, "rename the standups")
+        let asked = try await call(everyOne, delete: false)
+        #expect(asked.run.cards.isEmpty && asked.writes.isEmpty, "\(asked.run.out)")
+        say(.agent, "Just this one, or all of them, past ones too?")
+        say(.user, "just the second one")
+        var one: [String: JSONValue] = ["which_ones": .string("one"), "timezone": .string("UTC")]
+        switch part {
+        case .edit: one["recurrence_id"] = later; one["title"] = .string("Team standup")
+        case .delete: one["recurrence_id"] = later; one["timezone"] = nil
+        case .exdates: one["exdates_add"] = .array([later])
+        }
+        let done = try await call(one, delete: part == .delete)
+        #expect(done.run.cards.count == 1 && !done.writes.isEmpty, "one: cards \(done.run.cards.count), \(done.run.out)")
+
+        say(.user, "now all of them")
+        for delete in [false, true] {
+            let all = try await call(delete ? ["which_ones": .string("every_one")] : everyOne, delete: delete)
+            #expect(all.run.cards.isEmpty && all.run.queued.isEmpty && all.writes.isEmpty,
+                    "delete \(delete): cards \(all.run.cards.count), queued \(all.run.queued.count), writes \(all.writes)")
+            #expect(all.run.out.contains("Just this one, or all of them, past ones too?"), "delete \(delete): \(all.run.out)")
+        }
+    }
+
+    @Test("An all-day series is not moved to another day either, and still takes a change that keeps its days")
+    func allDaySeries() async throws {
+        let later = GoogleSeries.instanceId(day(7))
+        let seed: [[String: Any]] = [
+            ["id": GoogleSeries.id, "summary": "Offsite", "status": "confirmed", "recurrence": [GoogleSeries.weekly],
+             "start": ["date": day(0)], "end": ["date": day(1)]],
+            ["id": later, "summary": "Offsite", "status": "confirmed", "recurringEventId": GoogleSeries.id,
+             "start": ["date": day(7)], "end": ["date": day(8)], "originalStartTime": ["date": day(7)]],
+        ]
+        func call(_ start: String, _ end: String, account: String) async throws -> (calendar: FakeGoogleCalendar, run: ToolRun) {
+            try await googleTool([
+                "which_ones": .string("every_one"), "recurrence_id": .string(day(7)),
+                "start_iso": .string(start), "end_iso": .string(end), "timezone": .string("UTC"),
+            ], eventId: GoogleSeries.id, account: account, seed: seed)
+        }
+        let moved = try await call(day(8), day(9), account: "refuse-all-day")
+        #expect(moved.run.cards.isEmpty && moved.run.queued.isEmpty && moved.calendar.writes.isEmpty, "writes: \(moved.calendar.writes)")
+        #expect(moved.run.notes == ["Nothing was changed."], "notes: \(moved.run.notes); \(moved.run.out)")
+        let kept = try await call(day(7), day(9), account: "all-day-longer")
+        #expect(kept.run.cards.count == 1 && kept.calendar.writes.count == 1, "writes: \(kept.calendar.writes); \(kept.run.out)")
+        #expect(kept.run.notes.isEmpty, "notes: \(kept.run.notes)")
+    }
+
+    @Test("One occurrence without its recurrence_id is not guessed: nothing is changed or deleted, and the assistant is told what is missing", arguments: Service.allCases)
+    func oneNeedsItsOccurrence(service: Service) async throws {
+        for delete in [false, true] {
+            var args: [String: JSONValue] = ["which_ones": .string("one")]
+            if !delete { args["title"] = .string("Team standup"); args["timezone"] = .string("UTC") }
+            let r = try await run(args, service, delete: delete, account: "one-bare-\(service.rawValue)-\(delete)")
+            #expect(r.run.cards.isEmpty && r.run.queued.isEmpty && r.writes.isEmpty,
+                    "delete \(delete): cards \(r.run.cards.count), queued \(r.run.queued.count), writes \(r.writes)")
+            #expect(r.run.out.contains(CalendarWhichOnes.needsOccurrence), "delete \(delete): \(r.run.out)")
+        }
+    }
+
+    @Test("A new time of day for all still works on every calendar, and its card says past ones too", arguments: Service.allCases)
+    func newTimeForAllStillWorks(service: Service) async throws {
+        let later = occurrences(service).later
+        let r = try await run([
+            "which_ones": .string("every_one"), "recurrence_id": .string(GraphFixture.naive(later)),
+            "start_iso": .string(GraphFixture.naive(later.addingTimeInterval(3_600))), "timezone": .string("UTC"),
+        ], service, delete: false, account: "refuse-control-\(service.rawValue)")
+        #expect(r.run.cards.count == 1, "cards: \(r.run.cards.count); \(r.run.out)")
+        #expect(r.run.cards.first?.changes.contains("scope → every occurrence, past ones too") == true,
+                "card: \(r.run.cards.first?.changes ?? [])")
+        #expect(r.writes.count == 1, "writes: \(r.writes)")
+        #expect(r.run.notes.isEmpty, "notes: \(r.run.notes)")
+    }
+
+    @Test("A new time for all whose end can't be read never becomes a change from one date on: no card, nothing queued or written, whether or not the user has answered",
+          arguments: Service.allCases, ["", "10:45", "tomorrow"])
+    @MainActor
+    func unreadableEndForAllIsRefused(service: Service, end: String) async throws {
+        let later = occurrences(service).later
+        for chat: ChatPillState.Session? in [nil, ChatPillState.Session()] {
+            let r = try await run([
+                "which_ones": .string("every_one"), "recurrence_id": .string(GraphFixture.naive(later)),
+                "start_iso": .string(GraphFixture.naive(later.addingTimeInterval(3_600))), "end_iso": .string(end), "timezone": .string("UTC"),
+            ], service, delete: false, account: "bad-end-\(service.rawValue)-\(end.count)-\(chat == nil)", chat: chat)
+            #expect(r.run.cards.isEmpty && r.run.queued.isEmpty && r.writes.isEmpty,
+                    "cards \(r.run.cards.map(\.changes)), queued \(r.run.queued.count), writes \(r.writes)")
+            #expect(r.run.out.contains(CalendarSeriesScope.unreadableTimeForAll) && r.run.out.contains("NOT changed"), "\(r.run.out)")
+        }
+    }
+
+    @Test("A new time for all whose start can't be read is not taken for another day: no card, nothing queued or written, and the assistant is told how to give it",
+          arguments: Service.allCases, ["", "11:00", "tomorrow"])
+    func unreadableStartForAllIsRefused(service: Service, start: String) async throws {
+        let r = try await run([
+            "which_ones": .string("every_one"), "recurrence_id": .string(GraphFixture.naive(occurrences(service).later)),
+            "start_iso": .string(start), "timezone": .string("UTC"),
+        ], service, delete: false, account: "bad-start-\(service.rawValue)-\(start.count)")
+        #expect(r.run.cards.isEmpty && r.run.queued.isEmpty && r.writes.isEmpty,
+                "cards \(r.run.cards.map(\.changes)), queued \(r.run.queued.count), writes \(r.writes)")
+        #expect(r.run.out.contains(CalendarSeriesScope.unreadableTimeForAll) && r.run.out.contains("NOT changed"), "\(r.run.out)")
+        #expect(r.run.notes.isEmpty, "notes: \(r.run.notes)")
+    }
+
+    @Test("Outlook: a new time for all of a series whose zone TabMail can't read is refused for that reason, not as another day")
+    func unreadableZoneIsNotAnotherDay() async throws {
+        let graph = try SeriesLengthKeepsExceptionsTests.zonelessOutlookCalendar()
+        let r = try await outlookTool(graph, [
+            "which_ones": .string("every_one"), "recurrence_id": .string(GraphFixture.naive(GraphFixture.occurrenceStart)),
+            "start_iso": .string(GraphFixture.naive(GraphFixture.occurrenceStart.addingTimeInterval(3_600))), "timezone": .string("UTC"),
+        ], eventId: "ser-1", account: "refuse-zoneless")
+        #expect(r.cards.isEmpty && r.queued.isEmpty && graph.writes.isEmpty, "cards \(r.cards.count), writes \(graph.writes)")
+        #expect(r.out.contains("time zone isn't one TabMail can read"), "\(r.out)")
+        #expect(r.notes.isEmpty, "notes: \(r.notes)")
+    }
+
+    @Test("A calendar server TabMail has no name for is called the user's calendar app")
+    func unnamedCalendarServer() async throws {
+        let r = try await run(arguments(.editFromOneDateOn, .iCloud), .iCloud, delete: false, account: "refuse-other-server",
+                              calDAVHost: "caldav.example.com")
+        #expect(r.run.cards.isEmpty && r.writes.isEmpty, "writes: \(r.writes)")
+        #expect(r.run.out.contains("in your calendar app.") && !r.run.out.contains("iCloud"), "\(r.run.out)")
+    }
+
+    @Test("One occurrence can still be moved to another day, and its card does not name every occurrence", arguments: Service.allCases)
+    func oneOccurrenceStillMoves(service: Service) async throws {
+        let later = occurrences(service).later
+        let r = try await run([
+            "which_ones": .string("one"), "recurrence_id": .string(GraphFixture.naive(later)),
+            "start_iso": .string(GraphFixture.naive(later.addingTimeInterval(86_400))), "timezone": .string("UTC"),
+        ], service, delete: false, account: "refuse-one-\(service.rawValue)")
+        #expect(r.run.cards.count == 1 && r.writes.count == 1, "cards: \(r.run.cards.count), writes: \(r.writes); \(r.run.out)")
+        #expect(r.run.cards.first?.changes.contains { $0.contains("every occurrence") } == false, "card: \(r.run.cards.first?.changes ?? [])")
+        #expect(r.run.notes.isEmpty, "notes: \(r.run.notes)")
+    }
+
+    @Test("The whole series can still be deleted, and its card says past ones too", arguments: Service.allCases)
+    func wholeSeriesIsStillDeletable(service: Service) async throws {
+        let r = try await run(["which_ones": .string("every_one")], service, delete: true, account: "refuse-delete-\(service.rawValue)")
+        #expect(r.run.cards.first?.changes.contains("Repeating event: every occurrence will be deleted, past ones too") == true,
+                "card: \(r.run.cards.first?.changes ?? []); \(r.run.out)")
+        #expect(r.run.notes.isEmpty, "notes: \(r.run.notes)")
+    }
+
+    @Test("A meeting that does not repeat can't be made to repeat, and still moves to another day")
+    func oneOffEvent() async throws {
+        let event: [String: Any] = [
+            "id": "one-off", "summary": "Budget review", "status": "confirmed",
+            "start": ["dateTime": "\(day(3))T10:00:00Z", "timeZone": "UTC"],
+            "end": ["dateTime": "\(day(3))T10:30:00Z", "timeZone": "UTC"],
+        ]
+        let weekly = try await googleTool(
+            ["recurrence": .dictionary(["freq": .string("WEEKLY")]), "timezone": .string("UTC")],
+            eventId: "one-off", account: "refuse-one-off-weekly", seed: [event])
+        #expect(weekly.run.cards.isEmpty && weekly.calendar.writes.isEmpty, "writes: \(weekly.calendar.writes)")
+        #expect(weekly.run.notes == ["Nothing was changed."], "notes: \(weekly.run.notes)")
+        let moved = try await googleTool(
+            ["start_iso": .string("\(day(4))T10:00:00"), "timezone": .string("UTC")],
+            eventId: "one-off", account: "refuse-one-off-moves", seed: [event])
+        #expect(instant(moved.calendar.event("one-off")?["start"]) == utcAt("\(day(4))T10:00:00"), "\(moved.run.out)")
+        #expect(moved.run.cards.first?.changes.contains { $0.contains("every occurrence") } == false,
+                "card: \(moved.run.cards.first?.changes ?? [])")
+        #expect(moved.run.notes.isEmpty, "notes: \(moved.run.notes)")
+        // It has no occurrences, so whatever is said of them, a bad recurrence_id included, is left out.
+        for value in ["one", "from_a_date_on", "every_one", "not_said"] {
+            let renamed = try await googleTool(
+                ["title": .string("Budget"), "timezone": .string("UTC"), "which_ones": .string(value), "recurrence_id": .string("\(day(9))T10:00:00")],
+                eventId: "one-off", account: "refuse-one-off-\(value)", seed: [event])
+            #expect(renamed.run.cards.count == 1 && renamed.calendar.event("one-off")?["summary"] as? String == "Budget",
+                    "\(value): \(renamed.run.out)")
+        }
+    }
+
+    @Test("The app's line reaches the chat that asked")
+    @MainActor func noteIsAChatMessage() {
+        let session = ChatPillState.Session()
+        SessionUISink(session: session).deliverNote(CalendarSeriesRefusal.chatLine)
+        #expect(session.chatMessages.map(\.content) == ["Nothing was changed."])
+        #expect(session.chatMessages.first?.role == .agent)
+        #expect(session.chatMessages.first?.actionConfirmation == nil)
     }
 }

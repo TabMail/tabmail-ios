@@ -12,6 +12,9 @@ struct ChatMessage: Identifiable {
     var animate: Bool = false
     /// Non-nil when this message is a confirmation card (archive/delete).
     var actionConfirmation: AgentToolRouter.ActionConfirmation?
+    /// The repeating events the app wrote this line for (`CalendarSeriesQuestion`): nothing was
+    /// changed, and the assistant asks which occurrences the user means. Empty for any other row.
+    var asksAboutSeries: Set<String> = []
 
     enum Role {
         case user

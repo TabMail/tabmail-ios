@@ -65,6 +65,10 @@ actor CalDAVProvider: CalendarProvider {
     private let calendarHomeURL: URL
     private let serverBaseURL: URL
 
+    nonisolated var calendarAppName: String {
+        serverBaseURL.host?.contains("icloud.com") == true ? "iCloud Calendar" : CalendarSeriesRefusal.unnamedCalendar
+    }
+
     /// Cached ETag per resource URL for update conflict detection.
     private var etagCache: [String: String] = [:]
 
@@ -384,7 +388,7 @@ actor CalDAVProvider: CalendarProvider {
         // series id edits the series, as it always has.
         if try CalDAVOccurrences.OccurrenceId.split(eventId).key != nil {
             throw CalendarProviderError.notSupported(
-                "This event_id names one occurrence of a repeating event, so nothing was changed. To change this occurrence, call calendar_event_edit again with edit_scope this_only and recurrence_id set to the start_iso listed for it. Changing the whole series of a repeating CalDAV event from one of its occurrences is not supported yet, so ask the user to make that change in their calendar app.")
+                "This event_id names one occurrence of a repeating event, so nothing was changed. To change this occurrence, call calendar_event_edit again with which_ones 'one' and recurrence_id set to the start_iso listed for it. Changing the whole series of a repeating CalDAV event from one of its occurrences is not supported yet, so ask the user to make that change in their calendar app.")
         }
         let eventURL = try resolveEventURL(eventId, calendarId: calendarId)
 

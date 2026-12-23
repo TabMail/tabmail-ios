@@ -2270,20 +2270,22 @@ struct CalendarQueueEditKindTests {
 @Suite("calendar_event_edit refuses an all-day edit it cannot write before the card", .serialized, .processGlobalState)
 struct CalendarEditToolAllDayEndTests {
 
-    private func stored(allDay: Bool) -> GCalEvent {
+    private func stored(allDay: Bool, repeats: Bool = false) -> GCalEvent {
         GCalEvent(
             id: "ev-1", summary: "Offsite", location: nil, description: nil,
             start: allDay ? GCalDateTime(dateTime: nil, date: day(0), timeZone: nil)
                           : GCalDateTime(dateTime: "\(day(0))T09:00:00Z", date: nil, timeZone: "UTC"),
             end: allDay ? GCalDateTime(dateTime: nil, date: day(1), timeZone: nil)
                         : GCalDateTime(dateTime: "\(day(0))T09:30:00Z", date: nil, timeZone: "UTC"),
-            attendees: nil, organizer: nil, recurrence: nil,
+            attendees: nil, organizer: nil, recurrence: repeats ? ["RRULE:FREQ=WEEKLY"] : nil,
             transparency: nil, status: nil, htmlLink: nil, created: nil, updated: nil)
     }
 
     /// Confirms every card and counts them.
     @MainActor
     private final class CountingConfirmSink: AgentUISink {
+        // The user has answered: these tests are about what comes after.
+        func seriesQuestionAnswered(_ series: String) -> Bool { true }
         var cards = 0
         func deliverConfirmation(_ confirmation: AgentToolRouter.ActionConfirmation) {
             cards += 1
@@ -2343,7 +2345,7 @@ struct CalendarEditToolAllDayEndTests {
         }
         let sink = CountingConfirmSink()
         let out = try await CalendarEventEditTool(context: ToolContext(db: db, translator: translator)).execute(
-            arguments: args, invocation: ToolInvocation(uiSink: sink, sessionKey: "kind-tool-\(account)"))
+            arguments: WhichOnesArguments.edit(args), invocation: ToolInvocation(uiSink: sink, sessionKey: "kind-tool-\(account)"))
         let writes = await mock.updatedEvents.count + (await mock.updatedOccurrences.count) + (await mock.splitSeriesCalls.count)
         let queued = try await pool.read { try PendingCalendarOperation.fetchCount($0) }
         return (out, writes, queued, await sink.cards, await mock.callLog)
@@ -2367,12 +2369,11 @@ struct CalendarEditToolAllDayEndTests {
         #expect(r.writes == 0 && r.queued == 0 && r.cards == 0, "writes \(r.writes) queued \(r.queued) cards \(r.cards)")
     }
 
-    @Test("a scoped end on the occurrence's own day is refused before the card, though the series starts earlier",
-          arguments: ["this_only", "this_and_following"])
-    func scopedEndOnTheOccurrenceDayIsRefused(_ scope: String) async throws {
+    @Test("a scoped end on the occurrence's own day is refused before the card, though the series starts earlier")
+    func scopedEndOnTheOccurrenceDayIsRefused() async throws {
         let r = try await run([
-            "edit_scope": .string(scope), "recurrence_id": .string("\(day(7))T00:00:00"), "end_iso": .string(day(7)),
-        ], account: "kind-tool-scope-\(scope)", event: stored(allDay: true))
+            "edit_scope": .string("this_only"), "recurrence_id": .string("\(day(7))T00:00:00"), "end_iso": .string(day(7)),
+        ], account: "kind-tool-scope", event: stored(allDay: true, repeats: true))
         #expect(r.out.contains(allDayEndHint) && r.out.contains("NOT changed"), "got \(r.out)")
         #expect(r.writes == 0 && r.queued == 0 && r.cards == 0, "writes \(r.writes) queued \(r.queued) cards \(r.cards)")
     }
@@ -2383,7 +2384,7 @@ struct CalendarEditToolAllDayEndTests {
         let r = try await run([
             "edit_scope": .string("this_only"), "recurrence_id": .string("\(day(7))T00:00:00"),
             "end_iso": .string(day(endOffset)),
-        ], account: "kind-tool-moved-\(endOffset)", event: stored(allDay: true), occurrenceStartDay: day(9))
+        ], account: "kind-tool-moved-\(endOffset)", event: stored(allDay: true, repeats: true), occurrenceStartDay: day(9))
         #expect(r.out.contains(allDayEndHint) && r.out.contains("NOT changed"), "got \(r.out)")
         #expect(r.writes == 0 && r.queued == 0 && r.cards == 0, "writes \(r.writes) queued \(r.queued) cards \(r.cards)")
     }
@@ -2394,7 +2395,7 @@ struct CalendarEditToolAllDayEndTests {
         let r = try await run([
             "edit_scope": .string("this_only"), "recurrence_id": .string("\(day(7))T00:00:00"),
             "end_iso": .string(day(7)),
-        ], account: "kind-tool-moved-ok", event: stored(allDay: true), occurrenceStartDay: day(5))
+        ], account: "kind-tool-moved-ok", event: stored(allDay: true, repeats: true), occurrenceStartDay: day(5))
         #expect(r.cards == 1 && r.writes == 1, "cards \(r.cards) writes \(r.writes) \(r.out)")
     }
 
@@ -2404,7 +2405,7 @@ struct CalendarEditToolAllDayEndTests {
         let r = try await run([
             "edit_scope": .string("this_only"), "recurrence_id": .string("\(day(7))T00:00:00"),
             "end_iso": .string(day(7)), "timezone": .string("America/Vancouver"),
-        ], account: "kind-tool-known-cal", event: stored(allDay: true), occurrenceStartDay: day(5),
+        ], account: "kind-tool-known-cal", event: stored(allDay: true, repeats: true), occurrenceStartDay: day(5),
            knownCalendarId: "team-calendar")
         let read = r.log.first { $0.hasPrefix("occurrenceStartDay(") }
         #expect(read == "occurrenceStartDay(calendarId:team-calendar,eventId:ev-1,recurrenceId:\(day(7))T00:00:00,recurrenceIdZone:America/Vancouver)",
@@ -2417,7 +2418,7 @@ struct CalendarEditToolAllDayEndTests {
         let r = try await run([
             "edit_scope": .string("this_only"), "recurrence_id": .string("\(day(7))T00:00:00"),
             "title": .string("Renamed"),
-        ], account: "kind-tool-rename", event: stored(allDay: true),
+        ], account: "kind-tool-rename", event: stored(allDay: true, repeats: true),
            occurrenceReadThrows: URLError(.notConnectedToInternet))
         #expect(r.cards == 1 && r.writes == 1, "cards \(r.cards) writes \(r.writes) \(r.out)")
     }
@@ -2427,7 +2428,7 @@ struct CalendarEditToolAllDayEndTests {
         let r = try await run([
             "edit_scope": .string("this_only"), "recurrence_id": .string("\(day(7))T00:00:00"),
             "end_iso": .string(day(11)),
-        ], account: "kind-tool-moved-throws", event: stored(allDay: true),
+        ], account: "kind-tool-moved-throws", event: stored(allDay: true, repeats: true),
            occurrenceReadThrows: URLError(.notConnectedToInternet))
         #expect(r.out.contains("could not read the occurrence") && r.out.contains("NOT changed"), "got \(r.out)")
         #expect(r.writes == 0 && r.queued == 0 && r.cards == 0, "writes \(r.writes) queued \(r.queued) cards \(r.cards)")

@@ -3,6 +3,10 @@
 **Status:** Active (2026-11-13, #695). Protocol 1.10.3 (`calendar_event_delete-v1.10.3`,
 `system_prompt_agent-v1.10.3`).
 
+**Superseded in part 2026-12-23 (ADR-IOS-128):** the tool refuses a delete from one date on, and the
+scope question is "Just this one, or all of them, past ones too?". What is said below about a `this_and_following` delete
+holds for one an earlier version queued.
+
 **Context:** `calendar_event_delete` deleted whatever id it was given: an occurrence id deleted that
 occurrence, a series id the whole series, and nothing deleted an occurrence and every later one. The
 assistant was told to shorten a series with `recurrence.until` instead, which is not what Google

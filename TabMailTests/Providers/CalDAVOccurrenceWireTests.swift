@@ -380,7 +380,7 @@ struct CalDAVOccurrenceWireTests {
                         calendarId: W.calendarId, eventId: id.eventId, event: entry.patch, sendUpdates: "all")
                 } throws: { error in
                     Self.isRefusal(error, saying: "nothing was changed")
-                        && Self.isRefusal(error, saying: "edit_scope this_only")
+                        && Self.isRefusal(error, saying: "which_ones 'one'")
                         && Self.isRefusal(error, saying: "calendar app")
                 }
                 #expect(http.recordedCalls().isEmpty, "\(id.label), \(entry.label): a request went out: \(http.servedCallSequence())")
