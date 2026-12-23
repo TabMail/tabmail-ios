@@ -520,6 +520,21 @@ struct MessageHeader: Codable, Equatable, FetchableRecord, PersistableRecord, Id
     }
 }
 
+// MARK: - The email a notification names
+
+extension MessageHeader {
+    /// The pair a notification names this email by, nil while the row still has the key of the folder it moved from:
+    /// until the move finishes, or on Gmail, where a move keeps the id, until a later listing gives it the new key.
+    /// Such a row already shows in its new folder but keeps the old folder's key and id (ADR-IOS-061), and an IMAP id
+    /// counts within one folder: in the new one it can be another email's.
+    var notifiedEmail: NotifiedEmail? {
+        guard id == MessageIdentity.headerId(accountId: accountId, folderPath: folderPath, messageId: messageId) else {
+            return nil
+        }
+        return NotifiedEmail(accountId: accountId, messageId: messageId)
+    }
+}
+
 // MARK: - Backfill-progress predicates
 
 extension MessageHeader {

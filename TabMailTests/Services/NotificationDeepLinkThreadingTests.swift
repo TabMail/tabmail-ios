@@ -202,6 +202,11 @@ struct NotificationDeepLinkThreadingTests {
                 "no provider marker → not an NSE new-mail tap")
         #expect(NotificationDelegate.nseMessageDeepLink(from: ["provider": "imap"]) == nil,
                 "no messageId → not a message deep link")
+        #expect(NotificationDelegate.nseMessageDeepLink(
+            from: ["messageId": "100", "accountId": "acc-uuid-1", "hash": "h"]) == nil,
+                "a reminder goes to the reminder branch, which records the tap")
+        #expect(NotificationDelegate.nseMessageDeepLink(from: ["messageId": "", "accountId": ""]) == nil,
+                "a reply notification that names no email opens no email")
     }
 
     @Test("deep link store integrates correctly with notification flow")

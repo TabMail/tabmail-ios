@@ -626,9 +626,11 @@ final class NotificationDelegate: NSObject, UNUserNotificationCenterDelegate {
     static func nseMessageDeepLink(
         from userInfo: [AnyHashable: Any]
     ) -> (link: PendingDeepLink, messageId: String, accountId: String?)? {
-        guard let messageId = userInfo["messageId"] as? String, !messageId.isEmpty,
-              userInfo["provider"] != nil else { return nil }
+        guard let messageId = userInfo["messageId"] as? String, !messageId.isEmpty else { return nil }
         let accountId = userInfo["accountId"] as? String
+        // A push names its provider. The app's own reply notification (`AccountManager.replyRequest`) names only the
+        // email; a reminder's `hash` sends it to the reminder branch below.
+        guard userInfo["provider"] != nil || (accountId != nil && userInfo["hash"] == nil) else { return nil }
         return (.message(id: messageId, accountId: accountId), messageId, accountId)
     }
 
