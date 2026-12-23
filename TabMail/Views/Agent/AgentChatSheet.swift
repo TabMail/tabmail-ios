@@ -136,7 +136,7 @@ struct ActionConfirmationCard: View {
         }
     }
 
-    private var actionVerb: String {
+    var actionVerb: String {
         switch confirmation.action {
         case .archive: return "Archive"
         case .delete, .contactDelete, .calendarEventDelete: return "Delete"
@@ -320,7 +320,7 @@ struct ActionConfirmationCard: View {
         )
     }
 
-    private var headerText: String {
+    var headerText: String {
         if responded {
             if failed {
                 return itemCount == 1
@@ -340,7 +340,7 @@ struct ActionConfirmationCard: View {
             : "\(actionVerb) \(itemCount) \(itemNoun)s?"
     }
 
-    private var resultText: String {
+    var resultText: String {
         if accepted {
             return itemCount == 1
                 ? "\(pastTenseVerb) 1 \(itemNoun)."
