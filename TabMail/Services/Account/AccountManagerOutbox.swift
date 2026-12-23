@@ -791,7 +791,7 @@ extension AccountManager {
             // Send failed — three-tier error classification:
             // 1. Fatal (invalid recipient, message too large): immediately mark 'failed',
             //    no retries. These will never succeed without user intervention.
-            // 2. Transient (connection, timeout, STARTTLS refused for now): keep
+            // 2. Transient (connection, timeout, STARTTLS refused for now, a 421 reply): keep
             //    'queued' indefinitely without incrementing retryCount. Resolves on its own.
             // 3. Permanent (auth, command rejected, a TLS handshake that failed):
             //    increment retryCount, mark 'failed' after 3 attempts so user can retry or move it to Drafts.
@@ -944,6 +944,12 @@ extension AccountManager {
                 // Auth failures, bad addresses, server rejections are permanent
                 return false
             }
+        }
+        // The mail server answered: its reply code decides, never the reply's own words, which can
+        // say "connection" in a refusal. 421 says the server is closing the connection. Every other
+        // reply is a strike, a 4yz too: a mailbox can stay full for days, and only a failed row says why.
+        if let reply = (error as? SMTPSendError)?.response {
+            return reply.code == 421
         }
         // A server that asked to be tried again later (the transport decides which
         // refusals mean that, ADR-IOS-103) does not say the message is wrong, so it

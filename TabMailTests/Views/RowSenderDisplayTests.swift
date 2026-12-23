@@ -50,9 +50,33 @@ struct RowSenderDisplayTests {
         #expect(Self.count(predicate, in: text) == 1)
     }
 
-    @Test("The inbox gives the list rows and the Triage rows the same user-authored-folder flag")
-    func bothRowsGetTheFolderFlag() throws {
+    @Test("The inbox gives the list rows, a thread's rows and the Triage rows the same user-authored-folder flag")
+    func everyRowGetsTheFolderFlag() throws {
         let text = try Self.source("TabMail/Views/Inbox/InboxView.swift")
-        #expect(Self.count("showsRecipientInsteadOfSender: isUserAuthoredFolder", in: text) == 2)
+        #expect(Self.count("showsRecipientInsteadOfSender: isUserAuthoredFolder", in: text) == 3)
+        #expect(Self.count("showsRecipientInsteadOfSender: isUserAuthoredFolder, isDraftsFolder: isDraftsContext)", in: text) == 1, "an open thread's rows")
+        #expect(Self.count("group.displayInfo(showsRecipients: isUserAuthoredFolder)", in: text) == 1, "the closed thread's row")
+    }
+
+    /// ios#2002: an open thread in Sent showed the user's own name on every row.
+    @Test("An open thread's row shows the recipients in Drafts and Sent, the sender elsewhere, and a draft's missing subject",
+          arguments: [true, false])
+    @MainActor
+    func threadChildRow(isAuthored: Bool) async throws {
+        #expect(HostedAccessibility.isAvailable, "control: the test can read the hosted row")
+        let header = MessageHeader(
+            messageId: "1", subject: "(no subject)", from: "Me Myself", fromAddress: "me@example.com",
+            to: "ann@example.com", date: Date(), snippet: "", folderId: "acc1:Drafts", accountId: "acc1",
+            folderPath: "Drafts", isInInbox: false)
+        try await HostedAccessibility.withAutomation {
+            try await ThreadChatTests.mount(ThreadChildCardView(
+                message: MessageSnapshot(from: header), showsRecipientInsteadOfSender: isAuthored, isDraftsFolder: isAuthored)) { view in
+                try await ChatReplyRecoveryTests.waitUntil { !HostedAccessibility.labels(in: view).isEmpty }
+                let said = HostedAccessibility.labels(in: view).joined(separator: "|")
+                #expect(said.contains("To: ann@example.com") == isAuthored, "\(said)")
+                #expect(said.contains("Me Myself") == !isAuthored, "\(said)")
+                #expect(said.contains(MessageRowView.draftWithoutSubject) == isAuthored, "\(said)")
+            }
+        }
     }
 }

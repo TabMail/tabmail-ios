@@ -2066,7 +2066,6 @@ extension BackendClient {
             "byok_tier=\(response?.byok_tier ?? "-") " +
             "byok_skip_reason=\(response?.byok_skip_reason ?? "-") " +
             "response_error_code=\(response?.error_code ?? "-") " +
-            "response_error_detail=\(response?.error_detail ?? "-") " +
             "response_error=\(response?.error ?? "-") " +
             "assistant_len=\(response?.assistant?.count ?? 0)"
         )

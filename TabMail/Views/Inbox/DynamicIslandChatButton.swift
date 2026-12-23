@@ -1152,7 +1152,7 @@ struct DynamicIslandChat: View {
                 .frame(width: ChatViewLayout.fieldTapSize, height: ChatViewLayout.fieldTapSize)
                 .accessibilityLabel("Transcribing")
         } else if !isWorking && !dictation.isActive && (pendingResume != nil || lastFailedSend != nil) && isOnLiveSession
-                    && inputText.trimmingCharacters(in: .whitespaces).isEmpty {
+                    && inputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             // Retry button. Shown on an empty input. Reverts to the send
             // button as soon as the user types. Routes to the right path:
             // a connection-lost RESUMES from saved state; a plain failure re-sends.
@@ -1723,7 +1723,7 @@ struct DynamicIslandChat: View {
 
     private var canSend: Bool {
         hasTabMailSession
-            && !inputText.trimmingCharacters(in: .whitespaces).isEmpty
+            && !inputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             && !isWorking
             && !dictation.isActive
             && !speech.isRecording
@@ -1795,7 +1795,7 @@ struct DynamicIslandChat: View {
     }
 
     private func sendMessage() {
-        let text = inputText.trimmingCharacters(in: .whitespaces)
+        let text = inputText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
         if let replyField, !isExpanded {
             sendFromReplyField(text, replyField)
@@ -2369,11 +2369,7 @@ struct DynamicIslandChat: View {
                     chatMessages.append(ChatMessage(role: .agent, content: Self.privacyStoppedMessage, timestamp: Date()))
                 } else {
                     BackgroundSyncLogger.logChatError("Edit failed: \(error.localizedDescription)")
-                    chatMessages.append(ChatMessage(
-                        role: .agent,
-                        content: Self.failedRequestLine(error),
-                        timestamp: Date()
-                    ))
+                    chatMessages.append(Self.failedRequestMessage(error))
                 }
             }
             // Guard: stop button already cleaned up
@@ -2477,6 +2473,9 @@ struct DynamicIslandChat: View {
 
         // Track accountId for PendingOperation queue after save
         var savedAccountId: String?
+
+        // Before the row is saved: an upload already waiting sends the row as it is then.
+        DraftSessionRegistry.shared.holdUploadWhileOpen(draftKey)
 
         // Try to load existing draft — mutate in place to preserve all fields
         // (especially v24 server sync: serverDraftId, serverPushStatus, rfc822MessageId, attachmentsDirName)
@@ -2789,6 +2788,16 @@ struct DynamicIslandChat: View {
         return await ChatIdTranslator.shared.toNumericId(message.id)
     }
 
+    /// The number a send in a resumed past email chat names: the email's row now, found by its
+    /// stored id, else by its Message-ID. Two emails can share a Message-ID, so what is found
+    /// that way serves this send only: the chat's older links are never moved onto it (#969).
+    /// A proven move has already moved them (`MailPointerMoves`).
+    static func contextNumber(resuming sessionId: String, emailId: String, translator: ChatIdTranslator) async -> Int? {
+        guard let resolvedId = try? await ChatStore.shared.resolveMessageHeaderId(
+            originalId: emailId, sessionId: sessionId) else { return nil }
+        return await translator.toNumericId(resolvedId)
+    }
+
     /// A send to the agent, from the open panel (the chat view's closed field writes the email
     /// instead, `composeFromField`). `script`: a guided-tutorial prompt, answered by
     /// `TutorialChatScript` on the device instead of the AI. `replacing`: the failed send this one
@@ -2927,20 +2936,9 @@ struct DynamicIslandChat: View {
                 contextEmailNumericId = contextNumericId
             } else if contextNumericId == nil, let sid = sid,
                       let emailCtx = sessionEmailContexts[sid] {
-                // Resuming past msg-detail session from inbox. The messageHeaderId may be stale
-                // (IMAP MOVE changes PKs). Resolve to current PK before registering.
-                let resolvedId = try? await ChatStore.shared.resolveMessageHeaderId(
-                    originalId: emailCtx.messageHeaderId,
-                    sessionId: sid
-                )
-                if let resolvedId {
-                    // Remap old PK → current PK so old pills in loaded turns still work
-                    if resolvedId != emailCtx.messageHeaderId {
-                        _ = await ChatIdTranslator.shared.remapRealId(
-                            from: emailCtx.messageHeaderId, to: resolvedId
-                        )
-                    }
-                    contextNumericId = await ChatIdTranslator.shared.toNumericId(resolvedId)
+                contextNumericId = await Self.contextNumber(
+                    resuming: sid, emailId: emailCtx.messageHeaderId, translator: .shared)
+                if contextNumericId != nil {
                     contextEmailNumericId = contextNumericId
                     BackgroundSyncLogger.logDebug("[DynamicIslandChat] Restored email context for resumed session (subjectLen=\(emailCtx.subject.count))")
                 }
@@ -3107,11 +3105,7 @@ struct DynamicIslandChat: View {
                     // Connection/server error — enable retry
                     BackgroundSyncLogger.logChatError("Chat error: \(error.localizedDescription)", userMessage: text)
                     lastFailedSend = .init(text: text, turn: userTurn)
-                    chatMessages.append(ChatMessage(
-                        role: .agent,
-                        content: Self.failedRequestLine(error),
-                        timestamp: Date()
-                    ))
+                    chatMessages.append(Self.failedRequestMessage(error))
                 }
             }
             // Guard: stop button already cleaned up
@@ -3126,11 +3120,19 @@ struct DynamicIslandChat: View {
         }
     }
 
+    /// A failed request's line in the chat; one in a provider's own words is of its own kind.
+    static func failedRequestMessage(_ error: any Error) -> ChatMessage {
+        ChatMessage(role: error is OwnKeyRefusal ? .providerError : .agent, content: failedRequestLine(error), timestamp: Date())
+    }
+
     /// The line the chat shows for a failed request: plain words, never a server's or the system's own
     /// error text, which goes to the chat's error log. An error the app words itself for the user keeps
-    /// its sentence.
+    /// its sentence. The one exception: what the provider of the user's own API key says about their
+    /// account is shown, and never logged (`OwnKeyRefusal`).
     static func failedRequestLine(_ error: any Error) -> String {
         switch error {
+        case let refusal as OwnKeyRefusal:
+            return refusal.line
         case is AIOffError, is InlineEditFailure, is ChatConnectionLostError, DemoError.callBudgetExhausted:
             return error.localizedDescription
         default:
@@ -3277,11 +3279,7 @@ struct DynamicIslandChat: View {
                     // Non-transient failure — surface it; the user's message still has
                     // the fork/resend context menu for a fresh attempt.
                     BackgroundSyncLogger.logChatError("Resume failed: \(error.localizedDescription)")
-                    chatMessages.append(ChatMessage(
-                        role: .agent,
-                        content: Self.failedRequestLine(error),
-                        timestamp: Date()
-                    ))
+                    chatMessages.append(Self.failedRequestMessage(error))
                 }
             }
             guard !Task.isCancelled else { return }

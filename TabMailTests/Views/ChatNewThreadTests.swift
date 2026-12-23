@@ -235,6 +235,9 @@ struct ChatNewThreadTests {
         #expect(spaces == "Draft (no subject yet)")
         #expect(titled == "Plans")
         #expect(elsewhere == "", "only Drafts gets the fallback")
+        // Sync stores a synced draft's empty subject as the text a list shows for it (ios#1228).
+        #expect(MessageRowView.subjectLine("(no subject)", isDraftsFolder: true) == "Draft (no subject yet)")
+        #expect(MessageRowView.subjectLine("(no subject)", isDraftsFolder: false) == "(no subject)")
         let row = try Self.source("TabMail/Views/Inbox/MessageRowView.swift")
         #expect(Self.count("Text(Self.subjectLine(message.subject, isDraftsFolder: isDraftsFolder))", in: row) == 1)
         #expect(Self.count("Text(message.subject)", in: row) == 0, "the row's subject goes through the fallback")
@@ -638,7 +641,7 @@ struct ChatNewThreadTests {
         #expect(Self.count(".defaultScrollAnchor(.bottom) .scrollDismissesKeyboard(.interactively) .frame(maxWidth: .infinity, maxHeight: .infinity) .background(Palette.previewPaneBg) .dismissKeyboardOnTap()", in: view) == 1,
                 "a tap on the stream, or a drag, dismisses the keyboard")
         let registry = try Self.source("TabMail/Services/AI/DraftSessionRegistry.swift")
-        #expect(registry.contains("(5 production files:"), "the registry's census names the chat as a producer")
+        #expect(registry.contains("(7 production files:"), "the registry's census names the chat as a producer")
     }
 
     /// The only delete of a sent new email's draft (`ChatNewThreadModel.discardSavedDraft`, which

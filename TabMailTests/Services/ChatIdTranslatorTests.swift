@@ -1025,6 +1025,8 @@ struct RetiredPillAvailabilityTests {
         /// The refusal arm of `remapRealId`: the stored mapping was retired
         /// (by the move's own write) while memory still named the old row.
         case refusedRemap
+        /// `purgeMappingsForFolder`: the email's folder is gone or was reset.
+        case folderPurge
     }
 
     /// Records, on the posting thread, whether each `.chatPillsRetired` was
@@ -1037,7 +1039,7 @@ struct RetiredPillAvailabilityTests {
     }
 
     /// **THE PROPERTY: pills already on screen turn grey in place when their
-    /// mapping is retired, by either producer.** Two mounted occurrences of
+    /// mapping is retired or removed, by every producer.** Two mounted occurrences of
     /// the moved pill (one with its popover open) and a live control use the
     /// availability model a chip owns. Both occurrences become unavailable
     /// and the open popover closes; the live control keeps its popover and
@@ -1048,7 +1050,8 @@ struct RetiredPillAvailabilityTests {
     func mountedPillsGreyOutInPlace(producer: RetireProducer) async throws {
         let translator = ChatIdTranslator.createIsolated()
         let liveId = "acct-live-\(UUID().uuidString)"
-        let movedId = "acct-moved-\(UUID().uuidString)"
+        let movedAccount = "acct-moved-\(UUID().uuidString)"
+        let movedId = MessageIdentity.headerId(accountId: movedAccount, folderPath: "Gone", messageId: "1")
         let live = await translator.toNumericId(liveId)
         let moved = await translator.toNumericId(movedId)
 
@@ -1083,6 +1086,8 @@ struct RetiredPillAvailabilityTests {
             }
             let remapped = await translator.remapRealId(from: movedId, to: "acct-new-\(UUID().uuidString)")
             #expect(remapped == 0, "the remap of a retired mapping was not refused")
+        case .folderPurge:
+            await translator.purgeMappingsForFolder(accountId: movedAccount, folderPath: "Gone")
         }
 
         // Bounded wait: a missing notice fails here instead of hanging.
@@ -1180,8 +1185,8 @@ struct TranslatorPieceHandleTests {
         PrivacyToolRound(config: try PrivacyFilterConfig.bundled.get(), nonce: "k3x9q2m7w4p8z1v6")
     }
 
-    /// A one-line search output whose subject holds `contact_id: `: the match may not run across the handles after it,
-    /// so every handle reaches the round's split unchanged.
+    /// A one-line search output whose subject holds `contact_id: `, and a field that starts its line and has text before
+    /// a handle: the match may not run across the handles after it, so every handle reaches the round's split unchanged.
     @Test func aSubjectHoldingAnIdFieldKeepsTheLaterHandles() async throws {
         let round = try Self.round()
         let snippet = round.cut("Snippet one", limit: 40, keepingEnd: false)
@@ -1190,6 +1195,9 @@ struct TranslatorPieceHandleTests {
         let translated = await ChatIdTranslator.createIsolated().processToolOutputForLLM(output)
         #expect(translated == output)
         #expect(translated.contains(round.handle(0)) && translated.contains(round.handle(1)))
+        let field = "contact_id: 42 merge \(snippet)"
+        let translatedField = await ChatIdTranslator.createIsolated().processToolOutputForLLM(field)
+        #expect(translatedField == field, "a field's text before a handle was replaced")
     }
 
     /// An ID on its own line is still translated in an output that holds handles on other lines.
@@ -1225,13 +1233,13 @@ struct TranslatorPieceHandleTests {
         #expect(source.contains(#"([^\n\u{E000}]+?)(?=\n|\u{E000}|$)"#))
     }
 
-    /// A one-line output of unusual text (a subject of a field name and thousands of spaces, then the field name repeated)
-    /// before a handle: the output stays as it is, and the scan stays linear (the value class alone, failing at the
+    /// A one-line output of unusual text (a field name and thousands of spaces, then the field name repeated, each after
+    /// the tab a field may follow) before a handle: the output stays as it is, and the scan stays linear (the value class alone, failing at the
     /// handle, retried from every space and field name: seconds at this size).
     @Test func aLongSubjectBeforeAHandleConvertsInLinearTime() async throws {
         let round = try Self.round()
         let handle = round.cut("Snippet", limit: 40, keepingEnd: false)
-        let subject = "contact_id:" + String(repeating: " ", count: 20_000) + "x " + String(repeating: "contact_id: a ", count: 5_000)
+        let subject = "\tcontact_id:" + String(repeating: " ", count: 20_000) + "x " + String(repeating: "\tcontact_id: a ", count: 5_000)
         let output = #"{"results":[{"subject":"\#(subject)","snippet":"\#(handle)"}]}"#
         let translator = ChatIdTranslator.createIsolated()
         var translated = ""

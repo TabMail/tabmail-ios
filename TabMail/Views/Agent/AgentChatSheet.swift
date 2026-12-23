@@ -17,6 +17,9 @@ struct ChatMessage: Identifiable {
         case user
         case agent
         case warning
+        /// Why the provider of the user's own API key refused a request, in its own words (`OwnKeyRefusal`). They can
+        /// repeat part of the key, so they stay on this screen: no dictation sends them along and no report offers to.
+        case providerError
     }
 }
 
@@ -34,6 +37,11 @@ struct ChatBubble: View {
             } else if message.role == .warning {
                 // Warning messages: orange-styled banner (e.g. subscription required)
                 WarningBubble(content: message.content)
+            } else if message.role == .providerError {
+                // As an agent's line, but plain text: the words are the provider's, so no Markdown link of theirs is one.
+                Text(message.content)
+                    .font(.subheadline)
+                Spacer(minLength: 20)
             } else if message.role == .agent {
                 // Agent messages: flat/transparent, left-aligned, wide
                 // NOTE: Do NOT apply .foregroundStyle here — it overrides link/pill colors.
@@ -131,12 +139,12 @@ struct ActionConfirmationCard: View {
         // card didn't go through.
         if failed { return .orange }
         switch confirmation.action {
-        case .archive, .contactEdit, .calendarEventCreate, .calendarEventEdit, .templateCreate, .templateEdit, .templateShare, .templateDownload: return Theme.accent
+        case .archive, .contactEdit, .calendarEventCreate, .calendarEventEdit, .templateCreate, .templateEdit, .templateShare, .templateDownload, .attachmentOpen: return Theme.accent
         case .delete, .contactDelete, .calendarEventDelete, .templateDelete: return .red
         }
     }
 
-    private var actionVerb: String {
+    var actionVerb: String {
         switch confirmation.action {
         case .archive: return "Archive"
         case .delete, .contactDelete, .calendarEventDelete: return "Delete"
@@ -146,6 +154,7 @@ struct ActionConfirmationCard: View {
         case .templateDelete: return "Delete"
         case .templateShare: return "Share"
         case .templateDownload: return "Download"
+        case .attachmentOpen: return "Open"
         }
     }
 
@@ -157,6 +166,7 @@ struct ActionConfirmationCard: View {
         case .calendarEventCreate, .templateCreate: return "Created"
         case .templateShare: return "Shared"
         case .templateDownload: return "Downloaded"
+        case .attachmentOpen: return "Opened"
         }
     }
 
@@ -174,10 +184,12 @@ struct ActionConfirmationCard: View {
         case .templateDelete: return "doc.badge.minus"
         case .templateShare: return "square.and.arrow.up"
         case .templateDownload: return "arrow.down.circle"
+        case .attachmentOpen: return "doc.richtext"
         }
     }
 
     private var itemNoun: String {
+        if confirmation.action == .attachmentOpen { return "file" }
         if isTemplateAction { return "template" }
         if isCalendarAction { return "event" }
         if isContactAction { return "contact" }
@@ -185,6 +197,7 @@ struct ActionConfirmationCard: View {
     }
 
     private var itemCount: Int {
+        if confirmation.action == .attachmentOpen { return confirmation.files.count }
         if isTemplateAction { return confirmation.templates.count }
         if isCalendarAction { return confirmation.calendarEvents.count }
         if isContactAction { return confirmation.contacts.count }
@@ -226,6 +239,14 @@ struct ActionConfirmationCard: View {
                     ForEach(Array(confirmation.contacts.enumerated()), id: \.element.contactId) { index, contact in
                         if index > 0 { Divider() }
                         contactRow(contact)
+                    }
+                }
+                .clipShape(RoundedRectangle(cornerRadius: 6))
+            } else if confirmation.action == .attachmentOpen {
+                VStack(spacing: 0) {
+                    ForEach(Array(confirmation.files.enumerated()), id: \.offset) { index, file in
+                        if index > 0 { Divider() }
+                        fileRow(file)
                     }
                 }
                 .clipShape(RoundedRectangle(cornerRadius: 6))
@@ -307,7 +328,7 @@ struct ActionConfirmationCard: View {
         )
     }
 
-    private var headerText: String {
+    var headerText: String {
         if responded {
             if failed {
                 return itemCount == 1
@@ -327,7 +348,7 @@ struct ActionConfirmationCard: View {
             : "\(actionVerb) \(itemCount) \(itemNoun)s?"
     }
 
-    private var resultText: String {
+    var resultText: String {
         if accepted {
             return itemCount == 1
                 ? "\(pastTenseVerb) 1 \(itemNoun)."
@@ -473,6 +494,30 @@ struct ActionConfirmationCard: View {
                             .font(.caption2)
                             .foregroundStyle(Theme.textSecondary.opacity(0.6))
                     }
+                }
+            }
+            Spacer()
+        }
+        .padding(.vertical, 6)
+        .padding(.horizontal, 8)
+    }
+
+    /// The whole name: the user opens what the card names.
+    private func fileRow(_ file: AgentToolRouter.ActionConfirmation.FileDetail) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: "paperclip")
+                .font(.caption2)
+                .foregroundStyle(accentColor.opacity(0.6))
+                .frame(width: 14)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(file.name)
+                    .font(.caption)
+                    .fontWeight(.medium)
+                    .foregroundStyle(responded ? Theme.textSecondary : Theme.textPrimary)
+                ForEach(Array(file.details.enumerated()), id: \.offset) { _, detail in
+                    Text(detail)
+                        .font(.caption2)
+                        .foregroundStyle(Theme.textSecondary)
                 }
             }
             Spacer()

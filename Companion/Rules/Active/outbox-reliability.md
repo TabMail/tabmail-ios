@@ -14,6 +14,16 @@ Added after the line beginning "10. **Discard guard** — Cannot discard a `send
     Since #1689 (2026-11-29) the Outbox swipe no longer discards: Cancel Send and "Move to Drafts" both
     cancel the row and return its kept draft to Drafts in one write (all or nothing), and the guard is
     unchanged: a `sending` row, or one with `sentAt`, is refused.
+
+Added after the line beginning "9. **Auto-retry then escalate** ":
+
+   Since #2101 a mail server's reply code decides which failures count, from `MAIL FROM` on: every reply that does not take
+   the message is a strike, a 4yz ("not now") too, so no message stays `queued` for days without a word. The one exception is 421 (the
+   server closes the connection), which keeps it `queued` with no strike. The words of the reply are never read for this;
+   they are read only for an error without a reply (`AccountManager.isTransientSendError`). A connection lost after the
+   whole message went out has no reply: the message is sent again (rule 4).
+   A refusal before that, in the server's greeting, of `EHLO` or of `STARTTLS`, reaches the app without its code and still
+   keeps the message `queued` with no strike (#2110).
 <!-- COMPANION-CURRENT-NOTE-END -->
 ## Outbox Reliability Rules
 
