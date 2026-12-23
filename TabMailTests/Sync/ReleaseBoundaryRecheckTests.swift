@@ -317,12 +317,11 @@ struct ReleaseBoundaryRecheckTests {
         }
     }
 
-    @Test("Retired ids beyond the re-read list's limit are all kept and arm no catch-up (#903: they drain over passes)")
-    func overflowKeepsEveryRetiredId() async throws {
+    @Test("Retired ids added to a long re-read list are all kept, behind it, and arm no catch-up")
+    func longListKeepsEveryRetiredId() async throws {
         try await Gmail.withWorld(seeds: []) { w in
             try await Self.seedCatchUpStates(w.pool, accountId: w.accountId)
-            let limit = SyncConfig.changeRecheckLimit
-            let listed = (0..<(limit - 1)).map { "listed-\($0)" }
+            let listed = (0..<Self.manyIds).map { "listed-\($0)" }
             let inboxId = w.inbox.id
             try await w.pool.write { db in
                 try db.execute(sql: "UPDATE folder SET changeState = ? WHERE id = ?",
@@ -332,7 +331,7 @@ struct ReleaseBoundaryRecheckTests {
 
             #expect(try AppDatabase.retirePreviousReleaseActionQueue(on: w.pool, currentRelease: Self.nextRelease()))
             let after = try Self.recheck(w.pool, folderId: inboxId)
-            #expect(after == listed + ["new-a", "new-b", "new-c"], "every retired id is kept past the \(limit) limit")
+            #expect(after == listed + ["new-a", "new-b", "new-c"], "every retired id is kept")
             #expect(try Self.lapseCount(w.pool, folderId: inboxId) == nil, "no catch-up is armed for retired ids")
             #expect(try Self.lapseCount(w.pool, folderId: w.allMail.id) == nil)
         }
@@ -721,15 +720,15 @@ struct ReleaseBoundaryRecheckTests {
         }
     }
 
-    /// Every retired id is kept whatever the list limit (#903), in an other
-    /// folder too, and the change passes read them all, each pass within its
-    /// re-read budget.
-    /// *Superseded (#1110):* "The robustness rule behind the list limit: ids are
-    /// dropped only where the catch-up will find them. A folder the catch-up
-    /// never checks keeps every retired id".
-    @Test("Outlook: more retired ids than the list limit in a custom folder are all kept, and every one is read again across passes")
+    /// More ids than one Outlook pass may read (`changeRereadsPerSecond` times its
+    /// read budget: 166).
+    static let manyIds = 250
+
+    /// #917: every retired id is kept, in an other folder too, and passes read them
+    /// all, each within Outlook's request rate.
+    @Test("Outlook: many retired ids in a custom folder are all kept and each is read again once, no pass going over its share of the mailbox's request limit")
     func customFolderKeepsEveryRetiredIdAndReadsThemAll() async throws {
-        let count = SyncConfig.changeRecheckLimit + SyncConfig.changeRereadBudgetPerPass
+        let count = Self.manyIds
         let ids = (0..<count).map { String(format: "many-%03d", $0) }
         try await Outlook.withWorld(seeds: ids.map { Outlook.seed($0, in: Self.customPath, daysAgo: Self.olderThanHeldDays) }) { w in
             let custom = try await Self.addCustomFolder(w)
@@ -742,152 +741,48 @@ struct ReleaseBoundaryRecheckTests {
             #expect(try w.recheck(Self.customPath) == ids, "every retired id is kept")
             #expect(try Self.lapseCount(w.pool, folderId: custom.id) == nil)
 
-            let passes = count / SyncConfig.changeRereadBudgetPerPass + 2
-            for _ in 0..<passes {
-                let listedBefore = try w.recheck(Self.customPath).count
-                if listedBefore == 0 { break }
-                let fetchesBefore = w.messageFetches()
+            let share = Int(SyncConfig.graphChangeReadRequestsPerSecond * SyncConfig.changeReadBudgetSeconds)
+            #expect(share < count, "precondition: more than one pass may send")
+            let fetchesBefore = w.messageFetches()
+            for _ in 0..<5 where try !w.recheck(Self.customPath).isEmpty {
+                let before = w.messageFetches()
                 try await w.delta()
-                let fetched = w.messageFetches() - fetchesBefore
-                #expect(fetched > 0 && fetched <= SyncConfig.changeRereadBudgetPerPass,
-                        "one pass reads at most its re-read budget (\(fetched))")
-                #expect(try w.recheck(Self.customPath).count < listedBefore, "every pass makes progress")
+                let sent = w.messageFetches() - before
+                #expect(sent > 0 && sent <= share, "one pass read \(sent), its share is \(share)")
             }
+            #expect(w.messageFetches() - fetchesBefore == count, "each is read once")
             #expect(try w.recheck(Self.customPath).isEmpty, "every id was read again")
             let stillRead = try ids.filter { try w.row($0, in: Self.customPath)?.isRead != false }
             #expect(stillRead.isEmpty, "every message shows the server's unread state: \(stillRead.prefix(5))")
         }
     }
 
-    /// #1110: the catch-up checks every folder, the other folders too, so a list
-    /// over the limit is cut, arming the catch-up, in each.
-    /// *Superseded (#1110):* "A re-read list over the limit keeps every id in a
-    /// folder the catch-up never checks, and is cut, arming the catch-up, in one
-    /// it checks."
-    @Test("A re-read list over the limit is cut, arming the catch-up, in every folder, an other folder too, whose cut leaves the account's full-sync clock")
-    func applyOverflowIsCutInEveryFolder() async throws {
-        try await Outlook.withWorld { w in
-            let custom = try await Self.addCustomFolder(w)
-            // Fixed width: the cut keeps a pass's new ids in their sorted order,
-            // so the first ids by number are the first by sort.
-            let ids = (0...SyncConfig.changeRecheckLimit).map { String(format: "ov-%04d", $0) }
-            let archiveId = w.folderId(w.archive)
-            try await w.pool.write { db in
-                try db.execute(sql: "UPDATE folder SET catchUpState = '{}' WHERE accountId = ?", arguments: [w.accountId])
-                try db.execute(sql: "UPDATE account SET lastFullSyncAt = ? WHERE id = ?", arguments: [Date(), w.accountId])
-            }
-            let customResult = try await w.pool.write { db in
-                try SyncEngine.applyFolderChanges(FolderChanges(folderId: custom.id, status: .notRun, rereadLater: ids), db: db)
-            }
-            let customKept = try w.recheck(Self.customPath)
-            #expect(Set(customKept) == Set(ids.prefix(SyncConfig.changeRecheckLimit)), "the other folder keeps its first ids: \(customKept.count)")
-            #expect(customResult.armedCatchUp)
-            let customLapses = try Self.lapseCount(w.pool, folderId: custom.id)
-            #expect(customLapses == 1, "and its catch-up, which checks it too, finds the rest")
-
-            // An other folder holding its own bookmark drops it, as a syncable
-            // one does, but the account's full sync, which does not list it, is
-            // not made due: its next read, by its run, starts a new baseline.
-            try await w.pool.write { db in
-                try db.execute(sql: "UPDATE folder SET changeCursor = ?, changeState = ?, catchUpState = '{}' WHERE id = ?",
-                               arguments: ["held-bookmark", FolderChangeState(recheck: []).encoded, custom.id])
-            }
-            let heldResult = try await w.pool.write { db in
-                try SyncEngine.applyFolderChanges(FolderChanges(folderId: custom.id, status: .tracked, rereadLater: ids), db: db)
-            }
-            #expect(heldResult.armedCatchUp)
-            let droppedBookmark = try w.cursor(Self.customPath)
-            #expect(droppedBookmark == nil, "the other folder's bookmark is dropped")
-            let lastFullSyncAt = try await w.pool.read { db in
-                try Date.fetchOne(db, sql: "SELECT lastFullSyncAt FROM account WHERE id = ?", arguments: [w.accountId])
-            }
-            #expect(lastFullSyncAt != nil, "an other folder's cut leaves the account's full-sync clock")
-
-            let archiveResult = try await w.pool.write { db in
-                try SyncEngine.applyFolderChanges(FolderChanges(folderId: archiveId, status: .tracked, rereadLater: ids), db: db)
-            }
-            #expect(try w.recheck(w.archive).count == SyncConfig.changeRecheckLimit, "a syncable folder keeps its first ids")
-            #expect(archiveResult.armedCatchUp)
-            #expect(try Self.lapseCount(w.pool, folderId: archiveId) == 1, "and its catch-up finds the rest")
-        }
-    }
-
-    /// #1109: once a user action lands in the custom folder it is followed, and
-    /// the catch-up checks it: its list is cut like any checked folder's.
-    @Test("A re-read list over the limit in a custom folder that is followed is cut, arming the catch-up, as in any folder the catch-up checks")
-    func applyOverflowInAFollowedFolderArmsTheCatchUp() async throws {
-        try await Outlook.withWorld { w in
-            let custom = try await Self.addCustomFolder(w)
-            let customId = custom.id
-            try await w.pool.write { db in
-                try SyncEngine.markFollowed(folderIds: [customId], db: db)
-                try db.execute(sql: "UPDATE folder SET catchUpState = '{}' WHERE accountId = ?", arguments: [w.accountId])
-            }
-            let stored = try await w.pool.read { db in try Folder.fetchOne(db, key: customId) }
-            let followed = try #require(stored, "precondition: the folder is stored")
-            #expect(SyncEngine.isSyncable(followed), "precondition: the catch-up checks a followed folder")
-            // Fixed width: the cut keeps a pass's new ids in their sorted order,
-            // so the first ids by number are the first by sort.
-            let ids = (0...SyncConfig.changeRecheckLimit).map { String(format: "fo-%04d", $0) }
-
-            let result = try await w.pool.write { db in
-                try SyncEngine.applyFolderChanges(FolderChanges(folderId: customId, status: .tracked, rereadLater: ids), db: db)
-            }
-            let kept = try w.recheck(Self.customPath)
-            #expect(Set(kept) == Set(ids.prefix(SyncConfig.changeRecheckLimit)), "the followed folder keeps its first ids: \(kept.count)")
-            #expect(result.armedCatchUp)
-            #expect(try Self.lapseCount(w.pool, folderId: customId) == 1, "and its catch-up finds the rest")
-        }
-    }
-
-    /// #903: a stored list over the limit (the boundary's retired ids) is never
-    /// cut by a later pass; only that pass's own additions are, and the
-    /// catch-up is armed for them.
-    @Test("A pass that adds ids to a stored list over the limit keeps every stored id and cuts only its own additions, arming the catch-up")
-    func applyCutsOnlyThisPassesAdditions() async throws {
+    /// #917: *superseded (#903, #1110):* "a list over the limit is cut, dropping the
+    /// bookmark, or arming the catch-up in a folder without one".
+    @Test("A folder holding its own bookmark keeps every id a pass adds to a long re-read list, and its bookmark")
+    func bookmarkedFolderKeepsEveryAddedId() async throws {
         try await Outlook.withWorld { w in
             let archiveId = w.folderId(w.archive)
-            let limit = SyncConfig.changeRecheckLimit
-            try await w.pool.write { db in
-                try db.execute(sql: "UPDATE folder SET catchUpState = '{}' WHERE accountId = ?", arguments: [w.accountId])
-            }
-
-            // Already over the limit: no room, every new id is cut.
-            let stored = (0..<(limit + 10)).map { "stored-\($0)" }
+            let stored = (0..<Self.manyIds).map { "stored-\($0)" }
+            let added = (0..<Self.manyIds).map { String(format: "new-%03d", $0) }
             try await Self.setRecheck(w, w.archive, stored)
-            let full = try await w.pool.write { db in
-                try SyncEngine.applyFolderChanges(
-                    FolderChanges(folderId: archiveId, status: .tracked, rereadLater: ["stored-0", "new-0", "new-1"]), db: db)
-            }
-            let afterFull = try w.recheck(w.archive)
-            #expect(Set(afterFull) == Set(stored), "every stored id is kept and no new id fits")
-            #expect(afterFull.count == stored.count)
-            #expect(full.armedCatchUp)
-            #expect(try Self.lapseCount(w.pool, folderId: archiveId) == 1, "the catch-up is armed for the cut additions")
-
-            // Room for one: the first new id is kept, the rest cut.
             try await w.pool.write { db in
-                try db.execute(sql: "UPDATE folder SET catchUpState = '{}' WHERE id = ?", arguments: [archiveId])
+                try db.execute(sql: "UPDATE folder SET changeCursor = 'held-bookmark', catchUpState = '{}' WHERE id = ?", arguments: [archiveId])
+                _ = try SyncEngine.applyFolderChanges(
+                    FolderChanges(folderId: archiveId, status: .tracked, rereadLater: ["stored-0"] + added), db: db)
             }
-            let near = (0..<(limit - 1)).map { "near-\($0)" }
-            try await Self.setRecheck(w, w.archive, near)
-            let partial = try await w.pool.write { db in
-                try SyncEngine.applyFolderChanges(
-                    FolderChanges(folderId: archiveId, status: .tracked, rereadLater: ["add-0", "add-1", "add-2"]), db: db)
-            }
-            #expect(try w.recheck(w.archive) == near + ["add-0"], "stored ids first, then as many additions as fit")
-            #expect(partial.armedCatchUp)
-            #expect(try Self.lapseCount(w.pool, folderId: archiveId) == 1)
+            let expected = Array(stored.dropFirst()) + ["stored-0"] + added
+            #expect(try w.recheck(w.archive) == expected, "every id is kept; what was kept back goes to the back")
+            #expect(try w.folder(w.archive).changeCursor == "held-bookmark", "the bookmark is kept, so the folder is not listed again")
+            #expect(try Self.lapseCount(w.pool, folderId: archiveId) == nil, "no catch-up is armed")
         }
     }
 
-    /// #903: more retired label ids than the list limit in a folder the
-    /// catch-up checks are all kept and drained by the change passes, each
-    /// within its re-read budget, until every message shows the server's labels.
-    @Test("Outlook: more retired category ids than the list limit in the Inbox are all read again across passes, with no catch-up armed")
+    /// #903: many retired label ids in a folder the catch-up checks are all kept,
+    /// and change passes read them all, so every message shows the server's labels.
+    @Test("Outlook: many retired category ids in the Inbox are all read again, with no catch-up armed")
     func manyRetiredLabelIdsDrainInACheckedFolder() async throws {
-        let count = SyncConfig.changeRecheckLimit + SyncConfig.changeRereadBudgetPerPass
-        let ids = (0..<count).map { String(format: "lbl-%03d", $0) }
+        let ids = (0..<Self.manyIds).map { String(format: "lbl-%03d", $0) }
         try await Outlook.withWorld(seeds: ids.map { Outlook.seed($0, in: Outlook.inbox, daysAgo: 1, categories: ["Receipts"]) }) { w in
             for id in ids { try w.insertRow(id, in: w.inbox, date: Outlook.daysAgo(1)) }
             try await w.baselineAll()
@@ -907,16 +802,10 @@ struct ReleaseBoundaryRecheckTests {
             try Self.queue(w.pool, .removeUserLabel, ids: ids, accountId: w.accountId, from: w.inbox, userLabelId: "Receipts")
 
             #expect(try AppDatabase.retirePreviousReleaseActionQueue(on: w.pool, currentRelease: Self.nextRelease()))
-            #expect(try w.recheck(w.inbox) == ids, "every retired id is kept past the list limit")
+            #expect(try w.recheck(w.inbox) == ids, "every retired id is kept")
             #expect(try Self.lapseCount(w.pool, folderId: inboxId) == nil, "no catch-up is armed for them")
 
-            let passes = count / SyncConfig.changeRereadBudgetPerPass + 2
-            for _ in 0..<passes {
-                let listedBefore = try w.recheck(w.inbox).count
-                if listedBefore == 0 { break }
-                try await w.delta()
-                #expect(try w.recheck(w.inbox).count < listedBefore, "every pass makes progress")
-            }
+            for _ in 0..<5 where try !w.recheck(w.inbox).isEmpty { try await w.delta() }
             #expect(try w.recheck(w.inbox).isEmpty, "every id was read again")
             let unlabelled = try zip(ids, headerIds).filter { try Self.storedLabels(w.pool, headerId: $0.1) != ["Receipts"] }.map(\.0)
             #expect(unlabelled.isEmpty, "every message shows the server's category again: \(unlabelled.prefix(5))")
@@ -932,7 +821,7 @@ struct ReleaseBoundaryRecheckTests {
         }).recheck
     }
 
-    @Test("A folder whose role this release cannot read keeps every retired id over the list limit, and no catch-up is armed")
+    @Test("A folder whose role this release cannot read keeps every retired id, and no catch-up is armed")
     func unreadableRoleKeepsEveryRetiredId() async throws {
         try await Outlook.withWorld { w in
             let folder = Folder(name: "Later", path: "fld-later", role: .custom, accountId: w.accountId)
@@ -942,11 +831,11 @@ struct ReleaseBoundaryRecheckTests {
                 try db.execute(sql: "UPDATE account SET lastHistoryId = 'bookmark' WHERE id = ?", arguments: [w.accountId])
             }
             try await Self.seedCatchUpStates(w.pool, accountId: w.accountId)
-            let ids = (0..<(SyncConfig.changeRecheckLimit + 5)).map { "later-\($0)" }
+            let ids = (0..<Self.manyIds).map { "later-\($0)" }
             try Self.queue(w.pool, .markRead, ids: ids, accountId: w.accountId, from: folder.path)
 
             #expect(try AppDatabase.retirePreviousReleaseActionQueue(on: w.pool, currentRelease: Self.nextRelease()))
-            #expect(try Self.rawRecheck(w.pool, folderId: folder.id) == ids, "an unreadable role counts as not checked: every id is kept")
+            #expect(try Self.rawRecheck(w.pool, folderId: folder.id) == ids, "every id is kept")
             #expect(try Self.lapseCount(w.pool, folderId: folder.id) == nil)
             try await w.pool.write { db in
                 try db.execute(sql: "UPDATE folder SET role = ? WHERE id = ?", arguments: [FolderRole.custom.rawValue, folder.id])
@@ -954,7 +843,7 @@ struct ReleaseBoundaryRecheckTests {
         }
     }
 
-    @Test("A favourite custom folder over the list limit keeps every retired id and arms no catch-up")
+    @Test("A favourite custom folder keeps every retired id and arms no catch-up")
     func favouriteCustomFolderKeepsEveryRetiredId() async throws {
         try await Outlook.withWorld { w in
             var folder = Folder(name: "Starred", path: "fld-starred", role: .custom, accountId: w.accountId)
@@ -966,7 +855,7 @@ struct ReleaseBoundaryRecheckTests {
             }
             #expect(SyncEngine.isSyncable(favourite), "precondition: the catch-up checks it")
             try await Self.seedCatchUpStates(w.pool, accountId: w.accountId)
-            let ids = (0..<(SyncConfig.changeRecheckLimit + 5)).map { "star-\($0)" }
+            let ids = (0..<Self.manyIds).map { "star-\($0)" }
             try Self.queue(w.pool, .markRead, ids: ids, accountId: w.accountId, from: favourite.path)
 
             #expect(try AppDatabase.retirePreviousReleaseActionQueue(on: w.pool, currentRelease: Self.nextRelease()))
@@ -993,9 +882,7 @@ struct ReleaseBoundaryRecheckTests {
 
             let engine = SyncEngine()
             let account = try w.account()
-            let request = try await engine.makeChangeRequest(accountId: account.id, scope: .all, deadline: nil)
-            let read = try await engine.readAndApplyChanges(account: account, provider: w.provider, request: request)
-            let outcome = try #require(read)
+            let outcome = try await engine.performChangePass(account: account, provider: w.provider)
             #expect(try w.row("c-read", in: Self.customPath)?.isRead == false, "precondition: the re-read applied")
             #expect(!outcome.trackableFolderIds.contains(custom.id), "the read does not make the folder trackable")
             #expect(try Self.tracking(w.pool, folderId: custom.id) == false)
@@ -1016,7 +903,7 @@ struct ReleaseBoundaryRecheckTests {
             try await Self.setRecheck(w, Self.customPath, ["i-read"])
             let fetchesBefore = w.messageFetches()
 
-            try await w.read(scope: .inboxOnly)
+            _ = try await SyncEngine().performChangePass(account: try w.account(), provider: w.provider, inboxOnly: true)
             #expect(w.messageFetches() == fetchesBefore, "no message of the custom folder is fetched")
             #expect(try w.recheck(Self.customPath) == ["i-read"], "the id stays listed")
             #expect(try w.row("i-read", in: Self.customPath)?.isRead == true)
@@ -1059,10 +946,8 @@ struct ReleaseBoundaryRecheckTests {
             try await w.baselineAll()
             try await Self.setRecheck(w, Self.customPath, ids)
             let fetchesBefore = w.messageFetches()
-            // Allowance: the folder-list page, one page per synced folder, and at
-            // most one batch; the custom folder's list is read last.
-            let syncedFolders = 5
-            try await w.read(now: Date(), requests: 1 + syncedFolders + SyncConfig.graphBatchMaxRequests)
+            // Allowance: one batch.
+            try await w.read(scope: .rereads, now: Date(), requests: SyncConfig.graphBatchMaxRequests)
             let fetched = w.messageFetches() - fetchesBefore
             #expect(fetched > 0 && fetched <= SyncConfig.graphBatchMaxRequests, "at most one batch, as allowed (\(fetched))")
             let left = try w.recheck(Self.customPath)

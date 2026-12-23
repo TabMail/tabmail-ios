@@ -112,22 +112,13 @@ struct AttendeeChange: Sendable, Equatable {
 
     // MARK: - The confirmation card
 
-    /// How many added, and how many removed, guests the card names before "and N more" (as many as
-    /// the Thunderbird add-on's card names).
-    static let cardNamesShown = 3
-
-    /// The edit card's lines for the change: each guest added, as "Name <address>" (the address
+    /// The edit card's lines for the change: every guest added, as "Name <address>" (the address
     /// alone when no name is given), so the user sees where the invitation goes before confirming;
-    /// and each removed (by address; `"*"` as all attendees), up to `cardNamesShown` of each. No
-    /// resulting list or count is shown: the change is applied to each item the edit covers, and
-    /// their guests can differ.
+    /// and every guest removed (by address; `"*"` as all attendees). No resulting list or count is
+    /// shown: the change is applied to each item the edit covers, and their guests can differ.
     var cardLines: [String] {
-        func lines(_ labels: [String], _ sign: String) -> [String] {
-            let shown = labels.prefix(Self.cardNamesShown).map { "attendees \(sign) \($0)" }
-            let more = labels.count - shown.count
-            return shown + (more > 0 ? ["attendees \(sign) and \(more) more"] : [])
-        }
-        return lines(adds.map { add in add.name.map { "\($0) <\(add.email)>" } ?? add.email }, "+")
-            + lines((clearAll ? ["all attendees"] : []) + removes, "−")
+        adds.map { "attendees + \(CalendarToolHelpers.cardGuest(email: $0.email, name: $0.name))" }
+            + ((clearAll ? ["all attendees"] : [])
+                + removes.map { CalendarToolHelpers.cardGuest(email: $0, name: nil) }).map { "attendees − \($0)" }
     }
 }

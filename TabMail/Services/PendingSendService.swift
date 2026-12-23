@@ -358,7 +358,8 @@ final class PendingSendService {
 
     private var dismissTask: Task<Void, Never>?
 
-    private init() {}
+    /// The app uses `shared` alone; a test makes its own, which the test host's RootView does not watch.
+    init() {}
 
     /// Show the undo-send toast for the given outboxId. Replaces any
     /// previously-displayed pending (the prior message continues draining on

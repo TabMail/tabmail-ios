@@ -909,7 +909,7 @@ actor SyncEngine {
         defer { unprovenListingPasses.remove(pass) }
         do {
             let deltaResult = try await queue.execute(priority: .headerFetch) {
-                try await self.performChangePass(account: account, provider: provider, deadline: deadline, pass: pass)
+                try await self.performChangePass(account: account, provider: provider, deadline: deadline, pass: pass, listsNext: true)
             }
             changePass = deltaResult
             if deltaResult.succeeded {
@@ -933,7 +933,7 @@ actor SyncEngine {
                     // retry reads from the account row as it is now.
                     guard let current = try await accountAtTurnStart(account.id) else { throw error }
                     let retryResult = try await queue.execute(priority: .headerFetch) {
-                        try await self.performChangePass(account: current, provider: provider, deadline: deadline, pass: pass)
+                        try await self.performChangePass(account: current, provider: provider, deadline: deadline, pass: pass, listsNext: true)
                     }
                     changePass = retryResult
                     if retryResult.succeeded {
@@ -1055,6 +1055,17 @@ actor SyncEngine {
             await queue.execute(priority: .bodyFetch) {
                 await self.sweepStaleActionTags(account: account, provider: provider)
             }
+        }
+
+        // The noted messages of a pass whose listings came first (#917), within the
+        // read budget it started with.
+        if var listed = changePass, let request = listed.rereadsLeft {
+            listed.hadChanges = hadChanges
+            let read = listed
+            let wroteRows = try await queue.execute(priority: .headerFetch) {
+                try await self.rereadNotedMessages(account: account, provider: provider, request: request, after: read)
+            }
+            hadChanges = hadChanges || wroteRows
         }
 
         // If delta sync failed and no full sync listed a folder (none was due, or the one

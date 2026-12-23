@@ -567,7 +567,7 @@ struct ChatReplyRecoveryTests {
                 #expect(backend.bodies.isEmpty, "the closed field asks the agent nothing: \(backend.bodies.count) requests")
                 try await Task.sleep(for: .milliseconds(300))
                 let fill = ChatFieldWords.shared.fill(for: key)
-                #expect(fill.words == sent && fill.unsent == sent && !fill.composing, "the words are the user's again: \(fill)")
+                #expect(fill.words == sent && !fill.holdsSentWords && !fill.composing, "the words are the user's again: \(fill)")
                 let texts = ChatFieldWordsRuntimeTests.fieldTexts(chat.view)
                 #expect(texts.contains(sent), "the words stay in the field: \(texts)")
                 await ChatFieldWords.shared.written()

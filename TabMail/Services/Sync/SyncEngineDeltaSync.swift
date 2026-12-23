@@ -31,8 +31,12 @@ extension SyncEngine {
     ///   enough for what it read to be applied before it (`changeReadEnd`).
     /// - Parameter pass: the foreground pass this change pass belongs to, whose
     ///   full-sync stamp its unproven listings withhold; nil for none.
+    /// - Parameter listsNext: the caller lists the folders in the same pass when the
+    ///   read needs it. The listings bring its new mail, so they go first: the noted
+    ///   messages are then the caller's to read (`ChangePassOutcome.rereadsLeft`, #917).
     func performChangePass(
-        account: Account, provider: any EmailProvider, inboxOnly: Bool = false, deadline: Date? = nil, pass: UUID? = nil
+        account: Account, provider: any EmailProvider, inboxOnly: Bool = false, deadline: Date? = nil, pass: UUID? = nil,
+        listsNext: Bool = false
     ) async throws -> ChangePassOutcome {
         // The pass reads first. The armed turnovers are re-driven after the read,
         // and a reaction starts only while the read's budget lasts: the request's
@@ -44,7 +48,13 @@ extension SyncEngine {
         let outcome = try await readAndApplyChanges(
             account: account, provider: provider, request: request, deadline: deadline, pass: pass)
         await redriveArmedTurnovers(accountId: account.id, until: request.context.deadline)
-        return outcome ?? ChangePassOutcome()
+        guard var outcome else { return ChangePassOutcome() }
+        if listsNext, outcome.needsListing {
+            outcome.rereadsLeft = request
+        } else if try await rereadNotedMessages(account: account, provider: provider, request: request, after: outcome) {
+            outcome.hadChanges = true
+        }
+        return outcome
     }
 
     /// Publish downloading phase for a specific account.

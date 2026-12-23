@@ -8,7 +8,7 @@ import SwiftUI
 /// Undo and a chat bubble's. It presents the head of `PendingSendService.reopenQueue` only while no
 /// chat modal is open (`topLevelReopen`); closing the compose opens the next.
 struct UndoReopenPresenter: ViewModifier {
-    private var service: PendingSendService { PendingSendService.shared }
+    var service = PendingSendService.shared
 
     private var reopen: Binding<PendingSendService.ReopenSnapshot?> {
         Binding(get: { service.topLevelReopen },

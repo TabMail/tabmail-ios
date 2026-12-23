@@ -173,6 +173,8 @@ extension OutlookChangeReadingTests {
             var now = Date()
             for _ in 0..<30 {
                 try await w.read(now: now, requests: 3 + SyncConfig.graphBatchMaxRequests)
+                // The pass's second step (#917), with one batch of its allowance left.
+                try await w.read(scope: .rereads, now: now, requests: SyncConfig.graphBatchMaxRequests)
                 if try ids.allSatisfy({ try w.row($0, in: w.archive)?.isReplied == true }) { break }
                 now = now.addingTimeInterval(60)
             }

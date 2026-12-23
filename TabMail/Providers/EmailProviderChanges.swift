@@ -37,6 +37,10 @@ enum ChangeScope: Sendable, Equatable {
     /// changes come in one account-wide read reads nothing: every pass already
     /// reads every folder.
     case otherFolders
+    /// One group of a pass's re-reads (#917, `SyncEngine.rereadNotedMessages`), after
+    /// the pass's own read: only the messages `ChangeRequest.recheck` names, read
+    /// by id. No bookmark is read or moved, no folder list; every folder `.notRun`.
+    case rereads
 }
 
 /// One local folder the read is asked about, as it stood at the start of the
@@ -54,7 +58,7 @@ struct ChangeFolder: Sendable, Equatable {
     /// syncable set (`SyncEngine.syncableFoldersInOrder`); on an other-folder run
     /// (`ChangeScope.otherFolders`, #1110), every folder of the request. A
     /// per-folder reader reads changes only for these. A folder's re-read list
-    /// (`ChangeRequest.recheck`) is read whatever this says.
+    /// (`ChangeRequest.recheck`, scope `.rereads`) is read whatever this says.
     /// *Superseded (#1110):* "The folder is in the full sync's syncable set".
     var isSynced: Bool
     /// The start of the folder's held range (`Folder.oldestSyncedDate`). A hint
@@ -153,12 +157,12 @@ struct ChangeRequest: Sendable {
     /// to read them.
     let folders: [ChangeFolder]
     let scope: ChangeScope
-    /// Folder id -> message ids a change was declined for under the user's own
-    /// action on an earlier pass, or that an action retired at the release
-    /// boundary named. The reader reads their current state again and reports
-    /// them as ordinary records or removals, for every listed folder (synced or
-    /// not; a per-folder reader on a `.all` pass), and the apply takes such a
-    /// record whatever the folder's held range.
+    /// Scope `.rereads` only, else empty: folder id -> message ids a change was
+    /// declined for under the user's own action on an earlier pass, or that an
+    /// action retired at the release boundary named. The reader reads their
+    /// current state again and reports them as ordinary records or removals, for
+    /// every listed folder (synced or not), and the apply takes such a record
+    /// whatever the folder's held range.
     let recheck: [String: [String]]
     let context: ChangeContext
     /// Which messages a folder holds: ids and the two flags, never content
@@ -416,6 +420,14 @@ struct FolderChanges: Sendable {
         self.rereadLater = rereadLater
         self.cursor = cursor
     }
+
+    /// The messages this read asked the server about by id (or left for later because
+    /// its request share was used), or got every kept-back field of: the same pass does
+    /// not read them again. A partial
+    /// record does not answer a noted message.
+    var askedIds: Set<String> {
+        Set(removals).union(rereadLater).union(records.filter(\.carriesKeptBackFields).map(\.messageId))
+    }
 }
 
 /// The folder list a read carries.
@@ -457,4 +469,6 @@ extension EmailProvider {
     func fetchChanges(since cursor: ChangeCursor, request: ChangeRequest) async throws -> ChangeSet? {
         nil
     }
+
+    static var changeRereadsPerSecond: Double? { nil }
 }

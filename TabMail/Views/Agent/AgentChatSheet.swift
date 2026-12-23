@@ -412,15 +412,14 @@ struct ActionConfirmationCard: View {
                 .foregroundStyle(accentColor.opacity(0.6))
                 .frame(width: 14)
             VStack(alignment: .leading, spacing: 2) {
-                Text(event.title)
+                // The title and each change are one paragraph of their own, whole, whatever they hold.
+                Text(CalendarToolHelpers.cardLine(event.title))
                     .font(.caption)
                     .fontWeight(.medium)
-                    .lineLimit(1)
                     .foregroundStyle(responded ? Theme.textSecondary : Theme.textPrimary)
                 Text(formatEventTime(event))
                     .font(.caption2)
                     .foregroundStyle(Theme.textSecondary)
-                    .lineLimit(1)
                 // The zone row appears only when the times above are in a zone other than
                 // the device's, as Google Calendar shows it (#753).
                 if let zoneLabel = Self.eventTimezoneLabel(event, deviceZone: .current) {
@@ -428,7 +427,6 @@ struct ActionConfirmationCard: View {
                         Text(zoneLabel)
                             .font(.caption2)
                             .foregroundStyle(Theme.textSecondary)
-                            .lineLimit(1)
                     } icon: {
                         Image(systemName: "globe")
                             .font(.caption2)
@@ -445,34 +443,30 @@ struct ActionConfirmationCard: View {
                             .font(.caption2)
                             .foregroundStyle(accentColor.opacity(0.6))
                     }
-                    ForEach(event.attendees.prefix(5), id: \.self) { attendee in
+                    // Every guest, and below every change and the notes to be written, however many
+                    // lines they take: the user confirms what the card shows.
+                    ForEach(Array(event.attendees.enumerated()), id: \.offset) { _, attendee in
                         Text(attendee)
                             .font(.caption2)
                             .foregroundStyle(Theme.textSecondary)
-                            .lineLimit(1)
-                            .padding(.leading, 18)
-                    }
-                    if event.attendees.count > 5 {
-                        Text("+\(event.attendees.count - 5) more")
-                            .font(.caption2)
-                            .foregroundStyle(Theme.textSecondary.opacity(0.6))
                             .padding(.leading, 18)
                     }
                 }
                 if !event.changes.isEmpty {
-                    ForEach(event.changes, id: \.self) { change in
-                        Text(change)
+                    ForEach(Array(event.changes.enumerated()), id: \.offset) { _, change in
+                        Text(CalendarToolHelpers.cardLine(change))
                             .font(.caption2)
                             .foregroundStyle(accentColor.opacity(0.8))
-                            .lineLimit(1)
                     }
                 }
                 if let notes = event.notes, !notes.isEmpty {
                     Label {
+                        // A delete writes no notes: the event's own stay short, so they never push
+                        // what is deleted off the screen.
                         Text(notes)
                             .font(.caption2)
                             .foregroundStyle(Theme.textSecondary)
-                            .lineLimit(6)
+                            .lineLimit(confirmation.action == .calendarEventDelete ? 6 : nil)
                             .textSelection(.enabled)
                     } icon: {
                         Image(systemName: "note.text")

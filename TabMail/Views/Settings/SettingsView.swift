@@ -841,7 +841,7 @@ struct SettingsView: View {
                     type: .move(fromPath: first.folderPath, toPath: archivePath), messages: undoMessages,
                     originalFolderId: first.folderId,
                     originalFolderPath: first.folderPath,
-                    accountId: accountId, timestamp: Date()
+                    accountId: accountId, timestamp: Date(), marksRead: marksRead
                 ))
             }
             // Mark-as-read-on-archive/delete (Settings → User Interface,

@@ -34,10 +34,11 @@ The completion (`deleteCompletedSendAtomic`) and an unsent removal (`cancelHeldO
   the address the server proved (IMAP's `COPYUID`, the Graph move response),
   `MessageHeaderRekey.finishMove` re-keys the row and carries the queued send's pointer with it, in
   the same transaction, as it re-addresses queued operations. The completion marks the moved original and queues the server's mark at its
-  new address; an Undo takes Send's marks back from it. Only a send already queued at the landing is
-  carried: a reply or forward composed on the message before the move landed and sent after it names
-  the old id, so Send and the completion find no original and it gets no arrow (rare: the landing
-  takes seconds online; nothing else changes).
+  new address; an Undo takes Send's marks back from it. A reply or forward open in compose while the
+  move lands follows it too (2026-12-23, #1577): the card keeps the re-keys posted while it is open and
+  its Send names the original at its row now (`ComposeDraftGuards.sendOriginal`), following only the
+  re-keys a queued send follows (`HeaderRekeyRecord.sendsFollow`: this one and the Gmail listing's
+  below). Until then it named the old id and got no arrow.
 - **A Gmail move is covered through sync's re-key (#1500).** A Gmail move does not change the
   message's address, so `finishMove` re-keys nothing; the row keeps its Inbox-shaped key until a
   listing of the destination runs `canonicalizeLocalRows` (`SyncEngineFullSync`), which re-keys it on
@@ -123,13 +124,15 @@ collision arm: the send is not carried, and the stored row is unchanged). The co
 covered Gmail move (#1500): `SendReplyMarksTests/gmailAllMailRekeyCarriesTheSend` (reply and forward;
 completion, Undo and the discard after a failure, after the All Mail listing's re-key; a send to
 another message keeps its original) and `gmailSkippedRekeyKeepsTheSend` (the skipped re-key leaves the
-send naming the row that kept its key, and the row holding the destination key is unchanged).
+send naming the row that kept its key, and the row holding the destination key is unchanged). An open
+compose (#1577): `ComposeSuggestionPersistTests/sendOriginalFollowsOnlyWhatSendsFollow` and
+`HeaderCanonicalizeTests/rekeyReportsTheMoveAndTheReplyDraftFollows`.
 
 ## Subsystem and search terms
 
 Outbox; reply; forward; moved original; archived original; `originalMessageHeaderId`;
 `MessageHeaderRekey.finishMove`; `readdressQueuedOperations`; re-key; UID remap; `BackfillBodyQueue.rekeyRemappedHeader`; compose sent after the move landed; collision arm;
 `canonicalizeLocalRows`; `MessageHeaderRekey.apply`; Gmail archive; All Mail; All Mail listing re-key
-carries the send; skipped re-key; no `COPYUID`; reply arrow that stays; #1500; `deleteCompletedSendAtomic`; `cancelHeldOutboxRow`;
+carries the send; compose open while the move lands (#1577); `sendsFollow`; skipped re-key; no `COPYUID`; reply arrow that stays; #1500; `deleteCompletedSendAtomic`; `cancelHeldOutboxRow`;
 `revertQueuedOriginalChanges`; `resolveOriginalMessage`; `ReplyParentResolver`; Message-ID; RFC 822;
 ADR-IOS-068 D4; `IOS-GRAPH-006`; `IOS-OUTBOX-003`; #1479.

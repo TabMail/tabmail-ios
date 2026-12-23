@@ -24,13 +24,21 @@ chat's field, also after the app is closed.
    the words, and another thread or another account's copy of the thread has another key, so its field
    never shows them. A pill whose email moves to another chat changes that chat's fill from the moment its
    key changes; nothing typed on it can land in the earlier chat.
-3. **What is kept:** the field's words that have not been sent (`ChatFieldFill.unsent`). A send takes them
-   out at once (the words of a send in flight are not kept), and an emptied field removes the row.
+3. **What is kept:** the words the field holds. An emptied field removes the row, and so does a Send from
+   the open sheet, whose words become the chat's own turn. A Send from the closed field keeps its row until
+   its email goes out (the card's Send, Discard or Save completes it): it writes the email first and
+   leaves no chat turn, so if the app ends while the email is written or its card is open, the words are
+   back in the field at the next launch (ios#1229). **Once the email is in the Outbox the words are never
+   back:** the write that queues the email deletes the row (`AccountManager.persistQueuedSend`), so whenever
+   the app ends exactly one of the two is there, and an email that could not be queued leaves the words kept.
+   Accepted: the app ending in the milliseconds between the sheet's Send and its stored turn loses those
+   words; and a row delete outside the queue write that fails, followed by the app ending before the next
+   save point, shows sent words again.
    **Reading them back (`load`):** a chat's stored words are read once per app run, as a pill shows the
    chat, and land only if nothing changed the chat in this run: whatever the user did first (typed,
-   emptied, sent, started dictating) is newer, stays, and is what is written. A cloud dictation counts
-   from its transcript, not its start, so one started in the milliseconds before the read lands adds
-   to the restored words (ios#1225, P4: rare; the user's own words, shown before any Send). A read that fails changes
+   emptied, sent, said) is newer, stays, and is what is written. A dictation counts from its words, not
+   its start, on this iPhone and in the cloud alike: one started before the read lands adds its words to
+   the restored ones (`ChatFieldFill.Change.restored`, ios#1225). A read that fails changes
    nothing and writes nothing, so the stored words stay and the next pill to show the chat reads them
    again (a failed read never becomes "no words", which would delete them). The read runs on its own task,
    so a pill left with Back while it runs does not end it; only the chat's current read lands, so a demo's
@@ -71,7 +79,8 @@ chat's field, also after the app is closed.
 
 **Review r1 (2026-11-20):** words a failed write left unsaved are written by the one writer at the
 next save point: a change, the app going to the background, a pill showing a chat (no timer, no retry
-count). A read checks the chat's demo admission and account removal as it starts and again before it
+count). A save point that comes while a write runs counts too: if that write fails, the writer writes the
+newest words once more (`savePointWhileWriting`, ios#1233). A read checks the chat's demo admission and account removal as it starts and again before it
 lands, so a read started during a demo's exit never fills the next demo's field.
 
 **Review r7 (2026-11-20): one fence inside the write, not a removal lifecycle.** The words' write
@@ -101,8 +110,13 @@ chat history the same key already keeps, and goes with that thread's AI data and
   words go to its draft (ADR-IOS-114 decision 24).
 - A thread whose key changes (a `computedThreadId` rewrite, fenced by `ThreadIdWriteFenceTests`) strands
   its words as it strands its chat; the purge deletes them once the old key has no email.
-- Words typed in a field whose send is still in flight are not kept until the send completes; a send
-  that then fails keeps its own retry in the chat.
+- A field send that fails hands its words back; they were kept all along.
+- A stopped field send that finishes late ends only itself: the pill counts its sends, and a cancelled
+  one hands the words back only while no newer send started, and never marks a newer send's message as
+  written (ios#1528).
+- The field's card reports no failure of its own: a Send that could not be saved leaves the card open with
+  its error, and the user's next Send, Discard, Save or close is its outcome, so a retried Send completes
+  the field's send (ios#1232).
 - A cut-off field request whose sent words are still in the field, unedited (`ChatFieldFill.holdsSentWords`), shows the field's Retry (`chatRetry`) in Send's place only when the cut-off request is the field's own request (its recovery carries the field's words key); it resumes that request with no new user turn. Another request's cut-off (a sheet re-send) leaves the held words on Send. Any edit turns it back into Send, which sends the new words.
 - A reply compose card that opened for the field's send and closed unsent (2026-11-20 ruling, review r7
   N1): the agent's answer, which comes once the card is done, empties nothing and hands the words back
@@ -149,9 +163,10 @@ chat history the same key already keeps, and goes with that thread's AI data and
 **Tests:** `ChatFieldWordsRuntimeTests` (Back and reopen, the newer email of the thread, another thread
 and another account never show them, a new store after a restart, two pills on one chat, a failed or left
 read, an emptying before the read lands, a pill moving between chats while reads are held, the email
-screen's pill and the inbox control, a demo's words through `DemoModeService.exit`, a chat opened from the Search sheet over the sheet's dismissal, an earlier request's card and answer after the pill moved to another chat, an answer after the chat was torn down, newer words typed while the agent works, a closed card then the answer with and without an AI Suggestion shown at Send, the field's own card closed unsent with a confirmation of the same request after it or before it, then the answer; the own card closed unsent then a forward of the same request sent, which completes the send), `ChatReplyRecoveryTests` (`fieldEditCardClosedUnsentKeepsTheWords`: a field edit of the AI Suggestion whose card the agent's real `email_reply` opens, closed unsent, hands the words back, kept and shown again after a relaunch; `resumedFieldRequestCompletesTheFieldWords`: the field's Retry on the unchanged sent words resumes with one stored user turn; `editedFieldWordsSendAnew`: an edit, even to the same text, turns Retry into Send and sends a new request; `newerSendEndsTheRecovery`: Retry on the unchanged words only for a cut-off, Send after a plain failure; `inboxPillWordsAfterCutOffOfferSend`: the inbox pill's own words after a cut-off offer Send; `cutOffRecoveryNamesTheFieldOnlyForItsOwnRequest`: a sheet send's recovery names no field words), `SearchChatWordsUITests` (the real Search route: type, Back, Done, reopen), `ChatFieldWordsTests`
-(store restart, keying, clearing on send and on an emptied field, every newer intention against a held
-read, a late read, a failed read, a failed read after an edit, reads landing only on their own chat, writes during a write and a failed
+screen's pill and the inbox control, a demo's words through `DemoModeService.exit`, a chat opened from the Search sheet over the sheet's dismissal, an earlier request's card and answer after the pill moved to another chat, an answer after the chat was torn down, newer words typed while the agent works, a closed card then the answer with and without an AI Suggestion shown at Send, the field's own card closed unsent with a confirmation of the same request after it or before it, then the answer; the own card closed unsent then a forward of the same request sent, which completes the send; `stoppedSendFinishingLateEndsOnlyItself`), `AgentToolRouterBlockingComposeTests.aFailedSendIsNoOutcome`, `ChatComposeRoutingTests.keptWordsAreGoneBeforeTheEmailIsQueued` (the real card: no kept words inside the transaction that queues the email; a Send that could not be queued keeps them),  `ChatReplyRecoveryTests` (`fieldEditCardClosedUnsentKeepsTheWords`: a field edit of the AI Suggestion whose card the agent's real `email_reply` opens, closed unsent, hands the words back, kept and shown again after a relaunch; `resumedFieldRequestCompletesTheFieldWords`: the field's Retry on the unchanged sent words resumes with one stored user turn; `editedFieldWordsSendAnew`: an edit, even to the same text, turns Retry into Send and sends a new request; `newerSendEndsTheRecovery`: Retry on the unchanged words only for a cut-off, Send after a plain failure; `inboxPillWordsAfterCutOffOfferSend`: the inbox pill's own words after a cut-off offer Send; `cutOffRecoveryNamesTheFieldOnlyForItsOwnRequest`: a sheet send's recovery names no field words), `SearchChatWordsUITests` (the real Search route: type, Back, Done, reopen), `ChatFieldWordsTests`
+(store restart, keying, clearing on a sheet send and on an emptied field, a field send's words kept until
+its email goes out (`theCardsSendTakesTheSendsWordsOut`), a dictation started before the read lands, a save point during a write that fails,
+every newer intention against a held read, a late read, a failed read, a failed read after an edit, reads landing only on their own chat, writes during a write and a failed
 write, a removed account's or ended demo's words never handed to a write again, no words in failure logs, purge with the thread's AI data per account and for a threadless email,
 a re-stamp inside the grace, every resync (index wipe, Reset Message Data, UIDVALIDITY purge) with a
 last pass partway through the grace or none since the words aged keeping live words for the full grace

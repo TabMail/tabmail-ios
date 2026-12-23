@@ -70,10 +70,13 @@ struct OutlookChangeReadingTests {
         /// One read with a frozen clock at `now`: `requests` is the exact request
         /// allowance (nil: the foreground budget's). Each folder's changes are
         /// applied in its own transaction, and a new account part is stored.
+        /// As in the engine, the folders' re-read lists are read after a read of
+        /// every folder (`SyncEngine.rereadNotedMessages`), except with an exact
+        /// allowance, which is the first read's own.
         @discardableResult
         func read(
             scope: ChangeScope = .all, now: Date = Date(), requests: Int? = nil,
-            reader: ExchangeProvider? = nil
+            reader: ExchangeProvider? = nil, asked: [String: Set<String>] = [:]
         ) async throws -> ChangeSet {
             let account = try account()
             let folders = try await pool.read { db in
@@ -81,8 +84,8 @@ struct OutlookChangeReadingTests {
             }
             let synced = Set(SyncEngine().syncableFoldersInOrder(folders).map(\.id))
             var recheck: [String: [String]] = [:]
-            for folder in folders {
-                let ids = FolderChangeState(raw: folder.changeState).recheck
+            for folder in folders where scope == .rereads {
+                let ids = FolderChangeState(raw: folder.changeState).recheck.filter { asked[folder.id]?.contains($0) != true }
                 if !ids.isEmpty { recheck[folder.id] = ids }
             }
             let deadline = requests.map { OutlookChangeReadingTests.deadline(requests: $0, from: now) }
@@ -105,6 +108,10 @@ struct OutlookChangeReadingTests {
                 try await pool.write { db in
                     _ = try Account.filter(Column("id") == accountId).updateAll(db, Column("lastHistoryId").set(to: value))
                 }
+            }
+            if requests == nil, scope == .all {
+                try await read(scope: .rereads, now: now, reader: reader,
+                               asked: Dictionary(uniqueKeysWithValues: set.folders.map { ($0.folderId, $0.askedIds) }))
             }
             return set
         }
@@ -747,9 +754,8 @@ struct OutlookChangeReadingTests {
                 try db.execute(sql: "UPDATE folder SET changeState = ? WHERE id = ?",
                                arguments: [FolderChangeState(recheck: ids).encoded, w.folderId(Self.archive)])
             }
-            // Allowance: the folder-list page, the Inbox's page, the Archive's
-            // page, and one batch.
-            try await w.read(now: Date(), requests: 3 + SyncConfig.graphBatchMaxRequests)
+            // Allowance: one batch.
+            try await w.read(scope: .rereads, now: Date(), requests: SyncConfig.graphBatchMaxRequests)
             let left = try w.recheck(w.archive)
             #expect(left.count == ids.count - SyncConfig.graphBatchMaxRequests, "the ids not read stay listed")
             #expect(Set(left).isSubset(of: Set(ids)))

@@ -352,8 +352,11 @@ given twice, a changed occurrence's own guests, the series' difference);
 leaves byte for byte (attendee lines between other properties too), and a new attendee's double
 quote written as a single quote; `GoogleSeriesSplitCopyTests` the first guest a split adds to a
 series with none; `DemoGuestChangeTests` the demo calendar (an event left with no guests stores no
-list); `CalendarToolResolvedAccountTests` the edit card, which names the people added ("Name
-<address>") and removed, each once, three and "and N more", and shows no list.
+list); `CalendarToolResolvedAccountTests` the edit card, which names all the people added ("Name
+<address>") and removed, each once, and shows no list, and the create card's guests and description;
+`CalendarConfirmationCardTests` that the card shows every guest, change and line of the description whole (a delete card six lines of the
+description), the times and the time zone whole at a large text size,
+and the title and each change as one line of text whatever line breaks or runs of spaces they hold (`CalendarToolHelpers.cardLine`).
 
 ## Inbox list — layered test architecture
 
@@ -615,14 +618,15 @@ record inserts the row with references and user labels and the cursor is stored 
 writes only its present fields; a replay leaves the same rows; a flag change, an insert and a removal kept
 back under a shield (pending flag op, pending destructive op, recent completion, the user's op on the same
 message in ANOTHER folder when ids are stable) go on the folder's re-read list and land once the shield is
-gone, and the next read is asked to re-read them; with an address epoch the identity term stays
-folder-scoped; over `SyncConfig.changeRecheckLimit` the folder's catch-up is armed; a Drafts insert
+gone, and the pass's re-read step asks for them; with an address epoch the identity term stays
+folder-scoped; every declined id is kept, however many; a Drafts insert
 replaces its placeholder and carries the body; a failed read applies its removals, keeps the cursor and
 throws; a refusal clears the bookmark, untracks every folder, marks one lapse, makes the full sync due and
 reads again with no bookmark in the same pass; a candidate is stored after the listings with no lapse
-mark, also when a folder was not listed, and only the folders listed become tracked; one pass asks for
-at most `SyncConfig.changeRereadBudgetPerPass` re-read ids, taking the folders' lists in turn, and the ids
-not asked for stay listed; a re-read id kept back again goes to the back of its list; the read's folder
+mark, also when a folder was not listed, and only the folders listed become tracked; one pass reads every
+noted message again, a group at a time and each once, after its new mail and bookmark are stored and shown,
+and stops when its read budget ends, other work waits for the turn or a group fails, the rest staying
+listed (#917); a re-read id kept back again goes to the back of its list; the read's folder
 list is applied; a provider with no reader keeps its old path. `GmailChangeReadingTests` checks Gmail's reader against
 `StatefulGmailActionServer` (folder list per scope, a candidate before any listing, refusal, zero change,
 re-reads, one message whose own answer is unusable named in every folder for a later re-read with the bookmark moving, a failure about the account kept as a failure with the bookmark kept) and, end to end: a change to older mail made during a new bookmark's
@@ -646,7 +650,7 @@ it; a first sync whose listing loses the connection
 at one folder stores the bookmark, keeps the full sync due, and on the next foreground pass lists only the
 folders still untracked, a change to their mail during the failure arriving by the read, and once the
 listing works they are tracked and the full sync is done; with full re-read lists and a slow server a
-background pass re-reads exactly the budget, lands new mail and moves the bookmark inside its deadline,
+background pass lands new mail and moves the bookmark inside its deadline and re-reads with the time left,
 and every id it did not read stays listed. `ChangeSeamFenceTests` holds four source fences (no provider cast in the engine's change files, no database in a reader, the shields read only inside the
 per-folder transaction, no window listing for a tracked folder) and the v102 migration.
 `ChangeApplyFuzzTests` runs seeded interleavings of other-client changes, queued and drained ops and
@@ -762,12 +766,16 @@ bridged `NSError` code on the thrown error never sees the HTTP status.
 subscription that is active, trialing, past due, cancelled but not yet ended, unpaid, incomplete,
 paused, or has no status counts as live, and `PlanPickerView.webManagedNote(for:)` then returns the
 one plain sentence that replaces the purchase options. An ended or never-completed web subscription,
-an Apple subscription, a signup trial (running or ended), no subscription, and an account not yet
-loaded all leave the plans on sale. A status the app does not know counts as live.
-`viewHidesEveryPurchaseOptionBehindTheGate` reads the view's source (a hosted `PlanPickerView`
-fetches its own account) and pins the two gates: the billing toggle, plan cards, footnotes and Apple
-disclosure sit in the `else` of the sentence, Restore Purchases sits inside its own gate, and Cancel /
-Manage Subscription sits outside both.
+an Apple subscription, a signup trial (running or ended) and no subscription all leave the plans on
+sale. A status the app does not know counts as live.
+`viewHidesEveryPurchaseOptionBehindTheGate` reads the view's source and pins the account check the app
+runs and the two gates: the billing toggle, plan cards, footnotes and Apple disclosure sit in the last
+`else`, after the sentence and the account check, Restore Purchases sits inside its own gate, and
+Cancel / Manage Subscription sits outside both. The divider and both buttons show only once the check has ended.
+`PlanPickerFirstLookTests` hosts the page with an account check the test holds, answers or fails: while
+it runs the page shows neither the plans nor the sentence, nor an Apple subscriber's Cancel / Manage button; an answer or a failure ends the wait at
+once; a check with no answer ends it at `AccountPlanConfig.planPickerCheckLimit`, at most 2 seconds;
+a later answer still brings the sentence.
 
 ## Draft placeholders and the Drafts sync window
 
@@ -1450,6 +1458,16 @@ rule-day and split-count suites of a later slice; nothing reads them yet.
   skipped, and across 1996-2004, where 2000 is listed).
 - Parked cases (fail on `main`, kept out of the run under their issue, `CalendarOracle.parked`):
   none in these families.
+
+## Undo gives back the read state an archive or delete changed
+
+Undo marks unread again exactly the emails the action itself marked read (#2079). Covered: swipe archive and delete with
+the setting on, off and an email already read, and an email the user marked unread meanwhile (`InboxMarkReadOnArchiveDeleteTests`);
+a thread across accounts, shown unread before any write (`InboxThreadAcrossAccountsTests`); a chat with read and unread
+emails, a whole-chat archive or delete and one open email's, whose rows on screen hold an older read state than the
+stored one, and one open email's when the read of the stored row fails (`MessageDetailThreadActionTests`); on IMAP, the archive still queued (swipe and Settings' "Archive old messages"),
+in flight, and an Undo that is refused or whose address now holds a different email (`HeldFlagChangeDuringMoveTests`); and
+the flag on the server after the archive had reached it (`FinishTheMoveLocallyTests`).
 
 ## Refused move Undo notice
 

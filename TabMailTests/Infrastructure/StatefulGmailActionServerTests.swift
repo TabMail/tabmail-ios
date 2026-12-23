@@ -950,7 +950,7 @@ struct StatefulGmailActionServerTests {
 
         try await provider.deleteDraft(identity: .gmail(resourceId: providerMessageId))
 
-        let history = try await provider.readHistory(since: cursor, recheck: [], context: ChangeContext(onProgress: { _ in }))
+        let history = try await provider.readHistory(since: cursor, context: ChangeContext(onProgress: { _ in }))
         #expect(history != nil, "readHistory returned nil — the canned delta never arrived, so the request did not reach the fake")
         guard let history else { return }
         #expect(history.complete)

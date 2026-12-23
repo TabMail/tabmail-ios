@@ -507,7 +507,7 @@ struct ChatReplyFieldTests {
         #expect(fill.words == "My newer draft", "a later confirmation card keeps the newer draft")
         fill.apply(.answered)
         #expect(fill.words == "My newer draft", "the closing answer keeps the newer draft")
-        #expect(fill.unsent == "My newer draft", "the newer draft is what is kept")
+        #expect(fill.words == "My newer draft", "the newer draft is what is kept")
         // Control: the same sequences with the sent words unchanged empty them once.
         #expect(Self.fill(Self.typed("Ask"), .sentFromField, .completed, .completed).words == "")
         #expect(Self.fill(Self.typed("Ask"), .sentFromField, .completed, .confirmationCard).words == "")
@@ -522,7 +522,7 @@ struct ChatReplyFieldTests {
         // A compose card that opened and closed without sending: the closing answer empties
         // nothing and hands the words back to the user, so they are kept.
         let closed = Self.fill(Self.typed("Ask"), .sentFromField, .composeOpened, .answered)
-        #expect(closed.words == "Ask" && closed.atSend == nil && !closed.composing && closed.unsent == "Ask")
+        #expect(closed.words == "Ask" && closed.atSend == nil && !closed.composing && !closed.holdsSentWords)
         // A compose card closed unsent, then a new field send before any answer: that send's
         // answer empties its sent words (the new send is not the closed card's).
         let resent = Self.fill(Self.typed("Ask"), .sentFromField, .composeOpened, Self.typed("Ask again"), .sentFromField, .answered)
@@ -533,7 +533,7 @@ struct ChatReplyFieldTests {
         let confirmed = Self.fill(Self.typed("Ask"), .sentFromField, .composeOpened, .confirmationCard)
         #expect(confirmed.words == "Ask" && confirmed.atSend == "Ask" && confirmed.composing, "\(confirmed)")
         let handedBack = Self.fill(Self.typed("Ask"), .sentFromField, .composeOpened, .confirmationCard, .answered)
-        #expect(handedBack.words == "Ask" && handedBack.unsent == "Ask", "\(handedBack)")
+        #expect(handedBack.words == "Ask" && !handedBack.holdsSentWords, "\(handedBack)")
         // Control: the compose card's own Send still completes the send and empties the sent words.
         #expect(Self.fill(Self.typed("Ask"), .sentFromField, .composeOpened, .confirmationCard, .completed).words == "")
 
@@ -552,9 +552,9 @@ struct ChatReplyFieldTests {
         // A confirmation card first (an archive), then the field's own reply card, closed unsent:
         // the answer hands the words back as it does when they stayed in the field.
         let taken = Self.fill(Self.typed("Ask"), .sentFromField, .confirmationCard)
-        #expect(taken.words == "" && taken.unsent == "" && taken.atSend == "Ask", "the card took them: \(taken)")
+        #expect(taken.words == "" && taken.atSend == "Ask", "the card took them: \(taken)")
         let handedBack = Self.fill(Self.typed("Ask"), .sentFromField, .confirmationCard, .composeOpened, .answered)
-        #expect(handedBack.words == "Ask" && handedBack.unsent == "Ask" && handedBack.atSend == nil
+        #expect(handedBack.words == "Ask" && !handedBack.holdsSentWords && handedBack.atSend == nil
                     && !handedBack.composing, "\(handedBack)")
         // Once handed back the send is over: a later answer or completion leaves them.
         let after = Self.fill(Self.typed("Ask"), .sentFromField, .confirmationCard, .composeOpened, .answered, .completed, .answered)
@@ -583,19 +583,19 @@ struct ChatReplyFieldTests {
 
     @Test("Words cleared and retyped to the sent text after Send are newly written: kept, never emptied by the send")
     func retypedSentTextIsNewWords() {
-        // Unchanged sent words: not kept, and the send's answer empties them.
+        // Unchanged sent words: still the send's, and its answer empties them.
         let unchanged = Self.fill(Self.typed("Ask"), .sentFromField)
-        #expect(unchanged.unsent == "")
+        #expect(unchanged.words == "Ask" && unchanged.holdsSentWords)
         #expect(Self.fill(Self.typed("Ask"), .sentFromField, .answered).words == "")
         // A binding's echo of the same text is no edit.
-        #expect(Self.fill(Self.typed("Ask"), .sentFromField, Self.typed("Ask")).unsent == "")
+        #expect(Self.fill(Self.typed("Ask"), .sentFromField, Self.typed("Ask")).holdsSentWords)
         // Cleared and retyped identically while the send is open: newly written words.
         let retyped = Self.fill(Self.typed("Ask"), .sentFromField, Self.typed(""), Self.typed("Ask"))
-        #expect(retyped.words == "Ask" && retyped.unsent == "Ask", "the retyped words are kept")
+        #expect(retyped.words == "Ask" && !retyped.holdsSentWords, "the retyped words are the user's")
         for ending in [ChatFieldFill.Change.answered, .completed, .confirmationCard] {
             var fill = retyped
             fill.apply(ending)
-            #expect(fill.words == "Ask" && fill.unsent == "Ask", "the older send never empties newly written words")
+            #expect(fill.words == "Ask", "the older send never empties newly written words")
         }
         // Said words, too, are an edit.
         #expect(Self.fill(Self.typed("Ask"), .sentFromField, .said("more"), .answered).words != "")
@@ -631,6 +631,10 @@ struct ChatReplyFieldTests {
             other.apply(.heard("one two"))
             #expect(other.words == after, "a transcript after \(change) is dropped")
         }
+        // The chat's stored words, read while a dictation listens: its transcript adds to them.
+        let stored = Self.fill(.startHearing, .restored("Kept words"), .heard("one"), .heard("one two"))
+        #expect(stored.words == DictationController.appending("one two", to: "Kept words"), "\(stored)")
+        #expect(Self.fill(.restored("Kept words"), .heard("stray")).words == "Kept words", "no dictation: nothing is heard")
         // A transcript with no dictation started changes nothing.
         #expect(Self.fill(Self.typed("Hi"), .heard("stray")).words == "Hi")
         // A new dictation starts from the words as they are now.
@@ -737,8 +741,8 @@ struct ChatReplyFieldTests {
         var notSent = sent
         sent.apply(.completed)
         notSent.apply(.notWritten)
-        #expect(sent.words.isEmpty && sent.unsent.isEmpty, "sent: the words go: \(sent)")
-        #expect(notSent.words == "Tell them Friday works" && notSent.unsent == "Tell them Friday works",
+        #expect(sent.words.isEmpty, "sent: the words go: \(sent)")
+        #expect(notSent.words == "Tell them Friday works" && !notSent.holdsSentWords,
                 "not written: the words are the user's again: \(notSent)")
     }
 
@@ -1542,16 +1546,26 @@ struct ChatReplyFieldTests {
         // Inline above the field (its arrow points down at it), never a popover, never over the
         // open panel or the tutorial.
         #expect(Self.count(".popoverTip(", in: chat) == 0)
-        #expect(Self.count(".overlay(alignment: .top) { if !chatExpanded && !TutorialCoordinator.shared.isRunning { Color.clear .frame(height: 0) .overlay(alignment: .bottom) { ViewThatFits(in: .vertical) { TipView(ChatFieldDragTip(), arrowEdge: .bottom)", in: chat) == 1)
+        #expect(Self.count(".overlay(alignment: .top) { if !chatExpanded && !TutorialCoordinator.shared.isRunning { ChatFieldDragTipPlace(roomTop: headerBottom, roomBottom: pillTop) } } .padding(.horizontal, chatExpanded ? 0 : ChatViewLayout.fieldSideInset)", in: chat) == 1)
+        let place = try Self.source("TabMail/Views/Chat/ChatFieldDragTipPlace.swift")
+        #expect(Self.count(".popoverTip(", in: place) == 0)
         // On the whole stack, the one the side inset pads, so it sits above "Replying only to" and
         // the no-reply notice rather than over them: hung by its bottom from the stack's top edge.
         // Only while the whole card fits between the header and the stack: otherwise nothing, so
         // the tip waits for room and keeps its one showing.
-        // VoiceOver can still reach a waiting card (tabmail-ios#1255): hiding the choice while the
-        // stand-in shows did not take.
-        #expect(Self.count("TipView(ChatFieldDragTip(), arrowEdge: .bottom) .fixedSize(horizontal: false, vertical: true) // Debug UI tests only: where the whole card is (`ChatFieldDragMarker`). .modifier(ChatFieldDragMarker.TipCard(roomTop: headerBottom, roomBottom: pillTop)) Color.clear.frame(height: 0) // Debug UI tests only: the tip waits for room (`ChatFieldDragMarker`). .modifier(ChatFieldDragMarker.TipWait()) } // VoiceOver can still reach a card waiting for room (tabmail-ios#1255). .frame(height: tipRoom, alignment: .bottom) } } } .padding(.horizontal, chatExpanded ? 0 : ChatViewLayout.fieldSideInset)", in: chat) == 1)
-        let room = try Self.body(of: "private var tipRoom: CGFloat {", in: chat)
-        #expect(Self.count("let room = pillTop - headerBottom return room.isFinite ? max(0, room) : 0", in: room) == 1,
+        // A refused card leaves the view, so VoiceOver finds no tip nobody sees (#1255;
+        // `ChatSwipeUITests.testFieldDragTipWaitingForRoomKeepsItsOneShowing`).
+        #expect(Self.count("if ended || refused == space { Color.clear.frame(height: 0) } else { ViewThatFits(in: .vertical) { TipView(ChatFieldDragTip(), arrowEdge: .bottom) .fixedSize(horizontal: false, vertical: true)", in: place) == 1)
+        #expect(Self.count("Color.clear.frame(height: 0) .onAppear { refused = space } .id(space)", in: place) == 1)
+        #expect(Self.count(".frame(height: room, alignment: .bottom)", in: place) == 1)
+        // A refused card is offered again when any of what decides whether it fits changes.
+        #expect(Self.count("private var space: Space { Space(height: room, width: width, typeSize: typeSize) }", in: place) == 1)
+        #expect(Self.count(".onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }", in: place) == 1)
+        // An ended card leaves by this view's own state: `TipView` alone kept it up after a tap on the
+        // field (#2092; `ChatSwipeUITests.testFieldDragTipStaysGoneAfterATap`).
+        #expect(Self.count("for await status in ChatFieldDragTip().statusUpdates { if case .invalidated = status { withAnimation { ended = true } } }", in: place) == 1)
+        let room = try Self.body(of: "private var room: CGFloat {", in: place)
+        #expect(Self.count("let room = roomBottom - roomTop return room.isFinite ? max(0, room) : 0", in: room) == 1,
                 "the measured space between the header's bottom and the stack's top; none until measured")
         // A tap on the field focuses it, a drag starts, or the panel opens: each ends the tip for good.
         // The panel opening also cuts off a drag held on the field.
@@ -1878,6 +1892,8 @@ struct ChatReplyFieldTests {
                 "no card decides the kind or the Reply All recipients itself")
         #expect(Self.count("openedOn: composeScreen(answering: req.replyTo)", in: chat) == 1,
                 "the agent's reply and forward cards record the chat's screen as they open")
+        // A stopped send that finishes late never marks a newer send's message as written.
+        #expect(Self.count("private func fieldMessageWritten() async { // A stopped send that finishes late: the message up now, if any, is a newer send's. guard !Task.isCancelled, fieldMessage != nil else { return }", in: chat) == 1)
         #expect(Self.count("onFieldSend: { fieldSent($0) }, onFieldWritten: { await fieldMessageWritten() }, onAgentCompose: openAgentCompose, composeFromAccountId: Self.sender(picked: sender, answering: thread.newest, accounts: context.isLoaded ? context.accounts : navigationStore.accounts)?.id ?? viewModel.message?.accountId, composePick: sender.map { ComposeOrigin.Pick(accountId: $0.id, threadMessageIds: messageIds) }, composeHostCovered: isAnyPresentation, composeHostShown: isOnScreen)", in: chat) == 1,
                 "the chat's pill binds the account From shows as a new message's From and the pick with its thread for replies and forwards, reads the header's accounts (no redraw on a sidebar refresh), takes nothing while the chat is covered, and shows as the navigation's slot says (ADR-IOS-054)")
         // A new message's card opens from the account bound when the turn started, and records the
@@ -1962,13 +1978,13 @@ struct ChatReplyFieldTests {
         let detail = try Self.source("TabMail/Views/Message/MessageDetailView.swift")
         #expect(Self.count("onAgentCompose: { req in guard let req = AgentToolRouter.shared.opening(req, accounts: navigationStore.accounts) else { return } agentCompose = req }, composeHostCovered: isAnyPresentation, composeHostShown: composeHostShown)", in: inbox) == 1,
                 "the inbox says from its navigation whether it shows, and passes its own sheets, covers and alert; a new email's bound account is looked up as the card is taken")
-        #expect(Self.count("private var composeHostShown: Bool { emailsOpenBeside || (selectedMessageId == nil && pushedMessageId == nil) }", in: inbox) == 1)
+        #expect(Self.count("private var composeHostShown: Bool { emailsOpenBeside || (selectedMessageId == nil && pushedMessageId == nil && newEmail == nil && !accountPushed) }", in: inbox) == 1)
         // Whether an opened email shows beside the inbox comes from the split view's own width, read
         // outside its columns, and reaches the inbox through the content column.
         let navigation = try Self.source("TabMail/Views/MailNavigationView.swift")
         #expect(Self.count("@Environment(\\.horizontalSizeClass) private var sizeClass", in: navigation) == 1, "the split view's horizontal width")
-        #expect(Self.count("emailsOpenBeside: sizeClass == .regular)", in: navigation) == 1, "the expanded split view opens an email beside the inbox")
-        #expect(Self.count("emailsOpenBeside: emailsOpenBeside)", in: navigation) == 2, "through the content column to the inbox")
+        #expect(Self.count("emailsOpenBeside: sizeClass == .regular, accountPushed: pushedShowsAccount)", in: navigation) == 1, "the expanded split view opens an email beside the inbox, and the account page's push reaches it")
+        #expect(Self.count("emailsOpenBeside: emailsOpenBeside, accountPushed: accountPushed)", in: navigation) == 2, "through the content column to the inbox")
         #expect(Self.count("showSearch || labelMenuMessage != nil || showLabelFilterPicker || moveMessageId != nil || moveThreadGroup != nil || replyMessage != nil || draftOpen != nil || agentCompose != nil || newEmailCover != nil || viewModel.showCompose || showUndoAlert }", in: inbox) == 1,
                 "every sheet, cover and alert of the inbox holds a compose card")
         #expect(Self.count("newEmailCover != nil || replyMessage != nil || replyAllMessage != nil || forwardMessage != nil || agentCompose != nil || moveMessage != nil || labelMenuMessage != nil }", in: detail) == 1,
@@ -2002,8 +2018,8 @@ struct ChatReplyFieldTests {
         #expect(Self.count("guard let req = AgentToolRouter.shared.opening(req, accounts: navigationStore.accounts) else { return } agentCompose = req", in: detailActions) == 1)
         #expect(Self.count("req.fromAccountId", in: detailActions) == 0, "the card's account is never looked up again (#1660)")
         #expect(Self.count("pendingResume = .init(request: resumable.resumeRequest, origin: resume.origin, privacy: resumable.privacy)", in: island) == 1)
-        #expect(Self.count("lastFailedSend = .init(text: text)", in: island) == 1)
-        #expect(Self.count("sendAgentChat(failed.text)", in: island) == 1)
+        #expect(Self.count("lastFailedSend = .init(text: text, turn: userTurn)", in: island) == 1)
+        #expect(Self.count("sendAgentChat(failed.text, replacing: failed.turn)", in: island) == 1)
         // Re-send of the last turn sends its words again from the panel.
         #expect(Self.count("chatMessages.append(ChatMessage(role: .user, content: text, timestamp: Date()))", in: island) == 1)
         #expect(Self.count("resendLastUserMessage(text: msg.content, afterIndex: index)", in: island) == 1)
@@ -2105,11 +2121,11 @@ extension ChatReplyFieldTests {
 
     /// Compose's From row moved to the shared picker; the picker's own pick is pinned by the
     /// sheet's hosted test (`ChatRecentPeopleHostedTests.hostedFromPicksTheSender`).
-    @Test("Compose's From row lists compose's accounts in the shared picker and sets compose's own selection, shown only with more than one account")
+    @Test("Compose's From row lists compose's accounts in the shared picker and sets compose's own selection, shown only with more than one account or when the user must pick one")
     func composeFromUsesTheSharedPicker() throws {
         let compose = try Self.source("TabMail/Views/Compose/ComposeView.swift")
         #expect(compose.contains("AccountFromPicker(accounts: navigationStore.accounts, selection: $selectedAccount) {"))
-        #expect(compose.contains("if navigationStore.accounts.count > 1 { HStack(spacing: 4) { Text(\"From:\")"))
+        #expect(compose.contains("if navigationStore.accounts.count > 1 || asksForFrom { HStack(spacing: 4) { Text(\"From:\")"))
         #expect(!compose.contains("showFromPicker"), "compose keeps no popover of its own")
     }
 

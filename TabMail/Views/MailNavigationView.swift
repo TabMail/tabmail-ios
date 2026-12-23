@@ -597,7 +597,7 @@ struct MailNavigationView: View {
             // `pushedMessageId` doc comment above for why pill opens use this
             // instead of `selectedMessageId`.
             MailContentColumn(selection: selection, selectedMessageId: $selectedMessageId, pushedMessageId: $pushedMessageId,
-                              replyStartId: $replyStartId, emailsOpenBeside: sizeClass == .regular)
+                              replyStartId: $replyStartId, emailsOpenBeside: sizeClass == .regular, accountPushed: pushedShowsAccount)
                 .environment(\.listPresentationWriter, listPresentation)
                 .navigationDestination(item: $pushedMessageId) { id in
                     // On iPad an email pill's email opens in the detail column, beside the list.
@@ -1078,13 +1078,15 @@ private struct MailContentColumn: View {
     @Binding var replyStartId: String?
     /// The split view is expanded: an opened email shows beside the content column, not over it.
     let emailsOpenBeside: Bool
+    /// The account page is pushed on this navigation (`pushedShowsAccount`).
+    let accountPushed: Bool
 
     var body: some View {
         switch selection {
         case .unified, .folder:
             if let selection {
                 InboxColumnResolver(selection: selection, selectedMessageId: $selectedMessageId, pushedMessageId: $pushedMessageId,
-                                    replyStartId: $replyStartId, emailsOpenBeside: emailsOpenBeside)
+                                    replyStartId: $replyStartId, emailsOpenBeside: emailsOpenBeside, accountPushed: accountPushed)
                     .id(selection)
             }
         case .outbox:
@@ -1143,12 +1145,13 @@ private struct InboxColumnResolver: View {
     @Binding var pushedMessageId: String?
     @Binding var replyStartId: String?
     let emailsOpenBeside: Bool
+    let accountPushed: Bool
     @Environment(NavigationStore.self) private var navigationStore
 
     var body: some View {
         let (title, matchingFolders) = resolve(selection)
         InboxView(title: title, folders: matchingFolders, selection: selection, selectedMessageId: $selectedMessageId, pushedMessageId: $pushedMessageId,
-                  replyStartId: $replyStartId, emailsOpenBeside: emailsOpenBeside)
+                  replyStartId: $replyStartId, emailsOpenBeside: emailsOpenBeside, accountPushed: accountPushed)
     }
 
     private func resolve(_ selection: MailboxSelection) -> (String, [Folder]) {

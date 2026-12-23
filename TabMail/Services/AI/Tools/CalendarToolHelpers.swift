@@ -249,7 +249,7 @@ enum CalendarToolHelpers {
                                     events.append((event: event, accountId: accountId, calendarId: calendar.id, accessRole: calendar.accessRole))
                                 }
                             } catch {
-                                BackgroundSyncLogger.logDebug("[CalendarToolHelpers] listEvents FAILED for calendar '\(calendar.id)' acct=\(accountId): \(error)")
+                                BackgroundSyncLogger.logDebug("[CalendarToolHelpers] listEvents FAILED for calendar '\(calendar.id)' acct=\(accountId): \(error.textFreeSummary)")
                                 unread.append(Self.unreadCalendarLabel(calendar, accountEmail: accountEmail))
                             }
                         }
@@ -811,6 +811,23 @@ enum CalendarToolHelpers {
             }
             return nil
         }
+    }
+
+    /// A value as a calendar confirmation card shows it: as one line, as the Thunderbird add-on's card
+    /// does (`cardLine`). A run of white space, line breaks, control characters and direction marks is
+    /// one space.
+    static func cardLine(_ value: String) -> String {
+        value.unicodeScalars.split { scalar in
+            scalar.properties.isWhitespace || scalar.properties.generalCategory == .control || scalar.properties.isBidiControl
+                || scalar == "\u{FEFF}"
+        }.map { String($0) }.joined(separator: " ")
+    }
+
+    /// A guest as a calendar confirmation card names them: the name and always the address, on one line.
+    static func cardGuest(email: String, name: String?) -> String {
+        let address = stripMailto(cardLine(email))
+        let name = cardLine(name ?? "")
+        return name.isEmpty ? address : "\(name) <\(address)>"
     }
 
     // MARK: - Event Detail Caching for Pills

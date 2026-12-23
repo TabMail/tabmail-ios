@@ -240,6 +240,8 @@ struct ChatComposeRoutingTests {
         /// The split view is expanded, so an opened email shows beside the inbox
         /// (`InboxView.emailsOpenBeside`); the phone turning flips it.
         var inboxEmailsOpenBeside = false
+        /// The account page is pushed on the inbox's navigation (`InboxView.accountPushed`).
+        var inboxAccountPushed = false
         /// The email the pushed chat is opened on; nil: the root's email. The chat shows its
         /// thread's newest email either way, and binds a new email's From to the email it opened on.
         var chatOpenedOn: String?
@@ -270,7 +272,8 @@ struct ChatComposeRoutingTests {
 
         var body: some View {
             InboxView(title: "Inbox", folders: [folder], selection: .unified(.inbox),
-                      selectedMessageId: selected, pushedMessageId: pushed, emailsOpenBeside: route.inboxEmailsOpenBeside)
+                      selectedMessageId: selected, pushedMessageId: pushed, emailsOpenBeside: route.inboxEmailsOpenBeside,
+                      accountPushed: route.inboxAccountPushed)
         }
     }
 
@@ -661,13 +664,8 @@ struct ChatComposeRoutingTests {
         screens.presented.flatMap { HostedAccessibility.labels(in: $0.view) }
     }
 
-    /// The open card's labels once its From row (one of the two accounts) is in the accessibility
-    /// tree, or nil when it never joins it. The row is SwiftUI inside the compose card's scroll view,
-    /// whose elements can stay out of the tree while drawn (#1124); the recipient field
-    /// `openedCard` waits for is UIKit and always there. A missing row is that known issue, so the
-    /// caller checks the account only on a card that shows it; the presenters' wiring of the bound
-    /// account is fenced in `ChatReplyFieldTests.recipientsWiring`, which runs every time.
-    private static func cardFromLabels(in screens: Screens) async throws -> [String]? {
+    /// The open card's labels once its From row (one of the two accounts) can be read.
+    private static func cardFromLabels(in screens: Screens) async throws -> [String] {
         var labels: [String] = []
         for _ in 0..<20 {
             labels = cardLabels(in: screens)
@@ -675,11 +673,8 @@ struct ChatComposeRoutingTests {
             try await Task.sleep(for: .milliseconds(100))
         }
         let accountCount = screens.navigationStore.accounts.count
-        withKnownIssue("The compose card's scroll view can leave its rows out of the accessibility tree (#1124)",
-                       isIntermittent: true) {
-            Issue.record("the card's From row is not in the accessibility tree (the screens hold \(accountCount) accounts): \(labels)")
-        }
-        return nil
+        Issue.record("the card's From row cannot be read (the screens hold \(accountCount) accounts): \(labels)")
+        return labels
     }
 
     // MARK: - 1. The chat over another screen opens its own card, addressed as asked
@@ -946,11 +941,118 @@ struct ChatComposeRoutingTests {
                         "one compose, which failed, and no turn for the agent: \(backend.bodies.map { $0.suffix(200) })")
                 #expect(router.composeQueueDepth == 0 && screens.presented.isEmpty, "no card opens without the words written")
                 let fill = ChatFieldWords.shared.fill(for: ChatFieldWords.key(for: screens.email))
-                #expect(fill.words == words && fill.unsent == words, "the words are the user's again: \(fill)")
+                #expect(fill.words == words && !fill.holdsSentWords, "the words are the user's again: \(fill)")
                 let texts = ChatFieldWordsRuntimeTests.fieldTexts(screens.view)
                 #expect(texts.contains(words), "they stay in the field: \(texts)")
                 #expect(!HostedAccessibility.identifiers(in: screens.view).contains("chatClose"),
                         "no sheet opens: \(HostedAccessibility.identifiers(in: screens.view))")
+            }
+        }
+    }
+
+    /// Whenever the app ends, exactly one of the two is there: the kept words, or the email in the
+    /// Outbox. A trigger reads the words inside the transaction that queues the email; when that
+    /// transaction is refused, the words are kept without a second write, so it alone deletes them.
+    @Test("The card's email enters the Outbox in the write that deletes the kept words; a Send that could not be queued leaves them, and sending again takes them for good",
+          arguments: [false, true])
+    func keptWordsAreGoneBeforeTheEmailIsQueued(firstSendFails: Bool) async throws {
+        #expect(HostedAccessibility.isAvailable, "control: the test can press the hosted chat")
+        let backend = Backend()
+        try await HostedAccessibility.withAutomation {
+            try await withScreens(.inbox, backend, tag: "kept-until-queued-\(firstSendFails)") { screens in
+                let router = AgentToolRouter.shared
+                let words = "Tell them Friday works"
+                let key = ChatFieldWords.key(for: screens.email)
+                func kept() async throws -> [String] {
+                    try await AppDatabase.rawPool.read { try String.fetchAll($0, sql: "SELECT words FROM chatFieldWords WHERE sessionId = ?", arguments: [key]) }
+                }
+                try await AppDatabase.rawPool.write { db in
+                    try db.execute(sql: """
+                        CREATE TABLE keptAtQueue (words INTEGER NOT NULL);
+                        CREATE TRIGGER noteKeptWords AFTER INSERT ON outboxMessage BEGIN
+                            INSERT INTO keptAtQueue SELECT COUNT(*) FROM chatFieldWords;
+                        END;
+                        """)
+                    if firstSendFails {
+                        try db.execute(sql: """
+                            CREATE TRIGGER refuseQueue BEFORE INSERT ON outboxMessage BEGIN
+                                SELECT RAISE(ABORT, 'no room');
+                            END;
+                            """)
+                    }
+                }
+                _ = try await Self.askHeld(in: screens, backend: backend)
+                router.composePresentationDidEnd()
+                _ = try await Self.openedCard(in: screens)
+                await ChatFieldWords.shared.written()
+                #expect(try await kept() == [words], "control: the words are kept while the card is open")
+                try await AppDatabase.rawPool.write { db in
+                    try db.execute(sql: """
+                        CREATE TABLE wordsWritten (words TEXT NOT NULL);
+                        CREATE TRIGGER noteWordsInsert AFTER INSERT ON chatFieldWords BEGIN
+                            INSERT INTO wordsWritten VALUES (NEW.words);
+                        END;
+                        CREATE TRIGGER noteWordsUpdate AFTER UPDATE ON chatFieldWords BEGIN
+                            INSERT INTO wordsWritten VALUES (NEW.words);
+                        END;
+                        """)
+                }
+
+                if firstSendFails {
+                    try await Self.tapCardSend(in: screens)
+                    try await Self.waitUntil { screens.presented.last is UIAlertController }
+                    let alert = try #require(screens.presented.last as? UIAlertController, "control: the card says the Send failed")
+                    #expect(alert.message?.contains("Failed to save message to outbox") == true, "control: \(String(describing: alert.message))")
+                    #expect(try await kept() == [words], "nothing went out: the words are kept")
+                    let written = try await AppDatabase.rawPool.read { try String.fetchAll($0, sql: "SELECT words FROM wordsWritten") }
+                    #expect(written.isEmpty, "they were never gone: nothing wrote them again: \(written)")
+                    let fill = ChatFieldWords.shared.fill(for: key)
+                    #expect(fill.words == words && fill.composing, "the card is still the send's: \(fill)")
+                    #expect(ActiveAgentTracker.shared.anyWorking, "and the field's send is still open")
+                    try await Self.pressOK(on: alert)
+                    try await Self.waitUntil { !(screens.presented.last is UIAlertController) }
+                    try await AppDatabase.rawPool.write { try $0.execute(sql: "DROP TRIGGER refuseQueue") }
+                }
+
+                #expect(try await Self.sendCard(in: screens) != nil, "control: the email is queued")
+                let atQueue = try await AppDatabase.rawPool.read { try Int.fetchAll($0, sql: "SELECT words FROM keptAtQueue") }
+                #expect(atQueue == [0], "no words were kept as the email was queued: \(atQueue)")
+                try await Self.waitUntil { !ActiveAgentTracker.shared.anyWorking }
+                await ChatFieldWords.shared.written()
+                #expect(ChatFieldWords.shared.fill(for: key).words.isEmpty, "the field is empty")
+                #expect(try await kept().isEmpty, "and nothing is kept for the next launch")
+            }
+        }
+    }
+
+    /// The card's Send deletes only the words of its own send. Words written since then are the
+    /// user's, and their kept row must be there if the app ends right after the email is queued.
+    @Test("Words written after the field's Send stay kept when its card is sent")
+    func newerWordsStayKeptWhenTheCardIsSent() async throws {
+        #expect(HostedAccessibility.isAvailable, "control: the test can press the hosted chat")
+        let backend = Backend()
+        try await HostedAccessibility.withAutomation {
+            try await withScreens(.inbox, backend, tag: "newer-words-kept") { screens in
+                let newerWords = "And ask about the invoice"
+                let key = ChatFieldWords.key(for: screens.email)
+                func kept() async throws -> [String] {
+                    try await AppDatabase.rawPool.read { try String.fetchAll($0, sql: "SELECT words FROM chatFieldWords WHERE sessionId = ?", arguments: [key]) }
+                }
+                _ = try await Self.askHeld(in: screens, backend: backend)
+                AgentToolRouter.shared.composePresentationDidEnd()
+                _ = try await Self.openedCard(in: screens)
+                ChatFieldWords.shared.apply(.put(newerWords), to: key)
+                await ChatFieldWords.shared.written()
+                #expect(try await kept() == [newerWords], "control: the newer words are kept while the card is open")
+                let fill = ChatFieldWords.shared.fill(for: key)
+                #expect(fill.composing && !fill.holdsSentWords, "control: the card is still the send's, and the words are newer: \(fill)")
+
+                #expect(try await Self.sendCard(in: screens) != nil, "control: the email is queued")
+                #expect(try await kept() == [newerWords], "the queue write leaves the newer words")
+                try await Self.waitUntil { !ActiveAgentTracker.shared.anyWorking }
+                await ChatFieldWords.shared.written()
+                #expect(ChatFieldWords.shared.fill(for: key).words == newerWords, "they stay in the field")
+                #expect(try await kept() == [newerWords], "and are kept for the next launch")
             }
         }
     }
@@ -974,7 +1076,8 @@ struct ChatComposeRoutingTests {
                         "control: the field's Send takes a tap: \(HostedAccessibility.identifiers(in: screens.view))")
                 let key = ChatFieldWords.key(for: screens.email)
                 try await Self.waitUntil {
-                    !ActiveAgentTracker.shared.anyWorking && ChatFieldWords.shared.fill(for: key).unsent == words
+                    let fill = ChatFieldWords.shared.fill(for: key)
+                    return !ActiveAgentTracker.shared.anyWorking && fill.words == words && !fill.holdsSentWords
                 }
                 // Bounded: anything the refusal should have stopped has half a second more to show.
                 try await Task.sleep(for: .milliseconds(500))
@@ -982,7 +1085,7 @@ struct ChatComposeRoutingTests {
                         "no compose and no turn for the agent: \(backend.bodies.map { $0.suffix(200) })")
                 #expect(router.composeQueueDepth == 0 && screens.presented.isEmpty, "no card opens")
                 let fill = ChatFieldWords.shared.fill(for: key)
-                #expect(fill.words == words && fill.unsent == words, "the words are the user's again: \(fill)")
+                #expect(fill.words == words && !fill.holdsSentWords, "the words are the user's again: \(fill)")
                 let texts = ChatFieldWordsRuntimeTests.fieldTexts(screens.view)
                 #expect(texts.contains(words), "they stay in the field: \(texts)")
             }
@@ -1114,8 +1217,7 @@ struct ChatComposeRoutingTests {
                     router.composePresentationDidEnd()
                     let card = try await Self.openedCard(in: screens, showing: ["to", "cc"])
                     #expect(Self.addresses(card["to"]) == ["alex@example.com", "david@example.com"], "the \(root.rawValue) screen's Reply All: \(card)")
-                    // The card's actual From is what its Send queues: its From row can stay out of
-                    // the accessibility tree (#1124), the queued email cannot.
+                    // The card's actual From is what its Send queues.
                     let sent = try await Self.sendCard(in: screens)
                     #expect(sent?.accountId == Self.account, "the card sends from the account the model was told: \(String(describing: sent?.accountId))")
                     let parentId = ThreadUtils.outgoingInReplyTo(parentRfc822MessageId: screens.email.rfc822MessageId)
@@ -1131,6 +1233,20 @@ struct ChatComposeRoutingTests {
     /// when none is queued within ten seconds.
     private static func sendCard(in screens: Screens) async throws -> OutboxMessage? {
         let before = try await AppDatabase.rawPool.read { try OutboxMessage.fetchAll($0).map(\.id) }
+        try await tapCardSend(in: screens)
+        for _ in 0..<100 {
+            let queued = try await AppDatabase.rawPool.read { db in
+                try OutboxMessage.order(Column("createdAt")).fetchAll(db).last { !before.contains($0.id) }
+            }
+            if let queued { return queued }
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        Issue.record("the card's Send queued no email")
+        return nil
+    }
+
+    /// Taps Send on the open card once Send is enabled.
+    private static func tapCardSend(in screens: Screens) async throws {
         func sendEnabled() -> Bool {
             screens.presented.contains { controller in
                 HostedAccessibility.elements(under: controller.view).contains {
@@ -1142,15 +1258,21 @@ struct ChatComposeRoutingTests {
         for _ in 0..<80 where !sendEnabled() { try await Task.sleep(for: .milliseconds(100)) }
         let card = try #require(screens.presented.last, "control: the card is open")
         #expect(HostedAccessibility.activate(ComposeView.sendButtonId, in: card.view), "control: Send was tapped")
-        for _ in 0..<100 {
-            let queued = try await AppDatabase.rawPool.read { db in
-                try OutboxMessage.order(Column("createdAt")).fetchAll(db).last { !before.contains($0.id) }
+    }
+
+    /// Presses the alert's OK, as a tap on it does: it closes, and its action runs.
+    private static func pressOK(on alert: UIAlertController) async throws {
+        typealias Handler = @convention(block) (UIAlertAction) -> Void
+        let action = try #require(alert.actions.first { $0.title == "OK" }, "the alert has OK")
+        try #require(action.responds(to: NSSelectorFromString("handler")), "UIAlertAction exposes its handler")
+        let block = try #require(action.value(forKey: "handler") as AnyObject?, "OK has a handler")
+        let handler = unsafeBitCast(block, to: Handler.self)
+        await withCheckedContinuation { (pressed: CheckedContinuation<Void, Never>) in
+            alert.dismiss(animated: false) {
+                handler(action)
+                pressed.resume()
             }
-            if let queued { return queued }
-            try await Task.sleep(for: .milliseconds(100))
         }
-        Issue.record("the card's Send queued no email")
-        return nil
     }
 
     @Test("A reply asked in the chat's open sheet over the inbox names the chat view, and its card opens there")
@@ -1467,6 +1589,56 @@ struct ChatComposeRoutingTests {
         }
     }
 
+    @Test("The inbox takes nothing while a new email's chat or the account page is pushed on it, and opens the card when it shows again (#1187, #1332)",
+          arguments: ["new email", "account page"])
+    func inboxUnderItsOtherPushesTakesNothing(over page: String) async throws {
+        #expect(HostedAccessibility.isAvailable, "control: the test can read the hosted screens")
+        let backend = Backend(asksForReply: false)
+        try await HostedAccessibility.withAutomation {
+            try await withScreens(.inbox, backend, tag: "nav-other-push", chat: false) { screens in
+                let router = AgentToolRouter.shared
+                @MainActor func newEmailShows() -> Bool {
+                    HostedAccessibility.identifiers(in: screens.view).contains(ChatNewThreadView.backId)
+                }
+                if page == "new email" {
+                    let compose = HostedAccessibility.elements(under: screens.view).first { $0.accessibilityLabel == "Compose" }
+                    let button = try #require(compose, "control: the inbox has its compose button")
+                    #expect(button.accessibilityActivate(), "control: the compose button takes a tap")
+                    try await Self.waitUntil { newEmailShows() }
+                    #expect(newEmailShows(), "control: the new email's chat is pushed on the inbox")
+                } else {
+                    screens.route.inboxAccountPushed = true
+                }
+                router.enqueueCompose(AgentToolRouter.ComposeRequest(
+                    mode: .compose, replyTo: nil, to: [Self.ownCardAddress], cc: [], bcc: [],
+                    subject: "Lunch", body: "Lunch on Friday?", origin: ComposeOrigin(sessionKey: "inbox", screen: .inbox, fromAccountId: Self.account)))
+                // A window for a take that must not happen: it can only miss a late take (and
+                // pass), never fail a correct inbox.
+                try await Task.sleep(for: .seconds(2))
+                let depth = router.composeQueueDepth
+                let holding = router.composeAwaitingAppear
+                let underThePage = Self.card(in: screens)
+                #expect(depth == 1, "the inbox under the \(page) takes nothing")
+                #expect(!holding, "and holds no take for a card that cannot show")
+                #expect(underThePage.isEmpty, "nothing opens: \(underThePage)")
+
+                // Back: the inbox shows again and opens its card.
+                if page == "new email" {
+                    #expect(newEmailShows(), "control: the new email's chat is still up")
+                    let back = HostedAccessibility.elements(under: screens.view)
+                        .first { HostedAccessibility.identifier(of: $0) == ChatNewThreadView.backId }
+                    let button = try #require(back, "control: the new email's chat has its Back")
+                    #expect(button.accessibilityActivate(), "control: Back takes a tap")
+                } else {
+                    screens.route.inboxAccountPushed = false
+                }
+                let card = try await Self.openedCard(in: screens)
+                #expect(Self.addresses(card["to"]) == [Self.ownCardAddress], "the inbox's card: \(card)")
+                #expect(router.composeQueueDepth == 0)
+            }
+        }
+    }
+
     @Test("In the expanded split view the inbox takes its card while an email is open beside it")
     func inboxBesideAnOpenEmailTakesItsCard() async throws {
         #expect(HostedAccessibility.isAvailable, "control: the test can read the hosted screens")
@@ -1478,6 +1650,7 @@ struct ChatComposeRoutingTests {
                 // detail column beside the inbox, which stays on screen.
                 screens.route.inboxSelected = screens.email.id
                 screens.route.inboxNavigationSaysPushed = true
+                screens.route.inboxAccountPushed = true
                 router.enqueueCompose(AgentToolRouter.ComposeRequest(
                     mode: .compose, replyTo: nil, to: [Self.ownCardAddress], cc: [], bcc: [],
                     subject: "Lunch", body: "Lunch on Friday?", origin: ComposeOrigin(sessionKey: "inbox", screen: .inbox, fromAccountId: Self.account)))
@@ -1592,12 +1765,11 @@ struct ChatComposeRoutingTests {
                 let card = try await Self.openOwnCard(
                     ComposeOrigin(sessionKey: screens.threadKey, screen: screen, fromAccountId: Self.otherAccount), in: screens)
                 #expect(Self.addresses(card["to"]) == [Self.ownCardAddress], "control: the new email's card: \(card)")
-                if let labels = try await Self.cardFromLabels(in: screens) {
-                    let fromBound = labels.contains { $0.contains(Self.other) }
-                    let fromFirst = labels.contains { $0.contains(Self.me) }
-                    #expect(fromBound, "the card sends from the account bound when the turn started: \(labels)")
-                    #expect(!fromFirst, "never from the app's first account: \(labels)")
-                }
+                let labels = try await Self.cardFromLabels(in: screens)
+                let fromBound = labels.contains { $0.contains(Self.other) }
+                let fromFirst = labels.contains { $0.contains(Self.me) }
+                #expect(fromBound, "the card sends from the account bound when the turn started: \(labels)")
+                #expect(!fromFirst, "never from the app's first account: \(labels)")
             }
         }
     }
@@ -1630,12 +1802,11 @@ struct ChatComposeRoutingTests {
                     router.composePresentationDidEnd()
                     let card = try await Self.openedCard(in: screens)
                     #expect(Self.addresses(card["to"]) == [Backend.newEmailTo], "the chat's new email: \(card)")
-                    if let labels = try await Self.cardFromLabels(in: screens) {
-                        let fromOpener = labels.contains { $0.contains(Self.other) }
-                        let fromNewest = labels.contains { $0.contains(Self.me) }
-                        #expect(fromNewest, "the card sends from the newest email's account, what From shows: \(labels)")
-                        #expect(!fromOpener, "never from the opener's account: \(labels)")
-                    }
+                    let labels = try await Self.cardFromLabels(in: screens)
+                    let fromOpener = labels.contains { $0.contains(Self.other) }
+                    let fromNewest = labels.contains { $0.contains(Self.me) }
+                    #expect(fromNewest, "the card sends from the newest email's account, what From shows: \(labels)")
+                    #expect(!fromOpener, "never from the opener's account: \(labels)")
                 }
             }
         }
@@ -1668,12 +1839,11 @@ struct ChatComposeRoutingTests {
                 let bound = ComposeOrigin(sessionKey: "inbox", screen: .inbox, fromAccountId: Self.otherAccount)
                 let card = try await Self.openOwnCard(bound, in: screens)
                 #expect(Self.addresses(card["to"]) == [Self.ownCardAddress], "control: the new email's card: \(card)")
-                if let labels = try await Self.cardFromLabels(in: screens) {
-                    let fromBound = labels.contains { $0.contains(Self.other) }
-                    let fromFirst = labels.contains { $0.contains(Self.me) }
-                    #expect(fromBound, "the inbox's new email opens from its bound account: \(labels)")
-                    #expect(!fromFirst, "never the app's first account: \(labels)")
-                }
+                let labels = try await Self.cardFromLabels(in: screens)
+                let fromBound = labels.contains { $0.contains(Self.other) }
+                let fromFirst = labels.contains { $0.contains(Self.me) }
+                #expect(fromBound, "the inbox's new email opens from its bound account: \(labels)")
+                #expect(!fromFirst, "never the app's first account: \(labels)")
             }
         }
     }
@@ -1806,12 +1976,11 @@ struct ChatComposeRoutingTests {
                     screens.route.chatShown = false
                     let card = try await Self.openedCard(in: screens)
                     #expect(Self.addresses(card["to"]) == [Backend.newEmailTo], "the email screen's new email: \(card)")
-                    if let labels = try await Self.cardFromLabels(in: screens) {
-                        let fromBound = labels.contains { $0.contains(Self.me) }
-                        let fromChat = labels.contains { $0.contains(Self.other) }
-                        #expect(fromBound, "the card sends from the account bound when the turn started: \(labels)")
-                        #expect(!fromChat, "never from the account of the chat that resumed it: \(labels)")
-                    }
+                    let labels = try await Self.cardFromLabels(in: screens)
+                    let fromBound = labels.contains { $0.contains(Self.me) }
+                    let fromChat = labels.contains { $0.contains(Self.other) }
+                    #expect(fromBound, "the card sends from the account bound when the turn started: \(labels)")
+                    #expect(!fromChat, "never from the account of the chat that resumed it: \(labels)")
                     #expect(router.composeQueueDepth == 0)
                 }
             }
