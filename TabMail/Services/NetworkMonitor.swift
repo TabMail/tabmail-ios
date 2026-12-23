@@ -170,7 +170,7 @@ final class NetworkMonitor {
                 if interfaceChanged && path.status == .satisfied && isForeground {
                     BackgroundSyncLogger.logDebug("[NetworkMonitor] Interface changed (wifi=\(isOnWiFi)) — marking all providers dirty")
                     BackgroundSyncLogger.log("NetworkMonitor: interface changed wifi=\(isOnWiFi) (fg) — marking dirty")
-                    await AccountManager.shared.markAllProvidersDirty()
+                    await AccountManager.shared.markAllProvidersDirty(reason: "network interface changed")
                     // Don't drain again — connection-restored block above already drained,
                     // or if wasConnected was true (pure interface switch), drain once.
                     if wasConnected {

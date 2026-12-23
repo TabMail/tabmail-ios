@@ -35,6 +35,43 @@ import Synchronization
 final class DatabaseSuspension {
     static let shared = DatabaseSuspension()
 
+    /// Whether the app is still in its first stay in front after the user opened it,
+    /// so nothing can have frozen the connections the launch is making (#2084).
+    ///
+    /// iOS reports `.background` in `didFinishLaunching` for a launch by the user too
+    /// (measured on iOS 26.0 and 27.2), so the launch state cannot tell the two apart.
+    /// The order of events can: a launch by the user comes to the front before any
+    /// background work begins, and a launch by iOS (push, BGTask, notification action)
+    /// begins its work first. Every unsure case answers no, and the caller then drops
+    /// the connections.
+    struct FreshLaunch: Sendable {
+        private enum Phase { case launching, inFront, over }
+        private var phase = Phase.launching
+
+        mutating func cameToFront() { if phase == .launching { phase = .inFront } }
+        mutating func beganBackgroundWork() { if phase == .launching { phase = .over } }
+        mutating func enteredBackground() { phase = .over }
+
+        /// True once, for the first caller while the app is in that first stay in front.
+        mutating func take() -> Bool {
+            guard phase == .inFront else { return false }
+            phase = .over
+            return true
+        }
+    }
+
+    private nonisolated static let freshLaunch = Mutex(FreshLaunch())
+
+    /// See `FreshLaunch.take`.
+    nonisolated static func takeFreshLaunch() -> Bool { freshLaunch.withLock { $0.take() } }
+    #if DEBUG
+    /// Tests that use it hold the process-global test lock and put back what it returns.
+    @discardableResult
+    nonisolated static func setFreshLaunchForTesting(_ launch: FreshLaunch) -> FreshLaunch {
+        freshLaunch.withLock { let was = $0; $0 = launch; return was }
+    }
+    #endif
+
     /// Active "db-quiesce" background task assertion. `.invalid` = no window armed.
     private var quiesceTask: UIBackgroundTaskIdentifier = .invalid
 
@@ -164,16 +201,18 @@ final class DatabaseSuspension {
 
     // MARK: - App lifecycle
 
-    private func appDidEnterBackground() {
+    func appDidEnterBackground() {
         Self.appActive.withLock { $0 = false }
+        Self.freshLaunch.withLock { $0.enteredBackground() }
         // If background work (push/BGTask) is in flight, its endBackgroundWork
         // will arm the window when the last unit finishes.
         guard backgroundWorkCount == 0 else { return }
         armQuiesceWindow()
     }
 
-    private func appWillEnterForeground() {
+    func appWillEnterForeground() {
         Self.appActive.withLock { $0 = true }
+        Self.freshLaunch.withLock { $0.cameToFront() }
         cancelQuiesceWindow()
         resumeDatabases(reason: "foreground")
     }
@@ -191,6 +230,7 @@ final class DatabaseSuspension {
     /// quiesce) and cancels any pending quiesce window.
     func beginBackgroundWork(_ label: String) {
         backgroundWorkCount += 1
+        Self.freshLaunch.withLock { $0.beganBackgroundWork() }
         cancelQuiesceWindow()
         resumeDatabases(reason: label)
     }
