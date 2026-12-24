@@ -24,7 +24,7 @@ struct KBDelTool: AgentTool, Sendable {
             return #"{"error": "missing statement"}"#
         }
 
-        let statement = AIService.normalizeUnicode(raw).trimmingCharacters(in: .whitespaces)
+        let statement = PatchApplierUtils.oneLine(AIService.normalizeUnicode(raw))
         guard !statement.isEmpty else {
             BackgroundSyncLogger.logDebug("[KBDelTool] Empty statement after normalization")
             return #"{"error": "missing statement"}"#

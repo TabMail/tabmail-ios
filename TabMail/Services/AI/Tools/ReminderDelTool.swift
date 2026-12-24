@@ -28,7 +28,7 @@ struct ReminderDelTool: AgentTool, Sendable {
             return #"{"error": "missing text"}"#
         }
 
-        let text = AIService.normalizeUnicode(rawText).trimmingCharacters(in: .whitespaces)
+        let text = PatchApplierUtils.oneLine(AIService.normalizeUnicode(rawText))
         guard !text.isEmpty else {
             BackgroundSyncLogger.logDebug("[ReminderDelTool] Empty text after normalization")
             return #"{"error": "missing text"}"#
@@ -90,7 +90,7 @@ struct ReminderDelTool: AgentTool, Sendable {
         return ToolJSON.string(from: resultDict)
     }
 
-    /// The KB reminder lines ("- Reminder: …" or "- [Reminder] …") whose decoded text contains `textLower`: each
+    /// The KB reminder lines ("- Reminder: …" or "- [Reminder] …") whose decoded text, on one line, contains `textLower`: each
     /// line's index in the stored text, and its decoded text without the leading "- ".
     private static func reminderStatements(in kb: PrivacyEncodedText, matching textLower: String) -> [(line: Int, statement: String)] {
         let reminderPattern = /^-\s*(?:Reminder:|\[Reminder\])/.ignoresCase()
@@ -98,7 +98,7 @@ struct ReminderDelTool: AgentTool, Sendable {
         for (index, line) in kb.text.components(separatedBy: "\n").enumerated() {
             let trimmed = PrivacyStoredText.decode(line, values: kb.values).trimmingCharacters(in: .whitespaces)
             guard trimmed.prefixMatch(of: reminderPattern) != nil else { continue }
-            if trimmed.lowercased().contains(textLower) {
+            if PatchApplierUtils.oneLine(trimmed).lowercased().contains(textLower) {
                 matches.append((index, trimmed.replacingOccurrences(of: "^-\\s*", with: "", options: .regularExpression)))
             }
         }
@@ -113,7 +113,7 @@ struct ReminderDelTool: AgentTool, Sendable {
                                                invocation: ToolInvocation) async throws -> String {
         let allReminders = await ReminderBuilder.buildReminderList(includeDisabled: false)
         let messageMatches = allReminders.filter {
-            $0.source == "message" && $0.shownContent.lowercased().contains(textLower)
+            $0.source == "message" && PatchApplierUtils.oneLine($0.shownContent).lowercased().contains(textLower)
         }
         /// A match as the model reads it: its stored text, its own ids carried.
         func given(_ reminder: Reminder) throws -> String {

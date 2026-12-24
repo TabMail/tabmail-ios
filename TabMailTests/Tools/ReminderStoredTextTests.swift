@@ -18,7 +18,7 @@ struct ReminderStoredTextTests {
 
     /// Runs `body` with an installed database holding one inbox row whose reminder reads "Pay `token` for `tag`", with
     /// the row's entries, and an empty disabled-reminders map.
-    private func withReminder(due: String? = nil, _ body: @MainActor (_ tag: String, _ defaults: UserDefaults) async throws -> Void) async throws {
+    private func withReminder(due: String? = nil, gap: String = " ", _ body: @MainActor (_ tag: String, _ defaults: UserDefaults) async throws -> Void) async throws {
         UserDefaults.standard.set(false, forKey: "device_sync_auto_enabled")
         DeviceSyncService.shared.disconnect()
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("reminder-stored-" + UUID().uuidString)
@@ -42,7 +42,7 @@ struct ReminderStoredTextTests {
             var header = MessageHeader(messageId: tag, subject: "Invoice", from: "Sender", fromAddress: "sender@example.com",
                                        to: "user@example.com", date: Date(), snippet: "", folderId: folder.id,
                                        accountId: account.id, folderPath: "INBOX", isInInbox: true)
-            header.reminderContent = "Pay \(Self.token) for \(tag)"
+            header.reminderContent = "Pay \(Self.token)\(gap)for \(tag)"
             header.reminderDate = due
             header.reminderTime = due == nil ? nil : "09:30"
             header.privacyValues = Self.entries.json
@@ -83,6 +83,17 @@ struct ReminderStoredTextTests {
             #expect(output.contains("snoozed"), "the decoded text matched: \(output)")
             #expect(output.contains(Self.token), "the id is sent as written: \(output)")
             #expect(!output.contains("482913"))
+        }
+    }
+
+    @Test("reminder_del finds an email's reminder across a line break, in the reminder or in the words", arguments: ["\n", " "])
+    func deleteMatchesAcrossALineBreak(gap: String) async throws {
+        try await withReminder(gap: gap) { tag, defaults in
+            let output = try await DisabledRemindersStore.withTestDefaults(defaults) {
+                Task { try await PrivacyToolHarness.output(of: ReminderDelTool(), arguments: ["text": .string("482913\nfor \(tag)\n")],
+                                                           sink: CardAnswerSink(accept: nil)) }
+            }.value
+            #expect(output.contains("snoozed"), "\(output)")
         }
     }
 

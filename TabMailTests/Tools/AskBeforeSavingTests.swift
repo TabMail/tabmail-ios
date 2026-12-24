@@ -273,17 +273,52 @@ struct AskBeforeSavingTests {
         }
     }
 
-    @Test("kb_del finds an entry by its hidden value as the user first wrote it, on two lines")
-    func removeFindsAValueWrittenOnTwoLines() async throws {
+    @Test("kb_del finds an entry by its hidden value as the user first wrote it, on two lines, saved now or before",
+          arguments: [true, false])
+    func removeFindsAValueWrittenOnTwoLines(savedNow: Bool) async throws {
         try await withTag { tag in
-            let value = PrivacyValue(kind: "CODE", id: "c3d4e5f6a7", value: "part one\npart two")
-            _ = try await Adding.knowledge.run("\(tag) opens with part one\npart two", stored: PrivacyEncodedText(
-                text: "\(tag) opens with [CODE_c3d4e5f6a7]", values: PrivacyValues([value])))
+            let stored = PrivacyEncodedText(text: "\(tag) opens with [CODE_c3d4e5f6a7]", values: PrivacyValues([
+                .init(kind: "CODE", id: "c3d4e5f6a7", value: "part one\npart two")]))
+            if savedNow {
+                _ = try await Adding.knowledge.run("\(tag) opens with part one\npart two", stored: stored)
+            } else {
+                await seed("- [Pinned] \(stored.text).", values: stored.values)
+            }
             #expect(lines(tag).count == 1, "control: saved")
             let sink = CardAnswerSink(accept: true)
             let result = try await KBDelTool().execute(
                 arguments: ["statement": .string("[Pinned] \(tag) opens with part one\npart two")], invocation: sink.invocation)
             #expect(result == "Removed from knowledge base.")
+            #expect(lines(tag).isEmpty)
+        }
+    }
+
+    @Test("kb_del finds an entry named with a line break before or after it", arguments: [("", "\n"), ("\n", ""), ("\r\n- ", ".\r\n")])
+    func removeIgnoresLineBreaksAround(before: String, after: String) async throws {
+        try await withTag { tag in
+            await seed("- [Pinned] \(tag) likes tea.")
+            let sink = CardAnswerSink(accept: true)
+            let result = try await KBDelTool().execute(
+                arguments: ["statement": .string("\(before)[Pinned] \(tag) likes tea\(after)")], invocation: sink.invocation)
+            #expect(result == "Removed from knowledge base.")
+            #expect(lines(tag).isEmpty)
+        }
+    }
+
+    @Test("reminder_del finds a reminder by its hidden value as the user first wrote it, saved now or before",
+          arguments: [true, false])
+    func reminderFoundByAValueWrittenOnTwoLines(savedNow: Bool) async throws {
+        try await withTag { tag in
+            let stored = PrivacyEncodedText(text: "\(tag) opens with [CODE_c3d4e5f6a7]", values: PrivacyValues([
+                .init(kind: "CODE", id: "c3d4e5f6a7", value: "part one\npart two")]))
+            if savedNow {
+                _ = try await Adding.reminder.run("\(tag) opens with part one\npart two", stored: stored)
+            } else {
+                await seed("- [Reminder] \(stored.text).", values: stored.values)
+            }
+            #expect(lines(tag).count == 1, "control: saved")
+            _ = try await ReminderDelTool().execute(
+                arguments: ["text": .string("\(tag) opens with part one\npart two\n")], invocation: CardAnswerSink(accept: nil).invocation)
             #expect(lines(tag).isEmpty)
         }
     }
@@ -490,7 +525,7 @@ struct AskBeforeSavingTests {
 
     /// The contact `contacts_edit` finds: before the card, and again after it (nil: gone).
     struct Found: Sendable {
-        var last = "Lee", nickname = "", emails = ["kim@example.com", "old@example.com"]
+        var first = "Kim", last = "Lee", nickname = "", emails = ["kim@example.com", "old@example.com"]
     }
 
     /// `contacts_edit` on one contact of the test's own; returns the tool and what it saved.
@@ -504,7 +539,7 @@ struct AskBeforeSavingTests {
             let first = saved.reads.withLock { $0 += 1; return $0 == 1 }
             guard let found = first ? before : after else { throw CocoaError(.fileNoSuchFile) }
             let contact = CNMutableContact()
-            contact.givenName = "Kim"
+            contact.givenName = found.first
             contact.familyName = found.last
             contact.nickname = found.nickname
             contact.emailAddresses = found.emails.map { CNLabeledValue(label: CNLabelHome, value: $0 as NSString) }
@@ -557,7 +592,7 @@ struct AskBeforeSavingTests {
     }
 
     @Test("A contact edited or gone while its card was up stays as it is, and the card says so",
-          arguments: [Found(last: "Lim"), Found(nickname: "K"), Found(emails: ["kim@example.com", "old@example.com", "new@example.com"]), nil])
+          arguments: [Found(first: "Tim"), Found(last: "Lim"), Found(nickname: "K"), Found(emails: ["kim@example.com", "old@example.com", "new@example.com"]), nil])
     func contactEditedMeanwhile(after: Found?) async throws {
         quiet()
         let (tool, saved) = try editTool(after: after)
@@ -678,6 +713,25 @@ struct AskBeforeSavingTests {
         height(ActionConfirmationCard(confirmation: .init(
             action: action, emails: [], contacts: contact.map { [$0] } ?? [], calendarEvents: [], templates: [],
             text: text.map { .init(text: $0) }, onRespond: { _ in })))
+    }
+
+    /// What the user agrees to, and what the card says it did.
+    @Test("Each card asks for what it does, and says what became of it", arguments: [
+        (.contactCreate, "Create this contact?", "Created this contact"),
+        (.knowledgeAdd, "Save this knowledge base entry?", "Saved this knowledge base entry"),
+        (.knowledgeRemove, "Remove this knowledge base entry?", "Removed this knowledge base entry"),
+        (.settingTurnOn, "Turn on this setting?", "Turned on this setting"),
+    ] as [(AgentToolRouter.ActionConfirmation.ActionType, String, String)])
+    func words(action: AgentToolRouter.ActionConfirmation.ActionType, asks: String, did: String) {
+        let contact = action == .contactCreate
+        let card = ActionConfirmationCard(confirmation: .init(
+            action: action, emails: [], contacts: contact ? [.init(contactId: "", name: "Kim Lee", email: "kim@example.com")] : [],
+            calendarEvents: [], templates: [], text: contact ? nil : .init(text: "Likes tea."), onRespond: { _ in }))
+        #expect(card.headerText == asks)
+        #expect(asks.hasPrefix(card.actionVerb), "the button says the same")
+        card.confirmation.responseState.responded = true
+        card.confirmation.responseState.accepted = true
+        #expect(card.headerText == did)
     }
 
     @Test("Long text wraps whole on every card and in the chat's line")
