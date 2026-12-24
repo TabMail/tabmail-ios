@@ -128,13 +128,29 @@ extension GmailProvider {
     /// periodic re-check: while the history cursor is valid the delta follows
     /// every folder, All Mail included, and a lapse is what loses changes. The
     /// decision is the same on every network, battery level and power mode: a
-    /// scan always runs; only downloads wait (#1063).
-    nonisolated static func catchUpPlan(state: GmailCatchUpState?) -> CatchUpPlan {
+    /// scan always runs; only downloads wait (#1063). The listing a lapse
+    /// asks for waits while the tracking gate is closed
+    /// (`catchUpTrackingGateOpen`, #1071); a first listing with no lapse never does.
+    nonisolated static func catchUpPlan(state: GmailCatchUpState?, trackingGateOpen: Bool) -> CatchUpPlan {
         if let listing = state?.listing { return .list(listing) }
+        if state?.lapsedSinceLastListing == true, !trackingGateOpen { return .none }
         if state?.lastCompletedAt == nil || state?.lapsedSinceLastListing == true {
             return .list(GmailCatchUpState.Listing(lapseCountAtStart: state?.lapseCount))
         }
         return .none
+    }
+
+    /// The tracking gate (#1071): the listing a lapse asks for starts only once
+    /// the folder is tracked again. A listing starts at the folder's newest LOCAL
+    /// row, so after an expired history the foreground pass must list the newest
+    /// mail first (`SyncEngine.commitChangeBaseline` then tracks the folder): a
+    /// listing started before that would settle the lapse without seeing the mail
+    /// that arrived meanwhile, and whatever of it lies beyond the pass's window
+    /// would never load. A folder the full sync does not list
+    /// (`CatchUpContext.otherFolderIds`) is never tracked that way, so its gate
+    /// is always open.
+    nonisolated static func catchUpTrackingGateOpen(_ folder: Folder, context: CatchUpContext) -> Bool {
+        context.otherFolderIds.contains(folder.id) || FolderChangeState(raw: folder.changeState).tracking
     }
 
     /// `EmailProvider.catchUp` for Gmail (ADR-IOS-107). For each folder whose
@@ -206,7 +222,8 @@ extension GmailProvider {
         guard !folder.path.isEmpty, folder.uidValidityResetPendingAt == nil else { return nil }
 
         let state = GmailCatchUpState.decode(folder.catchUpState)
-        guard case .list(var listing) = Self.catchUpPlan(state: state) else { return nil }
+        let gateOpen = Self.catchUpTrackingGateOpen(folder, context: context)
+        guard case .list(var listing) = Self.catchUpPlan(state: state, trackingGateOpen: gateOpen) else { return nil }
         // A new listing of a folder whose walk is complete reaches down to the
         // epoch, not only to the oldest local row: a message older than every
         // local row that moved in is missing too, and the listing loads it. An
@@ -280,14 +297,15 @@ extension GmailProvider {
                         // unfinished or a storage limit was in force.
                         newState.lastCompletedAt = context.clock()
                         newState.listedLapseCount = listing.lapseCountAtStart
-                        guard newState.lapsedSinceLastListing else {
+                        guard newState.lapsedSinceLastListing, gateOpen else {
                             listingDone = true
                             break rangeLoop
                         }
                         // A lapse came after this listing started, so a change the
                         // lost history held may sit in a range it had already
                         // listed: a new listing starts at once, newest first, on
-                        // any network.
+                        // any network. While the tracking gate is closed it waits
+                        // for the folder to be tracked again (#1071).
                         listing = GmailCatchUpState.Listing(
                             toEpoch: CatchUpRange.listsToEpoch(folder, context: context), lapseCountAtStart: newState.lapseCount)
                         continue rangeLoop
