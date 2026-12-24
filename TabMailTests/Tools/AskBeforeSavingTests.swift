@@ -348,11 +348,13 @@ struct AskBeforeSavingTests {
         try await withTag { tag in
             await seed("- [Pinned] \(tag) kept.\n- [Pinned] \(tag) other.")
             let sink = CardAnswerSink(accept: true)
-            let result = try await KBDelTool().execute(
-                arguments: ["statement": .string("[Pinned] \(tag) other\nDEL\n[Pinned] \(tag) kept")], invocation: sink.invocation)
-            #expect(result.contains("statement not found"))
-            #expect(sink.cards.isEmpty)
-            #expect(lines(tag).count == 2)
+            // Two entries at once, and words that are only the start of an entry.
+            for statement in ["[Pinned] \(tag) other\nDEL\n[Pinned] \(tag) kept", "[Pinned] \(tag)"] {
+                let result = try await KBDelTool().execute(arguments: ["statement": .string(statement)], invocation: sink.invocation)
+                #expect(result.contains("statement not found"))
+                #expect(sink.cards.isEmpty)
+                #expect(lines(tag).count == 2)
+            }
         }
     }
 
