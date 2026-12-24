@@ -79,7 +79,7 @@ struct OutboxLostAnswerTests {
         let account = try FolderEpochTestFixture.makeAccount(
             id: "lost-\(UUID().uuidString.prefix(8).lowercased())", provider: .imap, pool: pool)
         if sentFolder {
-            try pool.writeWithoutTransaction {
+            try await pool.writeWithoutTransaction {
                 try Folder(name: "Sent", path: "Sent", role: .sent, accountId: account.id).insert($0)
             }
         }
@@ -105,7 +105,7 @@ struct OutboxLostAnswerTests {
             #expect(await fixture.mail.sentDrafts.count == 1)
             #expect(await fixture.mail.lookedForInSent.first == "\(messageId) in Sent")
             #expect(await fixture.mail.appendedToSent.map(\.messageId) == [messageId])
-            let filed = try fixture.pool.unsafeRead {
+            let filed = try await fixture.pool.unsafeRead {
                 try Int.fetchOne($0, sql: "SELECT COUNT(*) FROM messageHeader WHERE folderId = ?", arguments: ["\(fixture.account.id):Sent"])
             }
             #expect(filed == 1, "the email doesn't show in Sent")
@@ -296,7 +296,7 @@ struct OutboxLostAnswerTests {
                 createdAt: Date().timeIntervalSince1970, updatedAt: Date().timeIntervalSince1970)
             draft.instanceEpoch = "E1"
             let kept = draft
-            try fixture.pool.writeWithoutTransaction { try kept.insert($0) }
+            try await fixture.pool.writeWithoutTransaction { try kept.insert($0) }
             _ = try fixture.queue("Lost", status: .lookThenSend, draftId: draftId)
             let error = await #expect(throws: OutboxAdmissionError.self) {
                 _ = try await AccountManager.persistQueuedSend(
@@ -305,7 +305,7 @@ struct OutboxLostAnswerTests {
                     draftId: draftId, instanceEpoch: "E1")
             }
             #expect(error?.errorDescription == "TabMail is still sending this email. You can find it in the Outbox.")
-            #expect(try fixture.pool.unsafeRead { try OutboxMessage.fetchCount($0) } == 1)
+            #expect(try await fixture.pool.unsafeRead { try OutboxMessage.fetchCount($0) } == 1)
         }
     }
 
