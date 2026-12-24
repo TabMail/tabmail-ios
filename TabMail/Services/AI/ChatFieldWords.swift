@@ -303,6 +303,12 @@ final class ChatFieldWords {
             return ChatFieldWords.shared.fill(for: key).holdsSentWords
         }
 
+        /// The words may hold text the AI wrote (`ChatFieldFill.mayHoldAIText`).
+        var mayHoldAIText: Bool {
+            guard let key else { return own.wrappedValue.mayHoldAIText }
+            return ChatFieldWords.shared.fill(for: key).mayHoldAIText
+        }
+
         func apply(_ change: ChatFieldFill.Change) {
             guard let key else { own.wrappedValue.apply(change); return }
             ChatFieldWords.shared.apply(change, to: key)

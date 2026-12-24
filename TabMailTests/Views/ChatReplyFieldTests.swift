@@ -705,7 +705,7 @@ struct ChatReplyFieldTests {
         #expect(Self.count("var inputText", in: text) == 1)
         #expect(Self.count("fieldFill.", in: text)
                 == Self.count("fieldFill.apply(", in: text) + Self.count("fieldFill.words", in: text)
-                    + Self.count("fieldFill.holdsSentWords", in: text),
+                    + Self.count("fieldFill.holdsSentWords", in: text) + Self.count("fieldFill.mayHoldAIText", in: text),
                 "nothing else touches the field's state")
         // Each change, where it happens: typing (above), both dictations, both sends, an Edit, the
         // "e.g." line, and a new email's saved words.
@@ -713,18 +713,18 @@ struct ChatReplyFieldTests {
         #expect(Self.count("{ text in fieldFill.apply(.said(text))", in: text) == 1)
         // The completion and a confirmation card land on the sent request's chat key in
         // `ChatFieldWords`, never through this view (`ChatReplyFieldRuntimeTests.clearWiring`).
-        #expect(Self.count("dictation.inputSent(inputText) // From the open sheet the input empties as it goes; a newer draft is what is typed next. fieldFill.apply(.sentFromSheet)", in: text) == 1)
+        #expect(Self.count("dictation.inputSent(inputText) let isOwnText = !fieldFill.mayHoldAIText // From the open sheet the input empties as it goes; a newer draft is what is typed next. fieldFill.apply(.sentFromSheet)", in: text) == 1)
         #expect(Self.count("isTextFieldFocused = false fieldFill.apply(.sentFromField) dictation.inputSent(inputText)", in: text) == 1)
-        #expect(Self.count("fieldFill.apply(.put(text)) isTextFieldFocused = true", in: text) == 1)
+        #expect(Self.count("fieldFill.apply(session.ownWords.wrote(text) ? .put(text) : .putSuggested(text)) isTextFieldFocused = true", in: text) == 1)
         // The "alt: " line's reply goes in as words and is never sent from here.
-        #expect(Self.count("func putAlternative(_ alternative: String) { fieldFill.apply(.put(alternative)) inputSelection = .init(insertionPoint: inputText.endIndex) }", in: text) == 1)
+        #expect(Self.count("func putAlternative(_ alternative: String) { fieldFill.apply(.putSuggested(alternative)) inputSelection = .init(insertionPoint: inputText.endIndex) }", in: text) == 1)
         // A new email's saved words go in once per email, as its chat first opens; the screen hidden
         // and shown again keeps what was typed since (ChatNewThreadScreenTests.hiddenAndShownKeepsTyping).
         // Then its reply field takes the keyboard: the panel's input, which `isTextFieldFocused`
         // focuses, is never there in a new email's chat. Only the forked chat's put focuses the panel.
         // The next email after a Send (a new session) starts from its own words, which empties the
         // sent ones, and leaves the keyboard as it is.
-        #expect(Self.count("guard let newEmail = replyField?.newEmail, newEmail.sessionKey != newEmailSession else { return } let opening = newEmailSession == nil newEmailSession = newEmail.sessionKey if opening { if !newEmail.startWords.isEmpty { fieldFill.apply(.put(newEmail.startWords)) } focusedInput = .replyField } else { fieldFill.apply(.put(newEmail.startWords)) } }", in: text) == 1)
+        #expect(Self.count("guard let newEmail = replyField?.newEmail, newEmail.sessionKey != newEmailSession else { return } let opening = newEmailSession == nil newEmailSession = newEmail.sessionKey if opening { if !newEmail.startWords.isEmpty { fieldFill.apply(.putSuggested(newEmail.startWords)) } focusedInput = .replyField } else { fieldFill.apply(.putSuggested(newEmail.startWords)) } }", in: text) == 1)
         #expect(Self.count("focusedInput = .replyField", in: text) == 1, "the new email's opening is the only one that focuses the reply field")
         #expect(Self.count("isTextFieldFocused = true", in: text) == 1, "the forked chat's put is the only one that focuses the panel's input")
         // A new email's field compose: sent or discarded, the words go as the card reports it, before
@@ -1957,7 +1957,7 @@ struct ChatReplyFieldTests {
         // request (the field writes the email, ADR-IOS-114 decision 10).
         #expect(Self.count("let origin = composeOrigin(sessionKey: capturedSessionKey, fieldReply: fieldReply)", in: island) == 1)
         #expect(Self.count("let origin = composeOrigin(sessionKey: capturedSessionKey, fieldReply: nil)", in: island) == 1)
-        #expect(Self.count("uiSink: SessionUISink(session: session), sessionKey: sessionKey, composeOrigin: origin)", in: island) == 2,
+        #expect(Self.count("uiSink: SessionUISink(session: session), sessionKey: sessionKey, composeOrigin: origin, ownWords: session.ownWords)", in: island) == 2,
                 "the pill's send and its resume carry no field request")
         #expect(Self.count("return ComposeOrigin(sessionKey: sessionKey, screen: fieldReply != nil ? .chat : screen, fromAccountId: composeFromAccountId, pick: composePick)", in: island) == 1)
         // A covered screen does not take: the pill takes only while its screen shows and nothing covers it.
@@ -2026,9 +2026,9 @@ struct ChatReplyFieldTests {
         // Rewind trims the later turns and sends the chosen turn again as a fresh turn, which names
         // the screen that asked (an earlier field turn's recipients choice is not kept with it).
         #expect(Self.count("rewindToMessage(text: msg.content, atIndex: index)", in: island) >= 1, "the menu's Rewind reaches the rewind")
-        #expect(Self.count("private func rewindToMessage(text: String, atIndex index: Int) { trimForRewind(atIndex: index) lastFailedSend = nil sendAgentChat(text) }", in: island) == 1,
+        #expect(Self.count("private func rewindToMessage(text: String, atIndex index: Int) { trimForRewind(atIndex: index) lastFailedSend = nil sendAgentChat(text, rewound: true) }", in: island) == 1,
                 "Rewind sends the turn again through the send that names the screen")
-        #expect(Self.count("trimForResendLast(atIndex: index) lastFailedSend = nil sendAgentChat(text)", in: island) == 1)
+        #expect(Self.count("trimForResendLast(atIndex: index) lastFailedSend = nil sendAgentChat(text, rewound: true)", in: island) == 1)
         #expect(Self.count("replyField?.onlyTo", in: island) == 0 && Self.count("replyField?.isNoReply", in: island) == 0,
                 "no send reads the field's choice later")
     }
@@ -2060,7 +2060,7 @@ struct ChatReplyFieldTests {
         let island = try Self.source("TabMail/Views/Inbox/DynamicIslandChatButton.swift")
         #expect(Self.count("composeOrigin: origin, fieldWordsKey:", in: island) == 1,
                 "the closed field's compose names the screen that asked and keeps its words")
-        #expect(Self.count("uiSink: SessionUISink(session: session), sessionKey: sessionKey, composeOrigin: origin)", in: island) == 2,
+        #expect(Self.count("uiSink: SessionUISink(session: session), sessionKey: sessionKey, composeOrigin: origin, ownWords: session.ownWords)", in: island) == 2,
                 "the panel's send and the resume name the screen that asked")
         #expect(Self.count("invocation: ToolInvocation(uiSink: SessionUISink(session: session), sessionKey: sessionKey) )", in: island) == 1,
                 "the compose editor's chat, which opens no card, names none")

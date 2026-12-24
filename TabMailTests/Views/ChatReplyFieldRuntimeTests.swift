@@ -380,8 +380,9 @@ struct ChatReplyFieldRuntimeTests {
     @Test("No send to the agent carries the reply field: its retry, re-send, rewind and resume name no field request or words")
     func agentSendsCarryNoField() throws {
         let island = try Self.source("TabMail/Views/Inbox/DynamicIslandChatButton.swift")
-        #expect(island.contains("func sendAgentChat(_ text: String, script: TutorialCoordinator.ChatPrompt? = nil, replacing failed: ChatTurn? = nil) {"),
-                "a send takes its words, a tutorial script and the failed turn it retries only")
+        let compact = island.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        #expect(compact.contains("func sendAgentChat( _ text: String, script: TutorialCoordinator.ChatPrompt? = nil, replacing failed: ChatTurn? = nil, isOwnText: Bool = true, rewound: Bool = false ) {"),
+                "a send takes its words, a tutorial script, the failed turn it retries and whose words they are only")
         let send = try Self.function("func sendAgentChat(", in: island)
         let resume = try Self.function("private func resumeAgentChat(", in: island)
         for (name, body) in [("send", send), ("resume", resume)] {
@@ -396,7 +397,7 @@ struct ChatReplyFieldRuntimeTests {
         #expect(calls.allSatisfy { !$0.contains("field") }, "no call passes a field: \(calls)")
         let rewind = try Self.function("private func rewindToMessage(", in: island)
         let resend = try Self.function("private func resendLastUserMessage(", in: island)
-        #expect(rewind.contains("sendAgentChat(text)") && resend.contains("sendAgentChat(text)"))
+        #expect(rewind.contains("sendAgentChat(text, rewound: true)") && resend.contains("sendAgentChat(text, rewound: true)"))
     }
 
     @Test("A sent compose card and an email written from the field complete on the request's own chat key, never the view's")

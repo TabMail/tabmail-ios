@@ -173,6 +173,10 @@ final class ChatPillState {
             let privacy: PrivacyToolLoop
         }
 
+        /// What the user said here that can still lead to a draft (`AddedRecipients`).
+        @ObservationIgnored
+        let ownWords = ChatOwnWords()
+
         /// The session's filter context: every agent turn and compose edit of the session filters with it, so a
         /// value keeps one placeholder across turns. Made by the first request, dropped when the session starts
         /// over (expiry, a new session in place, a fork) and with the session. Memory only.

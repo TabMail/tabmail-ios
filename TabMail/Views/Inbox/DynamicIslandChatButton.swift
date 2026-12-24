@@ -47,6 +47,8 @@ struct DynamicIslandChat: View {
     /// (`ComposeDraftGuards.committedRecipients`). Autosave reads it when it
     /// writes, so the row names every recipient, the agent's edits included.
     let composeRecipients: (() -> (to: [String], cc: [String], bcc: [String]))?
+    /// The user's own words for the open draft, kept by its compose card (`AddedRecipients`).
+    let composeOwnWords: ChatOwnWords?
     let composeAttachmentCarryGate: ComposeAttachmentCarryGate?
     let composeMutationAllowed: Bool
     /// Skip writing LLM results to the `Draft` table — caller persists elsewhere.
@@ -364,6 +366,7 @@ struct DynamicIslandChat: View {
         composeAgentSendFence: ComposeAgentSendFence? = nil,
         composeAttachments: Binding<[DraftAttachment]>? = nil,
         composeRecipients: (() -> (to: [String], cc: [String], bcc: [String]))? = nil,
+        composeOwnWords: ChatOwnWords? = nil,
         composeAttachmentCarryGate: ComposeAttachmentCarryGate? = nil,
         composeMutationAllowed: Bool = true,
         skipDraftAutoSave: Bool = false,
@@ -397,6 +400,7 @@ struct DynamicIslandChat: View {
         self.composeAgentSendFence = composeAgentSendFence
         self.composeAttachments = composeAttachments
         self.composeRecipients = composeRecipients
+        self.composeOwnWords = composeOwnWords
         self.composeAttachmentCarryGate = composeAttachmentCarryGate
         self.composeMutationAllowed = composeMutationAllowed
         self.skipDraftAutoSave = skipDraftAutoSave
@@ -1076,7 +1080,7 @@ struct DynamicIslandChat: View {
     /// carried here by `ChatReplyField.alternativeTap`), put in the field for the user to send or
     /// edit, the cursor at its end; never sent here.
     func putAlternative(_ alternative: String) {
-        fieldFill.apply(.put(alternative))
+        fieldFill.apply(.putSuggested(alternative))
         inputSelection = .init(insertionPoint: inputText.endIndex)
     }
 
@@ -1817,6 +1821,7 @@ struct DynamicIslandChat: View {
         isTextFieldFocused = false
         // The input as sent is the last word on a correction of a dictation in it (ADR-IOS-086).
         dictation.inputSent(inputText)
+        let isOwnText = !fieldFill.mayHoldAIText
         // From the open sheet the input empties as it goes; a newer draft is what is typed next.
         fieldFill.apply(.sentFromSheet)
         inputSelection = .init(insertionPoint: "".startIndex)
@@ -1834,7 +1839,7 @@ struct DynamicIslandChat: View {
             if isComposeMode {
                 sendComposeEdit(text, agentAdmissionAcquired: composeAdmissionAcquired)
             } else {
-                sendAgentChat(text)
+                sendAgentChat(text, isOwnText: isOwnText)
             }
         }
     }
@@ -1972,16 +1977,16 @@ struct DynamicIslandChat: View {
     /// keyboard (`InputFocus.replyField`: the panel, which `isTextFieldFocused` focuses, is closed
     /// as a new email's chat opens). The next new email after a send (a new session, the chat
     /// already open) starts with its own words, none, in place of the sent email's; the keyboard
-    /// is left as it is.
+    /// is left as it is. A draft's words can be a link's, so they don't count as the user's own.
     private func startNewEmail() {
         guard let newEmail = replyField?.newEmail, newEmail.sessionKey != newEmailSession else { return }
         let opening = newEmailSession == nil
         newEmailSession = newEmail.sessionKey
         if opening {
-            if !newEmail.startWords.isEmpty { fieldFill.apply(.put(newEmail.startWords)) }
+            if !newEmail.startWords.isEmpty { fieldFill.apply(.putSuggested(newEmail.startWords)) }
             focusedInput = .replyField
         } else {
-            fieldFill.apply(.put(newEmail.startWords))
+            fieldFill.apply(.putSuggested(newEmail.startWords))
         }
     }
 
@@ -2134,6 +2139,11 @@ struct DynamicIslandChat: View {
         let admission = DemoModeStore.shared.chatAdmission
 
         chatMessages.append(ChatMessage(role: .user, content: instruction, timestamp: Date()))
+        if anchor == nil {
+            composeOwnWords?.said(instruction, in: nil)
+        } else {
+            composeOwnWords?.saidAgain(instruction, in: nil)
+        }
         isWorking = true
         ActiveAgentTracker.shared.setWorking(sessionKey)
 
@@ -2803,7 +2813,12 @@ struct DynamicIslandChat: View {
     /// `TutorialChatScript` on the device instead of the AI. `replacing`: the failed send this one
     /// retries, already taken out of the chat. Only a chat's first turn holds its email and its
     /// reminders, so the new turn takes them over.
-    func sendAgentChat(_ text: String, script: TutorialCoordinator.ChatPrompt? = nil, replacing failed: ChatTurn? = nil) {
+    /// `isOwnText`: the user typed or said all of it (`ChatOwnWords`). `replacing`: a failed send goes
+    /// out again; its words are already noted. `rewound`: a message already in the chat goes out again.
+    func sendAgentChat(
+        _ text: String, script: TutorialCoordinator.ChatPrompt? = nil, replacing failed: ChatTurn? = nil,
+        isOwnText: Bool = true, rewound: Bool = false
+    ) {
         // If on the "new session" page in multi-session mode, start a fresh session
         if hasSessionHistory, activeSessionIndex < loadedSessions.count,
            loadedSessions[activeSessionIndex].id == "__new__" {
@@ -2916,6 +2931,11 @@ struct DynamicIslandChat: View {
         // Captured with the session id: a demo turn is written only while its demo runs.
         let admission = DemoModeStore.shared.chatAdmission
         let capturedSessionKey = sessionKey
+        if rewound {
+            session.ownWords.saidAgain(text, in: sid)
+        } else if failed == nil {
+            session.ownWords.said(text, isOwn: isOwnText && script == nil, in: sid)
+        }
         // The screen whose chat asked, where a compose card the turn asks for opens.
         let origin = composeOrigin(sessionKey: capturedSessionKey, fieldReply: nil)
 
@@ -2999,7 +3019,8 @@ struct DynamicIslandChat: View {
                 // by) the session that launched the turn — never a global slot that
                 // other mounted pills race for.
                 let invocation = ToolInvocation(
-                    uiSink: SessionUISink(session: session), sessionKey: sessionKey, composeOrigin: origin)
+                    uiSink: SessionUISink(session: session), sessionKey: sessionKey, composeOrigin: origin,
+                    ownWords: session.ownWords)
                 let response: ChatResponse?
                 let privacy = try session.privacyScope()
                 response = try await TutorialChatScript.response(for: script, invocation: invocation) {
@@ -3217,7 +3238,8 @@ struct DynamicIslandChat: View {
                     privacy: resume.privacy,
                     onSSEEvent: makeCompletionsSSEHandler(idleLabel: "Thinking..."),
                     invocation: ToolInvocation(
-                        uiSink: SessionUISink(session: session), sessionKey: sessionKey, composeOrigin: origin)
+                        uiSink: SessionUISink(session: session), sessionKey: sessionKey, composeOrigin: origin,
+                        ownWords: session.ownWords)
                 )
 
                 let replyText = response?.text ?? "I couldn't generate a response. Please try again."
@@ -3340,7 +3362,7 @@ struct DynamicIslandChat: View {
     private func resendLastUserMessage(text: String, afterIndex index: Int) {
         trimForResendLast(atIndex: index)
         lastFailedSend = nil
-        sendAgentChat(text)
+        sendAgentChat(text, rewound: true)
     }
 
     /// Rewind chat to an earlier user message (message-detail context).
@@ -3349,7 +3371,7 @@ struct DynamicIslandChat: View {
     private func rewindToMessage(text: String, atIndex index: Int) {
         trimForRewind(atIndex: index)
         lastFailedSend = nil
-        sendAgentChat(text)
+        sendAgentChat(text, rewound: true)
     }
 
     /// Re-send the last compose-edit instruction. In addition to the standard trim, this rolls
@@ -3455,7 +3477,7 @@ struct DynamicIslandChat: View {
             }
         }
 
-        fieldFill.apply(.put(text))
+        fieldFill.apply(session.ownWords.wrote(text) ? .put(text) : .putSuggested(text))
         isTextFieldFocused = true
     }
 

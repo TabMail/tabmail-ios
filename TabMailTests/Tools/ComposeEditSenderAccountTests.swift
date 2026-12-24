@@ -833,7 +833,7 @@ struct AssistantChatOpenEmailAccountWiringTests {
             #expect(lists.count == 1, "expected one \(call) call, found \(lists.count)")
             for arguments in lists {
                 #expect(arguments.contains("invocation: invocation")
-                        || arguments.contains("invocation: ToolInvocation( uiSink: SessionUISink(session: session), sessionKey: sessionKey, composeOrigin: origin)"),
+                        || arguments.contains("invocation: ToolInvocation( uiSink: SessionUISink(session: session), sessionKey: sessionKey, composeOrigin: origin, ownWords: session.ownWords)"),
                         "\(call) does not pass the turn's invocation")
             }
         }

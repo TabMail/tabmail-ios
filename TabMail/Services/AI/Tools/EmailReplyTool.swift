@@ -162,8 +162,11 @@ struct EmailReplyTool: AgentTool, Sendable {
         // pick) opens without it (#1902).
         // As shown: the card shows it, and its edit's `expected` is compared with `suggestionAsShown`.
         let storedSuggestion = generatedBody == nil && account?.id == header.accountId ? header.suggestionAsShown : nil
+        // Added: whom the reply holds beyond the app's own Reply All.
+        let added = await AddedRecipients.opening(
+            envelope.recipients, since: .draft(suggestionEnvelope.recipients), invocation: invocation, contacts: ctx.contacts)
         return await openReplyCard(
-            header: header, envelope: envelope, body: generatedBody, suggestion: storedSuggestion,
+            header: header, envelope: envelope, added: added, body: generatedBody, suggestion: storedSuggestion,
             origin: origin, invocation: invocation)
     }
 
@@ -191,7 +194,7 @@ struct EmailReplyTool: AgentTool, Sendable {
     /// Opens the reply's compose card and waits until the user sends, dismisses, or Stop cancels
     /// the task. `origin`: the chat that asked, where the card opens.
     private func openReplyCard(
-        header: MessageHeader, envelope: ChatReplyCompose, body: String?, suggestion: ReplyResult?,
+        header: MessageHeader, envelope: ChatReplyCompose, added: AddedRecipients.Opening, body: String?, suggestion: ReplyResult?,
         origin: ComposeOrigin, invocation: ToolInvocation
     ) async -> String {
         // Suspend until the user sends, dismisses, or Stop cancels the task.
@@ -212,6 +215,7 @@ struct EmailReplyTool: AgentTool, Sendable {
                 // A Reply All when the recipients hold the whole Reply All audience, so the send
                 // records reply-all on the original (#915).
                 isReplyAll: envelope.isReplyAll,
+                added: added,
                 onOutcome: onOutcome,
                 outcomeState: state
             )
