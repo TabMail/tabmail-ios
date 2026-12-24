@@ -92,11 +92,12 @@ struct OutboxLostAnswerTests {
     }
 
     @Test("In Sent: it is filed as sent and never sent again", arguments: [
-        SMTPSendError.Reason.connectionLost, .timedOut, .cancelled,
-    ])
-    func foundInSent(_ reason: SMTPSendError.Reason) async throws {
+        OutboxLostAnswerTests.lost(.connectionLost), OutboxLostAnswerTests.lost(.timedOut), OutboxLostAnswerTests.lost(.cancelled),
+        HTTPAnswerLost(cause: URLError(.timedOut)),
+    ] as [any Error])
+    func foundInSent(_ error: any Error) async throws {
         try await Self.withAccount { fixture in
-            await fixture.mail.setSendThrows(Self.lost(reason))
+            await fixture.mail.setSendThrows(error)
             await fixture.mail.setInSent { _ in true }
             let id = try fixture.queue("Lost")
             let messageId = try #require(try fixture.row(id)?.sentMessageId)
@@ -389,7 +390,9 @@ struct OutboxLostAnswerTests {
             host: "127.0.0.1", port: server.port, username: server.username, password: server.password,
             smtpHost: "127.0.0.1", smtpPort: 587, useTLS: false)
         try await provider.connect()
-        #expect(try await provider.isInSentFolder(messageId: "lost-1@example.com", sentFolderPath: "Sent") == found)
+        let look = try await provider.lookInSent(
+            messageId: "lost-1@example.com", sentFolderPath: "Sent", queuedAt: Date())
+        #expect(look == (found ? .found(nil) : .missing))
         try? await provider.disconnect()
     }
 }

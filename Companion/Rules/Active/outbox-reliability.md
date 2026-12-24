@@ -44,8 +44,11 @@ Added after the line beginning "9. **Auto-retry then escalate** ":
    (`OutboxTries.waitForAnotherSend`); it never ends as Failed, and the user is never asked, since nobody knows more
    than the app does. An end of the app is not counted and waits 10 s. `retryCount` holds both counts: refusals (rule 9)
    in the units, lost answers in the tens; read it only through `OutboxTries`. Looks run beside the rounds and hold up
-   no send. A look that fails changes nothing. Gmail and Outlook accounts have no look yet (#2169): theirs goes out
-   again after the wait.
+   no send. A look that fails changes nothing. On Gmail and Outlook accounts (#2169) an
+   answer is lost (`HTTPAnswerLost`) only when the whole request went out, by the byte count of its own metrics: an
+   upload that broke off goes out again at once. Gmail replaces our Message-ID, so a send carries its
+   random part, without the domain, in `X-Outgoing-ID` too, and the look reads that line of the messages in Sent since the message was queued; Outlook
+   is searched for the exact Message-ID in the whole mailbox, drafts not counted.
 <!-- COMPANION-CURRENT-NOTE-END -->
 ## Outbox Reliability Rules
 

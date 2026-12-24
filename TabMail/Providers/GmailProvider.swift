@@ -830,10 +830,44 @@ actor GmailProvider: EmailProvider {
     @discardableResult
     func send(draft: DraftMessage) async throws -> SentCopyIdentity? {
         _ = try OutgoingRecipients.sendableRecipients(draft.to + draft.cc + draft.bcc)
-        let body = buildSendBody(draft: draft)
+        let body = buildSendBody(draft: draft, sending: true)
         let jsonData = try JSONSerialization.data(withJSONObject: body)
-        let response = try await request(path: "/messages/send", method: "POST", body: jsonData)
+        let response = try await request(
+            path: "/messages/send", method: "POST", body: jsonData, reportsLostAnswer: true)
         return Self.sentCopyIdentity(fromSendResponse: response)
+    }
+
+    /// The header line a send carries for `lookInSent`: Gmail replaces our Message-ID and keeps this one (measured
+    /// 2026-12-24 on a gmail.com account, under another name). The name says nothing of the app: every recipient sees it.
+    nonisolated static let sentMessageIdHeader = "X-Outgoing-ID"
+
+    /// That line's value: only the random part of our Message-ID. Every recipient can read it, and the rest is the
+    /// account's domain, which a send from another address of the account doesn't show.
+    nonisolated static func sentMessageIdValue(_ messageId: String) -> String? {
+        let id = IMAPProvider.threadingMessageIDs([messageId]).first?.dropFirst().prefix { $0 != "@" }
+        return id.flatMap { $0.isEmpty ? nil : String($0) }
+    }
+
+    /// Reads that line of every message in Sent since this one was queued: Gmail can't search for it.
+    func lookInSent(messageId: String, sentFolderPath: String, queuedAt: Date) async throws -> SentCopyLook {
+        guard let wanted = Self.sentMessageIdValue(messageId) else { return .missing }
+        let after = Int(queuedAt.timeIntervalSince1970 - SyncConfig.sentLookClockSlackSeconds)
+        let firstPage = "/messages?labelIds=\(sentFolderPath)&maxResults=\(SyncConfig.sentLookPageSize)&q=after:\(after)"
+        var path: String? = firstPage
+        while let current = path {
+            let page = try await listMessageIds(path: current, preservingBadRequestBody: false)
+            for id in page.ids {
+                let data = try await request(
+                    path: "/messages/\(id)?format=metadata&metadataHeaders=\(Self.sentMessageIdHeader)")
+                let copy = try JSONDecoder().decode(GmailMessage.self, from: data)
+                let isIt = copy.payload?.headers?.contains {
+                    $0.name.caseInsensitiveCompare(Self.sentMessageIdHeader) == .orderedSame && $0.value == wanted
+                } ?? false
+                if isIt { return .found(SentCopyIdentity(providerMessageId: copy.id, threadId: copy.threadId)) }
+            }
+            path = page.nextPageToken.map { "\(firstPage)&pageToken=\($0)" }
+        }
+        return .missing
     }
 
     /// The Sent copy named by a `users.messages.send` answer (a `Message`
@@ -859,8 +893,9 @@ actor GmailProvider: EmailProvider {
     /// Extracted from `send()` so the threadId wiring is unit-testable.
     /// `nonisolated` (pure — derives only from `draft`) so it returns the
     /// non-Sendable `[String: Any]` without crossing the actor boundary.
-    nonisolated func buildSendBody(draft: DraftMessage) -> [String: Any] {
-        let base64 = buildUrlSafeBase64(draft: draft)
+    /// `sending` adds `sentMessageIdHeader`; a draft goes without.
+    nonisolated func buildSendBody(draft: DraftMessage, sending: Bool = false) -> [String: Any] {
+        let base64 = buildUrlSafeBase64(draft: draft, sending: sending)
         var body: [String: Any] = ["raw": base64]
         if let threadId = draft.threadId, !threadId.isEmpty {
             body["threadId"] = threadId
@@ -870,12 +905,15 @@ actor GmailProvider: EmailProvider {
 
     /// Build URL-safe base64-encoded RFC822/MIME message for Gmail API.
     /// Shared between send() and saveDraft() to avoid MIME building duplication.
-    nonisolated private func buildUrlSafeBase64(draft: DraftMessage) -> String {
-        let rawData: Data
+    nonisolated private func buildUrlSafeBase64(draft: DraftMessage, sending: Bool) -> String {
+        var rawData: Data
         if draft.attachments.isEmpty {
             rawData = buildRFC822(draft: draft).data(using: .utf8)!
         } else {
             rawData = buildMIMEMessage(draft: draft)
+        }
+        if sending, let id = draft.messageId.flatMap(Self.sentMessageIdValue) {
+            rawData = Data("\(Self.sentMessageIdHeader): \(id)\r\n".utf8) + rawData
         }
         return rawData
             .base64EncodedString()
@@ -1664,7 +1702,9 @@ actor GmailProvider: EmailProvider {
     /// Route all Gmail REST traffic through `Shared/HTTP/AuthedHTTP`. Previous
     /// inline 401-retry + rate-limit logic deleted — that's the shared
     /// `AuthedHTTP` path now.
-    private func request(path: String, method: String = "GET", body: Data? = nil) async throws -> Data {
+    private func request(
+        path: String, method: String = "GET", body: Data? = nil, reportsLostAnswer: Bool = false
+    ) async throws -> Data {
         // Boundary guard: TabMail's synthetic "All Mail" path is not a real Gmail
         // label ID. Callers must translate it (query exclusions, no labelIds) before
         // building a request — Gmail returns HTTP 400 "Invalid label" otherwise.
@@ -1684,7 +1724,8 @@ actor GmailProvider: EmailProvider {
         do {
             switch method {
             case "GET": return try await authedHTTP.get(url)
-            case "POST": return try await authedHTTP.post(url, body: body ?? Data())
+            case "POST":
+                return try await authedHTTP.post(url, body: body ?? Data(), reportsLostAnswer: reportsLostAnswer)
             case "PUT": return try await authedHTTP.put(url, body: body ?? Data())
             case "PATCH": return try await authedHTTP.patch(url, body: body ?? Data())
             case "DELETE": return try await authedHTTP.delete(url)

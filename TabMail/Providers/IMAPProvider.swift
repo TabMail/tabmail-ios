@@ -6624,9 +6624,9 @@ actor IMAPProvider: EmailProvider, MessageExistenceProbe {
         }
     }
 
-    func isInSentFolder(messageId: String, sentFolderPath: String) async throws -> Bool {
+    func lookInSent(messageId: String, sentFolderPath: String, queuedAt: Date) async throws -> SentCopyLook {
         try await withActionConnection(folder: sentFolderPath) { server in
-            try await !self.searchByMessageId(messageId, server: server, scope: .anyUID).isEmpty
+            try await self.searchByMessageId(messageId, server: server, scope: .anyUID).isEmpty ? .missing : .found(nil)
         }
     }
 

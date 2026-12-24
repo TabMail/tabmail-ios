@@ -834,7 +834,7 @@ extension AccountManager {
     private func recordFailedSend(_ current: OutboxMessage, _ error: any Error) async {
         // The whole email went out and the server's answer was lost: it may be out, so it is looked for in Sent
         // before it goes out again, and it never ends as Failed.
-        if (error as? SMTPSendError)?.acceptance == .ambiguous {
+        if (error as? SMTPSendError)?.acceptance == .ambiguous || error is HTTPAnswerLost {
             await recordLostAnswer(current)
             return
         }
@@ -938,7 +938,8 @@ extension AccountManager {
         guard let queue = workQueues[message.accountId] else { return false }
         let waitIsOver = (message.holdUntil ?? .distantPast) <= Date()
         do {
-            if let messageId = message.sentMessageId, try await isInSent(messageId, accountId: message.accountId, queue: queue) {
+            if let messageId = message.sentMessageId,
+               case .found(let sentIdentity) = try await lookInSent(message, messageId: messageId, queue: queue) {
                 // Before the write: a round files the copy of every stamped message no live send owns.
                 liveOutboxSends.insert(message.id)
                 defer { liveOutboxSends.remove(message.id) }
@@ -946,7 +947,7 @@ extension AccountManager {
                 // Without its attachments the next round files it (`drainPendingSentAppends`).
                 guard var draft = try? message.toDraftMessage() else { return false }
                 draft.messageId = messageId
-                await fileSentMessage(message, messageId: messageId, draft: draft, sentIdentity: nil, queue: queue)
+                await fileSentMessage(message, messageId: messageId, draft: draft, sentIdentity: sentIdentity, queue: queue)
                 return false
             }
             guard waitIsOver else { return false }
@@ -957,7 +958,10 @@ extension AccountManager {
         }
     }
 
-    private func isInSent(_ messageId: String, accountId: String, queue: ProviderWorkQueue) async throws -> Bool {
+    private func lookInSent(
+        _ message: OutboxMessage, messageId: String, queue: ProviderWorkQueue
+    ) async throws -> SentCopyLook {
+        let accountId = message.accountId
         let sentPath = try await dbPool.read { db in
             try Folder
                 .filter(Column("accountId") == accountId)
@@ -965,9 +969,11 @@ extension AccountManager {
                 .fetchOne(db)?
                 .path
         }
-        guard let sentPath else { return false }
+        guard let sentPath else { return .missing }
+        let queuedAt = message.createdAt
         return try await queue.execute(priority: .userAction) {
-            try await queue.provider.isInSentFolder(messageId: messageId, sentFolderPath: sentPath)
+            try await queue.provider.lookInSent(
+                messageId: messageId, sentFolderPath: sentPath, queuedAt: queuedAt)
         }
     }
 

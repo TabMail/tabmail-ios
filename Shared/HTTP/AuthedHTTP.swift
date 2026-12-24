@@ -28,6 +28,11 @@ struct AuthedHTTP: Sendable {
     /// `AuthedHTTP` and `performHTTPRequest` alike, including those of providers
     /// built by code the test does not construct. Nil in production.
     @TaskLocal static var sessionOverride: URLSession?
+    #if DEBUG
+    /// What `HTTPAnswerLost` takes as "the whole request went out" in this scope: a `URLProtocol` stub's metrics
+    /// count no bytes.
+    @TaskLocal static var requestWentOutForTesting: Bool?
+    #endif
     let auth: any AuthSource
     let retry: HTTPRetryPolicy
     let logLabel: String?
@@ -61,8 +66,12 @@ struct AuthedHTTP: Sendable {
         try await request(url: url, method: "GET", body: nil, extraHeaders: extraHeaders)
     }
 
-    func post(_ url: String, body: Data, extraHeaders: [String: String] = [:]) async throws -> Data {
-        try await request(url: url, method: "POST", body: body, extraHeaders: extraHeaders)
+    /// With `reportsLostAnswer`, a request that went out whole and got no answer throws `HTTPAnswerLost`.
+    func post(
+        _ url: String, body: Data, extraHeaders: [String: String] = [:], reportsLostAnswer: Bool = false
+    ) async throws -> Data {
+        try await request(
+            url: url, method: "POST", body: body, extraHeaders: extraHeaders, reportsLostAnswer: reportsLostAnswer)
     }
 
     func patch(_ url: String, body: Data, extraHeaders: [String: String] = [:]) async throws -> Data {
@@ -170,7 +179,9 @@ struct AuthedHTTP: Sendable {
 
     // MARK: - Internal
 
-    private func request(url: String, method: String, body: Data?, extraHeaders: [String: String]) async throws -> Data {
+    private func request(
+        url: String, method: String, body: Data?, extraHeaders: [String: String], reportsLostAnswer: Bool = false
+    ) async throws -> Data {
         var token = try await currentOrRefresh()
         var result = try await performHTTPRequestWithRetry(
             url: url, method: method, body: body, token: token,
@@ -179,14 +190,16 @@ struct AuthedHTTP: Sendable {
             maxAttempts: retry.maxAttempts, initialDelay: retry.initialDelay,
             session: session,
             logLabel: logLabel,
-            gate: gate
+            gate: gate,
+            reportsLostAnswer: reportsLostAnswer
         )
 
         if result.statusCode == 401 {
             token = try await auth.refresh(rejecting: token)
             result = try await performHTTPRequest(
                 url: url, method: method, body: body, token: token,
-                extraHeaders: extraHeaders, session: session, logLabel: logLabel, gate: gate
+                extraHeaders: extraHeaders, session: session, logLabel: logLabel, gate: gate,
+                reportsLostAnswer: reportsLostAnswer
             )
         }
 

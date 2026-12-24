@@ -1843,6 +1843,8 @@ host name (STARTTLS and 465), a 454 reply, or a refused greeting leaves the erro
 `OutboxLostAnswerTests` covers a send whose answer was lost or that the app's end broke off: looked for in Sent, filed
 when found, sent again by itself when not, the growing gap, refusals counted apart, a hanging look, Move to Drafts;
 a send that ends while connecting or signing in goes out again without a look.
+`WebSendLostAnswerTests` does the same for Gmail and Outlook: a lost answer told from a broken upload over a real local
+connection, which request of a send can lose it, and each provider's look in Sent.
 
 ## Account deletion — the confirmation after sign-out
 

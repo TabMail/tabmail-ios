@@ -279,7 +279,7 @@ actor MockEmailProvider: EmailProvider {
     var sendHook: (@Sendable () async -> Void)?
     /// Runs in `appendToSentFolder`, after the call is recorded.
     var appendHook: (@Sendable () async -> Void)?
-    /// What a look in Sent finds (`isInSentFolder`); nil finds nothing.
+    /// Whether a look in Sent finds the message (`lookInSent`); nil finds nothing.
     var inSent: (@Sendable (String) async throws -> Bool)?
     /// "<Message-ID> in <folder>" of every look.
     private(set) var lookedForInSent: [String] = []
@@ -421,9 +421,9 @@ actor MockEmailProvider: EmailProvider {
         return appendToSentResult
     }
 
-    func isInSentFolder(messageId: String, sentFolderPath: String) async throws -> Bool {
+    func lookInSent(messageId: String, sentFolderPath: String, queuedAt: Date) async throws -> SentCopyLook {
         lookedForInSent.append("\(messageId) in \(sentFolderPath)")
-        return try await inSent?(messageId) ?? false
+        return try await inSent?(messageId) == true ? .found(nil) : .missing
     }
 
     // MARK: - Change reading (ADR-IOS-111)

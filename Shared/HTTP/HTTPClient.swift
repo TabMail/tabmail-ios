@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import Foundation
+import Synchronization
 
 /// Module config for the shared HTTP layer. Lives here (Shared/) because this
 /// file is compiled into BOTH the main app and the NSE and therefore cannot
@@ -96,6 +97,34 @@ func retryAfterSeconds(_ response: URLResponse) -> TimeInterval? {
     return TimeInterval(seconds)
 }
 
+/// The whole request went out and no answer came: the server may have done what it asked. Only a request made
+/// with `reportsLostAnswer` throws it; any other throws `cause` itself.
+struct HTTPAnswerLost: Error {
+    let cause: any Error
+}
+
+/// Whether one request went out whole, in the words of its own metrics: they count a body only when all of it was
+/// sent. `requestEndDate` and `didSendBodyData` don't tell: both also call an upload that broke off halfway sent
+/// (measured against a local server, #2169).
+private final class RequestProgress: NSObject, URLSessionTaskDelegate, Sendable {
+    private let bodySize: Int64
+    private let sentWhole = Mutex(false)
+
+    init(bodySize: Int) { self.bodySize = Int64(bodySize) }
+
+    var wentOut: Bool {
+        #if DEBUG
+        if let scripted = AuthedHTTP.requestWentOutForTesting { return scripted }
+        #endif
+        return sentWhole.withLock { $0 }
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didFinishCollecting metrics: URLSessionTaskMetrics) {
+        guard let last = metrics.transactionMetrics.last else { return }
+        sentWhole.withLock { $0 = last.requestStartDate != nil && last.countOfRequestBodyBytesSent >= bodySize }
+    }
+}
+
 /// Execute an HTTP request with Bearer token authentication.
 /// Shared by every REST provider (Gmail, Exchange, Google Calendar, Exchange Calendar, BackendClient).
 /// Handles URL construction, headers, Content-Type for JSON body, and optional error logging.
@@ -108,7 +137,8 @@ func performHTTPRequest(
     extraHeaders: [String: String] = [:],
     session: URLSession? = nil,
     logLabel: String? = nil,
-    gate: HTTPConcurrencyGate? = nil
+    gate: HTTPConcurrencyGate? = nil,
+    reportsLostAnswer: Bool = false
 ) async throws -> HTTPRequestResult {
     let session = session ?? AuthedHTTP.sessionOverride ?? sharedEphemeralSession
     guard let url = URL(string: urlString) else {
@@ -128,10 +158,17 @@ func performHTTPRequest(
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
     }
 
-    let (data, response) = if let gate {
-        try await gate.withSlot { try await session.data(for: req) }
-    } else {
-        try await session.data(for: req)
+    let progress = reportsLostAnswer ? RequestProgress(bodySize: body?.count ?? 0) : nil
+    let data: Data, response: URLResponse
+    do {
+        (data, response) = if let gate {
+            try await gate.withSlot { try await session.data(for: req, delegate: progress) }
+        } else {
+            try await session.data(for: req, delegate: progress)
+        }
+    } catch {
+        guard let progress, progress.wentOut else { throw error }
+        throw HTTPAnswerLost(cause: error)
     }
     let statusCode = (response as? HTTPURLResponse)?.statusCode ?? 0
     if 200..<300 ~= statusCode {
@@ -174,13 +211,15 @@ func performHTTPRequestWithRetry(
     initialDelay: TimeInterval = 1.0,
     session: URLSession? = nil,
     logLabel: String? = nil,
-    gate: HTTPConcurrencyGate? = nil
+    gate: HTTPConcurrencyGate? = nil,
+    reportsLostAnswer: Bool = false
 ) async throws -> HTTPRequestResult {
     let clock = ContinuousClock()
     var started = clock.now
     var result = try await performHTTPRequest(
         url: urlString, method: method, body: body, token: token,
-        extraHeaders: extraHeaders, session: session, logLabel: logLabel, gate: gate
+        extraHeaders: extraHeaders, session: session, logLabel: logLabel, gate: gate,
+        reportsLostAnswer: reportsLostAnswer
     )
     // How long the last request took, slot wait included: the estimate of the
     // next one that the deadline check below uses.
@@ -219,7 +258,8 @@ func performHTTPRequestWithRetry(
         started = clock.now
         result = try await performHTTPRequest(
             url: urlString, method: method, body: body, token: token,
-            extraHeaders: extraHeaders, session: session, logLabel: logLabel, gate: gate
+            extraHeaders: extraHeaders, session: session, logLabel: logLabel, gate: gate,
+            reportsLostAnswer: reportsLostAnswer
         )
         lastRequest = clock.now - started
         if result.data != nil { return result }

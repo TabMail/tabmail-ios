@@ -843,6 +843,11 @@ enum SyncConfig {
     static let outboxFirstLookGapSeconds: TimeInterval = 10
     /// The gap after the second lost answer; every later one doubles it (`OutboxTries.waitForAnotherSend`).
     static let outboxLostAnswerGapSeconds: TimeInterval = 30 * 60
+    /// A look for a sent message reads Sent from this long before the message was queued, for a device clock that
+    /// runs ahead of the server's.
+    static let sentLookClockSlackSeconds: TimeInterval = 10 * 60
+    /// Messages per page of that look (`GmailProvider.lookInSent`).
+    static let sentLookPageSize = 100
 
     /// Hard cap on recipient count (To + Cc + Bcc total) in a single compose.
     /// Below every major provider's per-message recipient cap.
