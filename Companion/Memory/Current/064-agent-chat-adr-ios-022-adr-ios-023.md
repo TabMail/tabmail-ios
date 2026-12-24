@@ -20,6 +20,10 @@ Added after the line beginning "- **Factory reset**: `DELETE FROM chatTurn` incl
 - **Greyed out:** `isRetiredPill` is true for a number with no mapping too, not only for a retired one.
 - **Tool output:** an ID field counts only at the start of a line or after a tab; the same words inside a line are an email's own text.
 - **Resuming an email's chat** never moves its old links onto an email found only by Message-ID.
+
+Added to "**KB Refinement**":
+
+- **The turns stay apart (2026-12-23)**: the backend and the model tell the turns apart by the `[USER]:` / `[AGENT]:` in front of each. Inside a turn's text such a mark is sent with round brackets (`chatTurn`, on the finished text); the stored and the shown chat keep theirs. TB has the same rule (`CHAT_MARK` in `knowledgebase.js`), and both apps' tests share one table of spellings.
 <!-- COMPANION-CURRENT-NOTE-END -->
 
 ### Agent Chat (ADR-IOS-022, ADR-IOS-023)
