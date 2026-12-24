@@ -331,7 +331,7 @@ the whole entry as stored; what changed while the card was up stays; a reminder 
 in the chat; an entry is one line whatever line break its text holds, and ordinary text stays as written;
 a hidden value stays hidden in the entry and in the requests that send it; a contact is saved and changed as its card shows;
 a card whose turn was stopped takes no tap, and a change that failed says so on its card; an entry or a reminder is found for
-removal whatever line breaks its text or the words hold; each card's question and result name what it does.
+removal whatever line breaks its text or the words hold, and no other one is removed; each card's question and result name what it does.
 `CardAnswerSink` is the chat that answers each card.
 
 ## A guest change reaches every item it covers, each from its own guests (#620)

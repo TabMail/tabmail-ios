@@ -293,7 +293,7 @@ struct AskBeforeSavingTests {
         }
     }
 
-    @Test("kb_del finds an entry named with a line break before or after it", arguments: [("", "\n"), ("\n", ""), ("\r\n- ", ".\r\n")])
+    @Test("kb_del finds an entry named with a line break before or after it", arguments: [("", "\n"), ("\n", ""), ("\r\n- ", ".\r\n"), ("\u{202E}- ", ".\u{202C}")])
     func removeIgnoresLineBreaksAround(before: String, after: String) async throws {
         try await withTag { tag in
             await seed("- [Pinned] \(tag) likes tea.")
@@ -320,6 +320,26 @@ struct AskBeforeSavingTests {
             _ = try await ReminderDelTool().execute(
                 arguments: ["text": .string("\(tag) opens with part one\npart two\n")], invocation: CardAnswerSink(accept: nil).invocation)
             #expect(lines(tag).isEmpty)
+        }
+    }
+
+    @Test("reminder_del removes only the one reminder its words name")
+    func reminderRemovesOnlyTheOneNamed() async throws {
+        try await withTag { tag in
+            let (rent, water, other) = ("- [Reminder] \(tag) pay rent.", "- [Reminder] \(tag) pay rent and water.", "- [Reminder] \(tag) other.")
+            await seed([rent, water, other].joined(separator: "\n"))
+            let sink = CardAnswerSink(accept: nil)
+            func remove(_ words: String) async throws -> String {
+                try await ReminderDelTool().execute(arguments: ["text": .string("\(tag) \(words)")], invocation: sink.invocation)
+            }
+            #expect(try await remove("pay\nrent").contains("be more specific"))
+            #expect(try await remove("call home").contains("No reminder found"))
+            #expect(lines(tag) == [rent, water, other])
+            #expect(sink.notices.isEmpty)
+
+            _ = try await remove("other\n")
+            #expect(lines(tag) == [rent, water])
+            #expect(sink.notices == ["Reminder removed: \(tag) other."])
         }
     }
 

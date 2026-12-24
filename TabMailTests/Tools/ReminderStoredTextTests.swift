@@ -17,8 +17,8 @@ struct ReminderStoredTextTests {
     nonisolated static let entries = PrivacyValues([PrivacyValue(kind: "CODE", id: "k3m9q2x7wd", value: "482913")])
 
     /// Runs `body` with an installed database holding one inbox row whose reminder reads "Pay `token` for `tag`", with
-    /// the row's entries, and an empty disabled-reminders map.
-    private func withReminder(due: String? = nil, gap: String = " ", _ body: @MainActor (_ tag: String, _ defaults: UserDefaults) async throws -> Void) async throws {
+    /// the row's entries, and an empty disabled-reminders map. With `second`, another row's reads "Call Sam for `tag`".
+    private func withReminder(due: String? = nil, gap: String = " ", second: Bool = false, _ body: @MainActor (_ tag: String, _ defaults: UserDefaults) async throws -> Void) async throws {
         UserDefaults.standard.set(false, forKey: "device_sync_auto_enabled")
         DeviceSyncService.shared.disconnect()
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("reminder-stored-" + UUID().uuidString)
@@ -47,6 +47,13 @@ struct ReminderStoredTextTests {
             header.reminderTime = due == nil ? nil : "09:30"
             header.privacyValues = Self.entries.json
             header.rfc822MessageId = "<" + tag + "@example.com>"
+            try header.save(db)
+            guard second else { return }
+            header = MessageHeader(messageId: tag + "-2", subject: "Call", from: "Sender", fromAddress: "sender@example.com",
+                                   to: "user@example.com", date: Date(), snippet: "", folderId: folder.id,
+                                   accountId: account.id, folderPath: "INBOX", isInInbox: true)
+            header.reminderContent = "Call Sam for \(tag)"
+            header.rfc822MessageId = "<" + tag + "-2@example.com>"
             try header.save(db)
         }
         ReminderBuilder.invalidateCache()
@@ -94,6 +101,29 @@ struct ReminderStoredTextTests {
                                                            sink: CardAnswerSink(accept: nil)) }
             }.value
             #expect(output.contains("snoozed"), "\(output)")
+        }
+    }
+
+    @Test("reminder_del turns off only the one email's reminder its words name", arguments: [
+        ("482913 for ", "snoozed"), ("for ", "be more specific"), ("Pay Sam for ", "No reminder found"),
+    ])
+    func deleteTurnsOffOnlyTheOneNamed(words: String, answer: String) async throws {
+        try await withReminder(second: true) { tag, defaults in
+            let (output, reminders) = try await DisabledRemindersStore.withTestDefaults(defaults) {
+                Task {
+                    let reminders = await ReminderBuilder.buildReminderList(includeDisabled: true).filter { $0.content.hasSuffix(tag) }
+                    let output = try await PrivacyToolHarness.output(
+                        of: ReminderDelTool(), arguments: ["text": .string(words + tag)], sink: CardAnswerSink(accept: nil))
+                    return (output, reminders)
+                }
+            }.value
+            #expect(reminders.count == 2, "control: both reminders are there")
+            #expect(output.contains(answer), "\(output)")
+            let map = try JSONDecoder().decode([String: DisabledRemindersStore.DisabledEntry].self,
+                                               from: try #require(defaults.data(forKey: "disabled_reminders_v2")))
+            let named = reminders.filter { answer == "snoozed" && $0.shownContent.contains(words) }.map(\.hash)
+            #expect(Set(map.keys) == Set(named))
+            #expect(named.count == (answer == "snoozed" ? 1 : 0))
         }
     }
 
