@@ -46,7 +46,8 @@ final class UserDefaultsBulletStore: BulletStore {
     /// stops the commit: it writes nothing and reports itself unsaved (DS-HISTORY).
     var willCommit: ((BulletCommitKind, [BulletField]) -> Bool)?
     /// Called once a commit is written.
-    var didCommit: ((BulletCommitKind, [BulletField]) -> Void)?
+    /// The fields committed, and those of them whose text stayed equal while their entries changed (DS-ENTRIES-ASK).
+    var didCommit: ((BulletCommitKind, [BulletField], [BulletField]) -> Void)?
 
     init(defaults: UserDefaults) {
         self.defaults = defaults
@@ -89,6 +90,10 @@ final class UserDefaultsBulletStore: BulletStore {
             guard let state = states[field] else { continue }
             all[field.rawValue] = Self.encode(state)
         }
+        func entries(_ state: FieldState?) -> [PrivacyValues] { (state?.bullets ?? []).map(\.values).filter { !$0.isEmpty } }
+        let entriesOnly = fields.filter { field in
+            Bullets.same(texts[field] ?? "", legacyText(field) ?? "") && entries(states[field]) != entries(read(field))
+        }
         guard let data = try? JSONSerialization.data(withJSONObject: all) else {
             BackgroundSyncLogger.logDebug("[DeviceSync] bullets could not be encoded (\(fields.map(\.rawValue)))")
             return false
@@ -101,7 +106,7 @@ final class UserDefaultsBulletStore: BulletStore {
         if kind == .upgrade {
             for key in Self.legacyMergeKeys { defaults.removeObject(forKey: key) }
         }
-        didCommit?(kind, fields)
+        didCommit?(kind, fields, entriesOnly)
         return true
     }
 
@@ -204,9 +209,14 @@ final class PromptBulletSync {
 
     // MARK: - The connection
 
-    /// Connected: every field's state goes out.
+    /// Connected, or Sync Now: every field's state goes out, after the ask for its missing entries when it lacks any
+    /// (DS-ENTRIES-ASK). A field too large to send (DS-OVERSIZE) still asks: until its state goes out again, the device
+    /// asked may leave a deletion it made out of `seen`, so a bullet deleted there stays here for now; none is lost.
     func connected() {
-        sendBulletState(BulletField.allCases)
+        for field in BulletField.allCases {
+            if let ask = engine.entriesAsk(field) { send?(ask) }
+            sendBulletState([field])
+        }
     }
 
     func disconnected() {
@@ -264,8 +274,14 @@ final class PromptBulletSync {
     /// `field`'s text as the app shows it, and the labels it shows (DS-CAPTURE), to pass to
     /// `commitEdit`; no labels while an upgrade is unsaved (R22), when nothing may be committed.
     /// The text is stored AI text: `values` holds the entries of the ids standing in its bullets.
-    func readForEdit(_ field: BulletField) -> (text: String, values: PrivacyValues, captured: [Bullet]?) {
-        let (state, captured) = engine.capture(field, sections: Bullets.displayedSections(field))
+    /// `forAI`: a bullet lacking an entry is left out of both. The model would get its id as ordinary text and give back
+    /// another bullet, and the commit would delete this one, with its entry, on every device. Uncaptured, it stays.
+    func readForEdit(_ field: BulletField, forAI: Bool = false) -> (text: String, values: PrivacyValues, captured: [Bullet]?) {
+        var (state, captured) = engine.capture(field, sections: Bullets.displayedSections(field))
+        if forAI {
+            state.bullets.removeAll(where: Bullets.lacksEntry)
+            captured?.removeAll(where: Bullets.lacksEntry)
+        }
         return (Bullets.render(field, state), Bullets.fieldValues(state.bullets), captured)
     }
 

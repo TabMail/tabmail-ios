@@ -926,8 +926,8 @@ struct DynamicIslandChat: View {
             guard isInboxChat else { return }
             await session.observeMessageReminders()
         }
-        .onChange(of: PromptStore.shared.rawKB) { _, _ in
-            // KB changed (user edit, Device Sync, agent tool) — triggers reminder regeneration
+        .onChange(of: [PromptStore.shared.rawKB, String(PromptStore.shared.entriesArrived[.kb] ?? 0)]) { _, _ in
+            // KB changed (user edit, Device Sync, agent tool), or a line in it got its missing value: regenerate the reminders
             guard isInboxChat else { return }
             regenerateReminders()
         }

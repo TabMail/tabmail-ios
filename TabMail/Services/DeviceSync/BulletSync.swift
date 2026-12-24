@@ -259,6 +259,14 @@ final class BulletSync {
         return mergeSnapshot(field, bullets: all, seen: seen)
     }
 
+    /// DS-ENTRIES-ASK: when a bullet of `field` lacks an entry here, a snapshot with no bullet and nothing seen, sent just
+    /// before the field's own. A device that holds bullets deletes nothing for it (nothing is seen) and answers with its
+    /// full state, entries included; equal labels alone get no answer (DS-SEND). Nil when no entry is missing.
+    func entriesAsk(_ field: BulletField) -> String? {
+        guard upgraded().isEmpty, stored(field).bullets.contains(where: Bullets.lacksEntry) else { return nil }
+        return BulletJSON.message(field: field, sender: sender, snap: options.newID(), part: 1, parts: 1, bullets: [], seen: [])
+    }
+
     /// What to send for `field` now (DS-WIRE, DS-SEEN-OUT, DS-CHUNK).
     func outgoing(_ field: BulletField) -> BulletOutgoing {
         // DS-UPGRADE step 6: commit, then send. An upgrade not saved yet is shown, never sent.
