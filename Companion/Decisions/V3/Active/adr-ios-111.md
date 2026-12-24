@@ -826,7 +826,7 @@ QRESYNC, folder by folder, on a dedicated change connection (`IMAPProviderChange
    ENABLE or the pass-start NOOP failing: every work folder is stamped; a NOOP that always fails had
    wedged the folders without a failure time). A connection the server closes during one folder's
    read fails that folder only: the pass goes on with the folders after it on a new session (at most
-   one per folder, bounded by the read budget), so a server that always drops the connection on the
+   one per folder, bounded by the read budget; one more per smaller form since the 2026-12-23 (#1008) amendment), so a server that always drops the connection on the
    inbox's read still lets the account's other tracked folders be read in the same pass. A read that
    times out ends the pass instead (2026-11-17): the reader has closed its side, but a server that
    stopped answering counts that session until it notices, and the client has no signal for when it
@@ -2033,3 +2033,38 @@ list is about 0.7 MB in the folder's row and is written once per group.
 
 Keywords: rereadNotedMessages, changeRereadsPerSecond, changeRecheckLimit deleted, ChangeScope.rereads, changeRereadGroupSize, nextRereads, otherWorkWaitsForTurn,
 askedIds, storedFolders, noted messages, re-read limit, stale label, new mail first, yield, #917.
+
+### Amendment 2026-12-23 (#1008): an answer the parser refuses is asked again in a smaller form
+
+An IMAP header read asks for each message's envelope, body structure and raw header section in one answer. Servers
+send some envelopes and body structures in a form the client's parser does not take. The raw header section is
+streamed, so its content is never refused.
+
+**Rule.** When the parser refuses the answer (`ProviderStructureUnreadable`: a decoder error or a response buffer
+overflow on the header FETCH, never a lost connection, a server's NO or a timeout), the same group is asked again
+on a fresh session in the next form of `IMAPProvider.headerReadForms`:
+
+1. everything, as before;
+2. without the envelope: SwiftMail fills its fields from the raw header section;
+3. without the body structure too: the row's attachment mark stays unset.
+
+An answer refused in the last form fails as before. The group is never split by this rule: it costs at most two more
+requests. It holds for the header reads of a group: the change read, the newest-window listing, the older-mail check
+and walk, scrolling and server search (a draft's own reads keep the full form). A body read needs the structure, so it uses the
+first two forms (`bodyReadForms`); a message whose structure neither gives is set aside on its own, as one larger
+than the response buffer is (IOS-BODY-006).
+
+**Changed.** The IMAP reader's item 9, "at most one per folder" of the new sessions: a folder whose records are refused is
+read again on the new session, at most once per smaller form, inside the same read budget. The failure (with its
+failure time) is recorded at the first refusal and replaced by the result of a later form, so a read whose time ends
+between two forms has failed, never "not run": an other-folder run goes on to its next folder. The next folder starts
+from the full form.
+
+**Limit.** The attachment mark of a row stored from form 3 is not corrected later: it is written with the row only.
+
+- **Rejected:** splitting the group (many more sessions for a group of 50); always reading without the envelope (a changed request for every message).
+- **Tests:** `UnusualStructureReadTests`, `OtherFolderIMAPTests.aSmallerFormInARun`.
+
+Keywords: ProviderStructureUnreadable, headerReadForms, bodyReadForms, readingUnusualStructures, messageInfos,
+refusedAnswers, IMAPDecoderError, PayloadTooLargeError, ENVELOPE, BODYSTRUCTURE, smaller form, unusual structure,
+#1008.

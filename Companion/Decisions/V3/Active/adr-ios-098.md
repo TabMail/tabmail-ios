@@ -47,7 +47,9 @@ back bullets nobody had touched.
   empty: with names in it, the same message deletes bullets everywhere. The normal state must follow, since the
   receiver's own `seen` names what it merged last. Nothing is stored, no timer or trigger is added, and a
   device lacking no entry sends exactly its states. The arriving entry leaves the rendered text as it was, which
-  notifies no view, so `PromptStore.entriesArrived` counts such saves, per field, and the screens observe it beside the text.
+  notifies no view, so `PromptStore.entriesArrived` counts such saves, per field, and the
+  settings lists and the chat's reminders observe it beside the text. The Reminders settings page reads its list as it opens
+  or is pulled down, and follows no knowledge base change while open.
 - **An AI writer never rewrites a bullet lacking its entry** (`readBeforeAI`): it is left out of the text sent and of
   the captured labels. The model would get the id as ordinary text and return another bullet, and the commit
   would delete the good one, with its entry, on every device.
