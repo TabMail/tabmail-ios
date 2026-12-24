@@ -389,7 +389,7 @@ struct ContactToolOutputFormatTests {
 ///
 /// ⚠️ NO PROVIDER IS REGISTERED, DELIBERATELY. The card is delivered strictly before
 /// `resolve()`, so stopping there keeps the test fully deterministic: no
-/// `PendingCalendarOperation` is written and `queueCalendarOperation`'s
+/// `PendingCalendarOperation` is written and `queueCalendarOperations`'s
 /// fire-and-forget `Task { await drainCalendarQueue() }` never starts — a detached
 /// drain outliving `InstalledTestDatabaseLifetime.finish` would touch a closed pool.
 ///

@@ -252,10 +252,10 @@ struct CalDAVOccurrenceEditToolToWireTests {
         }
     }
 
-    // MARK: A retry after the response to a move was lost
+    // MARK: The response to a move was lost
 
-    @Test("a this_only edit that moves an occurrence, whose response is lost, is retired as not found on its retry with nothing written again, and leaves nothing queued")
-    func retryOfAMoveWhoseResponseWasLostIsRetiredAsNotFound() async throws {
+    @Test("a this_only edit that moves an occurrence, whose response is lost, is found in the calendar and told as made, with nothing written again and nothing left queued")
+    func aMoveWhoseResponseWasLostIsToldAsMade() async throws {
         let session = "caldav-move-lost-response"
         let harness = try await H.makeHarness(accountId: session)
         defer { H.tearDown(harness) }
@@ -291,26 +291,23 @@ struct CalDAVOccurrenceEditToolToWireTests {
         let sink = H.ConfirmingSink(http: harness.http)
         let output = try await CalendarEventEditTool(context: ToolContext(db: harness.pool, translator: translator, deviceZone: fixture.zone)).execute(
             arguments: WhichOnesArguments.edit(arguments), invocation: ToolInvocation(uiSink: sink, sessionKey: session))
-        // The first attempt's response is lost, so the edit is retried by a later drain.
+        #expect(output.contains("Calendar event updated successfully."), "the move is in the calendar, but the tool said: \(output)")
         await AccountManager.shared.drainCalendarQueue()
         await AccountManager.shared.drainCalendarQueue()
 
         let puts = harness.store.recordedPuts()
-        #expect(puts.count == 1, "the retry wrote again, or the first attempt never wrote: \(puts.map(\.path)), tool said: \(output)")
+        #expect(puts.count == 1, "written again, or never: \(puts.map(\.path)), tool said: \(output)")
         let gets = harness.http.recordedCalls().filter { $0.method == "GET" && $0.url.hasSuffix(W.seriesPath) }
-        #expect(gets.count >= 2, "the edit was not retried after its response was lost: \(harness.http.servedCallSequence())")
+        #expect(gets.count >= 2, "the series was not read after the response was lost: \(harness.http.servedCallSequence())")
 
         // The calendar holds the move the user confirmed.
         let rows = try await Self.listing(fixture, http: harness.http)
         #expect(rows.contains { $0.startDate == newStart }, "the occurrence is not listed where the edit moved it")
         #expect(!rows.contains { $0.startDate == slot }, "the occurrence is still listed where it was")
 
-        // The retry ended as not found, and nothing is left to run or blocks the queue.
+        // Nothing is left to run or to tell.
         let ops = try await harness.pool.read { db in try PendingCalendarOperation.fetchAll(db) }
-        #expect(ops.count == 1, "expected the one edit operation, got \(ops.count)")
-        guard ops.count == 1 else { return }
-        #expect(ops[0].status == PendingStatus.failed.rawValue, "the retried edit did not end, so the queue would keep running it: \(ops[0].status)")
-        #expect(ops[0].failureReason?.contains("not found") == true, "the retried edit did not end as not found: \(ops[0].failureReason ?? "nil")")
+        #expect(ops.isEmpty, "\(ops.map { "\($0.status) \($0.failureReason ?? "")" })")
     }
 }
 

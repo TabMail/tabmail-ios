@@ -199,6 +199,9 @@ actor AccountManager {
     /// once by the drain at every terminal branch (success/notFound/scope/
     /// auth/badRequest) and on transient retry-back-to-queued.
     var calendarOpAwaiters: [String: CheckedContinuation<CalendarOpOutcome, Never>] = [:]
+    /// The calendar changes just confirmed and not sent yet. In memory only, so a change the app was
+    /// closed on is never sent later (ADR-IOS-133).
+    var calendarOpsToSend = Set<String>()
     /// A sync trigger that finds an account busy asks the scheduler for the
     /// account's one follow-up stage 2 (the sync design block in
     /// SyncEngineOneSyncAtATime.swift).
@@ -1430,6 +1433,8 @@ actor AccountManager {
 
     /// Guard for calendar operation queue drain (used by AccountManagerCalendarQueue).
     var isDrainingCalendar = false
+    /// A drain was asked for while one was running (`drainCalendarQueue`).
+    var needsCalendarRedrain = false
 
     // MARK: - Backfill Progress
 

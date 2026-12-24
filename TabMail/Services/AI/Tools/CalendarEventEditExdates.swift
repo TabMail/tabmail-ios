@@ -25,10 +25,6 @@ import Foundation
 /// - Deletes notify guests as every iOS calendar delete does (`sendUpdates` "all", in the queue).
 enum CalendarEventEditExdates {
 
-    /// How long the tool waits, for every queued delete together, for the drain to report them
-    /// done: the wait every calendar tool gives one write (`awaitCalendarOpOutcome`).
-    static let outcomeWaitSeconds: Double = 10
-
     /// The answer when the event's series is not on the server, only changed occurrences of it (a
     /// calendar entry holding no series, #729): no date of it can be removed here.
     static let seriesNotHere =
@@ -234,18 +230,8 @@ enum CalendarEventEditExdates {
                 calendarId: target.calendarId, arguments: arguments,
                 eventTitle: cardTitle(entry.event))
         }
-        let manager = AccountManager.shared
-        try await manager.queueCalendarOperations(ops)
-
-        // Every outcome, under one deadline.
-        let outcomes = await withTaskGroup(of: (String, CalendarOpOutcome).self) { group in
-            for op in ops {
-                group.addTask { (op.id, await manager.awaitCalendarOpOutcome(opId: op.id, timeoutSeconds: Self.outcomeWaitSeconds)) }
-            }
-            var all: [String: CalendarOpOutcome] = [:]
-            for await (id, outcome) in group { all[id] = outcome }
-            return all
-        }
+        // Every outcome, under one deadline: the wait every calendar tool gives one write.
+        let outcomes = try await AccountManager.shared.makeCalendarChanges(ops, timeoutSeconds: CalendarToolHelpers.outcomeWaitSeconds)
         // The cached details of the occurrences are evicted, as `calendar_event_delete` evicts its event's.
         for entry in occurrences {
             await translator.evictEventDetail(realId: CompoundEventId.make(accountId: target.accountId, eventId: entry.id))
@@ -253,14 +239,10 @@ enum CalendarEventEditExdates {
 
         var lines: [String] = []
         var failures: [String] = []
-        var allDeleted = true
-        // Why a still-queued delete waits, when the account's queue waits for a reason the user can
-        // act on (#865): the same for every occurrence, which all wait behind the account's first change.
-        let waiting = await manager.calendarWaitReason(accountId: target.accountId).map { "; \($0.toolClause)" } ?? ""
+        var notKnown: String?
         for entry in found {
             // `ops` is built from `occurrences`, index for index.
-            let opId = occurrences.firstIndex { $0.id == entry.id }.map { ops[$0].id }
-            let outcome = opId.flatMap { outcomes[$0] } ?? .timedOut
+            let outcome = occurrences.firstIndex { $0.id == entry.id }.map { outcomes[$0] } ?? .timedOut
             // Each date beside the start of the occurrence it named, so a mismatch is visible.
             let named = "- \(entry.date) (occurrence starting \(startISO(entry.occurrence, zone: zone)))"
             switch outcome {
@@ -269,29 +251,38 @@ enum CalendarEventEditExdates {
             case .permanentFailure(let reason):
                 lines.append("\(named): NOT deleted (\(reason))")
                 failures.append("\(entry.date): \(reason)")
-                allDeleted = false
+            case .unknown(let reason):
+                lines.append("\(named): not known: \(reason)")
+                notKnown = reason
             case .stillQueued, .timedOut:
-                lines.append("\(named): queued, will be deleted shortly\(waiting)")
-                allDeleted = false
+                lines.append("\(named): not known: \(AccountManager.cantTellReason)")
+                notKnown = AccountManager.cantTellReason
             }
         }
-        BackgroundSyncLogger.logDebug("[CalendarEventEditExdates] Outcomes: found=\(found.count) notDeleted=\(failures.count) allDeleted=\(allDeleted)")
+        BackgroundSyncLogger.logDebug("[CalendarEventEditExdates] Outcomes: found=\(found.count) notDeleted=\(failures.count) notKnown=\(notKnown != nil)")
 
         if !failures.isEmpty {
             let failed = failures.joined(separator: "; ")
-            await MainActor.run { cardState.failureReason = failed }
+            let unclear = notKnown
+            await MainActor.run {
+                // One whose end isn't known may be deleted: the card must not say that all of them failed.
+                if let unclear { cardState.outcome = unclear } else { cardState.failureReason = failed }
+            }
             return ToolJSON.string(from: [
                 "ok": false,
                 "error": "calendar_event_edit did not delete every occurrence asked for. Failed: \(failed). Do not tell the user those occurrences were deleted; report each date as listed.\n" + lines.joined(separator: "\n"),
                 "event_id": target.compoundId,
             ] as [String: Any])
         }
+        if let notKnown {
+            await MainActor.run { cardState.outcome = notKnown }
+            return CalendarToolHelpers.notKnown(tool: "calendar_event_edit", reason: notKnown, title: nil) + "\n" + lines.joined(separator: "\n")
+        }
         return ([
-            allDeleted ? "Occurrences deleted successfully." : "Occurrence deletion queued successfully.",
+            "Occurrences deleted successfully.",
             "event_id: \(target.compoundId)",
         ] + lines + [
             "The rest of the series stays.",
-            allDeleted ? nil : "Queued occurrences will be removed from the calendar shortly. Cancellation notices will be sent to attendees.",
-        ].compactMap { $0 }).joined(separator: "\n")
+        ]).joined(separator: "\n")
     }
 }

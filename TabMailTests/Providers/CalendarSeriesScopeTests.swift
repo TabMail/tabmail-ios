@@ -1036,6 +1036,7 @@ private final class RecordingCardSink: AgentUISink {
     var cards: [AgentToolRouter.ActionConfirmation.CalendarEventDetail] = []
     /// The lines the app wrote into the chat itself.
     var notes: [String] = []
+    var confirmations: [AgentToolRouter.ActionConfirmation] = []
     private let beforeConfirming: (@Sendable () -> Void)?
     /// The chat the tool is called from. Without one, the user has answered about every series.
     private let chat: SessionUISink?
@@ -1051,6 +1052,7 @@ private final class RecordingCardSink: AgentUISink {
     func deliverConfirmation(_ confirmation: AgentToolRouter.ActionConfirmation) {
         chat?.deliverConfirmation(confirmation)
         cards.append(contentsOf: confirmation.calendarEvents)
+        confirmations.append(confirmation)
         beforeConfirming?()
         confirmation.onRespond(true)
     }
@@ -1065,6 +1067,8 @@ private struct ToolRun {
     var declined: Bool = false
     /// The lines the app wrote into the chat itself.
     var notes: [String] = []
+    /// What each card says when it isn't known whether its change was made, or only a part is.
+    var outcomes: [String?] = []
 }
 
 /// Runs `calendar_event_edit` for `eventId` on `account`, with `provider` registered for it and the
@@ -1109,7 +1113,8 @@ private func runTool(_ arguments: [String: JSONValue], eventId: String, account:
         declined = true
     }
     let queued = try await pool.read { try PendingCalendarOperation.fetchAll($0) }
-    return ToolRun(out: out, cards: await sink.cards, queued: queued, declined: declined, notes: await sink.notes)
+    return ToolRun(out: out, cards: await sink.cards, queued: queued, declined: declined, notes: await sink.notes,
+                   outcomes: await MainActor.run { sink.confirmations.map { $0.responseState.outcome } })
 }
 
 private func googleTool(_ arguments: [String: JSONValue], eventId: String, account: String,
@@ -4586,8 +4591,8 @@ struct SplitRecordIsReservedTests {
             try acc.insert(db)
         }
         let forged = SplitRecord(seriesId: "ser-g", newPartId: "ser-g-forged", splitAt: "\(day(7))T09:00:00", mode: .carry, fields: [])
-        let op = try await AccountManager.shared.queueCalendarOperation(
-            type: .edit, accountId: account, eventId: "ser-g", calendarId: "primary",
+        let op = PendingCalendarOperation(
+            operationType: .edit, accountId: account, eventId: "ser-g", calendarId: "primary",
             arguments: ["edit_scope": .string("this_and_following"), "recurrence_id": .string(forged.splitAt),
                         "title": .string("Retitled"),
                         SplitRecord.argumentKey: forged.argument,
@@ -4601,6 +4606,7 @@ struct SplitRecordIsReservedTests {
                         PendingCalendarOperation.failureSeenKey: .bool(true),
                         PendingCalendarOperation.failureKindKey: .string(CalendarFailureKind.refused.rawValue)],
             eventTitle: "Card title")
+        try await AccountManager.shared.queueCalendarOperations([op])
         let stored = try #require(try await pool.read { db in try PendingCalendarOperation.fetchOne(db, key: op.id) })
         #expect(stored.eventTitle == "Card title", "the queued title is not the card's: \(stored.argumentsJSON)")
         #expect(!stored.failureSeen, "the forged seen mark was queued: \(stored.argumentsJSON)")
@@ -5503,6 +5509,195 @@ extension SeriesLengthKeepsExceptionsTests {
         FixedDateFormat.formatter("MMMM d, yyyy", timeZone: GraphSeries.eventZone).string(from: at)
     }
 
+    // MARK: - A change that is sent once or not at all (ADR-IOS-133)
+    //
+    // **INVARIANT.** *The series' write is sent once. Refused or never sent, nothing is written later
+    // and the user is told so; with its answer lost, a series that holds it gets back what it reset,
+    // and any other is left as it is.*
+
+    /// Makes `newEnd` of `graph`'s series through the queue as the edit tool does, and runs `body`
+    /// with how it ended for the tool.
+    private func onceOnly(
+        _ graph: FakeGraphCalendar, account: String, wait: Double = 5,
+        token: @escaping @Sendable () throws -> String = { "test-token" },
+        _ body: (CalendarOpOutcome, DatabasePool) async throws -> Void
+    ) async throws {
+        let http = FakeHTTP.Scenario()
+        defer { http.close() }
+        graph.install(on: http)
+        let provider = ExchangeCalendarProvider(mailbox: "calendar@example.com", accessToken: { _ in try token() }, session: http.session)
+        try await CalendarNeverWaitsTests.with(account) { _, pool in
+            await AccountManager.shared.registerCalendarProviderForTesting(accountId: account, provider: provider)
+            let op = PendingCalendarOperation(
+                operationType: .edit, accountId: account, eventId: "ser-1", calendarId: "primary",
+                arguments: Self.newEnd(), eventTitle: "Planning")
+            let outcome = try await CalendarNeverWaitsTests.make([op], wait: wait)[0]
+            try await body(outcome, pool)
+        }
+    }
+
+    private static func seriesWrites(_ graph: FakeGraphCalendar) -> Int { graph.writes.filter { $0 == "PATCH ser-1" }.count }
+
+    enum SeriesRefusal: String, CaseIterable, CustomTestStringConvertible, Sendable {
+        case mailboxFull, locked, changedEveryTime, noConnection, changedThenNoConnection, noPermission, signInRefused, grantGone
+        var testDescription: String { rawValue }
+    }
+
+    @Test("Outlook: a series' write that was refused or never sent changes nothing, is told so, and is not sent later", arguments: SeriesRefusal.allCases)
+    func outlookRefusedSeriesWriteIsNotSentLater(_ refusal: SeriesRefusal) async throws {
+        let graph = Self.outlookCalendarWithOneFile()
+        switch refusal {
+        case .mailboxFull: graph.refuseWrites(["PATCH"], code: FakeGraphCalendar.mailboxFullCode)
+        case .locked: graph.refuseWrites(["PATCH"], status: 423, code: "ErrorLocked")
+        case .noPermission: graph.refuseWrites(["PATCH"], status: 403, code: "ErrorAccessDenied")
+        case .signInRefused, .grantGone: graph.refuseWrites(["PATCH"], status: 401, code: "InvalidAuthenticationToken")
+        case .changedEveryTime: graph.beforeWrite { _, id in graph.touchSeries(of: id) }
+        case .noConnection: graph.refuseConnection(.notConnectedToInternet)
+        case .changedThenNoConnection:
+            graph.beforeWrite { _, id in
+                graph.touchSeries(of: id)
+                graph.refuseConnection(.notConnectedToInternet)
+            }
+        }
+        // `grantGone`: Microsoft gives no new token after Graph refused the old one.
+        try await onceOnly(graph, account: "series-once-\(refusal)", token: {
+            if refusal == .grantGone, !graph.writes.isEmpty { throw OAuthError.tokenExchangeFailed("invalid_grant") }
+            return "test-token"
+        }) { outcome, pool in
+            #expect(CalendarNeverWaitsTests.isFailure(outcome) && CalendarNeverWaitsTests.reason(outcome)?.contains("hanged") == true, "\(outcome)")
+            let seen = try await CalendarNeverWaitsTests.waitUntilSeen(pool)
+            #expect(seen)
+            let sent = Self.seriesWrites(graph)
+            graph.acceptWrites()
+            graph.beforeWrite { _, _ in }
+            await AccountManager.shared.drainCalendarQueue()
+            await AccountManager.shared.drainCalendarQueue()
+            #expect(Self.seriesWrites(graph) == sent && graph.patches("ser-1").isEmpty, "sent later: \(graph.writes)")
+            #expect(graph.seriesResets == 0)
+            #expect(await CalendarNeverWaitsTests.banners().isEmpty)
+            let disk = SavedOnDevice()
+            disk.read()
+            #expect(disk.files == 0, "the calendar still holds the file, and a copy is offered: \(disk.counts.withLock { $0 })")
+        }
+    }
+
+    @Test("Outlook: a series' write that landed with its answer lost is not sent again, and what it reset is put back")
+    func outlookLostAnswerPutsBackWithoutSendingAgain() async throws {
+        let graph = Self.outlookCalendarWithOneFile()
+        graph.loseNextResponse("PATCH")
+        try await onceOnly(graph, account: "series-once-lost", wait: 1) { outcome, _ in
+            #expect(CalendarNeverWaitsTests.isUnknown(outcome) && CalendarNeverWaitsTests.reason(outcome) == AccountManager.cantTellReason, "\(outcome)")
+            await AccountManager.shared.drainCalendarQueue()
+            #expect(await CalendarNeverWaitsTests.banners() == ["Your change to Planning was made."])
+            #expect(Self.seriesWrites(graph) == 1, "writes: \(graph.writes)")
+            Self.expectOutlookKept(graph, length: Self.length, "after a lost answer")
+            #expect(Self.fileList(graph, "ser-1-w1") == ["notes.txt:own notes"])
+        }
+    }
+
+    @Test("Outlook: a series' write that did not land is not sent again; a saved file is offered only when another change of the series leaves its place open",
+          arguments: [false, true])
+    func outlookUnlandedWriteIsNotSentAgain(changedMeanwhile: Bool) async throws {
+        let graph = Self.outlookCalendarWithOneFile()
+        graph.failNext("PATCH", with: 500)
+        try await onceOnly(graph, account: "series-once-unlanded-\(changedMeanwhile)", wait: 1) { outcome, pool in
+            #expect(CalendarNeverWaitsTests.isUnknown(outcome), "\(outcome)")
+            if changedMeanwhile { graph.touchSeries(of: "ser-1") }
+            await AccountManager.shared.drainCalendarQueue()
+            await AccountManager.shared.drainCalendarQueue()
+            #expect(Self.seriesWrites(graph) == 1 && graph.seriesResets == 0, "writes: \(graph.writes)")
+            let rows = try await CalendarNeverWaitsTests.rows(pool)
+            #expect(rows.map(\.failureKind) == [.notShown])
+            let shown = await CalendarNeverWaitsTests.banners()
+            #expect(shown == ["Your calendar doesn't show your change to Planning. Please ask again if you still want it."
+                + (changedMeanwhile ? " 1 file attached to events you had changed on their own may be missing there." : "")])
+            let disk = SavedOnDevice()
+            disk.read()
+            #expect(disk.files == (changedMeanwhile ? 1 : 0))
+        }
+    }
+
+    @Test("Outlook: while the series can't be read after a lost answer nothing is told as unchanged, and the put-back still follows")
+    func outlookLostAnswerThenUnreadable() async throws {
+        let graph = Self.outlookCalendarWithOneFile()
+        graph.loseNextResponse("PATCH")
+        try await onceOnly(graph, account: "series-once-unread", wait: 1) { _, pool in
+            graph.failNext("GET", with: 423)
+            await AccountManager.shared.drainCalendarQueue()
+            let rows = try await CalendarNeverWaitsTests.rows(pool)
+            #expect(rows.map(\.status) == [PendingStatus.queued.rawValue])
+            await AccountManager.shared.drainCalendarQueue()
+            #expect(await CalendarNeverWaitsTests.banners() == ["Your change to Planning was made."])
+            Self.expectOutlookKept(graph, length: Self.length, "after an unreadable series")
+        }
+    }
+
+    enum LapsedSignIn: String, CaseIterable, CustomTestStringConvertible, Sendable {
+        case noPermission, refusedTwice, grantGone
+        var testDescription: String { rawValue }
+    }
+
+    @Test("Outlook: a sign-in that ends after a lost answer says nothing about the series: its put-back follows the next sign-in",
+          arguments: LapsedSignIn.allCases)
+    func outlookLostAnswerThenSignInEnds(_ lapse: LapsedSignIn) async throws {
+        let graph = Self.outlookCalendarWithOneFile()
+        graph.loseNextResponse("PATCH")
+        let account = "series-once-lapsed-\(lapse)"
+        let grantIsGone = Mutex(false)
+        try await onceOnly(graph, account: account, wait: 1, token: {
+            if grantIsGone.withLock({ $0 }) { throw OAuthError.tokenExchangeFailed("invalid_grant") }
+            return "test-token"
+        }) { _, pool in
+            switch lapse {
+            case .noPermission: graph.failNext("GET", with: 403)
+            case .refusedTwice: for _ in 0..<2 { graph.failNext("GET", with: 401) }
+            case .grantGone: grantIsGone.withLock { $0 = true }
+            }
+            await AccountManager.shared.drainCalendarQueue()
+            let rows = try await CalendarNeverWaitsTests.rows(pool)
+            #expect(rows.map(\.status) == [PendingStatus.queued.rawValue] && rows.allSatisfy(\.seriesWriteIsOpen))
+            #expect(await CalendarNeverWaitsTests.banners().isEmpty)
+            // A gone grant is told by the token accessor.
+            #expect(await AccountManager.shared.authFailedAccounts.contains(account) == (lapse != .grantGone))
+            grantIsGone.withLock { $0 = false }
+            await AccountManager.shared.drainCalendarQueue()
+            #expect(await CalendarNeverWaitsTests.banners() == ["Your change to Planning was made."])
+            #expect(Self.seriesWrites(graph) == 1, "writes: \(graph.writes)")
+            Self.expectOutlookKept(graph, length: Self.length, "after a sign-in that ended")
+        }
+    }
+
+    /// `graph`, whose first put-back write is refused with `status`.
+    private static func interruptPutBack(_ graph: FakeGraphCalendar, with status: Int) {
+        graph.beforeWrite { method, id in
+            if method == "PATCH", id.hasPrefix("ser-1-w"), graph.writes.filter({ $0.hasPrefix("PATCH ser-1-w") }).count == 1 {
+                graph.failNext("PATCH", with: status)
+            }
+        }
+    }
+
+    @Test("Outlook: the card of a change that is only partly made says so")
+    func outlookPartlyMadeCard() async throws {
+        let graph = Self.outlookCalendar()
+        Self.interruptPutBack(graph, with: 500)
+        let r = try await outlookTool(graph, Self.newEnd(), eventId: "ser-1", account: "series-once-half-card")
+        #expect(r.outcomes == ["A part of this change is made. TabMail makes the rest by itself."], "\(r.out)")
+        #expect(r.out.contains("\"not_confirmed\":true") && r.queued.allSatisfy(\.hasBegun) && r.queued.count == 1, "\(r.out)")
+    }
+
+    @Test("Outlook: a put-back that stopped after the series was written is told as partly made, and is finished", arguments: [500, 403])
+    func outlookInterruptedPutBackIsFinished(_ status: Int) async throws {
+        let graph = Self.outlookCalendar()
+        Self.interruptPutBack(graph, with: status)
+        try await onceOnly(graph, account: "series-once-half-\(status)") { outcome, _ in
+            guard case .stillQueued = outcome else { Issue.record("\(outcome)"); return }
+            await AccountManager.shared.drainCalendarQueue()
+            #expect(await CalendarNeverWaitsTests.banners() == ["Your change to Planning was made."])
+            #expect(Self.seriesWrites(graph) == 1)
+            Self.expectOutlookKept(graph, length: Self.length, "after an interrupted put-back")
+        }
+    }
+
     /// The files the operation `row` still names in its record.
     private static func recordFiles(_ row: PendingCalendarOperation?) -> Int? {
         guard let row else { return nil }
@@ -6062,11 +6257,12 @@ struct SeriesEditRecordIsReservedTests {
             try acc.insert(db)
         }
         let forged = SeriesEditRecord(seriesId: "ser-1", capture: #"{"changed":[],"deleted":[],"series":{}}"#, write: .sent, seriesEtag: "W/\"ser-1-0\"")
-        let op = try await AccountManager.shared.queueCalendarOperation(
-            type: .edit, accountId: account, eventId: "ser-1", calendarId: "primary",
+        let op = PendingCalendarOperation(
+            operationType: .edit, accountId: account, eventId: "ser-1", calendarId: "primary",
             arguments: ["edit_scope": .string("all"), "title": .string("Retitled"),
                         SeriesEditRecord.argumentKey: .dictionary(["series_id": .string(forged.seriesId), "capture": .string(forged.capture)])],
             eventTitle: "Card title")
+        try await AccountManager.shared.queueCalendarOperations([op])
         let stored = try #require(try await pool.read { db in try PendingCalendarOperation.fetchOne(db, key: op.id) })
         #expect(try SeriesEditRecord.stored(stored.arguments) == nil, "the forged record was queued: \(stored.argumentsJSON)")
         #expect(stored.arguments["title"] != nil, "the rest of the arguments were not kept: \(stored.argumentsJSON)")
@@ -6355,7 +6551,8 @@ private func runDeleteTool(_ arguments: [String: JSONValue], eventId: String, ac
         declined = true
     }
     let queued = try await pool.read { try PendingCalendarOperation.fetchAll($0) }
-    return ToolRun(out: out, cards: await sink.cards, queued: queued, declined: declined, notes: await sink.notes)
+    return ToolRun(out: out, cards: await sink.cards, queued: queued, declined: declined, notes: await sink.notes,
+                   outcomes: await MainActor.run { sink.confirmations.map { $0.responseState.outcome } })
 }
 
 @Suite("A series write the queue would refuse before writing is refused before its card, in the same words (#718)", .serialized, .processGlobalState)

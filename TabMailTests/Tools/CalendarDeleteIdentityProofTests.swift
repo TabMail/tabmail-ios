@@ -33,7 +33,7 @@ import GRDB
 //     anchors the fixture (`MIS-030`): it proves the harness can produce a wire
 //     delete at all, so the absence asserted above is meaningful.
 //
-// ⚠️ NOT A DROPPED INTENTION. The refusal happens BEFORE `queueCalendarOperation`,
+// ⚠️ NOT A DROPPED INTENTION. The refusal happens BEFORE `makeCalendarChanges`,
 // so no durable row and no user-visible acknowledgement exists. Never-drop governs
 // intentions that were persisted or acknowledged; this one is neither.
 

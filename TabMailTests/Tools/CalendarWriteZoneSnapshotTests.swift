@@ -1633,7 +1633,7 @@ struct CalendarScopedDeleteTests {
         ]
         for arguments in malformed {
             try await withGoogle("del-g-no-cut", seed: LateSeries.calendar(rule: "RRULE:FREQ=WEEKLY")) { calendar, pool in
-                // Inserted directly: `queueCalendarOperation` starts a drain of its own, which this
+                // Inserted directly: `queueCalendarOperations` starts a drain of its own, which this
                 // test's drain would then skip as "already draining", reading the row mid-flight.
                 let op = PendingCalendarOperation(
                     operationType: .delete, accountId: "del-g-no-cut", eventId: LateSeries.id, calendarId: "primary",

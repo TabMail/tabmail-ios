@@ -501,8 +501,8 @@ final class AgentToolRouter {
             var failureReason: String? = nil
             /// The choice the user tapped under Google's question.
             var choice: GoogleQuestion.Choice? = nil
-            /// What came of Google's question, set by the tool. The card says nothing of its own about
-            /// that: a tap is not yet a change.
+            /// What the card says instead of its own words, set by the tool: what came of Google's question
+            /// (a tap is not yet a change), or that it isn't known whether the action was done.
             var outcome: String? = nil
             /// Created from any isolation domain — the SwiftUI card observes
             /// it on MainActor, the tool mutates it via `await MainActor.run`.
