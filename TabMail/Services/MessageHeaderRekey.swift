@@ -1036,7 +1036,7 @@ enum MessageHeaderRekey {
             // the provider id and epoch its send checks the row against
             // (`Draft.acceptsReplyTargetHit`); all three follow the address the
             // server proved, for the same reason and on the same evidence only.
-            // The draft table holds only the user's open drafts.
+            // The draft table holds only the drafts the user keeps.
             try db.execute(
                 sql: """
                     UPDATE draft SET replyToId = ?, replyToProviderMessageId = ?, replyToUidValidity = ?

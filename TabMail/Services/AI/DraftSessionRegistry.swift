@@ -8,11 +8,11 @@ import Synchronization
 /// PORT — v2final `TabMail/Services/AI/DraftSessionRegistry.swift` in full
 /// (commit `d2f0c96a3`). The set of compose sessions the user currently has OPEN.
 ///
-/// Background maintenance automatically garbage-collects drafts and chat turns
-/// (recency eviction, TTL sweeps, memory caps). None of those may delete a draft
-/// or its compose chat turns WHILE the user has that compose on screen — that
-/// would silently drop the draft the user is editing (or its AI edit history),
-/// destroying authored user bytes. Every automatic (non-user-initiated) deletion
+/// Background maintenance automatically garbage-collects chat turns (turns without
+/// a draft, TTL sweeps, memory caps); it never deletes a draft (#1685). None of
+/// those may delete an email's compose chat turns WHILE the user has that compose
+/// on screen — that would silently drop its AI edit history, destroying authored
+/// user bytes. Every automatic (non-user-initiated) deletion
 /// site consults this registry and EXEMPTS active compose sessions. Explicit,
 /// user-initiated destructive ops (discard, send, session-clear, account-cascade
 /// delete) are NOT vetoed — the user asked for those.
@@ -21,7 +21,7 @@ import Synchronization
 /// BEFORE THE TRANSACTION.** A deletion site that reads `snapshot()` /
 /// `activeComposeSessionIds()` once and then opens a write transaction has only a
 /// STALE answer: a compose that calls `register` in between is invisible to it, and
-/// the sweep deletes the draft the user is typing into. `DraftStore.evictImpl` did
+/// the sweep deletes the turns the user is adding to. The draft clean-up did
 /// exactly that until 2026-08-05, and so did all THREE of `ChatStore`'s consumers
 /// (`enforceTurnBudgets` via `appendTurn`, `evictHistoryBeyondCapImpl`,
 /// `evictComposeSessionsImpl`) until later the same day — the rule is a statement
@@ -55,7 +55,7 @@ import Synchronization
 /// compose. The refcount keeps the id protected until the LAST registration goes.
 ///
 /// In-memory only. A missed `unregister` (SwiftUI does not guarantee `.onDisappear`)
-/// over-RETAINS (the safe direction — a draft is kept, never wrongly deleted) and
+/// over-RETAINS (the safe direction — chat turns are kept, never wrongly deleted) and
 /// self-heals at launch: the dict starts empty, and at launch no compose is open,
 /// so the next maintenance pass reclaims anything genuinely stale.
 ///
@@ -70,8 +70,8 @@ import Synchronization
 /// bucket. Its open set depends on nothing but `Synchronization`, so `DraftStoreStageAB`,
 /// `DraftLineage`, `ComposeCloseState` and `ComposeGenerationCursor` do not arrive
 /// with it. It stores a PLAIN `draftId`, never a generation-bearing key, because
-/// the durable consumers (`DraftStore.evictImpl`'s row loop and its
-/// `compose:<id>` / `demo:compose:<id>` session join) read the bare form.
+/// the durable consumers (the `compose:<id>` / `demo:compose:<id>` sessions) read
+/// the bare form.
 ///
 /// Thread-safe (a `Mutex` from Synchronization, per the project rule over
 /// `nonisolated(unsafe)`) so the nonisolated background-maintenance thread can read it.
@@ -91,7 +91,7 @@ final class DraftSessionRegistry: Sendable {
         /// 🚨 **ONLY `register` BUMPS IT.** Not `unregister`, not any read. That is
         /// the difference between a bounded check and eviction starvation: a
         /// compose that is already open and untouched must not keep tripping later
-        /// sweeps, or drafts accumulate without bound while any compose is on
+        /// sweeps, or chat turns accumulate without bound while any compose is on
         /// screen. `&+` because wrapping after 2^64 registrations is still a
         /// CHANGE, which is all the check tests for.
         var registrations: UInt64 = 0
@@ -152,8 +152,7 @@ final class DraftSessionRegistry: Sendable {
         active.withLock { ($0.counts[draftId] ?? 0) > 0 }
     }
 
-    /// Snapshot of the active draftIds (used by the DraftStore eviction row-loop /
-    /// orphan-session cleanup).
+    /// Snapshot of the active draftIds (tests read it).
     func snapshot() -> Set<String> {
         active.withLock { Set($0.counts.keys) }
     }
@@ -193,7 +192,7 @@ final class DraftSessionRegistry: Sendable {
 ///
 /// It lives beside the counter rather than inside one store because it is ONE
 /// mechanism with FOUR users, and forking a second error type per store is how a
-/// guard drifts apart: `DraftStore.evictImpl` (whole transaction),
+/// guard drifts apart: `DraftStore.deleteOrphanedComposeSessions` (whole transaction),
 /// `ChatStore.enforceTurnBudgets` (a SAVEPOINT — its caller's transaction also
 /// carries the user's brand-new turn, which must NOT roll back with the sweep),
 /// `ChatStore.evictHistoryBeyondCapImpl` and `ChatStore.evictComposeSessionsImpl`

@@ -187,7 +187,11 @@ struct AISettingAppliesToEveryRequestTests {
             TestDatabaseTeardown.retire(pool: pool, directory: dir)
         }
         await MemoryIndex.shared._testReset()
-        return try await body(pool)
+        let result: Result<T, any Error>
+        do { result = .success(try await body(pool)) } catch { result = .failure(error) }
+        // Each saved chat turn joins this list, which the whole test process shares (#2154).
+        await BackfillMemoryEmbeddingQueue.shared._testReset()
+        return try result.get()
     }
 
     private func chatTurnStopsAtItsNextToolRound(_ pool: DatabasePool) async throws {

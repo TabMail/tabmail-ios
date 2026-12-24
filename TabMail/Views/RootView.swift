@@ -511,7 +511,10 @@ struct RootView: View {
 
             // In screenshot mode, skip all provider connections and sync —
             // the seeded GRDB data is sufficient for rendering screenshots.
-            guard !ScreenshotMode.isActive else {
+            // The host of a unit-test run skips them too (#1595): its accounts are
+            // the running test's own, and connecting them and draining their queues
+            // here would interfere with that test. Release builds are never one.
+            guard !ScreenshotMode.isActive, !ForegroundPollStart.isUnitTestHost else {
                 return
             }
 

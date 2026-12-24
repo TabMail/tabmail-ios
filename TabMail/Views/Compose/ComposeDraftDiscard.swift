@@ -111,9 +111,9 @@ enum ComposeDraftDiscard {
                 // dir the ROW actually pointed at, and only AFTER the row delete has
                 // committed (persist-before-destroy). Every other draft-delete site
                 // (`AccountManagerActions` queueDraftDelete drain,
-                // `AccountManagerOutbox` send finalize, `InboxViewModel` swipe,
-                // `DraftStore.evictImpl`) already deletes by the row's own
-                // `attachmentsDirName`, so this is the only gap.
+                // `AccountManagerOutbox` send finalize, `InboxViewModel` swipe)
+                // already deletes by the row's own `attachmentsDirName`, so this is
+                // the only gap.
                 if let dir = draftRecord.attachmentsDirName {
                     DraftAttachmentStorage.deleteAttachments(dirName: dir)
                 }

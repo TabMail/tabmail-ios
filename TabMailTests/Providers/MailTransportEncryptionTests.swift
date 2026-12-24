@@ -217,9 +217,11 @@ struct MailTransportEncryptionTests {
     /// Queue one ready send (no undo hold) for an account whose SMTP server is
     /// `127.0.0.1:smtpPort`, run `drains` Outbox drains, and return the row's
     /// status and strike count after each, and the row at the end. `configure`
-    /// sees the provider before the first drain.
+    /// sees the provider before the first drain; `afterwards` runs after the last
+    /// one, with the row's id.
     static func drainSend(
-        smtpPort: Int, drains: Int, configure: (IMAPProvider) -> Void = { _ in }
+        smtpPort: Int, drains: Int, configure: (IMAPProvider) -> Void = { _ in },
+        afterwards: (String) async throws -> Void = { _ in }
     ) async throws -> (states: [String], row: OutboxMessage?) {
         let (pool, dir, previous) = try FolderEpochTestFixture.makeAppDB()
         defer { InstalledTestDatabaseLifetime.finish(previous: previous, pool: pool, directory: dir) }
@@ -243,6 +245,7 @@ struct MailTransportEncryptionTests {
                 row = try await pool.read { db in try OutboxMessage.fetchOne(db, key: seeded.id) }
                 states.append("\(row?.status ?? "missing") \(row?.retryCount ?? -1)")
             }
+            try await afterwards(seeded.id)
         }
         try #require(await OutboxDrainLatch.waitForClear(), "the last drain never let the outbox go")
         return (states, row)

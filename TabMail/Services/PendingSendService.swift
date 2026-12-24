@@ -553,7 +553,7 @@ final class PendingSendService {
     /// the durable send *and* fails the reopen it promised, and the retained `Draft`
     /// row is not recovery: nothing enumerates `draft` (rows are reachable BY KEY
     /// only), and `send()` mints no Drafts-folder header to supply a key, so a
-    /// manually-composed message's authored text is stranded and eventually evicted.
+    /// manually-composed message's authored text is stranded.
     /// No sync repairs local-only authored content, and retyping is not recovery.
     /// Declining preserves the original durable Send intention exactly; it does
     /// not turn an unconfirmed cancellation request into deletion. No Undo

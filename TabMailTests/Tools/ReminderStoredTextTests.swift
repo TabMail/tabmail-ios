@@ -17,8 +17,8 @@ struct ReminderStoredTextTests {
     nonisolated static let entries = PrivacyValues([PrivacyValue(kind: "CODE", id: "k3m9q2x7wd", value: "482913")])
 
     /// Runs `body` with an installed database holding one inbox row whose reminder reads "Pay `token` for `tag`", with
-    /// the row's entries, and an empty disabled-reminders map.
-    private func withReminder(_ body: @MainActor (_ tag: String, _ defaults: UserDefaults) async throws -> Void) async throws {
+    /// the row's entries, and an empty disabled-reminders map. With `second`, another row's reads "Call Sam for `tag`".
+    private func withReminder(due: String? = nil, gap: String = " ", second: Bool = false, _ body: @MainActor (_ tag: String, _ defaults: UserDefaults) async throws -> Void) async throws {
         UserDefaults.standard.set(false, forKey: "device_sync_auto_enabled")
         DeviceSyncService.shared.disconnect()
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("reminder-stored-" + UUID().uuidString)
@@ -42,9 +42,18 @@ struct ReminderStoredTextTests {
             var header = MessageHeader(messageId: tag, subject: "Invoice", from: "Sender", fromAddress: "sender@example.com",
                                        to: "user@example.com", date: Date(), snippet: "", folderId: folder.id,
                                        accountId: account.id, folderPath: "INBOX", isInInbox: true)
-            header.reminderContent = "Pay \(Self.token) for \(tag)"
+            header.reminderContent = "Pay \(Self.token)\(gap)for \(tag)"
+            header.reminderDate = due
+            header.reminderTime = due == nil ? nil : "09:30"
             header.privacyValues = Self.entries.json
             header.rfc822MessageId = "<" + tag + "@example.com>"
+            try header.save(db)
+            guard second else { return }
+            header = MessageHeader(messageId: tag + "-2", subject: "Call", from: "Sender", fromAddress: "sender@example.com",
+                                   to: "user@example.com", date: Date(), snippet: "", folderId: folder.id,
+                                   accountId: account.id, folderPath: "INBOX", isInInbox: true)
+            header.reminderContent = "Call Sam for \(tag)"
+            header.rfc822MessageId = "<" + tag + "-2@example.com>"
             try header.save(db)
         }
         ReminderBuilder.invalidateCache()
@@ -69,15 +78,52 @@ struct ReminderStoredTextTests {
         }
     }
 
-    @Test("reminder_del matches the decoded text and gives the reminder back with its id carried, never its value")
-    func deleteMatchesDecodedAndGivesStored() async throws {
-        try await withReminder { tag, defaults in
+    @Test("reminder_del matches the decoded text and gives the reminder back with its id carried, never its value", arguments: [false, true])
+    func deleteMatchesDecodedAndGivesStored(dated: Bool) async throws {
+        let due = dated ? Date(timeIntervalSinceNow: 5 * 86_400).formatted(.iso8601.year().month().day()) : nil
+        try await withReminder(due: due) { tag, defaults in
+            let sink = CardAnswerSink(accept: false)
             let output = try await DisabledRemindersStore.withTestDefaults(defaults) {
-                Task { try await PrivacyToolHarness.output(of: ReminderDelTool(), arguments: ["text": .string("482913 for \(tag)")]) }
+                Task { try await PrivacyToolHarness.output(of: ReminderDelTool(), arguments: ["text": .string("482913 for \(tag)")], sink: sink) }
             }.value
+            #expect(sink.notices == ["Reminder turned off: \(due.map { "Due \($0) 09:30, " } ?? "")Pay 482913 for \(tag)"], "the chat shows it as the user reads it")
             #expect(output.contains("snoozed"), "the decoded text matched: \(output)")
             #expect(output.contains(Self.token), "the id is sent as written: \(output)")
             #expect(!output.contains("482913"))
+        }
+    }
+
+    @Test("reminder_del finds an email's reminder across a line break, in the reminder or in the words", arguments: ["\n", " "])
+    func deleteMatchesAcrossALineBreak(gap: String) async throws {
+        try await withReminder(gap: gap) { tag, defaults in
+            let output = try await DisabledRemindersStore.withTestDefaults(defaults) {
+                Task { try await PrivacyToolHarness.output(of: ReminderDelTool(), arguments: ["text": .string("482913\nfor \(tag)\n")],
+                                                           sink: CardAnswerSink(accept: nil)) }
+            }.value
+            #expect(output.contains("snoozed"), "\(output)")
+        }
+    }
+
+    @Test("reminder_del turns off only the one email's reminder its words name", arguments: [
+        ("482913 for ", "snoozed"), ("for ", "be more specific"), ("Pay Sam for ", "No reminder found"),
+    ])
+    func deleteTurnsOffOnlyTheOneNamed(words: String, answer: String) async throws {
+        try await withReminder(second: true) { tag, defaults in
+            let (output, reminders) = try await DisabledRemindersStore.withTestDefaults(defaults) {
+                Task {
+                    let reminders = await ReminderBuilder.buildReminderList(includeDisabled: true).filter { $0.content.hasSuffix(tag) }
+                    let output = try await PrivacyToolHarness.output(
+                        of: ReminderDelTool(), arguments: ["text": .string(words + tag)], sink: CardAnswerSink(accept: nil))
+                    return (output, reminders)
+                }
+            }.value
+            #expect(reminders.count == 2, "control: both reminders are there")
+            #expect(output.contains(answer), "\(output)")
+            let map = try JSONDecoder().decode([String: DisabledRemindersStore.DisabledEntry].self,
+                                               from: try #require(defaults.data(forKey: "disabled_reminders_v2")))
+            let named = reminders.filter { answer == "snoozed" && $0.shownContent.contains(words) }.map(\.hash)
+            #expect(Set(map.keys) == Set(named))
+            #expect(named.count == (answer == "snoozed" ? 1 : 0))
         }
     }
 

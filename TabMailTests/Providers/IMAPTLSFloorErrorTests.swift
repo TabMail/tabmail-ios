@@ -135,12 +135,12 @@ struct IMAPTLSFloorErrorTests {
             + "\(markedHost) cannot be matched due to containing non-DNS characters"
         let hostCheckAfterSTARTTLS = SMTPError.tlsFailed("STARTTLS upgrade failed: " + hostCheck)
         let hostCheckOnImplicitTLS = ObservedError(description: hostCheck)
-        let refusalForNow = SMTPError.tlsFailed("STARTTLS upgrade failed: SMTP TLS failed: STARTTLS failed: "
-            + "454 4.7.0 TLS not available: " + IMAPProvider.tlsProtocolVersionAlert)
-        let rejectedGreeting = SMTPError.connectionFailed(
-            "Server rejected connection: 554 5.7.0 " + IMAPProvider.tlsProtocolVersionAlert)
+        let refusedSTARTTLS = SMTPError.unexpectedResponse(SMTPResponse(
+            code: 454, message: "454 4.7.0 TLS not available: " + IMAPProvider.tlsProtocolVersionAlert))
+        let refusedGreeting = SMTPError.unexpectedResponse(SMTPResponse(
+            code: 554, message: "554 5.7.0 " + IMAPProvider.tlsProtocolVersionAlert))
 
-        let notFloor: [any Error] = [hostCheckAfterSTARTTLS, hostCheckOnImplicitTLS, refusalForNow, rejectedGreeting]
+        let notFloor: [any Error] = [hostCheckAfterSTARTTLS, hostCheckOnImplicitTLS, refusedSTARTTLS, refusedGreeting]
         for error in notFloor {
             let mapped = IMAPProvider.mapTransportSecurityFailure(
                 error, host: markedHost, port: 587, encryptedPort: 465)
@@ -149,10 +149,11 @@ struct IMAPTLSFloorErrorTests {
             let renderedError = String(describing: error)
             #expect(renderedMapped == renderedError)
         }
-        // The host-name failures keep their strikes; the refusal for now keeps the send queued.
+        // The host-name failures keep their strikes, and so do the refusals: the reply code decides.
         #expect(!AccountManager.isTransientSendError(hostCheckAfterSTARTTLS))
         #expect(!AccountManager.isTransientSendError(hostCheckOnImplicitTLS))
-        #expect(AccountManager.isTransientSendError(refusalForNow))
+        #expect(!AccountManager.isTransientSendError(refusedSTARTTLS))
+        #expect(!AccountManager.isTransientSendError(refusedGreeting))
     }
 
     // MARK: - Send-path classification (Outbox Rules 7 / 9)

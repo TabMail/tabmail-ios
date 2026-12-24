@@ -27,7 +27,7 @@ struct DynamicIslandChat: View {
     /// request uses `composeContext`.
     let composeEditContext: (@MainActor () async -> ComposeEditContext?)?
     let draftId: String?
-    let draftReplyToId: String?  // MessageHeader.id of the email being replied to (for draft eviction)
+    let draftReplyToId: String?  // MessageHeader.id of the email being replied to
     /// The compose's reply-all kind (#915), stored on the row the agent's first
     /// autosave creates, like `draftReplyToId`, so a draft reopened after the app
     /// ends still sends as reply-all.
@@ -2666,7 +2666,7 @@ struct DynamicIslandChat: View {
         // consumed it since R5. A refusal means the Drafts-folder `MessageHeader`,
         // the `MessageBody` and the durable `.saveDraft` `PendingOperation` were
         // NOT minted, so the text this function just committed to `Draft` has no
-        // route back to it and `SyncEngineMaintenance` eventually trims it —
+        // route back to it —
         // see `ComposeDraftGuards.runCheckedDurableAutoSave` for the full argument
         // and for why NOT rolling the local row back is load-bearing.
         //

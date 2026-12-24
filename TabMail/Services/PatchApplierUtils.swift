@@ -8,6 +8,35 @@ import Foundation
 /// Extracted from duplicated implementations in both appliers.
 enum PatchApplierUtils {
 
+    /// A chat tool's text as the one line it is stored and shown as: each line break or other control character is one
+    /// space. Characters nobody sees are dropped: the marks that turn the reading direction of the text after them, and
+    /// the tag characters. The joiners and the marks inside a right-to-left word stay, as do repeated spaces.
+    static func oneLine(_ text: String) -> String {
+        var line = String.UnicodeScalarView()
+        var afterReturn = false
+        for scalar in text.unicodeScalars {
+            if isUnseen(scalar) { continue }
+            if !(afterReturn && scalar == "\n") { line.append(breaksLine(scalar) ? " " : scalar) }
+            afterReturn = scalar == "\r"
+        }
+        return String(line).trimmingCharacters(in: .whitespaces)
+    }
+
+    /// A mark that turns the reading direction of the text after it, or a tag character.
+    static func isUnseen(_ scalar: Unicode.Scalar) -> Bool {
+        switch scalar.value {
+        case 0x202A...0x202E, 0x2066...0x2069, 0xE0000...0xE007F: true
+        default: false
+        }
+    }
+
+    static func breaksLine(_ scalar: Unicode.Scalar) -> Bool {
+        switch scalar.properties.generalCategory {
+        case .control, .lineSeparator, .paragraphSeparator: true
+        default: false
+        }
+    }
+
     /// Normalize text to ensure proper markdown bullet and sentence ending.
     /// Matches TB's `normalizeContent()`.
     static func normalizeContent(_ text: String) -> String {

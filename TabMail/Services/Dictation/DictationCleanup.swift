@@ -29,7 +29,7 @@ struct DictationContext: Sendable, Equatable {
             switch message.role {
             case .user: "Me: \(message.content)"
             case .agent: "TabMail: \(message.content)"
-            case .warning, .providerError: nil
+            case .warning, .notice, .providerError: nil
             }
         }
         return DictationContext(

@@ -735,8 +735,7 @@ enum ComposeDraftGuards {
     /// transaction, a missing draft / empty `instanceEpoch`, or no Drafts folder) means the user's
     /// authored text committed to `Draft` but gained NO route back to it: drafts
     /// open header-led, and `DraftStore.loadAll()` has zero production callers, so a
-    /// header-less row is unreachable by the user and is then evicted outright once
-    /// `SyncEngineMaintenance` trims to `SyncConfig.maxComposeDraftSessions`.
+    /// header-less row is unreachable by the user.
     /// **Retained is not reachable** — the row surviving is not recovery.
     ///
     /// So `dismiss` runs ONLY on `.queued`; otherwise `onAdmissionFailure` surfaces the
@@ -781,9 +780,8 @@ enum ComposeDraftGuards {
     /// `MessageHeader`, the `MessageBody` AND the durable `.saveDraft`
     /// `PendingOperation` in ONE write transaction, so any other result means the user's
     /// authored text committed to `Draft` but gained NO route back to it — drafts
-    /// open header-led, `DraftStore.loadAll()` has zero production callers, and
-    /// `SyncEngineMaintenance` later trims the row outright once it exceeds
-    /// `SyncConfig.maxComposeDraftSessions`. **Retained is not reachable.**
+    /// open header-led, and `DraftStore.loadAll()` has zero production callers.
+    /// **Retained is not reachable.**
     /// Until R14-F3 the chat path discarded the verdict entirely
     /// (`await AccountManager.shared.queueDraftSave(…)` as a bare statement, the
     /// producer being `@discardableResult`), which made that outcome
@@ -2293,7 +2291,7 @@ struct ComposeView: View {
         if DebugModeManager.isLoggingEnabled() {
             BackgroundSyncLogger.logDebug("[ComposeView] onDisappear instance=\(instanceToken) draftId=\(draftId)")
         }
-        // PORT — this compose closed; drop its eviction guard (refcounted, so
+        // PORT — this compose closed; it is no longer marked open (refcounted, so
         // another registration of the same id stays protected; a reply or
         // forward whose per-email row the Outbox holds has a key of its own,
         // `ComposeDraftKey.resolve`). A
@@ -2340,8 +2338,8 @@ struct ComposeView: View {
             // a repeated appear keeps the key it has.
             draftId = Draft.draftKey(replyTo: ComposeDraftKey.parentKey(of: reply), isForward: isForward, newId: nil)
         }
-        // PORT — mark this compose OPEN so background maintenance (draft
-        // eviction, orphan compose-session cleanup) never deletes it or its
+        // PORT — mark this compose OPEN so background maintenance (the
+        // clean-up of chat turns without a draft) never deletes its
         // authored chat turns while it is on screen. Refcounted; balanced by
         // the `.onDisappear` unregister. Registered AFTER `draftId` is set
         // above. `draftId` is reassigned in one other place only, the key
@@ -4626,8 +4624,10 @@ struct TokenField: View {
             } else {
                 Text(displayText)
                     .font(.subheadline)
+                    // Never a fixed width: at the accessibility text sizes even a short name can be
+                    // wider than the screen, and would push Close and Send off it (#2151). The chip's
+                    // layout priority shows one that fits whole.
                     .lineLimit(1)
-                    .fixedSize(horizontal: displayText.count <= 20, vertical: false)
             }
             Button {
                 tokens.removeAll { $0 == token }
@@ -4661,7 +4661,6 @@ struct TokenField: View {
                 .font(.subheadline)
                 .foregroundStyle(.red)
                 .lineLimit(1)
-                .fixedSize(horizontal: text.count <= 20, vertical: false)
                 .accessibilityLabel("\(text), not an email address")
                 .accessibilityHint("Double-tap to edit")
                 .accessibilityAddTraits(.isButton)

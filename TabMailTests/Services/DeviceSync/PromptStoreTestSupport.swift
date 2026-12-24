@@ -46,8 +46,9 @@ enum PromptStoreTestCleanup {
     }
 
     /// A tag no other test's text carries.
+    /// Letters only: the privacy filter hides a tag that is all digits.
     static func tag() -> String {
-        "fx-" + UUID().uuidString.lowercased().prefix(8)
+        "fx-" + String((0..<8).map { _ in "abcdefghijklmnopqrstuvwxyz".randomElement()! })
     }
 }
 

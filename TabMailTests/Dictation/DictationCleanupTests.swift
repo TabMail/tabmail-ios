@@ -85,6 +85,14 @@ struct DictationContextTests {
         #expect(screen == "Subject: Update\n» Thanks\n» ‸")
     }
 
+    @Test func theAppsLineAboutASavedTextStaysOut() {
+        let context = DictationContext.chatPill(title: "Chat", header: [], messages: [
+            message(.user, "Remind me"), message(.notice, "Reminder saved: Call Brevalle."), message(.agent, "Done."),
+        ], input: "")
+        #expect(context.screen == "Me: Remind me\nTabMail: Done.")
+        #expect(!context.termsText.contains("Brevalle"))
+    }
+
     @Test func keepsOnlyTheLatestChatTurns() {
         let messages = (0..<(DictationConfig.contextMaxChatMessages + 5)).map { message(.user, "turn \($0)") }
         let context = DictationContext.chatPill(title: "Chat", header: [], messages: messages, input: "")

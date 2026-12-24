@@ -933,11 +933,10 @@ extension SyncEngine {
     /// **Phases:**
     /// 1. Message-detail: dereference sessions whose message left inbox (session→history transition)
     /// 2. Compose: delete turns older than TTL (compose sessions are never resumable; each opens fresh)
-    /// 3. Compose drafts: DraftStore model eviction (count-based)
+    /// 3. Compose: delete turns whose draft is gone. The drafts themselves are never trimmed (#1685)
     /// 4. Global turn cap: delete oldest turns across all types (enforces Memory setting)
     nonisolated static func runEvictChatSessions(dbPool: PrioritizedDatabase) {
         let msgLimit = SyncConfig.maxMessageChatSessions
-        let composeLimit = SyncConfig.maxComposeDraftSessions
         let composeTTL = SyncConfig.composeChatSessionTTLDays
         let maxTurns = UserDefaults.standard.integer(forKey: ChatPillState.maxMemoryTurnsKey)
         let effectiveMaxTurns = maxTurns > 0 ? maxTurns : ChatPillState.defaultMaxMemoryTurns
@@ -976,14 +975,14 @@ extension SyncEngine {
             BackgroundSyncLogger.logDebug("[ChatEviction] Compose chat session eviction failed: \(error)")
         }
 
-        // Phase 3: Compose drafts (DraftStore model eviction)
+        // Phase 3: Compose chat turns whose draft is gone.
         do {
-            let evicted = try DraftStore.shared.evictSync(dbPool: dbPool, limit: composeLimit)
-            if evicted > 0 {
-                BackgroundSyncLogger.logDebug("[ChatEviction] Evicted \(evicted) compose drafts (limit=\(composeLimit))")
+            let deleted = try DraftStore.deleteOrphanedComposeSessions(dbPool: dbPool)
+            if deleted > 0 {
+                BackgroundSyncLogger.logDebug("[ChatEviction] Deleted \(deleted) compose sessions without a draft")
             }
         } catch {
-            BackgroundSyncLogger.logDebug("[ChatEviction] Compose draft eviction failed: \(error)")
+            BackgroundSyncLogger.logDebug("[ChatEviction] Compose sessions without a draft: clean-up failed: \(error)")
         }
 
         // Phase 4: Global turn cap — delete oldest turns first (across all session types).
