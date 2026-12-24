@@ -35,6 +35,7 @@ struct GoogleAssistantCalendarProviderTests {
             let tool: String
             let arguments: [String: JSONValue]
             let isAnswer: Bool
+            var allows = false
         }
         typealias Answer = @Sendable (_ call: Call, _ number: Int) -> String
 
@@ -50,7 +51,8 @@ struct GoogleAssistantCalendarProviderTests {
                       case .string(let tool)? = params["name"], case .dictionary(let arguments)? = params["arguments"] else {
                     return .status(400)
                 }
-                let call = Call(tool: tool, arguments: arguments, isAnswer: params["inputResponses"] != nil)
+                var call = Call(tool: tool, arguments: arguments, isAnswer: params["inputResponses"] != nil)
+                call.allows = String(decoding: body, as: UTF8.self).contains("ALLOW_")
                 let number = calls.withLock { $0.append(call); return $0.count }
                 let result = answer(call, number)
                 return .raw(

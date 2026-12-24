@@ -175,6 +175,15 @@ actor AccountManager {
     var providers: [String: any EmailProvider] = [:]
     var workQueues: [String: ProviderWorkQueue] = [:]
     var calendarProviders: [String: any CalendarProvider] = [:]
+    /// The assistant's calendars, for the accounts it reaches through a server of its own (`connectGoogleCalendar`).
+    var assistantCalendars: [String: AssistantCalendar] = [:]
+    /// The assistant's client ID at Google. Without one the assistant uses every account's own calendar and mail.
+    /// A variable only so that a test can set it.
+    nonisolated var assistantClientId: String {
+        get { assistantClientIdValue.withLock { $0 } }
+        set { assistantClientIdValue.withLock { $0 = newValue } }
+    }
+    private nonisolated let assistantClientIdValue = Mutex(OAuthConfig.googleAssistantClientId)
 
     /// PORT adaptation of v2final AccountManagerQueue's concrete registered-
     /// provider switch. Persisted Account.provider is never mutation authority.
@@ -199,9 +208,9 @@ actor AccountManager {
     /// once by the drain at every terminal branch (success/notFound/scope/
     /// auth/badRequest) and on transient retry-back-to-queued.
     var calendarOpAwaiters: [String: CheckedContinuation<CalendarOpOutcome, Never>] = [:]
-    /// The calendar changes just confirmed and not sent yet. In memory only, so a change the app was
-    /// closed on is never sent later (ADR-IOS-133).
-    var calendarOpsToSend = Set<String>()
+    /// The calendar changes just confirmed and not sent yet, by row, and how each is sent. In memory only, so a
+    /// change the app was closed on is never sent later (ADR-IOS-133), and an answer to Google is never written down.
+    var calendarOpsToSend: [String: CalendarSend] = [:]
     /// A sync trigger that finds an account busy asks the scheduler for the
     /// account's one follow-up stage 2 (the sync design block in
     /// SyncEngineOneSyncAtATime.swift).
@@ -456,6 +465,11 @@ actor AccountManager {
     /// silently falls back to the real provider lookup fails DANGEROUS.
     func registerCalendarProviderForTesting(accountId: String, provider: any CalendarProvider) {
         calendarProviders[accountId] = provider
+    }
+
+    /// Test seam: the assistant's calendar of `accountId`, as `connectGoogleCalendar` sets it; nil removes it.
+    func setAssistantCalendarForTesting(accountId: String, _ calendar: AssistantCalendar?) {
+        assistantCalendars[accountId] = calendar
     }
 
     /// Test seam: undo `registerCalendarProviderForTesting`.
@@ -1662,8 +1676,9 @@ actor AccountManager {
             switch account.provider {
             case .gmail:
                 let calendar = await createGoogleCalendarProvider(for: account)
+                let service = await oauthService
                 guard !isRuntimeRemoved(account.id) else { throw ProviderError.notConnected }
-                calendarProviders[account.id] = calendar
+                connectGoogleCalendar(calendar, for: account, service: service)
             case .outlook:
                 let calendar = await createExchangeCalendarProvider(for: account)
                 guard !isRuntimeRemoved(account.id) else { throw ProviderError.notConnected }
@@ -1685,8 +1700,9 @@ actor AccountManager {
         case .gmail:
             provider = await createGmailProvider(for: account)
             let calendar = await createGoogleCalendarProvider(for: account)
+            let service = await oauthService
             guard !isRuntimeRemoved(account.id) else { throw ProviderError.notConnected }
-            calendarProviders[account.id] = calendar
+            connectGoogleCalendar(calendar, for: account, service: service)
         case .outlook:
             provider = await createExchangeProvider(for: account)
             let calendar = await createExchangeCalendarProvider(for: account)
@@ -1717,6 +1733,7 @@ actor AccountManager {
 
         guard !isRuntimeRemoved(account.id) else {
             calendarProviders.removeValue(forKey: account.id)
+            assistantCalendars.removeValue(forKey: account.id)
             throw ProviderError.notConnected
         }
 
@@ -1751,6 +1768,7 @@ actor AccountManager {
                 providers.removeValue(forKey: account.id)
                 workQueues.removeValue(forKey: account.id)
                 calendarProviders.removeValue(forKey: account.id)
+                assistantCalendars.removeValue(forKey: account.id)
                 await queue.invalidate()
                 await syncEngine.remove(accountId: account.id)
                 throw ProviderError.notConnected
@@ -1897,6 +1915,7 @@ actor AccountManager {
         let provider = providers.removeValue(forKey: account.id)
         let queue = workQueues.removeValue(forKey: account.id)
         calendarProviders.removeValue(forKey: account.id)
+        assistantCalendars.removeValue(forKey: account.id)
         // Synchronous, nonisolated admission close for committed removal: a
         // stale queue reference cannot start work while the actor-level waiter
         // drain is pending. Re-authentication keeps the old queue alive long

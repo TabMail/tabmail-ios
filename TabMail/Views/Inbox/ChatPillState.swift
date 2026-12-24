@@ -44,6 +44,20 @@ final class ChatPillState {
         return new
     }
 
+    /// The chat view `place` opened the chat `key`, or closed (`key` nil), and showed `previous` before. Several can be
+    /// open at once, one over the other, also on the same chat. A question of Google's doesn't outlive the open chat:
+    /// it ends unanswered when the last view of its chat closes.
+    func chatOpened(_ key: String?, insteadOf previous: String?, in place: UUID) {
+        let opened = key.map { session(for: $0) }
+        opened?.openPlaces.insert(place)
+        // A re-keyed email's chat is the same session under its new key.
+        guard let previous, let closed = sessions[previous], closed !== opened,
+              closed.openPlaces.remove(place) != nil, closed.openPlaces.isEmpty else { return }
+        for card in closed.chatMessages.compactMap(\.actionConfirmation) where card.question != nil {
+            card.stop()
+        }
+    }
+
     /// Remove a session by key.
     func removeSession(for key: String) {
         sessions.removeValue(forKey: key)
@@ -120,6 +134,8 @@ final class ChatPillState {
         let now = Date()
         let keysToEvict = sessions.compactMap { key, session -> String? in
             guard key != "inbox" else { return nil }
+            // Don't evict a chat that is open, also behind the one opening now
+            guard session.openPlaces.isEmpty else { return nil }
             // Don't evict if agent is actively working
             if let task = session.activeChatTask, !task.isCancelled { return nil }
             // Don't evict if recently active
@@ -144,6 +160,9 @@ final class ChatPillState {
         init(storesTurns: Bool = true) {
             self.storesTurns = storesTurns
         }
+        /// The chat views that show this chat open (`chatOpened`).
+        @ObservationIgnored
+        fileprivate(set) var openPlaces: Set<UUID> = []
         var chatMessages: [ChatMessage] = []
         var lastChatActivity: Date?
         /// The send that failed outright, for the retry button: its words and its turn.

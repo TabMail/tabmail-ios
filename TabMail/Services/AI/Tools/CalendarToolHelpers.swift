@@ -217,10 +217,11 @@ enum CalendarToolHelpers {
                     BackgroundSyncLogger.logDebug("[CalendarToolHelpers] account=\(accountId) provider=\(type(of: provider)) listCalendars starting")
                     do {
                         let allCalendars = try await provider.listCalendars()
+                        // No calendar's id in a log: the main one's is the account's address.
                         BackgroundSyncLogger.logDebug("[CalendarToolHelpers] account=\(accountId) listCalendars returned \(allCalendars.count)")
                         if DebugModeManager.isLoggingEnabled() {
                             for cal in allCalendars {
-                                BackgroundSyncLogger.logDebug("[CalendarToolHelpers]   account=\(accountId) cal id='\(cal.id)' name len=\(cal.summary?.count ?? 0) primary=\(cal.primary == true) selected=\(cal.selected.map(String.init(describing:)) ?? "nil") accessRole=\(cal.accessRole ?? "?")")
+                                BackgroundSyncLogger.logDebug("[CalendarToolHelpers]   account=\(accountId) cal name len=\(cal.summary?.count ?? 0) primary=\(cal.primary == true) selected=\(cal.selected.map(String.init(describing:)) ?? "nil") accessRole=\(cal.accessRole ?? "?")")
                             }
                         }
                         // Resolve visibility per calendar: user override (from
@@ -232,7 +233,7 @@ enum CalendarToolHelpers {
                             if !CalendarVisibilityStore.isVisible(cal, accountId: accountId) {
                                 if DebugModeManager.isLoggingEnabled() {
                                     let why = CalendarVisibilityStore.reason(cal, accountId: accountId).rawValue
-                                    BackgroundSyncLogger.logDebug("[CalendarToolHelpers] SKIP calendar id='\(cal.id)' name len=\(cal.summary?.count ?? 0) acct=\(accountId) reason=\(why)")
+                                    BackgroundSyncLogger.logDebug("[CalendarToolHelpers] SKIP calendar name len=\(cal.summary?.count ?? 0) acct=\(accountId) reason=\(why)")
                                 }
                                 return false
                             }
@@ -254,22 +255,22 @@ enum CalendarToolHelpers {
                                 )
                                 if DebugModeManager.isLoggingEnabled() {
                                     let emptyCount = calEvents.filter { ($0.summary?.isEmpty ?? true) }.count
-                                    BackgroundSyncLogger.logDebug("[CalendarToolHelpers] account=\(accountId) calendar id=\(calendar.id) (name len=\(calendar.summary?.count ?? 0)) → \(calEvents.count) events (\(emptyCount) empty-title)")
+                                    BackgroundSyncLogger.logDebug("[CalendarToolHelpers] account=\(accountId) calendar main=\(calendar.primary == true) (name len=\(calendar.summary?.count ?? 0)) → \(calEvents.count) events (\(emptyCount) empty-title)")
                                 }
                                 for event in calEvents {
                                     if (event.summary?.isEmpty ?? true) {
-                                        BackgroundSyncLogger.logDebug("[CalendarToolHelpers]   EMPTY id=\(event.id ?? "?") on calendar id=\(calendar.id) accessRole=\(calendar.accessRole ?? "?") attendees=\(event.attendees?.count ?? 0) locLen=\(event.location?.count ?? 0) status=\(event.status ?? "?") eventType=\(event.eventType ?? "?") iCalUID=\(event.iCalUID ?? "?") visibility=\(event.visibility ?? "?")")
+                                        BackgroundSyncLogger.logDebug("[CalendarToolHelpers]   EMPTY id=\(event.id ?? "?") on calendar main=\(calendar.primary == true) accessRole=\(calendar.accessRole ?? "?") attendees=\(event.attendees?.count ?? 0) locLen=\(event.location?.count ?? 0) status=\(event.status ?? "?") eventType=\(event.eventType ?? "?") iCalUID=\(event.iCalUID ?? "?") visibility=\(event.visibility ?? "?")")
                                     }
                                     events.append((event: event, accountId: accountId, calendarId: calendar.id, accessRole: event.calendarAccessRole ?? calendar.accessRole))
                                 }
                             } catch {
-                                BackgroundSyncLogger.logDebug("[CalendarToolHelpers] listEvents FAILED for calendar '\(calendar.id)' acct=\(accountId): \(error.textFreeSummary)")
-                                unread.append(Self.unreadCalendarLabel(calendar, accountEmail: accountEmail))
+                                BackgroundSyncLogger.logDebug("[CalendarToolHelpers] listEvents FAILED for calendar main=\(calendar.primary == true) acct=\(accountId): \(error.textFreeSummary)")
+                                unread.append(Self.unreadCalendarLabel(calendar, accountEmail: accountEmail) + Self.reason(error))
                             }
                         }
                     } catch {
-                        BackgroundSyncLogger.logDebug("[CalendarToolHelpers] listCalendars FAILED for account=\(accountId): \(error)")
-                        unread.append(Self.unreadAccountLabel(accountEmail))
+                        BackgroundSyncLogger.logDebug("[CalendarToolHelpers] listCalendars FAILED for account=\(accountId): \(error.textFreeSummary)")
+                        unread.append(Self.unreadAccountLabel(accountEmail, because: error))
                     }
                     return (events, names, unread)
                 }
@@ -295,8 +296,13 @@ enum CalendarToolHelpers {
     }
 
     /// How an account whose calendars could not be listed is named in a tool's result.
-    static func unreadAccountLabel(_ accountEmail: String) -> String {
-        "every calendar of \(accountEmail)"
+    static func unreadAccountLabel(_ accountEmail: String, because error: (any Error)? = nil) -> String {
+        "every calendar of \(accountEmail)" + reason(error)
+    }
+
+    /// Why the assistant's own Google calendar couldn't be read: the user can often do something about it.
+    private static func reason(_ error: (any Error)?) -> String {
+        (error as? GoogleAssistantError)?.errorDescription.map { " (\($0))" } ?? ""
     }
 
     /// `output`, followed by the calendars that could not be read when there are any,
@@ -355,14 +361,14 @@ enum CalendarToolHelpers {
 
         await withTaskGroup(of: (String, GCalEvent?).self) { group in
             for (key, calendarId) in pairs {
-                guard let provider = providerByAccount[key.accountId] else { continue }
+                guard let provider = providerByAccount[key.accountId], provider.readsSeriesForLists else { continue }
                 group.addTask {
                     do {
                         let master = try await provider.getEvent(calendarId: calendarId, eventId: key.masterId)
                         let hasRule = master.recurrence?.contains(where: CalendarRecurrenceFormat.isRuleLine) == true
                         return (key.masterId, hasRule ? master : nil)
                     } catch {
-                        BackgroundSyncLogger.logDebug("[CalendarToolHelpers] resolveMasterRecurrence: getEvent failed acct=\(key.accountId) master=\(key.masterId): \(error)")
+                        BackgroundSyncLogger.logDebug("[CalendarToolHelpers] resolveMasterRecurrence: getEvent failed acct=\(key.accountId) master=\(key.masterId): \(error.textFreeSummary)")
                         return (key.masterId, nil)
                     }
                 }
@@ -373,6 +379,15 @@ enum CalendarToolHelpers {
         }
         BackgroundSyncLogger.logDebug("[CalendarToolHelpers] resolveMasterRecurrence: enriched \(out.count) master(s) from \(keyToCalendarId.count) unique reference(s)")
         return out
+    }
+
+    /// The series of an opened event, read where the lists don't show the rule
+    /// (`CalendarProvider.readsSeriesForLists`). A series that can't be read is the event itself: it repeats, and how
+    /// often isn't known. Nil for any other event.
+    static func seriesOfOpened(_ event: GCalEvent, calendarId: String, provider: any CalendarProvider) async -> GCalEvent? {
+        guard !provider.readsSeriesForLists, event.recurrence?.isEmpty != false,
+              let seriesId = event.recurringEventId, !seriesId.isEmpty else { return nil }
+        return (try? await provider.getEvent(calendarId: calendarId, eventId: seriesId)) ?? event
     }
 
     // MARK: - GCalEvent Formatting (Google Calendar API)
@@ -616,7 +631,8 @@ enum CalendarToolHelpers {
     /// suppresses the title-only and details lines that don't exist for those
     /// events. `timeZone` controls which timezone the start_iso/end_iso are
     /// formatted in (nil = device).
-    static func formatDetailedEvent(_ event: GCalEvent, accountId: String = "", calendarId: String = "", accessRole: String? = nil, calendarName: String? = nil, timeZone: TimeZone? = nil) -> String {
+    /// `series`: what `seriesOfOpened` found, for a date of a series that doesn't carry its rule.
+    static func formatDetailedEvent(_ event: GCalEvent, series: GCalEvent? = nil, accountId: String = "", calendarId: String = "", accessRole: String? = nil, calendarName: String? = nil, timeZone: TimeZone? = nil) -> String {
         let tz = timeZone ?? .current
         var lines: [String] = []
         let eventIdOutput = accountId.isEmpty ? (event.id ?? "") : CompoundEventId.make(accountId: accountId, eventId: event.id ?? "")
@@ -728,9 +744,10 @@ enum CalendarToolHelpers {
         if !isFreeBusy {
             // The rule in the fields the create and edit tools take (#552); the series' excluded
             // and added dates, which a rule write keeps, each on its own line as stored.
-            if let recurrence = event.recurrence, !recurrence.isEmpty {
+            if let series = event.recurrence?.isEmpty == false ? event : series {
+                let recurrence = series.recurrence ?? []
                 lines.append("recurring: yes")
-                if let rule = CalendarRecurrenceFormat.fields(recurrence, series: event, zone: tz) {
+                if let rule = CalendarRecurrenceFormat.fields(recurrence, series: series, zone: tz) {
                     lines.append(CalendarRecurrenceFormat.readLine(rule))
                 }
                 lines.append(contentsOf: recurrence.filter { !CalendarRecurrenceFormat.isRuleLine($0) })

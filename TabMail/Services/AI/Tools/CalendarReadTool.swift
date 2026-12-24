@@ -11,7 +11,11 @@ struct CalendarReadTool: AgentTool, Sendable {
     let name = "calendar_read"
 
     func execute(arguments: [String: JSONValue]) async throws -> String {
-        let backends = await CalendarProviderDispatch.resolveAll()
+        try await execute(arguments: arguments, invocation: .noninteractive)
+    }
+
+    func execute(arguments: [String: JSONValue], invocation: ToolInvocation) async throws -> String {
+        let backends = try await CalendarProviderDispatch.resolveAll(for: invocation)
         guard !backends.isEmpty else {
             return CalendarProviderDispatch.notAvailableMessage
         }

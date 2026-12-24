@@ -17,6 +17,10 @@ struct CalendarSearchTool: AgentTool, Sendable {
     }
 
     func execute(arguments: [String: JSONValue]) async throws -> String {
+        try await execute(arguments: arguments, invocation: .noninteractive)
+    }
+
+    func execute(arguments: [String: JSONValue], invocation: ToolInvocation) async throws -> String {
         guard case .string(let query) = arguments["query"],
               !query.trimmingCharacters(in: .whitespaces).isEmpty else {
             return #"{"error": "missing required 'query' string"}"#
@@ -26,7 +30,7 @@ struct CalendarSearchTool: AgentTool, Sendable {
         if let n = arguments["page_index"]?.wholeNumber { pageIndex = max(1, n) }
         else if case .double = arguments["page_index"] { return #"{"error": "page_index must be a whole number"}"# }
 
-        let backends = await CalendarProviderDispatch.resolveAll()
+        let backends = try await CalendarProviderDispatch.resolveAll(for: invocation)
         guard !backends.isEmpty else {
             return CalendarProviderDispatch.notAvailableMessage
         }

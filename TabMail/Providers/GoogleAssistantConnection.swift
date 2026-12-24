@@ -190,6 +190,14 @@ struct GoogleAssistantConnection: Sendable {
             self.requestState = requestState
         }
 
+        /// What the waiting call does, for the app's own words above the question.
+        var eventId: String? {
+            if case .string(let id)? = arguments["eventId"] { id } else { nil }
+        }
+        var emailsGuests: Bool {
+            if case .string("ALL")? = arguments["notificationLevel"] { true } else { false }
+        }
+
         /// Whether this is the first answer.
         fileprivate func take() -> Bool {
             isAnswered.withLock { answered in

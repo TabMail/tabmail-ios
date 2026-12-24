@@ -119,7 +119,7 @@ struct CalendarEventCreateTool: AgentTool, Sendable {
         }
         // A repeat rule the calendar can't hold is refused before the card, naming the field, so
         // the assistant can offer one it can (#513). The calendar is the one the write goes to.
-        let backend = await CalendarProviderDispatch.resolve()
+        let backend = try await CalendarProviderDispatch.resolve(for: invocation, change: true)
         if let reason = try? CalendarToolHelpers.recurrenceProviderRefusal(arguments, provider: backend?.provider) {
             return ToolJSON.string(from: [
                 "ok": false,
@@ -129,22 +129,21 @@ struct CalendarEventCreateTool: AgentTool, Sendable {
         }
 
         // ADR-IOS-024: Show confirmation card and await user response
-        let (confirmed, cardState) = await AgentToolRouter.ActionConfirmation.awaitConfirmation(
-            action: .calendarEventCreate,
-            calendarEvents: [.init(
-                eventId: "",
-                calendarId: "",
-                title: eventTitle,
-                startDate: startDate,
-                endDate: endDate,
-                isAllDay: allDay ?? false,
-                changes: details,
-                attendees: attendeeNames,
-                timeZoneId: tz.identifier,
-                notes: CalendarToolHelpers.stringArgOpt(arguments, "description")
-            )],
-            via: invocation.uiSink
+        let cardEvent = AgentToolRouter.ActionConfirmation.CalendarEventDetail(
+            eventId: "",
+            calendarId: "",
+            title: eventTitle,
+            startDate: startDate,
+            endDate: endDate,
+            isAllDay: allDay ?? false,
+            changes: details,
+            attendees: attendeeNames,
+            timeZoneId: tz.identifier,
+            notes: CalendarToolHelpers.stringArgOpt(arguments, "description")
         )
+        let (confirmed, cardState) = await AgentToolRouter.ActionConfirmation.awaitConfirmation(
+            action: .calendarEventCreate, calendarEvents: [cardEvent],
+            underWay: await ConfirmedCalendarChange.underWay(accountId: backend?.account.id ?? ""), via: invocation.uiSink)
 
         guard confirmed else {
             BackgroundSyncLogger.logDebug("[CalendarEventCreateTool] User declined to create event")
@@ -161,15 +160,17 @@ struct CalendarEventCreateTool: AgentTool, Sendable {
         // so subsequent edit/delete targets the correct calendar even if the user changes
         // their preferred calendar later.
         let calendarId = await CalendarProviderDispatch.defaultCalendarIdForCreation(for: backend.provider)
-        let result = try await queueCalendarCreate(accountId: backend.account.id, calendarId: calendarId, arguments: arguments, zone: tz, startDate: startDate, endDate: endDate, isAllDay: allDay ?? false, cardState: cardState)
+        let result = try await queueCalendarCreate(accountId: backend.account.id, calendarId: calendarId, arguments: arguments, zone: tz, startDate: startDate, endDate: endDate, isAllDay: allDay ?? false,
+            confirmed: ConfirmedCalendarChange(action: .calendarEventCreate, card: cardState, invocation: invocation), cardEvent: cardEvent)
 
         return result
     }
 
     // MARK: - Calendar (Queued)
 
-    private func queueCalendarCreate(accountId: String, calendarId: String, arguments: [String: JSONValue], zone resolvedTz: TimeZone, startDate: Date, endDate: Date, isAllDay: Bool, cardState: AgentToolRouter.ActionConfirmation.ResponseState) async throws -> String {
-        let manager = AccountManager.shared
+    private func queueCalendarCreate(accountId: String, calendarId: String, arguments: [String: JSONValue], zone resolvedTz: TimeZone, startDate: Date, endDate: Date, isAllDay: Bool,
+        confirmed: ConfirmedCalendarChange, cardEvent: AgentToolRouter.ActionConfirmation.CalendarEventDetail) async throws -> String {
+        let cardState = confirmed.card
         let generatedEventId = PendingCalendarOperation.generateGoogleEventId(from: UUID().uuidString)
 
         // Normalize start_iso / end_iso into the queued args. The agent often
@@ -203,7 +204,7 @@ struct CalendarEventCreateTool: AgentTool, Sendable {
 
         // The event is created now or not at all (ADR-IOS-133). On permanent failure (HTTP 4xx, e.g.
         // "Missing end time") the agent gets a structured error and can retry with corrected args.
-        let outcome = try await manager.makeCalendarChanges([op], timeoutSeconds: CalendarToolHelpers.outcomeWaitSeconds)[0]
+        let outcome = try await confirmed.make([(op, cardEvent)])[0]
         switch outcome {
         case .permanentFailure(let reason):
             BackgroundSyncLogger.logDebug("[CalendarEventCreateTool] Permanent failure for op \(op.id) (reason len=\(reason.count))")
@@ -220,6 +221,8 @@ struct CalendarEventCreateTool: AgentTool, Sendable {
             ])
         case .success:
             break
+        case .declined, .asks:
+            throw ConfirmedCalendarChange.declined
         case .unknown(let reason):
             await MainActor.run { cardState.outcome = reason }
             return CalendarToolHelpers.notKnown(tool: name, reason: reason, title: eventTitle)
