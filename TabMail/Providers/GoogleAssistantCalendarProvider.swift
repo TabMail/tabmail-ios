@@ -54,6 +54,8 @@ struct GoogleAssistantCalendarProvider: CalendarProvider {
         return provider
     }
 
+    func withoutQuestions() -> any CalendarProvider { asking { _ in nil } }
+
     /// This calendar without anything it learned from Google. What is still on its way to the old one stays there.
     func anew() -> Self {
         var provider = self
@@ -62,7 +64,6 @@ struct GoogleAssistantCalendarProvider: CalendarProvider {
     }
 
     var calendarAppName: String { "Google Calendar" }
-    var readsSeriesForLists: Bool { false }
 
     // MARK: - Calendars
 

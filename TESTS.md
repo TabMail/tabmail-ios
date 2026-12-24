@@ -1277,6 +1277,10 @@ naming the field and the value, with nothing sent.
   for it is refused (`storedOtherRefusal`), and an edit without a rule gets its card; `other` passed as a
   field is refused by name (`InvalidRecurrenceCase`).
 
+`CalendarListRuleTests` pins that `calendar_read` and `calendar_search` show the same row with the rule for the same
+repeating event in Google, Outlook and iCloud, that an opened date gives the rule too, and that a series that can't be
+read leaves the mark alone after one try. `CalendarMasterRecurrenceTests` pins at most four reads of an account at once.
+
 `TabMailTests/Tools/CalendarRecurrenceFormatTests.swift` pins #552's read format
 (`CalendarRecurrenceFormat`): each stored part in its field and order, the rest in `other` (a FREQ
 below DAILY, BYHOUR, invalid tokens, a part twice, day fields the writer refuses with that FREQ, an

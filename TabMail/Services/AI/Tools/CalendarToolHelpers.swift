@@ -330,80 +330,74 @@ enum CalendarToolHelpers {
             + ". Tell the user they could not be read; do not say they have no events."
     }
 
-    /// For each unique `recurringEventId` referenced by the supplied events,
-    /// fetch the master via the matching provider (deduped) and return a map
-    /// `recurringEventId → master` for each master that has an RRULE (its rule,
-    /// and the start and zone its `until` is read against,
-    /// `CalendarRecurrenceFormat.fields`). This is the enrichment that
-    /// makes `formatGroupedSummary` parity-with-TB for Google's
-    /// `singleEvents=true` path: expanded instances arrive with an empty
-    /// `recurrence` array, but the LLM needs the rule (UNTIL/COUNT) to
-    /// distinguish a capped predecessor series from an open-ended successor.
+    /// How many series of one account are read at once for a list. Outlook allows four requests at a time for one
+    /// mailbox (ADR-IOS-103).
+    static let seriesReadsAtOnce = 4
+
+    /// The series of the repeating events in a list, by id, each with its rule, start and zone (its `until` is read
+    /// against them, `CalendarRecurrenceFormat.fields`). Google and Outlook list single dates without the rule, and
+    /// the assistant needs it to tell a weekly event from a monthly one and a series that ends from its successor.
     ///
-    /// Returns an empty map if no events reference a recurring master.
-    /// Fetches are concurrent (one per unique master) and best-effort —
-    /// any individual failure logs a warning and is silently omitted.
+    /// One read for each series, `seriesReadsAtOnce` at a time for each account. A series that can't be read, or
+    /// has no rule, is left out: its rows then only say that the event repeats.
     static func resolveMasterRecurrence(
         events: [(event: GCalEvent, accountId: String, calendarId: String, accessRole: String?)],
         backends: [(provider: any CalendarProvider, account: Account)]
     ) async -> [String: GCalEvent] {
-        // Index providers by account id for O(1) lookup.
-        let providerByAccount = Dictionary(uniqueKeysWithValues: backends.map { ($0.account.id, $0.provider) })
-
-        // Collect (account, calendar, masterId) triples — deduped on masterId
-        // alone is wrong (the same id could nominally exist in two accounts),
-        // so we key on (account, masterId). Calendar id is needed to address
-        // the master via `getEvent(calendarId:eventId:)`.
-        struct Key: Hashable { let accountId: String; let masterId: String }
-        var keyToCalendarId: [Key: String] = [:]
+        // By account, each series with a calendar that shows it.
+        var wanted: [String: [String: String]] = [:]
         for entry in events {
-            guard let masterId = entry.event.recurringEventId, !masterId.isEmpty else { continue }
-            // An occurrence that already carries its series' rule (CalDAV lists
-            // them that way, ADR-IOS-108) needs no read of the series: the
-            // summary shows the row's own rule first.
-            if entry.event.recurrence?.contains(where: { $0.uppercased().hasPrefix("RRULE:") }) == true { continue }
-            let key = Key(accountId: entry.accountId, masterId: masterId)
-            // First-seen wins. Different occurrences of the same master always
-            // share the same calendar, so any one occurrence's calendar id is
-            // sufficient.
-            if keyToCalendarId[key] == nil {
-                keyToCalendarId[key] = entry.calendarId
-            }
+            guard let seriesId = entry.event.recurringEventId, !seriesId.isEmpty else { continue }
+            // A row that carries its series' rule (CalDAV, ADR-IOS-108) shows that one, and a busy time shows none.
+            if entry.accessRole == freeBusyAccessRole { continue }
+            if entry.event.recurrence?.contains(where: CalendarRecurrenceFormat.isRuleLine) == true { continue }
+            wanted[entry.accountId, default: [:]][seriesId] = wanted[entry.accountId]?[seriesId] ?? entry.calendarId
         }
-        if keyToCalendarId.isEmpty { return [:] }
-
-        let pairs = keyToCalendarId.map { ($0.key, $0.value) }
-        var out: [String: GCalEvent] = [:]
-
-        await withTaskGroup(of: (String, GCalEvent?).self) { group in
-            for (key, calendarId) in pairs {
-                guard let provider = providerByAccount[key.accountId], provider.readsSeriesForLists else { continue }
-                group.addTask {
-                    do {
-                        let master = try await provider.getEvent(calendarId: calendarId, eventId: key.masterId)
-                        let hasRule = master.recurrence?.contains(where: CalendarRecurrenceFormat.isRuleLine) == true
-                        return (key.masterId, hasRule ? master : nil)
-                    } catch {
-                        BackgroundSyncLogger.logDebug("[CalendarToolHelpers] resolveMasterRecurrence: getEvent failed acct=\(key.accountId) master=\(key.masterId): \(error.textFreeSummary)")
-                        return (key.masterId, nil)
-                    }
-                }
+        let found = await withTaskGroup(of: [String: GCalEvent].self) { accounts in
+            for backend in backends {
+                guard let series = wanted[backend.account.id] else { continue }
+                accounts.addTask { await readSeries(series, provider: backend.provider) }
             }
-            for await (masterId, master) in group {
-                if let master { out[masterId] = master }
-            }
+            return await accounts.reduce(into: [String: GCalEvent]()) { $0.merge($1) { first, _ in first } }
         }
-        BackgroundSyncLogger.logDebug("[CalendarToolHelpers] resolveMasterRecurrence: enriched \(out.count) master(s) from \(keyToCalendarId.count) unique reference(s)")
-        return out
+        BackgroundSyncLogger.logDebug("[CalendarToolHelpers] resolveMasterRecurrence: \(found.count) of \(wanted.values.map(\.count).reduce(0, +)) series have a rule")
+        return found
     }
 
-    /// The series of an opened event, read where the lists don't show the rule
-    /// (`CalendarProvider.readsSeriesForLists`). A series that can't be read is the event itself: it repeats, and how
-    /// often isn't known. Nil for any other event.
+    /// Reads one account's `series` (the calendar of each by its id), `seriesReadsAtOnce` at a time.
+    private static func readSeries(_ series: [String: String], provider: any CalendarProvider) async -> [String: GCalEvent] {
+        await withTaskGroup(of: (id: String, series: GCalEvent?).self) { group in
+            var waiting = series.makeIterator()
+            func readNext() {
+                guard let next = waiting.next() else { return }
+                group.addTask { (next.key, await readSeries(next.key, calendarId: next.value, provider: provider)) }
+            }
+            for _ in 0..<seriesReadsAtOnce { readNext() }
+            var found: [String: GCalEvent] = [:]
+            for await read in group {
+                if read.series?.recurrence?.contains(where: CalendarRecurrenceFormat.isRuleLine) == true { found[read.id] = read.series }
+                readNext()
+            }
+            return found
+        }
+    }
+
+    /// One series, read for its rule only, or nil. A list can hold many of them, so a calendar that would ask the
+    /// user first isn't read.
+    private static func readSeries(_ id: String, calendarId: String, provider: any CalendarProvider) async -> GCalEvent? {
+        do {
+            return try await provider.withoutQuestions().getEvent(calendarId: calendarId, eventId: id)
+        } catch {
+            BackgroundSyncLogger.logDebug("[CalendarToolHelpers] series \(id) not read: \(error.textFreeSummary)")
+            return nil
+        }
+    }
+
+    /// The series of an opened event that doesn't carry its rule. A series that can't be read is the event itself: it
+    /// repeats, and how often isn't known. Nil for any other event.
     static func seriesOfOpened(_ event: GCalEvent, calendarId: String, provider: any CalendarProvider) async -> GCalEvent? {
-        guard !provider.readsSeriesForLists, event.recurrence?.isEmpty != false,
-              let seriesId = event.recurringEventId, !seriesId.isEmpty else { return nil }
-        return (try? await provider.getEvent(calendarId: calendarId, eventId: seriesId)) ?? event
+        guard event.recurrence?.isEmpty != false, let seriesId = event.recurringEventId, !seriesId.isEmpty else { return nil }
+        return await readSeries(seriesId, calendarId: calendarId, provider: provider) ?? event
     }
 
     // MARK: - GCalEvent Formatting (Google Calendar API)
@@ -493,8 +487,8 @@ enum CalendarToolHelpers {
             //      master directly (e.g. singleEvents=false), or on a CalDAV
             //      occurrence row, which carries its series' rule.
             //   2. `seriesById[recurringEventId]` — populated by the caller
-            //      via `resolveMasterRecurrence` for instances Google expanded
-            //      out of a recurring master. Without this, every line for the
+            //      via `resolveMasterRecurrence` for instances Google or Outlook
+            //      expanded out of a recurring master. Without this, every line for the
             //      "Weekly sync" series would carry only `(↻)` — no UNTIL info.
             // Match TB parity: TB's bridge always has access to the master's rule
             // because Lightning's recurrenceInfo lives on the parent item.

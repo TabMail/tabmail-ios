@@ -169,9 +169,9 @@ protocol CalendarProvider: Sendable {
     /// (`editResetsChangedOccurrences`). Default: `note`.
     func resetNote(_ note: String, calendarId: String, seriesId: String, series: GCalEvent) async -> String
 
-    /// Whether a list of events may read the series of each repeating one, for its rule. False where every request
-    /// counts against a limit: the list then only marks the event as repeating. Default: true.
-    var readsSeriesForLists: Bool { get }
+    /// This calendar for reads that aren't worth a question to the user: one its server wants to ask about first
+    /// fails. Default: the calendar itself, as only the assistant's Google calendar asks.
+    func withoutQuestions() -> any CalendarProvider
 
     /// The places (as `GCalEvent.originalStartTime` gives one) of the occurrences of the series
     /// `seriesId` (`series`, as `getEvent` read it on `calendarId`) deleted one by one in a way its
@@ -296,7 +296,7 @@ enum CalendarProviderError: Error {
 // compiling while letting newly-aware providers override.
 extension CalendarProvider {
     nonisolated var calendarAppName: String { CalendarSeriesRefusal.unnamedCalendar }
-    nonisolated var readsSeriesForLists: Bool { true }
+    nonisolated func withoutQuestions() -> any CalendarProvider { self }
     func resetNote(_ note: String, calendarId: String, seriesId: String, series: GCalEvent) async -> String { note }
 
     func updateSeries(calendarId: String, eventId: String, event: GCalEventInput, sendUpdates: String, record: SeriesEditRecorder) async throws -> GCalEvent {
