@@ -122,6 +122,57 @@ struct WarningBubble: View {
     }
 }
 
+// MARK: - Google's Question
+
+/// Google's own question about a change, inside the app's card: who is asking, its text, its title right above
+/// the buttons, and exactly its choices in its order and words, none of them highlighted.
+struct GoogleQuestionView: View {
+    let question: GoogleQuestion
+    let onChoose: (GoogleQuestion.Choice) -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Google asks:")
+                .font(.caption)
+                .foregroundStyle(Theme.textSecondary)
+            Text(Self.formatted(question.message))
+                .font(.caption)
+                .foregroundStyle(Theme.textPrimary)
+                .fixedSize(horizontal: false, vertical: true)
+            Text(question.title)
+                .font(.caption)
+                .fontWeight(.medium)
+                .foregroundStyle(Theme.textPrimary)
+                .fixedSize(horizontal: false, vertical: true)
+            ForEach(question.choices, id: \.id) { choice in
+                Button {
+                    onChoose(choice)
+                } label: {
+                    Text(choice.name)
+                        .font(.caption)
+                        .foregroundStyle(Theme.textPrimary)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 8)
+                        .contentShape(RoundedRectangle(cornerRadius: 6))
+                        .overlay(RoundedRectangle(cornerRadius: 6).stroke(Theme.textSecondary.opacity(0.4), lineWidth: 1))
+                }
+                .buttonStyle(.plain)
+            }
+        }
+    }
+
+    /// Bold and line breaks only. The text can quote an event or an email of someone else's, so it opens no
+    /// link and loads no picture; HTML stays text.
+    static func formatted(_ message: String) -> AttributedString {
+        guard var text = try? AttributedString(
+            markdown: message, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)
+        ) else { return AttributedString(message) }
+        text.link = nil
+        text.imageURL = nil
+        return text
+    }
+}
+
 // MARK: - Action Confirmation Card
 
 /// Inline confirmation card for actions requiring user approval (ADR-IOS-024).
@@ -294,8 +345,10 @@ struct ActionConfirmationCard: View {
                 .clipShape(RoundedRectangle(cornerRadius: 6))
             }
 
-            // Action buttons or result
-            if responded {
+            if let question = confirmation.question, !responded {
+                GoogleQuestionView(question: question, onChoose: confirmation.choose)
+            } else if responded {
+                // Result, or else the action buttons
                 if failed, let reason = failureReason {
                     // Failure detail — inline ⚠ + reason. The reason comes
                     // straight from the provider/queue failure (e.g. "Event …
@@ -363,7 +416,7 @@ struct ActionConfirmationCard: View {
     }
 
     var headerText: String {
-        if responded {
+        if responded && confirmation.question == nil {
             if failed {
                 return itemCount == 1
                     ? "Failed to \(actionVerb.lowercased()) this \(itemNoun)"
@@ -383,6 +436,10 @@ struct ActionConfirmationCard: View {
     }
 
     var resultText: String {
+        if confirmation.question != nil {
+            let state = confirmation.responseState
+            return state.outcome ?? state.choice.map { "You chose \"\($0.name)\"." } ?? ""
+        }
         if accepted {
             return itemCount == 1
                 ? "\(pastTenseVerb) 1 \(itemNoun)."

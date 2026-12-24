@@ -26,8 +26,18 @@ and the assistant's.
    the address.
 7. **The connection** (`GoogleAssistantConnection`) sends to two fixed addresses and knows eight tools; follows no redirect;
    keeps no cache and no cookies; sends a call once, except after a 401, which comes before Google looks at the call. Errors
-   carry a kind and a number, never Google's text, which can quote an event or an email. A question from the server
-   (`input_required`) ends the call as `confirmationNeeded`; nothing was changed then.
+   carry a kind and a number, never Google's text, which can quote an event or an email.
+8. **Google's own question goes to the user, in the app's card.** Google answers some calls with a question
+   (`input_required`) and has changed nothing then. `call` takes the function that asks (`Ask`), so no caller can leave it
+   out: a company can have Google ask before a read too. The card (`ActionConfirmation.askGoogle`) shows the app's line
+   about the event or email, "Google asks:", Google's text, its title above the buttons, and exactly its choices, none
+   highlighted. Google's text opens no link and loads no picture. The same call then goes out once more, as a request of its
+   own (another `id`), with the choice; the state Google wants
+   back lives only in that running call.
+   - Only a tap is an answer. A stopped request, no chat, or a form the app doesn't understand completely sends nothing more,
+     and nothing was changed. "Don't allow" is a no whatever comes back.
+   - A second question to the same call is not shown.
+   - The card says which choice was tapped, never that something changed. That comes from the tool (`ResponseState.outcome`).
 
 **Consequences:** Nothing in the app uses the connection yet, and no screen offers the sign-in. The first change that does
 brings the line that offers it and the settings text: TabMail deletes its sign-in on the device, Google goes on listing the
