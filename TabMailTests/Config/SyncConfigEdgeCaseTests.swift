@@ -31,7 +31,7 @@ struct SyncConfigBoundaryTests {
         #expect(SyncConfig.perAccountSyncTimeoutSeconds > 0)
         #expect(SyncConfig.imapLockTimeoutSeconds > 0)
         #expect(SyncConfig.imapBatchOperationTimeoutSeconds > 0)
-        #expect(SyncConfig.smtpConnectionStepTimeoutSeconds > 0)
+        #expect(SyncConfig.smtpConnectTimeoutSeconds > 0)
         #expect(SyncConfig.pendingOperationTimeoutSeconds > 0)
     }
 

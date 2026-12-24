@@ -41,22 +41,19 @@ final class FakeSMTPServer: @unchecked Sendable {
 
     private let greeting: String?
     private let ehloRefusal: String?
-    private let answersEHLO: Bool
     private let startTLSAnswer: StartTLSAnswer?
     private let startTLSKeyword: String
 
     /// `greeting` is the server's first reply (CRLF appended), `nil` for a server
-    /// that never greets. `ehloRefusal`, when given, answers every EHLO; without
-    /// `answersEHLO` no EHLO gets an answer.
+    /// that never greets. `ehloRefusal`, when given, answers every EHLO.
     /// `startTLSKeyword` is the EHLO line that offers STARTTLS, as the server
     /// spells it; it is advertised only with a `startTLSAnswer`.
     init(
         greeting: String? = "220 smtp.example.com ESMTP", ehloRefusal: String? = nil,
-        answersEHLO: Bool = true, startTLSAnswer: StartTLSAnswer? = nil, startTLSKeyword: String = "STARTTLS"
+        startTLSAnswer: StartTLSAnswer? = nil, startTLSKeyword: String = "STARTTLS"
     ) {
         self.greeting = greeting
         self.ehloRefusal = ehloRefusal
-        self.answersEHLO = answersEHLO
         self.startTLSAnswer = startTLSAnswer
         self.startTLSKeyword = startTLSKeyword
     }
@@ -182,7 +179,6 @@ final class FakeSMTPServer: @unchecked Sendable {
                 continue
             }
             switch line.split(separator: " ").first.map({ $0.uppercased() }) ?? "" {
-            case "EHLO" where !answersEHLO: continue
             case "EHLO":
                 if let ehloRefusal {
                     reply(fd, ehloRefusal + "\r\n")

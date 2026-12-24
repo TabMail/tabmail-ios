@@ -688,11 +688,9 @@ enum SyncConfig {
     /// Safety cap — individual IMAP commands already have NIO-level timeouts (10s for fetchPart,
     /// 30s for SELECT). This catches pathological cases where many parts each timeout sequentially.
     static let imapBatchOperationTimeoutSeconds: TimeInterval = 30
-    /// How long an SMTP server may take for each of its first answers: the greeting, EHLO and STARTTLS. A send
-    /// has no limit as a whole (#2167): the later steps have SwiftMail's own limits (`SMTPSubmissionTimeouts`),
-    /// which follow RFC 5321 4.5.3.2. These three are shorter than its minutes, because a server that never
-    /// answers holds up the other messages in the Outbox.
-    static let smtpConnectionStepTimeoutSeconds: TimeInterval = 60
+    /// How long connecting to an SMTP server and signing in may take. The send after that has no limit as a whole
+    /// (#2167): each of its steps has SwiftMail's own (`SMTPSubmissionTimeouts`), which follow RFC 5321 4.5.3.2.
+    static let smtpConnectTimeoutSeconds: TimeInterval = 30
     /// Hard cap on total LLM HTTP request time (seconds). Uses timeoutIntervalForResource
     /// which caps the entire request regardless of bytes received — prevents stalled
     /// connections from holding semaphore slots for 5-16 minutes (observed in device logs).

@@ -25,9 +25,9 @@ Added after the line beginning "9. **Auto-retry then escalate** ":
    Since #2110 this holds before the message too: a refusal in the server's greeting, of `EHLO` or of `STARTTLS` (a 454
    too) arrives as `SMTPError.unexpectedResponse` with the reply, and is a strike unless it is 421. It is never a refused
    sign-in. A connection that closes or is lost has no reply and keeps the message `queued`. A server that connects and
-   never answers is a strike: `IMAPProvider.mapSMTPStepTimeout` turns SwiftMail's time-out into `TimeoutError`.
-   Since #2167 a send has a limit per step and none as a whole: 60 s each for the greeting, `EHLO` and `STARTTLS`
-   (`SyncConfig.smtpConnectionStepTimeoutSeconds`), SwiftMail's RFC 5321 limits after that (3 minutes per 64 KB,
+   never answers is a strike: the app ends connecting and signing in after `SyncConfig.smtpConnectTimeoutSeconds` (30 s).
+   This also covers a server that accepts STARTTLS and then says nothing, where SwiftMail waits without a limit.
+   Since #2167 the send after that has no limit as a whole, only SwiftMail's per step (RFC 5321: 3 minutes per 64 KB,
    10 minutes for the last answer). Never put a limit around the whole send: it ends a big message or a slow
    server's answer, and the next try delivers the message twice. A round waits for one send at most
    `SyncConfig.outboxSendWaitSeconds` (30 s), then sends the next message while the slow send continues
