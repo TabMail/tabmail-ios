@@ -4292,11 +4292,13 @@ actor IMAPProvider: EmailProvider, MessageExistenceProbe {
     ) async throws -> (messages: [MessageHeaderInfo], observedEpoch: UInt32?, coverage: FetchCoverage) {
         // A refused SELECT arrives typed (`ProviderFolderNotListable`) from the
         // listing's own SELECT site.
-        try await listFolderWindow(folder: folder, limit: limit)
+        try await readingUnusualStructures(Self.headerReadForms) { form in
+            try await listFolderWindow(folder: folder, limit: limit, form: form)
+        }
     }
 
     private func listFolderWindow(
-        folder: String, limit: Int
+        folder: String, limit: Int, form: FetchMessageInfoOptions
     ) async throws -> (messages: [MessageHeaderInfo], observedEpoch: UInt32?, coverage: FetchCoverage) {
         try await withFolderConnection(folder: folder) { server in
             // T1.2b: the SYNC path's own SELECT. `SyncEngine.runSyncMessages`
@@ -4408,7 +4410,7 @@ actor IMAPProvider: EmailProvider, MessageExistenceProbe {
                         // Only the requested window's records are the listing; the
                         // proof, the rows and the sweep bounds all read this one set.
                         let infos = Self.inWindow(
-                            try await server.fetchMessageInfosBulk(using: range), from: lower, through: selection.messageCount)
+                            try await messageInfos(range, form: form, server: server), from: lower, through: selection.messageCount)
                         guard Self.windowRecordsAreConsistent(infos) else {
                             // Conflicting records: nothing from this answer is listed or
                             // swept; the folder is listed again next pass.
@@ -4456,13 +4458,52 @@ actor IMAPProvider: EmailProvider, MessageExistenceProbe {
         }
     }
 
-    func fetchMessage(id: String, folder: String) async throws -> FullMessageInfo {
-        try await withActionConnection(folder: folder) { server in
-            try await self.fetchMessageOnConnection(id: id, folder: folder, server: server)
+    // MARK: - Messages of an unusual structure (#1008)
+
+    /// What a header read asks for, in order: everything; without the envelope,
+    /// whose fields SwiftMail then takes from the raw header section; without the
+    /// body structure too, which leaves the row's attachment mark unset.
+    /// The raw header section is streamed, so its content is never refused.
+    nonisolated static let headerReadForms: [FetchMessageInfoOptions] = [
+        .default, [.internalDate, .flags, .bodyStructure, .fullHeader], [.internalDate, .flags, .fullHeader],
+    ]
+    /// A body read needs the structure: the forms that have it.
+    nonisolated static let bodyReadForms = Array(headerReadForms.prefix(2))
+
+    /// Runs `read` with each form in turn until the parser takes the answer, at
+    /// most once per form. `read` acquires its own connection each time.
+    private func readingUnusualStructures<T>(
+        _ forms: [FetchMessageInfoOptions], _ read: (FetchMessageInfoOptions) async throws -> T
+    ) async throws -> T {
+        for form in forms.dropLast() {
+            do { return try await read(form) } catch let error as ProviderStructureUnreadable {
+                if DebugModeManager.isLoggingEnabled() { BackgroundSyncLogger.logDebug("[IMAP] \(error) (asked for \(form.rawValue)), asking again for less") }
+            }
+        }
+        return try await read(forms[forms.count - 1])
+    }
+
+    /// One header FETCH of `form`; an answer the parser refuses is
+    /// `ProviderStructureUnreadable`.
+    func messageInfos<T: MessageIdentifier>(
+        _ messages: MessageIdentifierSet<T>, form: FetchMessageInfoOptions, server: IMAPServer
+    ) async throws -> [MessageInfo] {
+        do { return try await server.fetchMessageInfosBulk(using: messages, options: form) } catch where ProviderStructureUnreadable.refusedByParser(error) {
+            throw ProviderStructureUnreadable(underlying: error)
         }
     }
 
-    private func fetchMessageOnConnection(id: String, folder: String, server: IMAPServer) async throws -> FullMessageInfo {
+    func fetchMessage(id: String, folder: String) async throws -> FullMessageInfo {
+        try await readingUnusualStructures(Self.bodyReadForms) { form in
+            try await withActionConnection(folder: folder) { server in
+                try await self.fetchMessageOnConnection(id: id, folder: folder, form: form, server: server)
+            }
+        }
+    }
+
+    private func fetchMessageOnConnection(
+        id: String, folder: String, form: FetchMessageInfoOptions, server: IMAPServer
+    ) async throws -> FullMessageInfo {
         // T5.3 PORT — `v2final:…:IMAPProvider.fetchMessageOnConnection` tracks
         // this re-SELECT. It runs on the ACTION connection, which
         // `withActionConnection` has already SELECTed, so this is the second
@@ -4477,7 +4518,7 @@ actor IMAPProvider: EmailProvider, MessageExistenceProbe {
         let uids = results.toArray()
         guard let uid = uids.first else { throw ProviderError.messageNotFound }
 
-        let info = try await server.fetchMessageInfo(for: uid)
+        let info = try await messageInfos(UIDSet(uid), form: form, server: server).first
         guard let info else { throw ProviderError.messageNotFound }
 
         let message = try await server.fetchMessage(from: info)
@@ -4667,7 +4708,7 @@ actor IMAPProvider: EmailProvider, MessageExistenceProbe {
 
         if DebugModeManager.isLoggingEnabled() { BackgroundSyncLogger.logDebug("[IMAP] fetchMessagesBatch START: \(uidPairs.count) UIDs in \(folder)") }
 
-        return try await withFolderConnection(folder: folder) { server in
+        return try await readingUnusualStructures(Self.bodyReadForms) { form in try await withFolderConnection(folder: folder) { server in
             // 1. SELECT (re-selects on pinned connection — fast, refreshes state)
             let tSelect = CFAbsoluteTimeGetCurrent()
             // T5.3 PORT — `v2final:…:IMAPProvider.fetchMessagesBatch` tracks this
@@ -4683,7 +4724,7 @@ actor IMAPProvider: EmailProvider, MessageExistenceProbe {
             let tStruct = CFAbsoluteTimeGetCurrent()
             var uidSet = UIDSet()
             for (_, uid) in uidPairs { uidSet.insert(UID(uid)) }
-            let infos = try await server.fetchMessageInfosBulk(using: uidSet)
+            let infos = try await messageInfos(uidSet, form: form, server: server)
             let structMs = Int((CFAbsoluteTimeGetCurrent() - tStruct) * 1000)
             if DebugModeManager.isLoggingEnabled() { BackgroundSyncLogger.logDebug("[IMAP] fetchMessagesBatch BODYSTRUCTURE: \(infos.count)/\(uidPairs.count) returned in \(structMs)ms") }
 
@@ -4799,16 +4840,18 @@ actor IMAPProvider: EmailProvider, MessageExistenceProbe {
             let totalMs = Int((CFAbsoluteTimeGetCurrent() - t0) * 1000)
             if DebugModeManager.isLoggingEnabled() { BackgroundSyncLogger.logDebug("[IMAP] fetchMessagesBatch DONE: \(fetchedCount) fetched, \(failedCount) failed in \(totalMs)ms (select=\(selectMs)ms, struct=\(structMs)ms, parts=\(partsMs)ms)") }
             return results
-        }
+        } }
     }
 
     func search(query: String, folder: String, after: Date? = nil, before: Date? = nil, from: String? = nil, to: String? = nil) async throws -> [MessageHeaderInfo] {
-        try await withActionConnection(folder: folder) { server in
-            try await self.searchOnConnection(query: query, folder: folder, after: after, before: before, from: from, to: to, server: server)
+        try await readingUnusualStructures(Self.headerReadForms) { form in
+            try await withActionConnection(folder: folder) { server in
+                try await self.searchOnConnection(query: query, folder: folder, after: after, before: before, from: from, to: to, form: form, server: server)
+            }
         }
     }
 
-    private func searchOnConnection(query: String, folder: String, after: Date? = nil, before: Date? = nil, from: String? = nil, to: String? = nil, server: IMAPServer) async throws -> [MessageHeaderInfo] {
+    private func searchOnConnection(query: String, folder: String, after: Date? = nil, before: Date? = nil, from: String? = nil, to: String? = nil, form: FetchMessageInfoOptions, server: IMAPServer) async throws -> [MessageHeaderInfo] {
         // T5.3 PORT — `v2final:…:IMAPProvider.searchOnConnection` tracks this
         // SELECT. LOOP VARIANT (unchanged by this edit): the one recursive call
         // below passes a non-nil `after`, and the recursion is guarded on
@@ -4833,13 +4876,13 @@ actor IMAPProvider: EmailProvider, MessageExistenceProbe {
             if desc.contains("PayloadTooLargeError") && after == nil {
                 if DebugModeManager.isLoggingEnabled() { BackgroundSyncLogger.logDebug("[IMAP Search] SEARCH too large, retrying with 1-year constraint") }
                 let oneYearAgo = Calendar.current.date(byAdding: .year, value: -1, to: Date()) ?? Date.distantPast
-                return try await searchOnConnection(query: query, folder: folder, after: oneYearAgo, before: before, from: from, to: to, server: server)
+                return try await searchOnConnection(query: query, folder: folder, after: oneYearAgo, before: before, from: from, to: to, form: form, server: server)
             }
             throw error
         }
         guard !results.isEmpty else { return [] }
 
-        let infos = try await server.fetchMessageInfosBulk(using: results)
+        let infos = try await messageInfos(results, form: form, server: server)
         return infos.compactMap { mapMessageInfo($0) }
     }
 
@@ -7698,13 +7741,13 @@ actor IMAPProvider: EmailProvider, MessageExistenceProbe {
         var uidSet = UIDSet()
         for uid in uids { uidSet.insert(UID(uid)) }
         let fetched: (infos: [SwiftMail.MessageInfo], observed: UInt32) =
-            try await withFolderConnection(folder: folder) { server in
+            try await readingUnusualStructures(Self.headerReadForms) { form in try await withFolderConnection(folder: folder) { server in
                 let selection = try await selectMailboxTracked(server, folder: folder)
                 // Under another numbering these UIDs name other messages: the
                 // FETCH is never sent, only the observed epoch returns (#1062).
                 guard selection.uidValidity.value == expectedEpoch else { return ([], selection.uidValidity.value) }
-                return (try await server.fetchMessageInfosBulk(using: uidSet), selection.uidValidity.value)
-            }
+                return (try await messageInfos(uidSet, form: form, server: server), selection.uidValidity.value)
+            } }
         var decoded: [MessageHeaderInfo] = []
         var undecoded: [UInt32] = []
         for info in fetched.infos {
@@ -7931,7 +7974,7 @@ actor IMAPProvider: EmailProvider, MessageExistenceProbe {
             }
 
             let fetched: (infos: [SwiftMail.MessageInfo], observed: UInt32?) =
-                try await withFolderConnection(folder: folder) { server in
+                try await readingUnusualStructures(Self.headerReadForms) { form in try await withFolderConnection(folder: folder) { server in
                     // T1.3 (round 8): TRACKED — the crawl's per-batch SELECT. The
                     // headers this batch returns belong to the epoch THIS SELECT
                     // reported, and the walk refuses to insert them when that
@@ -7939,10 +7982,10 @@ actor IMAPProvider: EmailProvider, MessageExistenceProbe {
                     let selection = try await selectMailboxTracked(server, folder: folder)
                     let observed = selection.uidValidity.value
                     return (
-                        try await server.fetchMessageInfosBulk(using: uidSet),
+                        try await messageInfos(uidSet, form: form, server: server),
                         observed != 0 ? observed : nil
                     )
-                }
+                } }
             let infos = fetched.infos
             if let observed = fetched.observed { batchEpochs.insert(observed) } else { anyBatchUnreported = true }
 
@@ -7994,7 +8037,7 @@ actor IMAPProvider: EmailProvider, MessageExistenceProbe {
     func fetchOlderMessagesWithObservedEpoch(
         folder: String, before: Date, limit: Int
     ) async throws -> (messages: [MessageHeaderInfo], observedEpoch: UInt32?, coverage: FetchCoverage) {
-        try await withActionConnection(folder: folder) { server in
+        try await readingUnusualStructures(Self.headerReadForms) { form in try await withActionConnection(folder: folder) { server in
             var windowDays = 90
             let maxWindowDays = 365 * 10
 
@@ -8013,7 +8056,7 @@ actor IMAPProvider: EmailProvider, MessageExistenceProbe {
                     }
 
                     let selection = try await self.selectMailboxTracked(server, folder: folder)
-                    let infos = try await server.fetchMessageInfosBulk(using: uidSet)
+                    let infos = try await messageInfos(uidSet, form: form, server: server)
                     let observed = selection.uidValidity.value
                     let mapped = infos.compactMap { self.mapMessageInfo($0) }.sorted { $0.date > $1.date }
                     return (
@@ -8033,7 +8076,7 @@ actor IMAPProvider: EmailProvider, MessageExistenceProbe {
             // all, which is honest coverage of zero records — not "unproven".
             return ([], nil, FetchCoverage(
                 serverRecordCount: 0, spansEntireFolder: false, unmaterialisedIds: []))
-        }
+        } }
     }
 
     // MARK: - UID Resolution

@@ -1107,6 +1107,73 @@ struct OtherFolderIMAPTests {
         }
     }
 
+    /// Where a slice's time ends while its first folder is read in a smaller form (#1008).
+    /// `readsShare`: the read's share of the slice ends with the first answer, the slice
+    /// itself does not, so the first folder is still read in the forms after it.
+    enum SliceEnd: String, CaseIterable, Sendable {
+        case never, readsShare, withTheFirstAnswer, inTheNextForm
+        var cutsTheFirstFolder: Bool { self == .withTheFirstAnswer || self == .inTheNextForm }
+        var clockMoves: TimeInterval {
+            self == .readsShare ? SyncConfig.catchUpSliceSeconds * (1 + SyncConfig.otherFolderReadShare) / 2 : SyncConfig.catchUpSliceSeconds + 1
+        }
+    }
+
+    @Test("A run whose first folder needs a smaller form stores its mail; when the slice's time ends first, the run reads the next folder, and the next run stores it",
+          arguments: SliceEnd.allCases)
+    func aSmallerFormInARun(_ end: SliceEnd) async throws {
+        try await Self.withWorld("form-\(end.rawValue)", .qresync) { w in
+            try await w.runOnce()
+            try await w.drainCatchUp()
+            w.recorder.reset()
+            let uids = Self.others.map { w.nextUid(in: $0) }
+            for (path, uid) in zip(Self.others, uids) {
+                w.server.setMessages(w.server.messages(in: path) + [UnusualStructureReadTests.message(uid, .thirdForm)], in: path)
+            }
+            let asked = OtherFolderShared<[String]>([])
+            let headers = "BODY.PEEK[HEADER]"
+            await w.watchSlices { folderIds in
+                guard asked.get.isEmpty, folderIds.count == Self.others.count else { return }
+                asked.set(folderIds.map { w.path(ofId: $0) })
+                if end != .never { w.server.holdNextCommand(containing: headers) }
+            }
+            await w.engine.startOtherFolderRun(account: try w.account())
+            if end != .never {
+                let held = await OneSyncAtATimeTests.eventually { w.server.isHoldingCommand(containing: headers) }
+                #expect(held, "precondition: the first folder's header read is held")
+                let first = asked.get.first
+                if end == .inTheNextForm, let first {
+                    w.holdStatus(of: first)
+                    w.server.releaseHeldCommand(containing: headers)
+                    let next = await OneSyncAtATimeTests.eventually { w.isHoldingStatus(of: first) }
+                    #expect(next, "precondition: the folder is asked again on a new session")
+                }
+                w.offset.add(end.clockMoves)
+                w.server.releaseHeldCommand(containing: headers)
+                w.releaseStatus(of: first)
+            }
+            await w.settle()
+            await w.watchSlices()
+
+            let first = try #require(asked.get.first)
+            let other = try #require(asked.get.last)
+            let firstUid = uids[Self.others.firstIndex(of: first) ?? 0]
+            let otherUid = uids[Self.others.firstIndex(of: other) ?? 0]
+            func failingSince() throws -> Date? { IMAPChangeCursor.decode(try w.folder(first).changeCursor)?.failingSince }
+            let otherArrived = try w.holds(otherUid, in: other)
+            let firstArrived = try w.holds(firstUid, in: first)
+            let failing = try failingSince()
+            #expect(otherArrived, "the run read the next folder")
+            #expect(firstArrived == !end.cutsTheFirstFolder)
+            #expect((failing != nil) == end.cutsTheFirstFolder, "a read that ended early keeps its failure time")
+
+            try await w.runOnce()
+            let arrived = try w.holds(firstUid, in: first)
+            let cleared = try failingSince()
+            #expect(arrived, "the next run stores it")
+            #expect(cleared == nil)
+        }
+    }
+
     /// One change read of the other folders in `scope`, straight from the
     /// reader, whose first folder's STATUS the server holds until the read's
     /// time has run out (the read's clock moved past its end), then answers.
