@@ -593,6 +593,10 @@ protocol EmailProvider: Sendable {
     /// epoch); a throw is never "gone".
     func fetchDraftCopy(identity: DraftDeleteIdentity) async throws -> FullMessageInfo?
 
+    /// Asked once a sync has removed the draft's entry from the Drafts list: whether the draft itself is gone from
+    /// the server (sent, deleted). THROWS when that could not be determined; a throw is never "gone".
+    func isDraftGone(identity: DraftDeleteIdentity) async throws -> Bool
+
     /// The files inside the attached email at `section` of message `messageId`,
     /// for an attachment whose `AttachmentInfo.filesListedOnOpen` is set; each
     /// carries `parentEmlSection == section`. Called when the user opens that
@@ -703,6 +707,9 @@ extension EmailProvider {
         throw ProviderError.actionIdentityResolutionFailed(
             "fetchDraftCopy: provider has no draft read adapter")
     }
+
+    /// Default: the entry was the draft, so with the entry the draft is gone.
+    func isDraftGone(identity: DraftDeleteIdentity) async throws -> Bool { true }
 
     func resolveDraftResource(
         containedMessageId: String,

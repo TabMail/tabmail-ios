@@ -152,6 +152,11 @@ final class DraftSessionRegistry: Sendable {
         active.withLock { ($0.counts[draftId] ?? 0) > 0 }
     }
 
+    /// How many composes have this draftId open.
+    func openCount(_ draftId: String) -> Int {
+        active.withLock { $0.counts[draftId] ?? 0 }
+    }
+
     /// Snapshot of the active draftIds (tests read it).
     func snapshot() -> Set<String> {
         active.withLock { Set($0.counts.keys) }

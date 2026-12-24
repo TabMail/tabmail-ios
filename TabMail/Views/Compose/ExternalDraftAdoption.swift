@@ -345,15 +345,7 @@ enum ExternalDraftAdoption {
         content: ServerContent,
         now: Double = Date().timeIntervalSince1970
     ) throws -> ReloadWrite {
-        guard var draft = try Draft.fetchOne(db, key: decided.id),
-              draft.accountId == decided.accountId,
-              draft.instanceEpoch == decided.instanceEpoch,
-              draft.pushAttemptVersion == decided.pushAttemptVersion,
-              draft.serverPushStatus == decided.serverPushStatus,
-              draft.serverDraftId == decided.serverDraftId,
-              draft.serverDraftFolderPath == decided.serverDraftFolderPath,
-              draft.serverDraftMessageId == decided.serverDraftMessageId,
-              draft.serverDraftUidValidity == decided.serverDraftUidValidity else {
+        guard var draft = try Draft.fetchOne(db, key: decided.id), draft.isSameVersion(as: decided) else {
             return .unchanged
         }
         let previousDirName = draft.attachmentsDirName
@@ -648,6 +640,15 @@ enum ExternalDraftAdoption {
         }
     }
 
+    /// Whether an IMAP row with no unsent edits has no entry in the Drafts list any more: its server copy may be gone.
+    private static func hasLeftDraftsList(_ row: Draft, identity: DraftDeleteIdentity) async throws -> Bool {
+        guard row.serverPushStatus == "pushed", case .imap(let folderPath, let uidValidity, let uid) = identity else { return false }
+        let key = MessageIdentity.headerId(accountId: row.accountId, folderPath: folderPath, messageId: String(uid))
+        guard let entry = try await AppDatabase.dbPool.read({ db in try MessageHeader.fetchOne(db, key: key) }) else { return true }
+        // Under another UIDVALIDITY the entry is another message.
+        return entry.observedUidValidity.map { $0 != uidValidity } ?? false
+    }
+
     /// What `refreshBeforeOpen` found: open the row, or refuse it.
     enum OpenCheck: Equatable {
         case open
@@ -655,6 +656,8 @@ enum ExternalDraftAdoption {
         /// Another app replaced the draft with a reply to another message; the
         /// local row is gone and the next open adopts the new one.
         case replacedElsewhere
+        /// The server no longer has the draft (sent or deleted in another app), and the local row is gone with it.
+        case goneFromServer
     }
 
     /// #217 (ADR-IOS-091): bring a saved draft up to date before it opens. Every
@@ -664,8 +667,11 @@ enum ExternalDraftAdoption {
     /// A row `reloadsBeforeOpen` selects takes the server's version, with no
     /// comparison (owner ruling 2026-10-21, last save wins). The whole read,
     /// attachments included, runs under `ExternalDraftOpenConfig.reloadTimeoutSeconds`.
-    /// Anything that stops it (offline, a timeout, a gone copy, a part that could not
-    /// be read, a row that changed meanwhile) opens the row as it is. A copy holding
+    /// Anything that stops it (offline, a timeout, a part that could not
+    /// be read, a row that changed meanwhile) opens the row as it is.
+    /// A copy that is gone from the server takes the row with it (#1685). An IMAP row with no unsent
+    /// edits is asked about only when its entry has left the Drafts list; its text is not reloaded.
+    /// `openHere`: 1 when the calling compose has already registered the draft as open. A copy holding
     /// an attachment TabMail cannot carry returns `.unsupportedAttachment`: the draft
     /// is then not opened for editing, since its next save would replace the
     /// server's version with a stale one (#241).
@@ -674,6 +680,7 @@ enum ExternalDraftAdoption {
     @discardableResult
     static func refreshBeforeOpen(
         draftId: String,
+        openHere: Int = 0,
         willReadServer: @MainActor () -> Void
     ) async -> OpenCheck {
         do {
@@ -682,18 +689,25 @@ enum ExternalDraftAdoption {
                   }),
                   let provider = await AccountManager.shared.provider(accountId: row.accountId),
                   let identity = DraftStore.priorIdentity(
-                      for: row, runtimeKind: AccountManager.draftRuntimeIdentityKind(for: provider)),
-                  reloadsBeforeOpen(serverPushStatus: row.serverPushStatus, identity: identity) else {
+                      for: row, runtimeKind: AccountManager.draftRuntimeIdentityKind(for: provider)) else {
                 return .open
+            }
+            let reloads = reloadsBeforeOpen(serverPushStatus: row.serverPushStatus, identity: identity)
+            if !reloads {
+                guard try await hasLeftDraftsList(row, identity: identity) else { return .open }
             }
             await willReadServer()
             let accountId = row.accountId
-            let readCopy: ReadCopy? = try await withTimeout(
+            let (isGone, readCopy): (Bool, ReadCopy?) = try await withTimeout(
                 seconds: ExternalDraftOpenConfig.reloadTimeoutSeconds
             ) {
-                guard let copy = try await provider.fetchDraftCopy(identity: identity) else { return nil }
-                return try await read(
-                    copy, accountId: accountId, identity: identity, bodyEmptyConfirmed: false)
+                guard let copy = try await provider.fetchDraftCopy(identity: identity) else { return (true, nil) }
+                guard reloads else { return (false, nil) }
+                return (false, try await read(
+                    copy, accountId: accountId, identity: identity, bodyEmptyConfirmed: false))
+            }
+            if isGone, try await DraftStore.removeGoneFromServer(row, openHere: openHere, dbPool: AppDatabase.dbPool) {
+                return .goneFromServer
             }
             guard let readCopy else { return .open }
             let content = try stage(readCopy, savedAt: savedAt(of: readCopy, opening: row))

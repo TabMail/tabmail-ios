@@ -251,13 +251,16 @@ actor DraftStore {
     }
 
     /// The delete transaction body, shared by the sync + async overloads.
+    /// `unchangedSince`: also refuses a row that changed since this copy of it was read.
     static func applyDelete(
         id: String,
         expectedInstanceEpoch: String,
+        unchangedSince decided: Draft? = nil,
         db: Database
     ) throws {
         guard let current = try Draft.fetchOne(db, key: id),
-              current.instanceEpoch == expectedInstanceEpoch else {
+              current.instanceEpoch == expectedInstanceEpoch,
+              decided.map({ current.isSameVersion(as: $0) }) ?? true else {
             throw DraftEpochAdmissionError.staleOrReserved
         }
         // Delete the draft record

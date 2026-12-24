@@ -915,3 +915,23 @@ no draft.
 phone, as before; without the clean-up it stays there until it is sent or discarded.
 
 **Tests:** `MaintenanceKeepsDraftsTests` (red on the old clean-up), `DraftSessionRegistryTests`.
+
+### A draft gone from the server is removed on the phone (#1685, 2026-12-24)
+
+Supersedes the last sentence of the trade-off above, and "a gone copy opens the local row" in the open rules.
+
+**Decision.** A draft that was sent or deleted in another app is removed on the phone too, with its chat and its
+files (`DraftStoreServerGone.swift`), as in Gmail:
+- **After a sync removed its entry from the Drafts list** (a change pass, a count check, a listing), beside the
+  sync and never inside its turn. On Gmail each save, also in another app, gives the draft a new message, so a
+  removed entry proves nothing there: `EmailProvider.isDraftGone` asks for the draft itself, one request per
+  removed entry with a draft behind it. On Outlook and IMAP the entry is the draft; an IMAP entry counts only under
+  the UIDVALIDITY the draft recorded. A Drafts folder that left the server's folder list is no proof.
+- **When it is opened** and its server copy is gone: the Drafts list says that the draft can't be opened, and Reply
+  starts empty. An IMAP draft without unsent edits is asked about only when its entry has left the list.
+
+**What always stays:** a draft with words the server doesn't have, one that is open, one that an email in the
+Outbox needs, and any draft when the server gave no clear answer. So a removal can lose no words: were the answer
+wrong, the server's copy would be listed again and open from there. Its chat and edit history would be lost.
+
+**Tests:** `DraftsGoneFromServerTests`, `DraftOpenReloadTests` section 2b.
