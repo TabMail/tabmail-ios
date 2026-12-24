@@ -3787,8 +3787,9 @@ struct ComposeView: View {
     /// the user sees one complete failure census and every attachment snapshot
     /// producer remains blocked until that census is acknowledged.
     private func publishAttachmentPreparationFailuresIfSettled() {
-        // While the loading question is open the failures wait for its answer: an alert that replaces
-        // an open one closes the whole card (#2125).
+        // While the loading question is open the failures wait for its answer. SwiftUI held a second
+        // alert back by itself when tried, but nothing documents that, and an alert asked for while
+        // another is closing closes the whole card (#2125).
         guard attachmentCarryGate.outstanding == 0, loadingQuestion == nil else { return }
         if !carryForwardCollected.isEmpty {
             carryForwardFailures = carryForwardCollected
