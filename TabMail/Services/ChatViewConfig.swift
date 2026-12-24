@@ -16,8 +16,13 @@ import SwiftUI
 /// mid-operation.
 enum ChatViewConfig {
     /// How long Back in a new email waits for picked photos still loading before it asks whether to
-    /// leave without them (`ChatNewThreadView.leave`).
+    /// leave without them (`ChatNewThreadView.leave`), and Save in compose, or its Send, before it asks
+    /// whether to go on without them (`ComposeLoadingQuestion`).
     static let newEmailPhotoWaitSeconds: TimeInterval = 3
+
+    /// How often compose looks whether the question it closed itself has left the screen
+    /// (`ComposeLoadingQuestionAlert.waitUntilOffScreen`).
+    static let alertClosingCheckMilliseconds = 50
 
     /// The user's "Enable Chat View" setting. A missing key means on.
     static let enabledKey = "chatViewEnabled"
