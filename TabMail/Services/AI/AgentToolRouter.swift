@@ -358,6 +358,9 @@ final class AgentToolRouter {
         /// The draft the card saves to; nil, the reply's usual one. The field's reply opens on a draft
         /// of its own (`Draft.separateReplyKey`), as the ghost's card does.
         let draftId: String?
+        /// Who the agent added to the draft and the user's words that led to it (`AddedRecipients`); nil
+        /// for a request whose recipients are the user's own (the closed field's).
+        let added: AddedRecipients.Opening?
         /// The account the card opens from, set only by `AgentToolRouter.opening(_:accounts:)` as its
         /// screen takes the card, from the accounts it checked: the card never looks it up again, so an
         /// account removed or turned off after the check cannot leave it with none.
@@ -388,6 +391,7 @@ final class AgentToolRouter {
             fieldReply: ChatFieldReply? = nil,
             isFieldsOwnReply: Bool = false,
             draftId: String? = nil,
+            added: AddedRecipients.Opening? = nil,
             onOutcome: @escaping @MainActor (ComposeOutcome) -> Void = { _ in },
             outcomeState: ComposeOutcomeState = ComposeOutcomeState()
         ) {
@@ -404,6 +408,7 @@ final class AgentToolRouter {
             self.fieldReply = fieldReply
             self.isFieldsOwnReply = isFieldsOwnReply
             self.draftId = draftId
+            self.added = added
             self.onOutcome = onOutcome
             self.outcomeState = outcomeState
         }

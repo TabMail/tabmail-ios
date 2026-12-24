@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import Contacts
+import Synchronization
 
 @MainActor
 @Observable
@@ -38,30 +39,11 @@ final class ContactSearchService {
     }
 
     private func loadCache() async {
-        let loaded = await Task.detached { () -> [CachedContact] in
-            let store = CNContactStore()
-            let keys: [CNKeyDescriptor] = [
-                CNContactGivenNameKey as CNKeyDescriptor,
-                CNContactFamilyNameKey as CNKeyDescriptor,
-                CNContactEmailAddressesKey as CNKeyDescriptor,
-            ]
-            let req = CNContactFetchRequest(keysToFetch: keys)
-            var out: [CachedContact] = []
-            do {
-                try store.enumerateContacts(with: req) { contact, _ in
-                    let emails = contact.emailAddresses.map { $0.value as String }
-                    guard !emails.isEmpty else { return }
-                    let name = [contact.givenName, contact.familyName]
-                        .filter { !$0.isEmpty }
-                        .joined(separator: " ")
-                    out.append(CachedContact(name: name, emails: emails))
-                }
-            } catch {
-                return []
-            }
-            return out
-        }.value
-        self.cache = loaded
+        self.cache = await UserContacts.readAll().map { contact in
+            CachedContact(
+                name: [contact.givenName, contact.familyName].filter { !$0.isEmpty }.joined(separator: " "),
+                emails: contact.emails)
+        }
         self.cacheLoaded = true
     }
 
@@ -91,6 +73,71 @@ final class ContactSearchService {
             }
         }
         return results
+    }
+}
+
+/// Every contact of the user's that has an address, read off the main thread.
+enum UserContacts {
+    /// The contacts when the user already gave access; none otherwise. Never asks for access.
+    @Sendable static func load() async -> [AddedRecipients.Contact] {
+        switch CNContactStore.authorizationStatus(for: .contacts) {
+        case .authorized, .limited: await readAll()
+        default: []
+        }
+    }
+
+    static func readAll() async -> [AddedRecipients.Contact] {
+        await Task.detached { () -> [AddedRecipients.Contact] in
+            let keys: [CNKeyDescriptor] = [
+                CNContactIdentifierKey as CNKeyDescriptor,
+                CNContactGivenNameKey as CNKeyDescriptor,
+                CNContactFamilyNameKey as CNKeyDescriptor,
+                CNContactEmailAddressesKey as CNKeyDescriptor,
+            ]
+            var contacts: [AddedRecipients.Contact] = []
+            do {
+                try CNContactStore().enumerateContacts(with: CNContactFetchRequest(keysToFetch: keys)) { contact, _ in
+                    if let read = Self.contact(contact, saves: .shared) { contacts.append(read) }
+                }
+            } catch {
+                return []
+            }
+            return contacts
+        }.value
+    }
+
+    /// `contact` as the rule reads it; nil when it has no address.
+    static func contact(_ contact: CNContact, saves: AIContactSaves) -> AddedRecipients.Contact? {
+        let emails = contact.emailAddresses.map { $0.value as String }
+        guard !emails.isEmpty else { return nil }
+        return AddedRecipients.Contact(
+            givenName: contact.givenName, familyName: contact.familyName, emails: emails,
+            savedByAI: saves.covers(id: contact.identifier, emails: emails))
+    }
+}
+
+/// The contacts the assistant saved or changed while the app runs (`AddedRecipients.Contact.savedByAI`),
+/// by id and by address: iOS may join a new contact to an older one, whose id it then has.
+final class AIContactSaves: Sendable {
+    static let shared = AIContactSaves()
+
+    private struct Saved {
+        var ids: Set<String> = []
+        var emails: Set<String> = []
+    }
+    private let saved = Mutex(Saved())
+
+    func add(id: String, emails: [String]) {
+        saved.withLock {
+            $0.ids.insert(id)
+            $0.emails.formUnion(emails.map { $0.lowercased() })
+        }
+    }
+
+    func covers(id: String, emails: [String]) -> Bool {
+        saved.withLock { saved in
+            saved.ids.contains(id) || emails.contains { saved.emails.contains($0.lowercased()) }
+        }
     }
 }
 

@@ -164,6 +164,7 @@ struct ContactEditTool: AgentTool, Sendable {
 
         do {
             try CNContactStoreHelper.updateContact(mutable)
+            AIContactSaves.shared.add(id: mutable.identifier, emails: mutable.emailAddresses.map { $0.value as String })
             let updatedName = CNContactStoreHelper.displayName(mutable as CNContact)
             BackgroundSyncLogger.logDebug("[ContactEditTool] Updated contact_id=\(contactId)")
             // Return contact_id so processToolOutputForLLM keeps the numeric mapping fresh

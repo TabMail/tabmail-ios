@@ -39,6 +39,9 @@ struct ToolInvocation: Sendable {
     /// (`ChatThreadView.fieldMessageWritten`). The field's compose calls it just before it opens the
     /// compose card (ADR-IOS-114 decision 10, amended 2026-11-26).
     let fieldWritten: (@MainActor @Sendable () async -> Void)?
+    /// The user's own words in the chat that asked, for the recipients a draft names (`AddedRecipients`).
+    /// Nil when no chat asked.
+    let ownWords: ChatOwnWords?
     /// Set by the tool loop for each round (`PrivacyToolLoop.roundScope`): the round's recorder, where a tool that
     /// cuts or excerpts records the text, and what a request the tool makes filters with (the agent's compose edit).
     /// Nil outside a round.
@@ -54,7 +57,7 @@ struct ToolInvocation: Sendable {
     init(
         uiSink: (any AgentUISink)? = nil, sessionKey: String? = nil, fieldReply: ChatFieldReply? = nil,
         composeOrigin: ComposeOrigin? = nil, fieldWordsKey: String? = nil,
-        fieldWritten: (@MainActor @Sendable () async -> Void)? = nil
+        fieldWritten: (@MainActor @Sendable () async -> Void)? = nil, ownWords: ChatOwnWords? = nil
     ) {
         self.uiSink = uiSink
         self.sessionKey = sessionKey
@@ -62,6 +65,7 @@ struct ToolInvocation: Sendable {
         self.composeOrigin = composeOrigin
         self.fieldWordsKey = fieldWordsKey
         self.fieldWritten = fieldWritten
+        self.ownWords = ownWords
     }
 
     /// This invocation for a round of a tool loop.

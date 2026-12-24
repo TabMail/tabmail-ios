@@ -109,6 +109,10 @@ struct EmailComposeTool: AgentTool, Sendable {
             }
         }
 
+        let added = await AddedRecipients.opening(
+            ComposeDraftGuards.Recipients().filling(
+                to: RecipientEntry(to), cc: RecipientEntry(cc), bcc: RecipientEntry(bcc)),
+            since: .nobody, invocation: invocation, contacts: ctx.contacts)
         // Suspend until the user sends, dismisses, or Stop cancels the task.
         let outcome = await ctx.router.enqueueComposeAndAwaitOutcome(fieldWordsKey: invocation.fieldWordsKey) { onOutcome, state in
             AgentToolRouter.ComposeRequest(
@@ -120,6 +124,7 @@ struct EmailComposeTool: AgentTool, Sendable {
                 subject: generatedSubject,
                 body: generatedBody,
                 origin: ComposeOrigin(sessionKey: origin.sessionKey, screen: origin.screen, fromAccountId: account.id),
+                added: added,
                 onOutcome: onOutcome,
                 outcomeState: state
             )

@@ -1225,6 +1225,13 @@ struct ComposeView: View {
     /// revealed. Shared across To/Cc/Bcc so only one chip reveals at a time;
     /// cleared when any text field is tapped so tap-anywhere-else hides it.
     @State private var revealedChipKey: String?
+    /// Whom the AI added without the user asking, named under the header until the user closes the row
+    /// or removes them (ADR-IOS-130). In memory only.
+    @State private var addedRecipients: [AddedRecipients.Entry] = []
+    /// The one recipient of a new email or forward To shows by address, not by the AI's name for it.
+    @State private var shownInFull: String?
+    /// The user's words that led to this draft, and their edits of it since.
+    @State private var ownWords = ChatOwnWords()
     @State private var subject = ""
     @State private var messageBody = ""
     @State private var showCc = false
@@ -1441,6 +1448,8 @@ struct ComposeView: View {
     var onAgentOutcome: (@MainActor (ComposeOutcome) -> Void)? = nil
     /// The chat whose field asked for this card (`ComposeOutcomeState.fieldWordsKey`); nil: none.
     var fieldWordsKey: String?
+    /// Who the chat's agent added to this draft and the user's words that led to it; nil: none.
+    var addedByAI: AddedRecipients.Opening?
 
     /// Custom init purely to log struct construction (diagnostic for the
     /// black-screen-on-second-edit bug — distinguishes "SwiftUI reconstructed the
@@ -1597,7 +1606,8 @@ struct ComposeView: View {
             searchResults: activeField == .recipient(role)
                 ? contactSearch.search(ComposeDraftGuards.typedEntry(recipients[role].input)) : [],
             onFocus: { activeField = .recipient(role) },
-            revealedChipKey: $revealedChipKey)
+            revealedChipKey: $revealedChipKey,
+            shownInFull: role == .to ? shownInFull : nil)
     }
 
     /// Shown next to the Cc/Bcc button: "N/50" when ≥ 45, orange at cap.
@@ -1631,6 +1641,11 @@ struct ComposeView: View {
                 VStack(spacing: 0) {
                     Spacer().frame(height: Self.headerHeight)
                     Divider()
+
+                    if !addedRecipients.isEmpty {
+                        AddedRecipientsRow(added: $addedRecipients)
+                        Divider()
+                    }
 
                     // Demo notice — mock provider keeps the message local.
                     // Surface this so the user knows
@@ -1975,6 +1990,7 @@ struct ComposeView: View {
                         composeRecipients: {
                             recipients.stored
                         },
+                        composeOwnWords: ownWords,
                         composeAttachmentCarryGate: attachmentCarryGate,
                         composeMutationAllowed: draftReadState != .error && !isHydratingPreparedDraft && !isLoadingSavedDraft,
                         // Bubble showing → suggestion stays out of agent auto-save;
@@ -2059,6 +2075,9 @@ struct ComposeView: View {
             // Pulse driver — hoisted off the editor so it runs while the bubble is up too.
             .onChange(of: aiWorking) { _, working in handleAIWorkingChange(working) }
             .onChange(of: isSavingDraft) { _, saving in handleSavingDraftChange(saving) }
+            .onChange(of: recipients) { _, now in
+                addedRecipients = AddedRecipients.stillHeld(addedRecipients, in: now)
+            }
             // Stuck-fade detector: `isApplyingEdit` is the black-screen suspect —
             // it drives the editor's opacity to 0 during applyInlineEdit's fade-out
             // and should flip back to false ~0.65s later. If it doesn't, the editor
@@ -2624,7 +2643,9 @@ struct ComposeView: View {
         BackgroundSyncLogger.logDebug("[ComposeView] applyInlineEdit: subjectLen=\((newSubject?.count).map(String.init) ?? "nil") bodyLen=\(newBody?.count ?? 0) to=\(desc(toDelta)) cc=\(desc(ccDelta)) bcc=\(desc(bccDelta))")
         // Hidden at once: the new text never shows before its dissolve.
         isApplyingEdit = true
+        let before = recipients
         setRecipients(recipients.applying(to: toDelta, cc: ccDelta, bcc: bccDelta))
+        let after = recipients
         // An edit of the suggestion is stored over the suggestion it edited: the one shown when it
         // started. The stored AI Suggestion is the Reply All draft (the chat's ghost). Only an edit
         // of a reply whose envelope is still that one replaces it; an edit for another audience or
@@ -2650,6 +2671,12 @@ struct ComposeView: View {
             }
             // The edit wrote this body, with the text version it returned (none: summarized at Send).
             writtenEmail = edit.edited
+        }
+        // Under the compose agent fence, so Send cannot run before the draft names them.
+        if after != before {
+            let added = await AddedRecipients.find(
+                in: after, since: .draft(before), words: ownWords.messages, contacts: UserContacts.load)
+            addedRecipients = AddedRecipients.adding(added.named, to: addedRecipients, in: recipients)
         }
         if let value = edit.edited, let reply = edit.target, let (storedValue, values) = Self.storedEdit(value, answer: stored) {
             await Self.writeCachedReplyToDB(storedValue, values: values, replacing: previous, replyTo: reply, db: dbPool)
@@ -3564,6 +3591,11 @@ struct ComposeView: View {
             to: prefillTo.map { RecipientEntry($0) },
             cc: prefillCc.map { RecipientEntry($0) },
             bcc: prefillBcc.map { RecipientEntry($0) }))
+        if let addedByAI {
+            addedRecipients = addedByAI.added.named
+            shownInFull = addedByAI.added.shownInFull
+            ownWords.start(with: addedByAI.ownWords)
+        }
         if let prefillSubject { subject = prefillSubject }
         if let prefillBody { messageBody = prefillBody }
         if let prefillAttachments, !prefillAttachments.isEmpty {
@@ -4455,6 +4487,8 @@ struct TokenField: View {
     /// Shared across To/Cc/Bcc so only one chip reveals its full address at a
     /// time. Set to "<fieldKey>:<token>" on tap; nil to hide.
     @Binding var revealedChipKey: String?
+    /// The address that always shows whole in place of its name (`AddedRecipients.shownInFull`).
+    var shownInFull: String?
     /// Field identifier used to namespace `revealedChipKey` (e.g. "to", "cc",
     /// "bcc") so the same email appearing in multiple fields is unambiguous.
     let fieldKey: String
@@ -4581,13 +4615,20 @@ struct TokenField: View {
 
     private func tokenChip(_ token: String) -> some View {
         let key = "\(fieldKey):\(token)"
-        let isRevealed = revealedChipKey == key
+        let isWhole = shownInFull?.lowercased() == token.lowercased()
+        let isRevealed = isWhole || revealedChipKey == key
         let displayText = isRevealed ? token : (displayNames[token] ?? token)
+        let shape = isWhole ? AnyShape(RoundedRectangle(cornerRadius: 14)) : AnyShape(Capsule())
         return HStack(spacing: 4) {
-            Text(displayText)
-                .font(.subheadline)
-                .lineLimit(1)
-                .fixedSize(horizontal: displayText.count <= 20, vertical: false)
+            if isWhole {
+                // It wraps: the domain is never cut off.
+                AddressText(text: AddedRecipients.shownAddress(token), style: .subheadline)
+            } else {
+                Text(displayText)
+                    .font(.subheadline)
+                    .lineLimit(1)
+                    .fixedSize(horizontal: displayText.count <= 20, vertical: false)
+            }
             Button {
                 tokens.removeAll { $0 == token }
                 revealedChipKey = nil
@@ -4601,7 +4642,7 @@ struct TokenField: View {
         .padding(.horizontal, 8)
         .padding(.vertical, 4)
         .background(isRevealed ? Theme.accent.opacity(0.18) : Color(.systemGray5))
-        .clipShape(Capsule())
+        .clipShape(shape)
         .layoutPriority(1)
         .contentShape(Capsule())
         .onTapGesture {

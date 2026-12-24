@@ -234,6 +234,11 @@ struct ChatFieldFill: Equatable {
     /// They are still the send's words, so if the field's own compose card then closes unsent, the
     /// answer hands them back (`answered`) as it does when they stayed on the input.
     private(set) var sentWordsTaken = false
+    /// The words may hold text the AI or someone else wrote: a suggested reply the user tapped into the
+    /// field, the words a new email starts with (a link's), or words of an earlier run, which no longer
+    /// say where they came from. True until the field is
+    /// empty again, so such words never count as the user asking for a recipient (`ChatOwnWords`).
+    private(set) var mayHoldAIText = false
     /// How many changes the words have had: the change counter a live transcript compares.
     private(set) var changes = 0
     /// A compose card opened for the field's send: the reply is the point, so the agent's closing
@@ -261,8 +266,11 @@ struct ChatFieldFill: Equatable {
         /// transcript's last write (the change counter).
         case heard(String)
         /// The words become this text: the user's edit of the input, or words the app puts in for
-        /// them (an Edit of an earlier message, or the reply of the line under the AI Suggestion).
+        /// them (an Edit of an earlier message).
         case put(String)
+        /// `put`, of text the user may not have written: the reply of the line under the AI Suggestion, or the
+        /// words a new email starts with.
+        case putSuggested(String)
         /// Send from the open sheet: the words go, and nothing is left to complete.
         case sentFromSheet
         /// Send from the collapsed field: the words are kept, held for the send (they show as the
@@ -298,6 +306,7 @@ struct ChatFieldFill: Equatable {
             return
         case let .restored(text):
             words = text
+            mayHoldAIText = true
             if hearing != nil { hearing = Hearing(base: text, at: changes + 1) }
         case let .heard(transcript):
             guard let hearing, hearing.at == changes else { self.hearing = nil; return }
@@ -314,6 +323,10 @@ struct ChatFieldFill: Equatable {
             words = text
             holdsSentWords = false
             sentWordsTaken = false
+        case let .putSuggested(text):
+            apply(.put(text))
+            mayHoldAIText = !words.isEmpty
+            return
         case .sentFromSheet:
             atSend = ""
             words = ""
@@ -362,6 +375,7 @@ struct ChatFieldFill: Equatable {
             sentWordsTaken = false
             composing = false
         }
+        if words.isEmpty, !sentWordsTaken { mayHoldAIText = false }
         if words != before { changes += 1 }
     }
 
@@ -562,6 +576,7 @@ extension AgentToolRouter.ComposeRequest {
     func composeView(account: Account?, openedOn: ComposeScreen? = nil, onOutcome: @escaping @MainActor (ComposeOutcome) -> Void) -> ComposeView {
         var card = card(account: account, openedOn: openedOn, onOutcome: onOutcome)
         card.fieldWordsKey = outcomeState.fieldWordsKey
+        card.addedByAI = added
         return card
     }
 
