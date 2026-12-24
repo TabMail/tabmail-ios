@@ -63,6 +63,64 @@ struct OutboxServerReplyTests {
         #expect(AccountManager.isTransientSendError(Self.reply(code, "connection timeout")) == (code == 421))
     }
 
+    // MARK: - Before the message: the greeting, EHLO and STARTTLS (#2110)
+
+    /// The step of the connection at which the server answers with a refusal.
+    enum Step: CaseIterable { case greeting, ehlo, startTLS }
+
+    /// A server that refuses at `step` with `reply`, and three drains of a send to it, through the real
+    /// SwiftMail session.
+    private static func threeDrains(
+        refusedAt step: Step, with reply: String
+    ) async throws -> (states: [String], row: OutboxMessage?, lines: [String]) {
+        let smtp = switch step {
+        case .greeting: FakeSMTPServer(greeting: reply)
+        case .ehlo: FakeSMTPServer(ehloRefusal: reply)
+        case .startTLS: FakeSMTPServer(startTLSAnswer: .refuse(reply))
+        }
+        try smtp.start()
+        defer { smtp.stop() }
+        let (states, row) = try await MailTransportEncryptionTests.drainSend(smtpPort: smtp.port, drains: 3)
+        return (states, row, smtp.receivedLines())
+    }
+
+    @Test("A server that refuses the connection ends the send Failed after three tries, with its reason", arguments: Step.allCases, [
+        "554 5.7.1 No service for this address", "454 4.7.0 Not available, try the connection later",
+    ])
+    func refusedConnectionEndsFailed(_ step: Step, _ reply: String) async throws {
+        let (states, row, lines) = try await Self.threeDrains(refusedAt: step, with: reply)
+        #expect(states == ["\(Self.queued) 1", "\(Self.queued) 2", "\(Self.failed) 3"], "\(states)")
+        let words = String(reply.dropFirst("554 5.7.1 ".count))
+        #expect(row?.errorMessage == "Your mail server refused the connection. It said: \"\(words)\".",
+                "\(String(describing: row?.errorMessage))")
+        #expect(row?.sentAt == nil, "an unsent message was stamped sent")
+        #expect(!lines.contains { $0.uppercased().hasPrefix("AUTH") || $0.uppercased().hasPrefix("MAIL FROM") }, "\(lines)")
+    }
+
+    @Test("A server that is closing (421) before the message keeps it queued with no strike", arguments: Step.allCases)
+    func closingServerBeforeTheMessageKeepsItQueued(_ step: Step) async throws {
+        let (states, row, _) = try await Self.threeDrains(refusedAt: step, with: "421 4.3.2 Too busy, blocked for now")
+        #expect(states == ["\(Self.queued) 0", "\(Self.queued) 0", "\(Self.queued) 0"], "\(states)")
+        #expect(row?.sentAt == nil, "an unsent message was stamped sent")
+    }
+
+    @Test("A greeting that never comes keeps the message queued with no strike")
+    func missingGreetingKeepsItQueued() async throws {
+        let smtp = FakeSMTPServer(greeting: nil)
+        try smtp.start()
+        defer { smtp.stop() }
+        let port = smtp.port
+        let (states, _) = try await MailTransportEncryptionTests.drainSend(smtpPort: port, drains: 1) { provider in
+            provider.setSMTPSessionFactoryForTesting {
+                SMTPServer(host: "127.0.0.1", port: port, transportSecurity: .startTLS,
+                           connectionTimeouts: SMTPConnectionTimeouts(greeting: Self.shortWaitSeconds))
+            }
+        }
+        #expect(states == ["\(Self.queued) 0"], "\(states)")
+    }
+    /// The library's own greeting timeout, short so the test does not wait out the real one.
+    private static let shortWaitSeconds = 0.3
+
     /// No reply: nothing changes. After the whole message went out, a lost connection sends it again, which
     /// can deliver it twice: the Outbox rules take that over losing it.
     @Test("Without a reply, a lost connection waits and another failure is a strike")
