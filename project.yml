@@ -42,7 +42,7 @@ settings:
 packages:
   SwiftMail:
     url: https://github.com/TabMail/SwiftMail.git
-    revision: 57a8734d894640517b74bdc75596c76586d36298
+    revision: 66370344edd77c097b97261e60f8aa78f676f74a
   SwiftSoup:
     url: https://github.com/scinfu/SwiftSoup.git
     from: "2.6.0"
@@ -90,8 +90,8 @@ targets:
         CODE_SIGN_ENTITLEMENTS: TabMail/TabMail.entitlements
         PRODUCT_BUNDLE_IDENTIFIER: ai.tabmail.ios
         TARGETED_DEVICE_FAMILY: "1"
-        MARKETING_VERSION: "2.0.2"
-        CURRENT_PROJECT_VERSION: 412
+        MARKETING_VERSION: "2.0.3"
+        CURRENT_PROJECT_VERSION: 413
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         SWIFT_STRICT_CONCURRENCY: complete
         SWIFT_OBJC_BRIDGING_HEADER: TabMail/TabMail-Bridging-Header.h
@@ -119,8 +119,8 @@ targets:
         CODE_SIGN_ENTITLEMENTS: TabMailNotificationService/TabMailNotificationService.entitlements
         PRODUCT_BUNDLE_IDENTIFIER: ai.tabmail.ios.NotificationService
         TARGETED_DEVICE_FAMILY: "1"
-        MARKETING_VERSION: "2.0.2"
-        CURRENT_PROJECT_VERSION: 412
+        MARKETING_VERSION: "2.0.3"
+        CURRENT_PROJECT_VERSION: 413
         SWIFT_STRICT_CONCURRENCY: complete
         GENERATE_INFOPLIST_FILE: NO
         # Build the extension as a normal Mach-O in Debug instead of Xcode 16's

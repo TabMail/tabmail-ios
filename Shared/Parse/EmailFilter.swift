@@ -755,46 +755,46 @@ enum EmailFilter {
     // MARK: - Quote Detection Patterns (Single Source of Truth)
 
     /// Attribution line patterns shared between Swift `splitMessageAndQuotes` and JS `collapseQuotesJS`.
-    /// Each entry is a JS-compatible regex string that matches a **single trimmed line** (anchored with ^...$).
+    /// `jsRegex` matches a **single trimmed line** (anchored with ^...$).
     /// Keep in sync with TB's `quoteAndSignature.js` replyBoundaryPatterns.
     /// When adding a new language pattern, add it HERE — both Swift and JS consumers pick it up automatically.
+    /// `regex` also runs over a whole body, where `\s` crosses line ends: where two open-ended parts would stand side by
+    /// side it names the first place one can end (`(?!.)` is a line's end), and it matches what `jsRegex` matches.
     static let quoteAttributionPatterns: [(regex: String, comment: String, jsRegex: String)] = [
         // English: "On Mon, Jan 1, 2024 at 10:00 AM John wrote:"
-        (#"^On\s+.+\s+wrote:\s*$"#, "English attribution (single-line)", #"^On\s+.+\s+wrote:\s*$"#),
+        (#"^On\s+.+\s+wrote:\s*$"#, "English attribution (single-line)", #"^On\s.+\swrote:\s*$"#),
         // German: "Am 1. Januar 2024 schrieb Max:"
-        (#"^Am\s+.+\s+schrieb\s+.+:\s*$"#, "German attribution", #"^Am\s+.+\s+schrieb\s+.+:\s*$"#),
+        (#"^Am\s+(?:(?>.+?\s+schrieb(?=\s))|.+(?!.)\s+schrieb(?=\s)|.+\s+schrieb(?=(?:(?=\s).)*(?!.)))\s++(?:\S.*|(?<=\s\s)(?<=.)):\s*$"#, "German attribution", #"^Am\s(?=.*:\s*$).+\sschrieb\s.+:\s*$"#),
         // French: "Le 1 janvier 2024, Jean a écrit :"
-        ("^Le\\s+.+\\s+a\\s+\u{00e9}crit\\s*:\\s*$", "French attribution", #"^Le\s+.+\s+a\s+\u00e9crit\s*:\s*$"#),
+        ("^Le\\s+.+\\s+a\\s+\u{00e9}crit\\s*:\\s*$", "French attribution", #"^Le\s.+\sa\s+\u00e9crit\s*:\s*$"#),
         // Spanish: "El 1 de enero de 2024, Juan escribió:"
-        ("^El\\s+.+\\s+escribi\u{00f3}\\s*:\\s*$", "Spanish attribution", #"^El\s+.+\s+escribi\u00f3\s*:\s*$"#),
+        ("^El\\s+.+\\s+escribi\u{00f3}\\s*:\\s*$", "Spanish attribution", #"^El\s.+\sescribi\u00f3\s*:\s*$"#),
         // Italian: "Il 1 gennaio 2024, Giovanni ha scritto:"
-        (#"^Il\s+.+\s+ha\s+scritto\s*:\s*$"#, "Italian attribution", #"^Il\s+.+\s+ha\s+scritto\s*:\s*$"#),
+        (#"^Il\s+.+\s+ha\s+scritto\s*:\s*$"#, "Italian attribution", #"^Il\s.+\sha\s+scritto\s*:\s*$"#),
         // Portuguese: "Em 1 de janeiro de 2024, João escreveu:"
-        (#"^Em\s+.+\s+.+\s+escreveu\s*:\s*$"#, "Portuguese attribution", #"^Em\s+.+\s+.+\s+escreveu\s*:\s*$"#),
+        (#"^Em(?:(?>\s+?.[\S]*\s)\s*|\s++\S.*(?!.)\s+).+\s+escreveu\s*:\s*$"#, "Portuguese attribution", #"^Em\s.\S*\s.+\sescreveu\s*:\s*$"#),
         // Korean Gmail: "2026년 1월 22일 (목) AM 4:23, Name <email>님이 작성:"
         ("^.+\u{B2D8}\u{C774}\\s*\u{C791}\u{C131}\\s*:\\s*$", "Korean Gmail attribution", #"^.+\uB2D8\uC774\s*\uC791\uC131\s*:\s*$"#),
         // Chinese Gmail: "Name <email> 于2026年3月17日周二 01:16写道："
-        ("^.+\u{4E8E}.+\u{5199}\u{9053}[\u{FF1A}:]\\s*$", "Chinese Gmail attribution", #"^.+\u4E8E.+\u5199\u9053[\uFF1A:]\s*$"#),
+        ("^.[^\u{4E8E}\n\u{B}-\r\u{85}\u{2028}\u{2029}]*\u{4E8E}.+\u{5199}\u{9053}[\u{FF1A}:]\\s*$", "Chinese Gmail attribution", #"^.[^\u4E8E\r\n\u2028\u2029]*\u4E8E.+\u5199\u9053[\uFF1A:]\s*$"#),
         // Generic: "NAME wrote:" (keep last — least specific)
-        (#"^.+\s+wrote:\s*$"#, "Generic wrote attribution", #"^.+\s+wrote:\s*$"#),
+        (#"^.+\s+wrote:\s*$"#, "Generic wrote attribution", #"^.+\swrote:\s*$"#),
     ]
 
     /// Structural (non-attribution) quote boundary patterns for full-body matching.
     /// These have complex multi-line logic in JS (lookahead, header scanning) that can't be
     /// expressed as single-line regexes, so they're defined separately for Swift only.
     private static let quoteStructuralPatterns: [String] = [
-        // Outlook full: From:/Sent:/To:
-        #"\n\s*From:\s*.+?\n\s*(?:Sent|Date):\s*.+?\n\s*To:\s*.+?\n"#,
-        // Outlook short: From:/Sent:
-        #"\n\s*From:\s*.+?\n\s*(?:Sent|Date):\s*.+?\n"#,
+        // Outlook: From:/Sent:
+        #"\n[^\S\n]*From:\s*.+?\n\s*(?:Sent|Date):\s*.+?\n"#,
         // Japanese Outlook: 差出人 (From) / 送信 or 送信日時 (Sent), ASCII or full-width colon
-        "\\n\\s*\u{5DEE}\u{51FA}\u{4EBA}\\s*[:\u{FF1A}]\\s*.+?\\n\\s*\u{9001}\u{4FE1}(?:\u{65E5}\u{6642})?\\s*[:\u{FF1A}]\\s*.+?\\n",
+        "\\n[^\\S\\n]*\u{5DEE}\u{51FA}\u{4EBA}\\s*[:\u{FF1A}]\\s*.+?\\n\\s*\u{9001}\u{4FE1}(?:\u{65E5}\u{6642})?\\s*[:\u{FF1A}]\\s*.+?\\n",
         // Thunderbird forward
-        #"\n\s*-{4,}\s*Forwarded Message\s*-{4,}\s*\n"#,
+        #"\n[^\S\n]*-{4,}\s*Forwarded Message\s*-{4,}\s*\n"#,
         // Generic forward/original message
-        #"\n\s*-{4,}\s*(?:Original Message|Forwarded Message)\s*-{4,}\s*\n"#,
+        #"\n[^\S\n]*-{4,}\s*(?:Original Message|Forwarded Message)\s*-{4,}\s*\n"#,
         // Apple Mail forward
-        #"\n\s*Begin forwarded message:\s*\n"#,
+        #"\n[^\S\n]*Begin forwarded message:\s*\n"#,
     ]
 
     /// Generate JS `if` blocks for attribution pattern matching, for injection into `collapseQuotesJS`.
@@ -812,6 +812,31 @@ enum EmailFilter {
 
     // MARK: - Quote Splitting
 
+    /// `[\s]*` and not `\s{12,}`: the counted form gives up on a very long run.
+    private static let longBlankRun = try? NSRegularExpression(pattern: #"\s{12}[\s]*"#)
+
+    /// The text the quote patterns read: of a long run of blanks they get its first and last five characters and, from
+    /// between them, up to four that show where blanks and line breaks take turns. `position` gives a place in this text
+    /// its place in `body`.
+    private static func shortBlankRuns(_ body: NSString) -> (text: NSString, position: (Int) -> Int) {
+        let text = NSMutableString()
+        var cuts: [(at: Int, removed: Int)] = []
+        var copied = 0
+        for run in longBlankRun?.matches(in: body as String, range: NSRange(location: 0, length: body.length)) ?? [] {
+            let middle = NSRange(location: run.range.location + 5, length: run.range.length - 10)
+            text.append(body.substring(with: NSRange(location: copied, length: middle.location - copied)))
+            var kept = ""
+            for character in body.substring(with: middle).unicodeScalars where kept.utf16.count < 4 {
+                if character == "\n" { if kept.last != "\n" { kept += "\n" } } else if kept.last != " ", !CharacterSet.newlines.contains(character) { kept += " " }
+            }
+            text.append(kept)
+            copied = middle.location + middle.length
+            cuts.append((text.length, middle.length - kept.utf16.count))
+        }
+        text.append(body.substring(from: copied))
+        return (text, { place in cuts.reduce(place) { $1.at <= place ? $0 + $1.removed : $0 } })
+    }
+
     /// Split plaintext email body into (message, quotes).
     /// Matches the backend's `splitMessageAndQuotes` and TB's `splitPlainTextForQuote`.
     /// Returns (mainMessage, quotedSection). If no quote boundary is found, quotes is empty.
@@ -822,11 +847,12 @@ enum EmailFilter {
         // Build regex list: structural patterns (full-body) + attribution patterns (converted from line to full-body)
         var patternStrings = quoteStructuralPatterns
         for attr in quoteAttributionPatterns {
-            // Convert ^...$ per-line pattern to \n\s*...\s*\n full-body pattern
+            // Convert ^...$ per-line pattern to a full-body one. It starts at the last line break before its words: the
+            // split trims both sides, so an earlier one gives the same result.
             var p = attr.regex
             if p.hasPrefix("^") { p = String(p.dropFirst()) }
             if p.hasSuffix("$") { p = String(p.dropLast()) }
-            patternStrings.append(#"\n\s*"# + p + #"\s*\n"#)
+            patternStrings.append(#"\n[^\S\n]*"# + p + #"\s*\n"#)
         }
 
         let regexes = patternStrings.compactMap {
@@ -834,14 +860,13 @@ enum EmailFilter {
         }
 
         let nsBody = trimmed as NSString
-        let fullRange = NSRange(location: 0, length: nsBody.length)
+        let searched = shortBlankRuns(nsBody)
+        let fullRange = NSRange(location: 0, length: searched.text.length)
         var earliestPos = nsBody.length
 
         for regex in regexes {
-            if let match = regex.firstMatch(in: trimmed, range: fullRange) {
-                if match.range.location < earliestPos {
-                    earliestPos = match.range.location
-                }
+            if let match = regex.firstMatch(in: searched.text as String, range: fullRange) {
+                earliestPos = min(earliestPos, searched.position(match.range.location))
             }
         }
 

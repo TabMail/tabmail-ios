@@ -39,6 +39,20 @@ back bullets nobody had touched.
   the socket read after its connection was replaced is never applied. `prompt_state` keeps the other
   legacy fields; this app sends the three texts empty at epoch zero, which released apps skip, and imports
   a released app's text as additions only.
+- **A missing entry is asked for** (DS-ENTRIES-ASK, 2026-12-23, `BulletSync.entriesAsk`). A bullet can hold an id
+  whose entry this device lacks, when it arrived while an app version that kept no entries was installed. Equal
+  labels get no answer (DS-SEND), so the entry alone would never arrive. On connect and on Sync Now such a field
+  first sends one snapshot with no bullet and an EMPTY `seen` map, under its own snapshot id, then its normal
+  state: a device holding bullets deletes nothing for it and answers with its full state. `seen` must stay
+  empty: with names in it, the same message deletes bullets everywhere. The normal state must follow, since the
+  receiver's own `seen` names what it merged last. Nothing is stored, no timer or trigger is added, and a
+  device lacking no entry sends exactly its states. The arriving entry leaves the rendered text as it was, which
+  notifies no view, so `PromptStore.entriesArrived` counts such saves, per field, and the
+  settings lists and the chat's reminders observe it beside the text. The Reminders settings page reads its list as it opens
+  or is pulled down, and follows no knowledge base change while open.
+- **An AI writer never rewrites a bullet lacking its entry** (`readBeforeAI`): it is left out of the text sent and of
+  the captured labels. The model would get the id as ordinary text and return another bullet, and the commit
+  would delete the good one, with its entry, on every device.
 - **No section marker in a rule.** A rule holding the END marker or the section-header mark would be read
   back as the end of the rules or a header, so no writer saves one (`ActionPatchApplier`).
 - **Demo mode** shows an overlay under `demo.` keys and writes nothing to the bullets or their history; a

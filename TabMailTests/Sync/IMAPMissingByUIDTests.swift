@@ -350,11 +350,18 @@ struct IMAPMissingByUIDTests {
         // tests read, which assert exactly what the catch-up sends. At the
         // end the world's items are dropped before downloads are allowed
         // again, so none of them is dispatched after its account is gone.
+        // The queue that downloads new mail's text is held the same way: a sync
+        // hands it every new message, and on a busy machine its header FETCH
+        // landed among the header reads a test counts (#1008).
         await BackfillBodyQueue.shared.emptyForTesting()
         await BackfillBodyQueue.shared.setDispatchSuppressedForTesting(true)
+        await ActiveBodyQueue.shared.emptyForTesting()
+        await ActiveBodyQueue.shared.setDispatchSuppressedForTesting(true)
         defer {
             await BackfillBodyQueue.shared.emptyForTesting()
             await BackfillBodyQueue.shared.setDispatchSuppressedForTesting(false)
+            await ActiveBodyQueue.shared.emptyForTesting()
+            await ActiveBodyQueue.shared.setDispatchSuppressedForTesting(false)
         }
         try await world.workerRun(requestTimeout: untimedRequestTimeout)
         #expect(try world.catchUpState()?.listing == nil,

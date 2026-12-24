@@ -57,6 +57,19 @@ final class DeviceDefaults {
         defaults.set(try! JSONSerialization.data(withJSONObject: all), forKey: UserDefaultsBulletStore.stateKey)
     }
 
+    /// Drops every bullet's entries, as an app version that kept none leaves the store. Nothing changes, and false, while
+    /// a field isn't stored yet.
+    func dropEntries() -> Bool {
+        var states: [BulletField: (bullets: [Bullet], seen: [String: Int])] = [:]
+        for field in BulletField.allCases {
+            guard var state = storedState(field) else { return false }
+            for index in state.bullets.indices { state.bullets[index].values = .empty }
+            states[field] = (state.bullets, state.seen)
+        }
+        storeStates(states)
+        return true
+    }
+
     /// `field`'s stored state, nil when none is.
     func storedState(_ field: BulletField) -> FieldState? {
         guard let data = defaults.data(forKey: UserDefaultsBulletStore.stateKey),
