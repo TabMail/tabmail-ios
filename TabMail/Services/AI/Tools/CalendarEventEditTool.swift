@@ -67,6 +67,8 @@ struct CalendarEventEditTool: AgentTool, Sendable {
             eventId = compoundId
         }
 
+        if let nothing = CalendarEventEditNoChange.answer(arguments) { return nothing }
+
         // Resolve calendarId from cache
         let calInfo: EventCalendarInfo?
         if let numId = numericId {
