@@ -124,25 +124,24 @@ struct WarningBubble: View {
 
 // MARK: - Google's Question
 
-/// Google's own question about a change, inside the app's card: who is asking, its text, its title right above
-/// the buttons, and exactly its choices in its words.
+/// Google's own question about a change, inside the app's card: its text, its title right above the buttons, and
+/// exactly its choices in its words. The card's headline says that Google asks.
 struct GoogleQuestionView: View {
     let question: GoogleQuestion
-    /// Google's product that asks. It stands above Google's text, which can quote a stranger's title or email and
-    /// must not read as the app's own words.
+    /// Google's product that asks. VoiceOver names it before Google's text, which can quote a stranger's title or
+    /// email and must not sound like the app's own words; on the screen a line divides the two.
     let product: String
     let tint: Color
     let onChoose: (GoogleQuestion.Choice) -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("\(product) asks:")
-                .font(.caption)
-                .foregroundStyle(Theme.textSecondary)
-            Text(Self.formatted(question.message))
+            let text = Self.formatted(question.message)
+            Text(text)
                 .font(.footnote)
                 .foregroundStyle(Theme.textPrimary)
                 .fixedSize(horizontal: false, vertical: true)
+                .accessibilityLabel("From \(product): \(String(text.characters))")
             Text(question.title)
                 .font(.caption)
                 .foregroundStyle(Theme.textSecondary)
@@ -342,6 +341,8 @@ struct ActionConfirmationCard: View {
         return "email"
     }
 
+    private var googleProduct: String { isCalendarAction ? "Google Calendar" : "Gmail" }
+
     /// Google's question while it waits for the tap.
     private var openQuestion: GoogleQuestion? { responded ? nil : confirmation.question }
 
@@ -384,13 +385,27 @@ struct ActionConfirmationCard: View {
     var body: some View {
         let step = confirmation.step.flatMap { $0.count > 1 ? $0 : nil }
         VStack(alignment: .leading, spacing: 8) {
-            // Header
+            // Header. While Google asks, that comes first and largest, then what it is about.
+            if openQuestion != nil {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Image(systemName: actionIcon)
+                        .foregroundStyle(accentColor)
+                        .accessibilityHidden(true)
+                    Text("\(googleProduct) asks for permission")
+                        .foregroundStyle(Theme.textPrimary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityAddTraits(.isHeader)
+                }
+                .font(.headline)
+            }
             HStack(spacing: 6) {
-                Image(systemName: actionIcon)
-                    .font(openQuestion == nil ? .caption : .headline)
-                    .foregroundStyle(responded ? Theme.textSecondary : accentColor)
+                if openQuestion == nil {
+                    Image(systemName: actionIcon)
+                        .font(.caption)
+                        .foregroundStyle(responded ? Theme.textSecondary : accentColor)
+                }
                 Text(headerText)
-                    .font(openQuestion == nil ? .caption : .headline)
+                    .font(openQuestion == nil ? .caption : .subheadline)
                     .fontWeight(openQuestion == nil ? .medium : .semibold)
                     .foregroundStyle(responded ? Theme.textSecondary : Theme.textPrimary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -399,7 +414,7 @@ struct ActionConfirmationCard: View {
                     place(step)
                 }
             }
-            // The largest letters leave no room for it beside the headline.
+            // The largest letters leave no room for it beside that line.
             if let step, dynamicTypeSize.isAccessibilitySize {
                 HStack(spacing: 16) { place(step) }
             }
@@ -462,8 +477,7 @@ struct ActionConfirmationCard: View {
 
             if let question = openQuestion {
                 Divider()
-                GoogleQuestionView(
-                    question: question, product: isCalendarAction ? "Google Calendar" : "Gmail", tint: accentColor, onChoose: confirmation.choose)
+                GoogleQuestionView(question: question, product: googleProduct, tint: accentColor, onChoose: confirmation.choose)
             } else if responded {
                 // Result, or else the action buttons
                 if failed, let reason = failureReason {
@@ -528,7 +542,7 @@ struct ActionConfirmationCard: View {
         .clipShape(RoundedRectangle(cornerRadius: 10))
         .overlay(
             RoundedRectangle(cornerRadius: 10)
-                .stroke(accentColor.opacity(responded ? 0.1 : 0.2), lineWidth: 1)
+                .stroke(accentColor.opacity(responded ? 0.1 : openQuestion == nil ? 0.2 : 0.5), lineWidth: 1)
         )
     }
 

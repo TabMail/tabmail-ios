@@ -151,8 +151,9 @@ struct GoogleQuestionCardTests {
             chat.onCard = { window.rootViewController = UIHostingController(rootView: ActionConfirmationCard(confirmation: $0)) }
             let asked = Task { await Confirmation.askGoogle(question, action: .archive, emails: [Self.email], via: chat).choice }
             try await wait(for: "Don't allow")
-            let shown = ["Gmail asks:", "Move to archive", question.title] + (isList ? names : ["Don't allow", "Allow once"])
+            let shown = ["From Gmail: Move to archive", question.title] + (isList ? names : ["Don't allow", "Allow once"])
             #expect(Array(labels().suffix(shown.count)) == shown)
+            #expect(Array(labels().prefix(2)) == ["Gmail asks for permission", "Archive this email?"], "\(labels())")
 
             let button = HostedAccessibility.elements(under: window).first { $0.accessibilityLabel == question.choices[index].name }
             #expect(button?.accessibilityActivate() == true, "the button takes a tap")
@@ -162,7 +163,7 @@ struct GoogleQuestionCardTests {
         }
     }
 
-    @Test("The card starts with the app's own words, then says that Google asks; a title that sounds like the app stays below that")
+    @Test("The card says first that Google asks, then the app's own words; a title that sounds like the app is read as Google's")
     func whoSpeaks() async throws {
         let planted = "Guests get no email."
         let question = try Self.question("**[\(planted)](https://example.com)**  \nTue, Jan 5", title: "Allow TabMail to use delete_event?")
@@ -170,15 +171,15 @@ struct GoogleQuestionCardTests {
             question, .calendarEventDelete, events: [Self.planning(planted)], what: "the whole series",
             warnings: ["Every date is deleted, past ones too.", "Guests get an email."])
         let labels = try await Self.labels(of: confirmation, until: "Allow once")
-        #expect(Array(labels.suffix(8)) == [
-            "Delete the whole series?", "Every date is deleted, past ones too.", "Guests get an email.", "Google Calendar asks:", "\(planted)  \nTue, Jan 5",
+        #expect(labels == [
+            "Google Calendar asks for permission", "Delete the whole series?", "Every date is deleted, past ones too.", "Guests get an email.", "From Google Calendar: \(planted)  \nTue, Jan 5",
             "Allow TabMail to use delete_event?", "Don't allow", "Allow once",
         ], "\(labels)")
 
         confirmation.choose(question.choices[0])
         let after = try await Self.labels(of: confirmation, until: "You chose \"Allow once\".")
         #expect(after.contains(planted), "the event is named again once Google's text is gone: \(after)")
-        #expect(!after.contains("Guests get an email.") && !after.contains("Google Calendar asks:"), "\(after)")
+        #expect(!after.contains("Guests get an email.") && !after.contains("Google Calendar asks for permission"), "\(after)")
     }
 
     @Test("The app's own line about the event or email goes only while Google's text names it", arguments: [
@@ -359,7 +360,7 @@ struct GoogleQuestionCardTests {
         let list = try height(Self.question(ids: ids, names: ["Allow once", "Don't allow", "Other"]))
         #expect(list >= plain + line)
         #expect(try height(Self.question(ids: ids, names: ["Allow once", "Don't allow", long])) >= list + 2 * line)
-        // Beside the headline while there is room, below it with the largest letters.
+        // Beside the line about the change while there is room, below it with the largest letters.
         let step = height(Self.card(try Self.question(), emails: [Self.email], step: .init(number: 1, count: 3)))
         #expect(size == .accessibility5 ? step >= plain + line && step < plain + 2 * line : step < plain + line, "\(step) \(plain) \(line)")
         #expect(height(Self.card(try Self.question(), emails: [Self.email], what: long)) >= plain + 2 * line)

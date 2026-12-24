@@ -31,9 +31,9 @@ and the assistant's.
    (`input_required`) and has changed nothing then. `call` takes the function that asks (`Ask`), so no caller can leave it
    out: a company can have Google ask before a read too. A caller that can't wait for the user uses
    `call`'s parts, `start` and then `answer` or `decline` (ADR-IOS-131). The card (`ActionConfirmation.askGoogle`) starts with
-   the app's headline and warnings. Then come "Google Calendar asks:" or "Gmail asks:", Google's text, its title above the
-   buttons, and exactly its choices. The line with Google's product separates the app's words from a text that can quote a
-   stranger. The app's own line about the event or email is left out while Google's text names it, and comes back after the
+   "Google Calendar asks for permission" or "Gmail asks for permission" as its headline, then what it is about ("Edit this
+   event?") and the app's warnings. Below a line come Google's text, which can quote a stranger (VoiceOver says
+   "From Google Calendar:" before it), its title above the buttons, and exactly its choices. The app's own line about the event or email is left out while Google's text names it, and comes back after the
    tap. "Allow once" stands out beside "Don't allow". With an "Always allow" every choice is a visible button of its own, below
    each other in Google's order; if "Allow once" or "Don't allow" is missing or a choice isn't known, none stands out. Google's text opens no link and loads no picture. The same call then goes out once more, as a request of its
    own (another `id`), with the choice; the state Google wants
