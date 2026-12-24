@@ -364,13 +364,14 @@ enum CalendarToolHelpers {
         return found
     }
 
-    /// Reads one account's `series` (the calendar of each by its id), `seriesReadsAtOnce` at a time.
+    /// Reads one account's `series` (the calendar of each by its id), `seriesReadsAtOnce` at a time. After Stop no other
+    /// one starts: a call would be counted (`GoogleAssistantCalls`) that never goes out.
     private static func readSeries(_ series: [String: String], provider: any CalendarProvider) async -> [String: GCalEvent] {
         await withTaskGroup(of: (id: String, series: GCalEvent?).self) { group in
             var waiting = series.makeIterator()
             func readNext() {
                 guard let next = waiting.next() else { return }
-                group.addTask { (next.key, await readSeries(next.key, calendarId: next.value, provider: provider)) }
+                _ = group.addTaskUnlessCancelled { (next.key, await readSeries(next.key, calendarId: next.value, provider: provider)) }
             }
             for _ in 0..<seriesReadsAtOnce { readNext() }
             var found: [String: GCalEvent] = [:]
