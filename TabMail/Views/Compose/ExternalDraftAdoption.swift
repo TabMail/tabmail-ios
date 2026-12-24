@@ -649,6 +649,14 @@ enum ExternalDraftAdoption {
         return entry.observedUidValidity.map { $0 != uidValidity } ?? false
     }
 
+    /// Whether the server says that an IMAP draft is gone: its folder holds no message with the recorded UID, under
+    /// the recorded UIDVALIDITY. A renumbered folder, a missing one or no answer says nothing about the draft.
+    private static func isGoneFromMailbox(_ provider: any EmailProvider, identity: DraftDeleteIdentity) async throws -> Bool {
+        guard case .imap(let folderPath, let uidValidity, let uid) = identity, uidValidity > 0, let number = UInt32(exactly: uid),
+              let answer = try await provider.presentIds(folder: folderPath, uids: [number]) else { return false }
+        return Int(answer.uidValidity) == uidValidity && !answer.found.contains(number)
+    }
+
     /// What `refreshBeforeOpen` found: open the row, or refuse it.
     enum OpenCheck: Equatable {
         case open
@@ -701,8 +709,8 @@ enum ExternalDraftAdoption {
             let (isGone, readCopy): (Bool, ReadCopy?) = try await withTimeout(
                 seconds: ExternalDraftOpenConfig.reloadTimeoutSeconds
             ) {
+                guard reloads else { return (try await isGoneFromMailbox(provider, identity: identity), nil) }
                 guard let copy = try await provider.fetchDraftCopy(identity: identity) else { return (true, nil) }
-                guard reloads else { return (false, nil) }
                 return (false, try await read(
                     copy, accountId: accountId, identity: identity, bodyEmptyConfirmed: false))
             }

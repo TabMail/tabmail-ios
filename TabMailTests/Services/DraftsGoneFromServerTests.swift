@@ -322,16 +322,12 @@ struct DraftsGoneFromServerTests {
     func aVanishedDraftsFolderIsNoProof() async throws {
         try await ChangeApplyTests.withWorld { w in
             let draft = try Self.insertDraft(w, .outlook)
-            let entry = try Self.entry(w, .outlook)
-            let accountId = w.accountId, draftsId = w.draftsId
-            let deleted = try await w.pool.write { db in
-                try SyncEngine.deleteConfirmedGhostHeadersReportingProtected(
-                    folderId: draftsId, folderPath: "Drafts", accountId: accountId, folderRole: .drafts,
-                    ids: [entry.messageId], idsAreUniqueInAccount: false, recentlyCompleted: [:], db: db).deleted
-            }
-            #expect(deleted.map(\.id) == [entry.id], "control: the shared removal took the entry")
+            await SyncEngine().purgeVanishedFolders(
+                [VanishedFolder(id: w.draftsId, path: "Drafts", role: .drafts)], accountId: w.accountId)
+            #expect(try w.row("g1", in: w.draftsId) == nil, "control: the pass removed the entry")
+            // A removal would run beside the pass.
             try await Task.sleep(for: .milliseconds(200))
-            try Self.expect(w, draft, isHeld: true, "only the callers that know the server's answer remove drafts")
+            try Self.expect(w, draft, isHeld: true, "a folder missing from the list says nothing about its drafts")
         }
     }
 }

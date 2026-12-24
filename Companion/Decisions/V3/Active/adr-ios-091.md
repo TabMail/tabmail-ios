@@ -928,7 +928,9 @@ files (`DraftStoreServerGone.swift`), as in Gmail:
   removed entry with a draft behind it. On Outlook and IMAP the entry is the draft; an IMAP entry counts only under
   the UIDVALIDITY the draft recorded. A Drafts folder that left the server's folder list is no proof.
 - **When it is opened** and its server copy is gone: the Drafts list says that the draft can't be opened, and Reply
-  starts empty. An IMAP draft without unsent edits is asked about only when its entry has left the list.
+  starts empty. An IMAP draft without unsent edits is asked about only when its entry has left the list, and counts
+  as gone only when its folder, under the recorded UIDVALIDITY, holds no message with its UID. A renumbered or
+  missing folder is no answer: the draft opens as it is.
 
 **What always stays:** a draft with words the server doesn't have, one that is open, one that an email in the
 Outbox needs, and any draft when the server gave no clear answer. So a removal can lose no words: were the answer

@@ -614,12 +614,17 @@ struct DraftOpenReloadTests {
 
     /// The draft `UID 3` of a mailbox under UIDVALIDITY 9, with or without its entry in the Drafts list.
     @Test("An IMAP draft is asked about only once its entry has left the Drafts list, and its text is never reloaded",
-          arguments: ["listed", "left the list", "left the list, still on the server", "entry of another mailbox", "unsent edits"])
+          arguments: ["listed", "left the list", "left the list, still on the server", "left the list, server renumbered",
+                      "left the list, no such folder", "entry of another mailbox", "unsent edits"])
     func openingAnIMAPDraft(state: String) async throws {
         let held = state != "left the list" && state != "entry of another mailbox"
-        let server = FakeIMAPServer(mailboxes: ["Drafts": held ? [FakeIMAPServer.makeMessage(
+        // Renumbered: the draft is there under another UID. No such folder: it was renamed, with the draft in it.
+        // The server refuses to open it, as a real one does.
+        let isUnderItsUID = held && state != "left the list, server renumbered"
+        let server = FakeIMAPServer(mailboxes: ["Drafts": isUnderItsUID ? [FakeIMAPServer.makeMessage(
             uid: 3, rfc822Text: "From: owner@example.com\r\nTo: alice@example.com\r\nSubject: Plan\r\nMessage-ID: <d3@example.com>\r\nContent-Type: text/plain\r\n\r\nserver words\r\n")] : []])
-        server.setUidValidity(9, for: "Drafts")
+        server.setUidValidity(state == "left the list, server renumbered" ? 10 : 9, for: "Drafts")
+        if state == "left the list, no such folder" { server.markMailboxDeleted("Drafts", includeNonexistentCode: true) }
         try server.start()
         defer { server.stop() }
         let provider = IMAPProvider(
