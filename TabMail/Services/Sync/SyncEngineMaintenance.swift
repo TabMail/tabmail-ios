@@ -1016,10 +1016,14 @@ extension SyncEngine {
     /// before `sql` and only while the index is missing, in the same write. The index
     /// existing is then the proof the fill ran: no marker records it, and a write that
     /// is rolled back leaves neither.
+    ///
+    /// `replaces` names the indexes this one makes useless. They are dropped right after it is
+    /// built, in the same write, so a reader finds the old ones or the new one, never neither.
     struct DeferredIndex: Sendable {
         let name: String
         let sql: String
         var fill: String? = nil
+        var replaces: [String] = []
     }
 
     /// Indexes moved OFF the blocking migration path (ADR-IOS-029, 2026-08-05
@@ -1038,7 +1042,9 @@ extension SyncEngine {
     /// only if its absence degrades PERFORMANCE AND NOTHING ELSE. A column, a data
     /// repair, a UNIQUE index a write depends on, or an index a query names with
     /// `INDEXED BY` (which makes SQLite *error* when it is missing) all stay
-    /// blocking. `messageHeader_unreadSweep` qualifies exactly: every one of
+    /// blocking, with one exception: `BodyQueueAdmission.index` is named, and the read that names
+    /// it looks it up first in the same transaction and has another statement while it is missing.
+    /// `messageHeader_unreadSweep` qualifies exactly: every one of
     /// `InboxViewModel.markAllAsRead`'s three statements returns the SAME ROWS
     /// without it, just via a temp B-tree sort — the O(U²/50) shape `v83` exists to
     /// remove. No result changes, no write depends on it, and nothing names it in an
@@ -1070,7 +1076,7 @@ extension SyncEngine {
     ///      `AccountManager.optimisticSentDedupSQL`),
     ///      `messageHeader_accountId_messageId`
     ///      (`AppDatabase.rekeyChatSessionsByThreadSQL`), and
-    ///      `messageHeader_triage_display` (`InboxListReader`). Every named index is
+    ///      `messageHeader_triage_display` (`InboxListReader`). Each of these is
     ///      built by a SHIPPED migration (`v64`, `v1`, `v38`), none deferred. Check
     ///      1 is meaningful only when check 2 is non-empty. Re-count occurrences
     ///      rather than carrying this integer forward when another hint lands.
@@ -1097,21 +1103,9 @@ extension SyncEngine {
                 ON messageHeader(folderId, id)
                 WHERE isRead = 0
                 """),
-        // Extends v40's `messageHeader_bodyRepopulate` by the one equality column the
-        // body-queue admission queries gained with `bodyMetadataOversized`, keeping
-        // `date` last so one index serves both the seek and the ORDER BY. Deferred
-        // rather than built in `v88_addBodyMetadataOversized` because its absence
-        // degrades performance and nothing else: without it those queries still seek on
-        // four of five equality columns, in date order, with no temp B-tree — the fifth
-        // conjunct is simply filtered per row. That is the transient window this
-        // mechanism exists to accept.
-        DeferredIndex(
-            name: "messageHeader_bodyRepopulateV2",
-            sql: """
-                CREATE INDEX IF NOT EXISTS messageHeader_bodyRepopulateV2
-                ON messageHeader(isInInbox, headerComplete, bodyComplete,
-                                 bodyEmptyConfirmed, bodyMetadataOversized, date)
-                """),
+        // #1455: both body queues' refills read a window per account through this one. It replaces
+        // `messageHeader_bodyRepopulateV2` (built here until then) and v40's `messageHeader_bodyRepopulate`.
+        BodyQueueAdmission.index,
         // #1433: the stale-body evict's index, replacing `messageBody_staleEvict`
         // (messageBody(fetchedAt), #1354), which nothing reads any more (a database
         // that already built it keeps it; it changes no result). Its fill records the
@@ -1180,8 +1174,8 @@ extension SyncEngine {
 
     /// Creates every index in `indexes` (the deferred set unless a test names another)
     /// that does not already exist, inside the caller's transaction, each after its
-    /// `fill` when it has one. Which indexes are missing is read inside that
-    /// transaction, so a fill runs exactly when its index is built.
+    /// `fill` when it has one, and drops the indexes it `replaces`. Which indexes are
+    /// missing is read inside that transaction, so a fill runs exactly when its index is built.
     ///
     /// Separate from the `async` pass below so a test can reach the PRODUCTION DDL
     /// through a plain `Database` instead of re-typing the `CREATE INDEX` — a
@@ -1195,6 +1189,9 @@ extension SyncEngine {
                 try db.execute(sql: fill)
             }
             try db.execute(sql: index.sql)
+            for replaced in index.replaces {
+                try db.execute(sql: "DROP INDEX IF EXISTS \(replaced)")
+            }
         }
     }
 

@@ -7,7 +7,7 @@
 >
 > *Note (2026-11-20, #1064):* `BackfillBodyQueue` holds older-mail body downloads under the walk's network and power gates (Wi-Fi-only, low battery, Low Power Mode; ADR-IOS-005 amendment). That hold is a network and power rule, not a pause mechanism: items stay pending, no retry is spent, and a gate watcher re-dispatches when it lifts.
 >
-> *Correction (2026-11-24, #1400):* "`ActiveBodyQueue`'s sweep is Inbox-wide and **unbounded**" above describes the body queues before #1400. Both body queues' refills (`ActiveBodyQueue` and `BackfillBodyQueue`, full and drain-time) now read one window of the newest `SyncConfig.bodyFetchRepopulateLimit` waiting rows; successive refills still reach every waiting row, with one accepted exception, `IOS-BODY-007`. The AI window stays load-bearing (ADR-IOS-027's current note).
+> *Correction (2026-11-24, #1400):* "`ActiveBodyQueue`'s sweep is Inbox-wide and **unbounded**" above describes the body queues before #1400. Both body queues' refills (`ActiveBodyQueue` and `BackfillBodyQueue`, full and drain-time) now read one window of the newest `SyncConfig.bodyFetchRepopulateLimit` waiting rows; successive refills still reach every waiting row, with one accepted exception, `IOS-BODY-007`. The AI window stays load-bearing (ADR-IOS-027's current note). *(Amended 2026-12-24, #1455: the window is per account.)*
 <!-- COMPANION-CURRENT-NOTE-END -->
 
 ### Ever-Rolling FIFO Queues (ADR-IOS-027)

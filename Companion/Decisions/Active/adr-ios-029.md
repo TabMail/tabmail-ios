@@ -269,6 +269,35 @@ mailbox with no In-Reply-To stored.
   plans the read measured above (the reply discovery's through any index that leads with `folderId`).
 - Each then checks the answer: a stored reply is still found.
 - Each is red without the name.
+
+---
+
+## Amendment 2026-12-24 (#1455): `messageHeader_bodyWaiting` replaces `messageHeader_bodyRepopulateV2` and v40's `messageHeader_bodyRepopulate`
+
+**Rules 1 and 2 applied.** `messageHeader_bodyWaiting (accountId, isInInbox, date) WHERE headerComplete = 1 AND bodyComplete = 0 AND
+bodyEmptyConfirmed = 0 AND bodyMetadataOversized = 0` serves the read both body queues' refills run once per account
+(`BodyQueueAdmission.accountWindowSQL`): the account's newest waiting emails, in date order, with no sort. It holds only emails
+that wait for a body, so it is almost empty on a synced phone.
+
+**Both earlier indexes go (rule 3), which this file refused until now.** The notes above say v40's index stays, as the fallback plan.
+Audited 2026-12-23 and again on the code of this change: only the two refills read either index. The other reads of the index census
+(`BackfillProgressIndexProofTests.probes`) keep their plan and their rows without them (`BodyQueueAdmissionProofTests`). What
+replaces the fallback: while the new index is missing the refills keep their earlier read (`admissionSQL`), and at least one of the two
+earlier indexes is there, because they go only in the write that builds the new one (`DeferredIndex.replaces`). A write that fails or is
+stopped leaves the earlier indexes and not the new one (`BodyQueueAdmissionTests.aFailedPassLeavesTheEarlierIndexes`).
+
+**Rule 4 departed from.** The drop and the read's new shape are in one change: dropped later, both sets would be written on every
+new email for no reader, and the drop has to share the build's write in any case.
+
+**Named, although it is deferred (rule 8, and NEGATIVE CASE 3).** With the index and fresh statistics present, SQLite still walked an
+earlier index when only one account had emails waiting (1,434 ms instead of 3 ms at 525,000 emails, simulator), so the read names it. An index
+named in an `INDEXED BY` was never deferred before, since SQLite answers a missing one with an error. This one may be: the read looks
+the index up first, in the same transaction, and runs `admissionSQL` while it is missing. A deferred index without such a second
+read still may not be named.
+
+**A fresh install** still creates v40's index in its migrations (a registered migration does not change) and loses it in its first
+background pass.
+
 <!-- COMPANION-CURRENT-NOTE-END -->
 
 ## ADR-IOS-029: Database Index Management — Purpose-Built Indexes, Drop What's Superseded

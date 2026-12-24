@@ -10,7 +10,8 @@ import GRDB
 /// #1400: a body queue's refill admits a WINDOW of the rows waiting for a body, the
 /// newest `SyncConfig.bodyFetchRepopulateLimit`, and once their bodies are stored the
 /// next refill admits the next newest window, so successive refills still reach every
-/// row. Driven through each queue's real `repopulateFromDatabase()` against a database
+/// row, before and after the read's index is built. With it, each account has its own window
+/// (#1455). Driven through each queue's real `repopulateFromDatabase()` against a database
 /// swapped in as `AppDatabase.shared`, which is the database the refill reads.
 ///
 /// `.serialized, .processGlobalState`: the refill reads the process-wide
@@ -26,8 +27,9 @@ struct BodyQueueAdmissionWindowTests {
     /// `AppDatabase.shared`, holding `2 * window + remainder` headers that wait for a
     /// body in one folder (the inbox for the active queue, an archive folder for the
     /// backfill queue), one minute apart counting back from now. Returns their ids
-    /// newest first, and the restore closure the caller runs in `defer`.
-    private func seed(isInInbox: Bool) throws -> (newestFirst: [String], restore: () -> Void) {
+    /// newest first, and the restore closure the caller runs in `defer`. `indexBuilt`: the
+    /// background pass has built the read's index.
+    private func seed(isInInbox: Bool, indexBuilt: Bool = false) throws -> (newestFirst: [String], restore: () -> Void) {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         var config = Configuration()
@@ -52,6 +54,7 @@ struct BodyQueueAdmissionWindowTests {
         let now = Date()
         let count = 2 * Self.window + Self.remainder
         do {
+            if indexBuilt { try pool.write { try SyncEngine.createDeferredIndexes($0) } }
             let newestFirst = try pool.write { db -> [String] in
                 try account.insert(db)
                 try folder.insert(db)
@@ -120,9 +123,9 @@ struct BodyQueueAdmissionWindowTests {
         #expect(afterEveryWindow.isEmpty, "every waiting row was admitted by some refill: \(afterEveryWindow.count) left")
     }
 
-    @Test("ActiveBodyQueue: a refill admits the newest window of waiting inbox bodies, the next refill the next window, until every row was admitted")
-    func activeRefillsAdmitSuccessiveWindows() async throws {
-        let (newestFirst, restore) = try seed(isInInbox: true)
+    @Test("ActiveBodyQueue: a refill admits the newest window of waiting inbox bodies, the next refill the next window, until every row was admitted", arguments: [false, true])
+    func activeRefillsAdmitSuccessiveWindows(indexBuilt: Bool) async throws {
+        let (newestFirst, restore) = try seed(isInInbox: true, indexBuilt: indexBuilt)
         defer { restore() }
         let queue = ActiveBodyQueue()
         await queue.setDispatchSuppressedForTesting(true)
@@ -138,9 +141,9 @@ struct BodyQueueAdmissionWindowTests {
         }
     }
 
-    @Test("BackfillBodyQueue: a refill admits the newest window of waiting bodies, the next refill the next window, until every row was admitted")
-    func backfillRefillsAdmitSuccessiveWindows() async throws {
-        let (newestFirst, restore) = try seed(isInInbox: false)
+    @Test("BackfillBodyQueue: a refill admits the newest window of waiting bodies, the next refill the next window, until every row was admitted", arguments: [false, true])
+    func backfillRefillsAdmitSuccessiveWindows(indexBuilt: Bool) async throws {
+        let (newestFirst, restore) = try seed(isInInbox: false, indexBuilt: indexBuilt)
         defer { restore() }
         let queue = BackfillBodyQueue()
         await queue.setDispatchSuppressedForTesting(true)
@@ -151,6 +154,79 @@ struct BodyQueueAdmissionWindowTests {
             await queue.repopulateFromDatabase()
             let admitted = await queue.queuedItemsForTesting.map(\.headerId)
             // Empty the queue, so the next refill admits from the database alone.
+            await queue.emptyForTesting()
+            return admitted
+        }
+    }
+
+    // MARK: - An account whose emails cannot be downloaded (#1455)
+
+    /// Adds a second account with `count` waiting headers, all older than those `seed` wrote. Returns their
+    /// ids newest first.
+    private func seedOlderAccount(isInInbox: Bool, count: Int) async throws -> [String] {
+        let folderPath = isInInbox ? "INBOX" : "Archive"
+        var account = Account(emailAddress: "older@example.com", displayName: "Older", provider: .imap)
+        account.id = "acc2"
+        var folder = Folder(name: folderPath, path: folderPath, role: isInInbox ? .inbox : .archive, accountId: "acc2")
+        folder.lastKnownUidValidity = 1000
+        let inserted = (account, folder)
+        let newest = Date().addingTimeInterval(-60 * Double(10 * Self.window))
+        return try await AppDatabase.dbPool.write { db in
+            try inserted.0.insert(db)
+            try inserted.1.insert(db)
+            return try (0..<count).map { n in
+                var header = MessageHeader(
+                    messageId: String(n + 1), subject: "Older \(n)", from: "sender@example.com",
+                    fromAddress: "sender@example.com", to: "recipient@example.com",
+                    date: newest.addingTimeInterval(-60 * Double(n)), snippet: "",
+                    folderId: MessageIdentity.folderId(accountId: "acc2", folderPath: folderPath),
+                    accountId: "acc2", folderPath: folderPath, isInInbox: isInInbox)
+                header.headerComplete = true
+                try header.insert(db)
+                return header.id
+            }
+        }
+    }
+
+    /// The first account's bodies never arrive, and it holds more than a window of the newest rows. The other
+    /// account's older rows are admitted all the same, window after window.
+    private func expectOtherAccountProgresses(
+        stuck: [String], older: [String], refill: () async -> [String]
+    ) async throws {
+        let first = await refill()
+        #expect(Set(first) == Set(stuck.prefix(Self.window) + older.prefix(Self.window)),
+                "the first refill holds a window of each account: \(first.count) rows")
+        try await storeBodies(Array(older.prefix(Self.window)))
+        let second = await refill()
+        #expect(Set(second) == Set(stuck.prefix(Self.window) + older.dropFirst(Self.window)),
+                "the next refill holds the other account's next window: \(second.count) rows")
+    }
+
+    @Test("ActiveBodyQueue: an account whose bodies never arrive does not hold back another account's older emails")
+    func activeStuckAccountHoldsNobodyBack() async throws {
+        let (stuck, restore) = try seed(isInInbox: true, indexBuilt: true)
+        defer { restore() }
+        let older = try await seedOlderAccount(isInInbox: true, count: Self.window + Self.remainder)
+        let queue = ActiveBodyQueue()
+        await queue.setDispatchSuppressedForTesting(true)
+        try await expectOtherAccountProgresses(stuck: stuck, older: older) {
+            await queue.repopulateFromDatabase()
+            let admitted = await queue.queuedItemsForTesting.map(\.headerId)
+            await queue.emptyForTesting()
+            return admitted
+        }
+    }
+
+    @Test("BackfillBodyQueue: an account whose bodies never arrive does not hold back another account's older emails")
+    func backfillStuckAccountHoldsNobodyBack() async throws {
+        let (stuck, restore) = try seed(isInInbox: false, indexBuilt: true)
+        defer { restore() }
+        let older = try await seedOlderAccount(isInInbox: false, count: Self.window + Self.remainder)
+        let queue = BackfillBodyQueue()
+        await queue.setDispatchSuppressedForTesting(true)
+        try await expectOtherAccountProgresses(stuck: stuck, older: older) {
+            await queue.repopulateFromDatabase()
+            let admitted = await queue.queuedItemsForTesting.map(\.headerId)
             await queue.emptyForTesting()
             return admitted
         }

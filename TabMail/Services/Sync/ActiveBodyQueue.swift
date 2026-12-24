@@ -37,7 +37,7 @@ actor ActiveBodyQueue {
         let isInInbox: Bool
     }
 
-    /// The SOLE admission query for this queue: the rows that still need a body
+    /// The admission query for this queue before its index is built: the rows that still need a body
     /// fetch, in the order the queue wants them (a window of them; see below). Hoisted into ONE symbol because it
     /// has three consumers that must never diverge — `repopulateFromDatabase`
     /// (launch / foreground / sync recovery), `repopulateOnDrain` (the drain-time
@@ -50,8 +50,10 @@ actor ActiveBodyQueue {
     /// `bodyMetadataOversized = 0` is the quarantine gate — see
     /// `MessageHeader.bodyMetadataOversized` for the full CLEARED enumeration.
     ///
-    /// A refill admits a WINDOW: the newest `SyncConfig.bodyFetchRepopulateLimit`
-    /// pending inbox rows, read through `messageHeader_bodyRepopulateV2` in `date` order
+    /// It runs only until the maintenance pass has built `messageHeader_bodyWaiting`: from then on
+    /// `BodyQueueAdmission.accountWindowSQL` reads the same rows, a window per account (#1455). Until
+    /// then the refill admits ONE window over all accounts: the newest
+    /// `SyncConfig.bodyFetchRepopulateLimit` pending inbox rows, read in `date` order
     /// with no sort, stopping at the limit. A row leaves the predicate once its body is
     /// stored, confirmed empty or quarantined, so the drain-time refill after a window
     /// completes admits the next newest window. The window's cost is accepted as
@@ -65,10 +67,10 @@ actor ActiveBodyQueue {
         LIMIT \(SyncConfig.bodyFetchRepopulateLimit)
         """
 
-    /// Runs `admissionSQL` and maps it to queue items. Synchronous — the caller owns
+    /// Reads the waiting rows (`BodyQueueAdmission.rows`) and maps them to queue items. Synchronous — the caller owns
     /// the `dbPool.read`, so this stays usable from any read the callers already have.
     nonisolated static func admissionItems(_ db: Database) throws -> [Item] {
-        try Row.fetchAll(db, sql: admissionSQL).map { row in
+        try BodyQueueAdmission.rows(db, isInInbox: true, beforeIndexSQL: admissionSQL).map { row in
             Item(
                 headerId: row["id"],
                 accountId: row["accountId"],

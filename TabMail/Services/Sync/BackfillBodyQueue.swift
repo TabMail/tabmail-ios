@@ -22,7 +22,7 @@ actor BackfillBodyQueue {
         let isInInbox: Bool
     }
 
-    /// The SOLE admission query for this queue: the rows that still need a body
+    /// The admission query for this queue before its index is built: the rows that still need a body
     /// fetch, in the order the queue wants them (a window of them; see below). Hoisted into ONE symbol because it
     /// has three consumers that must never diverge — `repopulateFromDatabase`
     /// (launch / foreground / sync recovery), `repopulateOnDrain` (the drain-time
@@ -35,18 +35,19 @@ actor BackfillBodyQueue {
     /// `bodyMetadataOversized = 0` is the quarantine gate — see
     /// `MessageHeader.bodyMetadataOversized` for the full CLEARED enumeration.
     ///
-    /// A refill admits a WINDOW: the newest `SyncConfig.bodyFetchRepopulateLimit`
-    /// pending rows, read through `messageHeader_bodyRepopulateV2` in `date` order with
-    /// no sort, stopping at the limit. A row leaves the predicate once its body is
+    /// It runs only until the maintenance pass has built `messageHeader_bodyWaiting`: from then on
+    /// `BodyQueueAdmission.accountWindowSQL` reads the same rows, a window per account (#1455). Until
+    /// then the refill admits ONE window over all accounts: the newest
+    /// `SyncConfig.bodyFetchRepopulateLimit` pending rows, read in `date` order with no sort,
+    /// stopping at the limit. A row leaves the predicate once its body is
     /// stored, confirmed empty or quarantined, so the drain-time refill after a window
     /// completes admits the next newest window. Before the limit, every refill read and
     /// held every pending row, most of the mailbox during a first backfill. The cost of
     /// the window, accepted as `IOS-BODY-007`: the window moves only as its rows leave
-    /// the predicate. A row of an account with no provider (no host or password, or not
-    /// connected yet) keeps its slot in the window, and a window full of such rows holds
-    /// back the older rows of other accounts; and while
-    /// every row of the window keeps failing, this queue re-admits the same window with a
-    /// fresh retry budget at each drain and the older rows wait until the cause clears.
+    /// the predicate. A row of an account that cannot be downloaded keeps its slot, and
+    /// while every row of an account's window keeps failing, this queue re-admits the same
+    /// rows with a fresh retry budget at each drain and that account's older rows wait until
+    /// the cause clears.
     nonisolated static let admissionSQL = """
         SELECT id, accountId, folderPath, messageId, isInInbox
         FROM messageHeader
@@ -56,10 +57,10 @@ actor BackfillBodyQueue {
         LIMIT \(SyncConfig.bodyFetchRepopulateLimit)
         """
 
-    /// Runs `admissionSQL` and maps it to queue items. Synchronous — the caller owns
+    /// Reads the waiting rows (`BodyQueueAdmission.rows`) and maps them to queue items. Synchronous — the caller owns
     /// the `dbPool.read`, so this stays usable from any read the callers already have.
     nonisolated static func admissionItems(_ db: Database) throws -> [Item] {
-        try Row.fetchAll(db, sql: admissionSQL).map { row in
+        try BodyQueueAdmission.rows(db, isInInbox: false, beforeIndexSQL: admissionSQL).map { row in
             Item(
                 headerId: row["id"],
                 accountId: row["accountId"],
@@ -463,9 +464,9 @@ actor BackfillBodyQueue {
         let t0 = CFAbsoluteTimeGetCurrent()
 
         do {
-            // Single query, the newest window only (`admissionSQL`'s LIMIT); no OFFSET
-            // pagination (OFFSET re-reads all preceding rows). The drain-time refill
-            // admits the next window once this one completes.
+            // The newest window of each account only; no OFFSET pagination (OFFSET
+            // re-reads all preceding rows). The drain-time refill admits the next
+            // windows once these complete.
             let items: [Item] = try await dbPool.read { db in
                 try Self.admissionItems(db)
             }
