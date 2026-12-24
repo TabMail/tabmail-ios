@@ -54,14 +54,15 @@ enum KBPatchApplier {
 
     /// A tool's finished entry as it is stored: one line, also once its ids are decoded. A hidden value that spans lines
     /// or holds an unseen character stays hidden: it is kept as the one line its card shows, under that line's own id
-    /// (one id never stands for two values). With no key to make the id, nothing is saved.
+    /// (one id never stands for two values). The model may write an id in capitals (`PrivacyStoredText.decode`). With no
+    /// key to make the id, nothing is saved.
     static func entryLine(_ text: String, values: PrivacyValues) throws -> PrivacyEncodedText {
         var line = PatchApplierUtils.oneLine(text)
         let entries = try values.entries.map { entry in
             guard entry.value.unicodeScalars.contains(where: { PatchApplierUtils.breaksLine($0) || PatchApplierUtils.isUnseen($0) }) else { return entry }
             let value = PatchApplierUtils.oneLine(entry.value)
             let id = try PrivacyKeyStore.current().id(kind: entry.kind, value: Array(value.utf16))
-            line = line.replacingOccurrences(of: "[\(entry.kind)_\(entry.id)", with: "[\(entry.kind)_\(id)", options: .literal)
+            line = line.replacingOccurrences(of: "[\(entry.kind)_\(entry.id)", with: "[\(entry.kind)_\(id)", options: [.literal, .caseInsensitive])
             return PrivacyValue(kind: entry.kind, id: id, value: value)
         }
         return PrivacyEncodedText(text: line, values: PrivacyValues(entries))

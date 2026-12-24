@@ -43,7 +43,7 @@ struct KBAddTool: AgentTool, Sendable {
         let patchText = "ADD\n\(entry.text)"
 
         // An entry already there needs no card.
-        switch await PromptStore.shared.readBeforeAI(.kb, "kb_add tool", entered: entered) {
+        switch await PromptStore.shared.readToCompare(.kb, "kb_add tool", entered: entered) {
         case .refused(let outcome):
             return KBToolEdit.refusal(outcome) ?? #"{"error": "failed to update knowledge base"}"#
         case .read(let kb):

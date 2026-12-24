@@ -10,6 +10,8 @@
 >   break is a space, and characters nobody sees are dropped, also inside a hidden value, which stays hidden and is
 >   kept as shown under an id of its own. A contact's fields are saved the same way. Entries stored before stay as they
 >   are.
+> - **The web search card says where the switch applies:** in every request, so also when replies are prepared and emails
+>   are written, not only in the chat.
 > - **No card when nothing would change:** an entry already there, or web search already on.
 > - **Reminders have no card.** The app itself writes one line in the chat with the exact text and date saved, removed
 >   or turned off (`AgentUISink.deliverNotice`, `ChatMessage.Role.notice`), never as markdown. Like a card, the line

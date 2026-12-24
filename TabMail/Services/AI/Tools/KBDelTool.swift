@@ -34,7 +34,7 @@ struct KBDelTool: AgentTool, Sendable {
 
         // The entry the statement names, as it reads now.
         let entry: String
-        switch await PromptStore.shared.readBeforeAI(.kb, "kb_del tool", entered: entered) {
+        switch await PromptStore.shared.readToCompare(.kb, "kb_del tool", entered: entered) {
         case .refused(let outcome):
             return KBToolEdit.refusal(outcome) ?? #"{"error": "failed to delete from knowledge base"}"#
         case .read(let kb):

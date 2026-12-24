@@ -175,6 +175,18 @@ struct AskBeforeSavingTests {
         }
     }
 
+    @Test("An id written in capitals gets the new id too when its value spans lines", arguments: Adding.allCases, ["C3D4E5F6A7", "c3D4e5F6a7"])
+    func idInCapitals(adding: Adding, written: String) async throws {
+        try await withTag { tag in
+            let old = PrivacyValue(kind: "CODE", id: "c3d4e5f6a7", value: "part one\npart two")
+            let stored = PrivacyEncodedText(text: "\(tag) opens with [CODE_\(written)]", values: PrivacyValues([old]))
+            let (_, shown) = try await adding.run("\(tag) opens with part one\npart two", stored: stored)
+            let id = try PrivacyKeyStore.current().id(kind: "CODE", value: Array("part one part two".utf16))
+            #expect(lines(tag) == ["- \(adding.start)\(tag) opens with [CODE_\(id)]."])
+            #expect(shown == "\(adding.start)\(tag) opens with part one part two.")
+        }
+    }
+
     @Test("Two hidden values and a link in one entry each keep their place", arguments: Adding.allCases, [
         ("part\ntwo", "part two"), ("one\u{202E} part", "one part"), ("one\r\npart", "one part"),
     ])
@@ -662,7 +674,7 @@ struct AskBeforeSavingTests {
         let (cards, after, declined) = try await webSearch(from: false, to: value, accept: accept)
         #expect(cards.map(\.action) == [.settingTurnOn])
         #expect(cards.first?.text?.title == "Web Search")
-        #expect(cards.first?.text?.text == "Allow AI to search the web when answering")
+        #expect(cards.first?.text?.text == "The assistant can then search the web and read web pages by itself, also when it prepares replies and writes emails.")
         #expect(after == accept)
         #expect(declined == !accept)
     }

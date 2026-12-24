@@ -92,9 +92,10 @@ struct ChangeSettingTool: AgentTool, Sendable {
             }
             let prev = await MainActor.run { UserDefaults.standard.bool(forKey: key) }
             if key == AIService.webSearchEnabledKey, boolVal, !prev {
+                // The switch goes along with every request, not only the chat's: the card says so.
                 let (confirmed, card) = await AgentToolRouter.ActionConfirmation.awaitConfirmation(
                     action: .settingTurnOn,
-                    text: .init(title: "Web Search", text: "Allow AI to search the web when answering"),
+                    text: .init(title: "Web Search", text: "The assistant can then search the web and read web pages by itself, also when it prepares replies and writes emails."),
                     via: invocation.uiSink)
                 guard confirmed else {
                     BackgroundSyncLogger.logDebug("[ChangeSettingTool] User declined")
