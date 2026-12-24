@@ -417,7 +417,8 @@ extension AccountManager {
     /// Drain all queued outbox messages. Also retries pending Sent folder appends
     /// for messages that were sent but whose IMAP APPEND didn't complete.
     ///
-    /// Serial design: picks the oldest ready (past-hold) queued message, sends it,
+    /// Serial design: picks the oldest ready (past-hold) queued message, sends it
+    /// (a send longer than `outboxSendWaitSeconds` continues beside the round),
     /// sleeps `outboxMinSendGapSeconds` (global rate limit), then re-fetches. Per-
     /// iteration re-fetch catches messages whose hold expires during our sleep.
     /// An `attempted` set prevents transient-failure rows from being retried
@@ -494,7 +495,7 @@ extension AccountManager {
             // retry or edit.
 
             NotificationCenter.default.post(name: .backgroundDataDidChange, object: nil)
-            await sendSingleOutboxMessage(current, messageId: messageId)
+            await sendWithinRound(current, messageId: messageId)
             drainedCount += 1
 
             // Rate limit: sleep between sends. Global serial — all accounts
@@ -675,7 +676,25 @@ extension AccountManager {
         }
     }
 
-    /// Send a single outbox message. Called serially from drainOutbox.
+    /// Starts one claimed message's send and waits for it at most `outboxSendWaitSeconds`; a longer send continues
+    /// by itself while the round goes on. A cancelled round stops waiting and leaves the send alone.
+    private func sendWithinRound(_ message: OutboxMessage, messageId: String) async {
+        liveOutboxSends.insert(message.id)
+        let (waiting, goOn) = AsyncStream<Void>.makeStream()
+        Task {
+            await sendSingleOutboxMessage(message, messageId: messageId)
+            liveOutboxSends.remove(message.id)
+            goOn.finish()
+        }
+        let limit = Task {
+            try? await Task.sleep(for: .seconds(outboxSendWaitSeconds))
+            goOn.finish()
+        }
+        for await _ in waiting {}
+        limit.cancel()
+    }
+
+    /// Send a single outbox message. Started one after the other by drainOutbox (`sendWithinRound`).
     /// Errors are self-contained: transient failures leave the row as .queued
     /// (retry on next drain), permanent failures increment retryCount and
     /// eventually flip to .failed (user-visible, manual retry).
@@ -1347,6 +1366,8 @@ extension AccountManager {
     /// Drain pending Sent folder appends — messages that were sent via SMTP but whose
     /// IMAP APPEND to the Sent folder didn't complete (crash, connection drop, etc.).
     private func drainPendingSentAppends(reachable: (String) -> Bool) async {
+        // Taken before the read: a send started by an earlier round files its own copy.
+        let live = liveOutboxSends
         let pendingMessages: [OutboxMessage]
         do {
             pendingMessages = try await dbPool.read { db in
@@ -1363,7 +1384,7 @@ extension AccountManager {
         guard !pendingMessages.isEmpty else { return }
         BackgroundSyncLogger.logDebug("[Outbox] Retrying \(pendingMessages.count) pending Sent folder appends")
 
-        for msg in pendingMessages where reachable(msg.accountId) {
+        for msg in pendingMessages where reachable(msg.accountId) && !live.contains(msg.id) {
             guard let queue = workQueues[msg.accountId] else {
                 BackgroundSyncLogger.logDebug("[Outbox] No provider for \(msg.accountId) — skipping sent append")
                 continue
@@ -1967,13 +1988,13 @@ extension AccountManager {
     /// just claimed and put on the SMTP wire (which must NOT be). `sentAt` does
     /// not separate them — it is stamped only AFTER `provider.send()` returns,
     /// so an in-flight send carries `sentAt == nil` exactly like residue.
-    /// `isDrainingOutbox` is the only thing that separates them: `drainOutbox`
-    /// sets it synchronously, holds it for the whole drain and `await`s
-    /// `sendSingleOutboxMessage` inside that hold (its loop is that function's
-    /// only production caller — the sole other reference is a `#if DEBUG`
-    /// seam), and the NSE never sends.
+    /// Two things together separate them. `isDrainingOutbox`: `drainOutbox` sets
+    /// it synchronously and holds it for the whole round, so no message is
+    /// claimed while this function holds it. `liveOutboxSends`: a send can
+    /// outlast its round (`sendWithinRound`), and its message is in this set
+    /// until it has written its result. The NSE never sends.
     ///
-    /// So the latch is what AUTHORISES the reset, and an authorising latch has
+    /// So the latch and the set are what AUTHORISE the reset, and an authorising latch has
     /// to be observed no later than the write it authorises. Observing it and
     /// then suspending is not enough: `reconcileOutbox`'s first statement is an
     /// `await dbPool.read`, `AccountManager` is an actor, and
@@ -2027,6 +2048,8 @@ extension AccountManager {
     /// `isDrainingOutbox` across all of it and release it before the trailing
     /// drain; the classification and its writes are otherwise unchanged.
     private func performOutboxReconciliation() async {
+        // Taken before the read: a live send that ends during it has written its own result.
+        let live = liveOutboxSends
         let stale: [OutboxMessage]
         do {
             stale = try await dbPool.read { db in
@@ -2038,7 +2061,7 @@ extension AccountManager {
             return
         }
 
-        for message in stale {
+        for message in stale where !live.contains(message.id) {
             if message.sentAt != nil, message.appendedToSent {
                 await finalizeOutboxMessage(message)
             } else if message.sentAt == nil {

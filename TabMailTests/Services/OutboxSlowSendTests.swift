@@ -1,0 +1,190 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+import Foundation
+import GRDB
+import Synchronization
+import Testing
+@testable import TabMail
+
+/// A send has no limit as a whole (#2167), so one can take minutes.
+///
+/// THE SYSTEM PROPERTY: such a send holds up no other message for longer than `SyncConfig.outboxSendWaitSeconds`,
+/// and it still goes out once and is filed once, whatever else starts a round or a clean-up meanwhile.
+@Suite("Outbox: a slow send holds up nothing", .serialized, .processGlobalState)
+struct OutboxSlowSendTests {
+    /// Short, so a round goes on at once; the real value is pinned below.
+    private static let wait: TimeInterval = 0.3
+    /// Well past what three quick sends with their gaps need, for the build that never goes on.
+    private static let deadline: TimeInterval = 20
+
+    private struct Fixture {
+        let pool: DatabasePool
+        let first: Account, second: Account
+        let mail = MockEmailProvider(), otherMail = MockEmailProvider()
+
+        func queue(_ subject: String, on account: Account, age: TimeInterval) throws -> String {
+            var message = OutboxMessage(
+                accountId: account.id, draft: DraftMessage(to: ["recipient@example.com"], subject: subject, body: "Body"))
+            message.createdAt = Date().addingTimeInterval(-age)
+            message.holdUntil = Date().addingTimeInterval(-age)
+            let row = message
+            try pool.writeWithoutTransaction { try row.insert($0) }
+            return row.id
+        }
+
+        func row(_ id: String) throws -> OutboxMessage? {
+            try pool.unsafeRead { try OutboxMessage.fetchOne($0, key: id) }
+        }
+
+        func expectEventually(
+            _ comment: Comment, sourceLocation: SourceLocation = #_sourceLocation, _ condition: () async throws -> Bool
+        ) async throws {
+            let end = Date().addingTimeInterval(OutboxSlowSendTests.deadline)
+            var holds = try await condition()
+            while !holds, Date() < end {
+                try await Task.sleep(for: .milliseconds(20))
+                holds = try await condition()
+            }
+            #expect(holds, comment, sourceLocation: sourceLocation)
+        }
+    }
+
+    private static func withAccounts(_ body: (Fixture) async throws -> Void) async throws {
+        let (pool, dir, previous) = try FolderEpochTestFixture.makeAppDB()
+        defer { InstalledTestDatabaseLifetime.finish(previous: previous, pool: pool, directory: dir) }
+        let fixture = Fixture(
+            pool: pool,
+            first: try FolderEpochTestFixture.makeAccount(
+                id: "slow-\(UUID().uuidString.prefix(8).lowercased())", provider: .imap, pool: pool),
+            second: try FolderEpochTestFixture.makeAccount(
+                id: "slow-\(UUID().uuidString.prefix(8).lowercased())", provider: .imap, pool: pool))
+        try #require(await OutboxDrainLatch.waitForClear(), "an earlier drain still owns the outbox")
+        await AccountManager.shared.setOutboxSendWaitForTesting(wait)
+        try await TestProviderRegistry.withRegisteredProvider(accountId: fixture.first.id, provider: fixture.mail) {
+            try await TestProviderRegistry.withRegisteredProvider(accountId: fixture.second.id, provider: fixture.otherMail) {
+                try await body(fixture)
+            }
+        }
+        try #require(await OutboxDrainLatch.waitForClear(), "the last send never ended")
+        await AccountManager.shared.setOutboxSendWaitForTesting(SyncConfig.outboxSendWaitSeconds)
+    }
+
+    /// Holds only the first call; every later one passes.
+    private static func holdFirstCall(until gate: OneShotGate, reached: OneShotGate) -> @Sendable () async -> Void {
+        let calls = CallCounter()
+        return {
+            guard calls.next() == 1 else { return }
+            reached.open()
+            await gate.wait()
+        }
+    }
+
+    private final class CallCounter: Sendable {
+        private let count = Mutex(0)
+        func next() -> Int { count.withLock { $0 += 1; return $0 } }
+    }
+
+    @Test("Messages behind a send that hangs go out, on its account and another; it goes out once, however often the app returns")
+    func slowSendHoldsUpNoOther() async throws {
+        try await Self.withAccounts { fixture in
+            let answer = OneShotGate(), onTheWire = OneShotGate()
+            await fixture.mail.setSendHook(Self.holdFirstCall(until: answer, reached: onTheWire))
+            defer { answer.open() }
+            let big = try fixture.queue("Big", on: fixture.first, age: 30)
+            let small = try fixture.queue("Small", on: fixture.first, age: 20)
+            let other = try fixture.queue("Other", on: fixture.second, age: 10)
+
+            let started = Date()
+            let round = Task { await AccountManager.shared.drainOutbox() }
+            await onTheWire.wait()
+            try await fixture.expectEventually("a message waited for the hanging one") { try fixture.row(small) == nil && fixture.row(other) == nil }
+            #expect(await fixture.mail.sentDrafts.map(\.subject) == ["Big", "Small"])
+            #expect(await fixture.otherMail.sentDrafts.map(\.subject) == ["Other"])
+            #expect(Date().timeIntervalSince(started) >= 2 * SyncConfig.outboxMinSendGapSeconds,
+                    "the gap between two sends was lost")
+            // The round itself ends too: the poll, a start and the network monitor wait for it.
+            try await fixture.expectEventually("not in time") { await !AccountManager.shared.isDrainingOutbox }
+
+            for _ in 0..<3 {
+                await AccountManager.shared.reconcileOutboxOnForeground()
+                #expect(try fixture.row(big)?.outboxStatus == .sending, "a send on the wire was put back")
+            }
+            #expect(await fixture.mail.sentDrafts.count == 2, "the hanging message was sent a second time")
+            #expect(!AccountManager.shared.discardOutboxMessageConfirmed(big))
+
+            answer.open()
+            try await fixture.expectEventually("the slow send was never finished") { try fixture.row(big) == nil }
+            await round.value
+            #expect(await fixture.mail.sentDrafts.count == 2)
+            #expect(await fixture.mail.appendedToSent.map(\.draft.subject).sorted() == ["Big", "Small"])
+        }
+    }
+
+    @Test("A sent message whose Sent copy is still being filed is filed once")
+    func slowSentCopyIsFiledOnce() async throws {
+        try await Self.withAccounts { fixture in
+            let answer = OneShotGate(), filing = OneShotGate()
+            await fixture.mail.setAppendHook(Self.holdFirstCall(until: answer, reached: filing))
+            defer { answer.open() }
+            let big = try fixture.queue("Big", on: fixture.first, age: 30)
+            let round = Task { await AccountManager.shared.drainOutbox() }
+            await filing.wait()
+            try await fixture.expectEventually("not in time") { await !AccountManager.shared.isDrainingOutbox }
+            await AccountManager.shared.reconcileOutboxOnForeground()
+            #expect(await fixture.mail.appendedToSent.count == 1, "the Sent copy was filed a second time")
+
+            answer.open()
+            try await fixture.expectEventually("not in time") { try fixture.row(big) == nil }
+            await round.value
+            #expect(await fixture.mail.sentDrafts.count == 1)
+        }
+    }
+
+    @Test("A slow send that fails after its round went on is tried again by the next round")
+    func slowFailureIsTriedAgain() async throws {
+        try await Self.withAccounts { fixture in
+            let answer = OneShotGate(), onTheWire = OneShotGate()
+            await fixture.mail.setSendHook(Self.holdFirstCall(until: answer, reached: onTheWire))
+            await fixture.mail.setSendThrows(URLError(.networkConnectionLost))
+            defer { answer.open() }
+            let big = try fixture.queue("Big", on: fixture.first, age: 30)
+            await AccountManager.shared.drainOutbox()
+            answer.open()
+            try await fixture.expectEventually("not in time") { try fixture.row(big)?.outboxStatus == .queued }
+            #expect(try fixture.row(big)?.retryCount == 0)
+
+            await fixture.mail.setSendThrows(nil)
+            try #require(await OutboxDrainLatch.waitForClear())
+            await AccountManager.shared.drainOutbox()
+            #expect(try fixture.row(big) == nil)
+            #expect(await fixture.mail.sentDrafts.count == 2)
+        }
+    }
+
+    @Test("A round that is cancelled ends at once; the send it started goes on")
+    func cancelledRoundLeavesTheSend() async throws {
+        try await Self.withAccounts { fixture in
+            await AccountManager.shared.setOutboxSendWaitForTesting(Self.deadline * 10)
+            let answer = OneShotGate(), onTheWire = OneShotGate()
+            await fixture.mail.setSendHook(Self.holdFirstCall(until: answer, reached: onTheWire))
+            defer { answer.open() }
+            let big = try fixture.queue("Big", on: fixture.first, age: 30)
+            let round = Task { await AccountManager.shared.drainOutbox() }
+            await onTheWire.wait()
+            round.cancel()
+            try await fixture.expectEventually("not in time") { await !AccountManager.shared.isDrainingOutbox }
+            #expect(try fixture.row(big)?.outboxStatus == .sending)
+            answer.open()
+            try await fixture.expectEventually("the cancelled round took its send with it") { try fixture.row(big) == nil }
+            #expect(await fixture.mail.sentDrafts.count == 1)
+        }
+    }
+
+    @Test("A round waits 30 seconds for one send, as long as a send could take when it had a limit")
+    func theRealWait() async {
+        #expect(SyncConfig.outboxSendWaitSeconds == 30)
+        #expect(await AccountManager.shared.outboxSendWaitSeconds == SyncConfig.outboxSendWaitSeconds)
+    }
+}

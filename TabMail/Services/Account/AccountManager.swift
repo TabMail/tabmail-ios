@@ -1428,6 +1428,19 @@ actor AccountManager {
     /// Guard for outbox drain (used by AccountManagerOutbox).
     var isDrainingOutbox = false
 
+    /// The Outbox messages this app run is sending right now, from the claim until the Sent copy is filed. A
+    /// send can outlast the round that started it (`sendWithinRound`), so only this tells a message on the wire
+    /// from one an ended app left at `sending`: a round and `reconcileOutbox` never touch these.
+    var liveOutboxSends: Set<String> = []
+
+    /// How long a round waits for one send before it goes on (`SyncConfig.outboxSendWaitSeconds`).
+    private(set) var outboxSendWaitSeconds = SyncConfig.outboxSendWaitSeconds
+
+    #if DEBUG
+    func setOutboxSendWaitForTesting(_ seconds: TimeInterval) { outboxSendWaitSeconds = seconds }
+    var outboxIsIdleForTesting: Bool { !isDrainingOutbox && liveOutboxSends.isEmpty }
+    #endif
+
     /// Guard for calendar operation queue drain (used by AccountManagerCalendarQueue).
     var isDrainingCalendar = false
 

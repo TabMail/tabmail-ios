@@ -836,6 +836,10 @@ enum SyncConfig {
     /// Task.sleep between iterations — no per-account tracking needed.
     /// 3s ≈ 20/min peak, below every provider's anti-abuse threshold.
     static let outboxMinSendGapSeconds: TimeInterval = 3
+    /// How long an Outbox round waits for one send before it goes on to the next message; the send continues by
+    /// itself. A send has no limit as a whole (#2167): a big message, or a server slow to answer, must not hold
+    /// up the other messages, or the sync passes that wait for the round.
+    static let outboxSendWaitSeconds: TimeInterval = 30
 
     /// Hard cap on recipient count (To + Cc + Bcc total) in a single compose.
     /// Below every major provider's per-message recipient cap.

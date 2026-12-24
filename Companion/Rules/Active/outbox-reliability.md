@@ -29,7 +29,10 @@ Added after the line beginning "9. **Auto-retry then escalate** ":
    Since #2167 a send has a limit per step and none as a whole: 60 s each for the greeting, `EHLO` and `STARTTLS`
    (`SyncConfig.smtpConnectionStepTimeoutSeconds`), SwiftMail's RFC 5321 limits after that (3 minutes per 64 KB,
    10 minutes for the last answer). Never put a limit around the whole send: it ends a big message or a slow
-   server's answer, and the next try delivers the message twice.
+   server's answer, and the next try delivers the message twice. A round waits for one send at most
+   `SyncConfig.outboxSendWaitSeconds` (30 s), then sends the next message while the slow send continues
+   (`AccountManager.sendWithinRound`), so no send holds up the others or a sync pass. `liveOutboxSends` names the
+   messages being sent: anything that resets a `sending` row or files a Sent copy skips them.
 <!-- COMPANION-CURRENT-NOTE-END -->
 ## Outbox Reliability Rules
 

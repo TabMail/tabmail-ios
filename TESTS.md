@@ -1828,7 +1828,10 @@ words repeat the TLS-floor token) is a refused connection: `OutboxServerReplyTes
 of EHLO and of STARTTLS through the same drain, which ends Failed with the server's words, a 421 at each step, which
 stays queued, a server that stops answering at the greeting, EHLO, STARTTLS or the handshake (short limits, SwiftMail's
 own time-out texts), which ends Failed after three tries, and a Retry, which has three tries again.
-`IMAPSendTimeLimitTests` holds an answer for 31 seconds, longer than any limit on a whole send used to be: it is sent. A server that offers
+`IMAPSendTimeLimitTests` holds an answer for 31 seconds, longer than any limit on a whole send used to be: it is sent. `OutboxSlowSendTests` holds a
+send (and, in one case, the filing of its Sent copy) open past the round's wait: the messages behind it go out on its account and on
+another, repeated returns to the app neither send nor file it again, a cancelled round leaves it running, and one that fails later goes
+out with the next round. A server that offers
 `starttls` in lower case is asked for STARTTLS. The stored error text is checked word for word, and
 `FakeSMTPServer.bytesAfterSTARTTLS` shows that after every accepted STARTTLS the client sent only a TLS
 handshake record, never a plain-text AUTH or MAIL FROM. `startTLSUpgradeFailureClassification` pins

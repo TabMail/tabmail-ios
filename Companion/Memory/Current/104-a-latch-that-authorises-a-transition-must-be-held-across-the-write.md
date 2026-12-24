@@ -1,3 +1,9 @@
+<!-- COMPANION-CURRENT-NOTE-BEGIN -->
+**Amended 2026-12-24 (#2167): the latch alone no longer separates a live send from residue.** A send can outlast the round that
+started it, so `reconcileOutbox` and `drainPendingSentAppends` also skip `liveOutboxSends`. The set is read BEFORE the
+database read, under the held latch: a live send that ends during the read has written its own result, which a stale
+snapshot must not overwrite. No send can start meanwhile, because claims need the latch.
+<!-- COMPANION-CURRENT-NOTE-END -->
 ## A latch that AUTHORISES a state transition must be HELD across the write that performs it — reading it and then `await`ing proves nothing (2026-08-04)
 
 **This is a CLASS, not a call site.** Any code shaped like
