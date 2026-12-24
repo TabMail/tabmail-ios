@@ -46,6 +46,17 @@ existed in shipped v1.6.38; the broader ingress and disposition census closed th
    the completion boundary, Discard explicitly drops the work and Cancel keeps the compose open.
 7. The boundary does not widen message identity, provider address, body fetch or attachment fetch
    authority. IOS-BODY-001 through IOS-BODY-005 remain accepted/forward-fix-only as registered.
+8. No wait is without an end the user can choose (2026-12-24, #2125): a photo fetched from iCloud, or a
+   forwarded email's attachment, may never land. Save waits `ChatViewConfig.newEmailPhotoWaitSeconds`,
+   then ends its attempt and asks: "Save without them" or "Stay". In place of Send, "Preparing
+   attachments…" becomes a button after the same time and asks: "Remove them" (nothing is sent, Send is
+   back) or "Keep waiting". The question (`ComposeLoadingQuestion`) names forwarded files. What the user
+   leaves out settles in the gate at once (`leaveOutLoading`) and does not join the email when it lands.
+   If everything lands first, the question closes by itself and the Save goes on once it has left the
+   screen: a Save can fail at once, and its alert over a closing one closes the card. If something fails
+   first, the question stays and the failure is reported once it is answered: an alert that replaced the
+   open one closed the whole card. Nothing is left out
+   without a tap. Agent autosave still waits until everything settles.
 
 **Rationale.** Completeness cannot be inferred from the current array length because the original
 expected set lives in asynchronous work, not in the draft row. One explicit completion authority
@@ -60,8 +71,8 @@ bounded-concurrent fetch behavior.
   terminal action cannot race a running agent edit or another Save/Send disposition.
 - Closing while attachment preparation is unsettled cannot silently discard the selected intention,
   and a slow or hung provider does not remove the user's explicit Discard/Cancel escape paths.
-- Save or autosave can wait for the slowest provider fetch (including its existing timeout ceiling).
-  This is visible/retained work, not a dropped intention.
+- Autosave can wait for the slowest provider fetch (including its existing timeout ceiling), and so can
+  Save when the user chooses to stay. This is visible/retained work, not a dropped intention.
 - An acknowledged fetch failure can still lead to a deliberately incomplete draft if the user ignores
   the warning and retries without replacing the file; that outcome is no longer silent.
 - Copy-on-write attachment staging now also covers agent autosave, increasing bounded temporary disk

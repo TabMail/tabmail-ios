@@ -591,16 +591,8 @@ final class ChatNewThreadModel: Hashable {
         leavesOutLoadingPhotos = true
     }
 
-    /// Whether every picked photo has landed or failed within `seconds`. A photo fetched from
-    /// iCloud can take minutes, or never land.
+    /// Whether every picked photo has landed or failed within `seconds`.
     func photosSettle(within seconds: TimeInterval = ChatViewConfig.newEmailPhotoWaitSeconds) async -> Bool {
-        guard carryGate.outstanding > 0 else { return true }
-        let gate = carryGate
-        do {
-            try await withTimeout(seconds: seconds) { await gate.waitUntilSettled() }
-            return true
-        } catch {
-            return false
-        }
+        await carryGate.settles(within: seconds)
     }
 }
