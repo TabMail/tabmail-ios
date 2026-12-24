@@ -20,8 +20,8 @@ and the chat said "queued", which reads as done. Sending it again after a lost a
    10 seconds ends. If the calendar doesn't show the change, or can't be read, the row stays, and the next drain reads
    once more and decides: the inbox then says that it was made, or that the calendar doesn't show it. No new timer.
 4. **What counts as there:** a delete: the event is gone or cancelled. An edit: every value it asked for
-   (`CalendarToolHelpers.shows`). A new event: the id the app sent it with (`CalendarProvider.createdEventId`): the
-   event's own id on Google, its file on CalDAV, `transactionId` on Outlook, which Graph can't filter by, so the events that
+   (`CalendarToolHelpers.shows`). A new event: the id the app sent it with (`CalendarProvider.createdEventId`; the
+   assistant's Google calendar: ADR-IOS-131): the event's own id on Google, its file on CalDAV, `transactionId` on Outlook, which Graph can't filter by, so the events that
    start from one day before to eight days after its start are listed and compared.
 5. **Behind a change that isn't settled nothing new is sent** on that account. If an earlier change turns out to be there
    and the new one asks for the same (another new event, or the same change to the same event), it isn't sent either: the

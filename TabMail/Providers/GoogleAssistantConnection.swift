@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import Foundation
+import Synchronization
 
 /// What the assistant may do in a Google account. The value is Google's name for the permission. Sending
 /// is not among them.
@@ -35,6 +36,8 @@ enum GoogleAssistantError: Error, Equatable {
     case refused(Int)
     /// The server answered that the tool failed. Nothing is known about why.
     case toolFailed
+    /// The server answered that the calendar has no such event, or has it no more.
+    case eventNotFound
     /// The server asked the user to confirm, and the user said no or gave no answer. Nothing was changed.
     case declined
     /// The server asked in a form the app can't show, or asked again after the answer. Nothing was changed.
@@ -126,6 +129,8 @@ struct GoogleAssistantConnection: Sendable {
     }
 
     static let protocolVersion = "2026-07-28"
+    /// What the calendar server says of an event that was deleted or never was (measured 2026-12-23).
+    static let eventNotFound = "The requested event could not be found or has been deleted."
 
     /// Follows no redirect, so the token reaches no other address, and keeps no cache and no cookies.
     static let session = makeSession(.ephemeral)
@@ -146,38 +151,98 @@ struct GoogleAssistantConnection: Sendable {
     /// answer, or when the caller no longer wants the change; then nothing more is sent.
     typealias Ask = @Sendable (GoogleQuestion) async -> String?
 
-    /// The tool's result. `arguments` are the values of this one call. A read can be asked about too: a
-    /// company can set that for its accounts.
-    func call(_ tool: Tool, arguments: [String: JSONValue], ask: Ask) async throws -> JSONValue {
-        var result = try await exchange(tool, id: 1, .init(name: tool.rawValue, arguments: arguments))
-        if result.asks {
-            guard let question = GoogleQuestion(result.inputRequests) else { throw GoogleAssistantError.cannotAsk }
-            let choice = await ask(question)
-            try Task.checkCancellation()
-            guard let choice, question.choices.contains(where: { $0.id == choice }) else {
-                throw GoogleAssistantError.declined
-            }
-            let answer = Request.Params(
-                name: tool.rawValue, arguments: arguments,
-                inputResponses: .dictionary([GoogleQuestion.key: .dictionary([
-                    "action": .string("accept"),
-                    "content": .dictionary([GoogleQuestion.key: .string(choice)]),
-                ])]),
-                requestState: result.requestState)
-            // A no is a no whatever comes back, or doesn't.
-            if choice == GoogleQuestion.declineId {
-                _ = try? await exchange(tool, id: 2, answer)
-                throw GoogleAssistantError.declined
-            }
-            result = try await exchange(tool, id: 2, answer)
-            if result.asks { throw GoogleAssistantError.cannotAsk }
+    /// What a tool gave back, and the server's own time then.
+    struct Completed: Sendable {
+        let value: JSONValue
+        let serverTime: Date?
+    }
+
+    enum Reply: Sendable {
+        case completed(Completed)
+        /// Nothing was changed yet. The call goes on only with `answer` or `decline`.
+        case asks(OpenQuestion)
+    }
+
+    /// A question of Google's and the call it belongs to. It is answered once, and only this running app can do
+    /// that: what Google wants back with the answer can't be read from outside.
+    final class OpenQuestion: Sendable {
+        let question: GoogleQuestion
+        let tool: Tool
+        fileprivate let arguments: [String: JSONValue]
+        fileprivate let requestState: String?
+        private let isAnswered = Mutex(false)
+
+        fileprivate init(_ question: GoogleQuestion, tool: Tool, arguments: [String: JSONValue], requestState: String?) {
+            self.question = question
+            self.tool = tool
+            self.arguments = arguments
+            self.requestState = requestState
         }
-        if result.isError == true { throw GoogleAssistantError.toolFailed }
-        guard let value = result.value else { throw GoogleAssistantError.unreadableAnswer }
-        return value
+
+        /// Whether this is the first answer.
+        fileprivate func take() -> Bool {
+            isAnswered.withLock { answered in
+                defer { answered = true }
+                return !answered
+            }
+        }
+    }
+
+    /// The tool's result, with `ask` showing a question that comes first. `arguments` are the values of this one
+    /// call. A read can be asked about too: a company can set that for its accounts.
+    func call(_ tool: Tool, arguments: [String: JSONValue], ask: Ask) async throws -> Completed {
+        switch try await start(tool, arguments: arguments) {
+        case .completed(let completed): return completed
+        case .asks(let open):
+            let choice = await ask(open.question)
+            try Task.checkCancellation()
+            guard let choice else { throw GoogleAssistantError.declined }
+            if choice == GoogleQuestion.declineId {
+                await decline(open)
+                throw GoogleAssistantError.declined
+            }
+            return try await answer(open, choice: choice)
+        }
+    }
+
+    /// The first request of a call.
+    func start(_ tool: Tool, arguments: [String: JSONValue]) async throws -> Reply {
+        let result = try await exchange(tool, id: 1, .init(name: tool.rawValue, arguments: arguments))
+        guard result.asks else { return .completed(try result.completed()) }
+        guard let question = GoogleQuestion(result.inputRequests) else { throw GoogleAssistantError.cannotAsk }
+        return .asks(OpenQuestion(question, tool: tool, arguments: arguments, requestState: result.requestState))
+    }
+
+    /// Sends the call `open` belongs to again, with a choice the user tapped. A no is no choice here (`decline`),
+    /// nor is one Google didn't offer: nothing is sent then.
+    func answer(_ open: OpenQuestion, choice: String) async throws -> Completed {
+        guard choice != GoogleQuestion.declineId, open.question.choices.contains(where: { $0.id == choice }) else {
+            throw GoogleAssistantError.declined
+        }
+        // An earlier answer may have made the change.
+        guard open.take() else { throw GoogleAssistantError.unreadableAnswer }
+        let result = try await respond(open, choice: choice)
+        if result.asks { throw GoogleAssistantError.cannotAsk }
+        return try result.completed()
+    }
+
+    /// Tells Google "Don't allow", if it offered that. A no is a no whatever comes back, or doesn't.
+    func decline(_ open: OpenQuestion) async {
+        guard open.question.choices.contains(where: { $0.id == GoogleQuestion.declineId }), open.take() else { return }
+        _ = try? await respond(open, choice: GoogleQuestion.declineId)
     }
 
     /// The answer to a question is a request of its own, so it needs another `id` than the call it belongs to.
+    private func respond(_ open: OpenQuestion, choice: String) async throws -> Answer.ToolResult {
+        try await exchange(open.tool, id: 2, .init(
+            name: open.tool.rawValue, arguments: open.arguments,
+            inputResponses: .dictionary([GoogleQuestion.key: .dictionary([
+                "action": .string("accept"),
+                "content": .dictionary([GoogleQuestion.key: .string(choice)]),
+            ])]),
+            requestState: open.requestState))
+    }
+
     private func exchange(_ tool: Tool, id: Int, _ params: Request.Params) async throws -> Answer.ToolResult {
         let body = try JSONEncoder().encode(Request(id: id, params: params))
         var result = try await send(tool, body: body, token: accessToken(tool.permission, false))
@@ -189,8 +254,11 @@ struct GoogleAssistantConnection: Sendable {
         guard let answer = Self.answer(in: data) else { throw GoogleAssistantError.unreadableAnswer }
         if let error = answer.error { throw GoogleAssistantError.refused(error.code) }
         // An older server names no kind. One the app doesn't know is no result: the change isn't reported as made, but it may have been.
-        guard let toolResult = answer.result, [nil, "complete", "input_required"].contains(toolResult.resultType) else {
+        guard var toolResult = answer.result, [nil, "complete", "input_required"].contains(toolResult.resultType) else {
             throw GoogleAssistantError.unreadableAnswer
+        }
+        toolResult.serverTime = result.serverDate.flatMap {
+            FixedDateFormat.formatter("EEE, dd MMM yyyy HH:mm:ss zzz", timeZone: .gmt).date(from: $0)
         }
         return toolResult
     }
@@ -250,16 +318,30 @@ struct GoogleAssistantConnection: Sendable {
             /// The question, and what the server wants back with the answer.
             let inputRequests: JSONValue?
             let requestState: String?
+            /// When the server answered, by its own clock. Not part of the body.
+            var serverTime: Date?
+
+            private enum CodingKeys: String, CodingKey {
+                case resultType, isError, structuredContent, content, inputRequests, requestState
+            }
 
             var asks: Bool { resultType == "input_required" }
 
             struct Content: Decodable { let text: String? }
 
-            /// The structured result, or else the text one, which is the same as JSON.
-            var value: JSONValue? {
-                if let structuredContent { return structuredContent }
-                let text = (content ?? []).compactMap(\.text).joined(separator: "\n")
-                return try? JSONDecoder().decode(JSONValue.self, from: Data(text.utf8))
+            private var text: String { (content ?? []).compactMap(\.text).joined(separator: "\n") }
+
+            /// The structured result, or else the text one, which is the same as JSON. Of an error's text only
+            /// Google's one sentence for an event that isn't there is understood; no text leaves here.
+            func completed() throws -> Completed {
+                if isError == true {
+                    let isGone = text.trimmingCharacters(in: .whitespacesAndNewlines) == GoogleAssistantConnection.eventNotFound
+                    throw isGone ? GoogleAssistantError.eventNotFound : .toolFailed
+                }
+                guard let value = structuredContent ?? (try? JSONDecoder().decode(JSONValue.self, from: Data(text.utf8))) else {
+                    throw GoogleAssistantError.unreadableAnswer
+                }
+                return Completed(value: value, serverTime: serverTime)
             }
         }
     }

@@ -312,7 +312,7 @@ actor ExchangeCalendarProvider: CalendarProvider {
     /// The event that carries `clientId` as its `transactionId` (`createEventJSON`). Graph can't filter
     /// by that property, so the events and series that start around `start` are listed and compared. A
     /// series starts on the first day its rule names, which can be days after the start asked for.
-    func createdEventId(calendarId: String = "primary", clientId: String, start: Date) async throws -> String? {
+    func createdEventId(calendarId: String = "primary", event: GCalEventInput, start: Date, askedAt: Date) async throws -> String? {
         struct Created: Decodable { let id: String; let transactionId: String? }
         let calPath = calendarId == "primary"
             ? "" : "/calendars/\(try Self.encodedGraphPathSegment(calendarId, context: "Graph calendar id"))"
@@ -325,7 +325,7 @@ actor ExchangeCalendarProvider: CalendarProvider {
             path: "\(calPath)/events?$top=\(ExchangeCalendarConfig.listPageSize)&$select=id,transactionId&$filter=\(filter)",
             logLabel: "createdEventId"
         ) { (page: [Created]) in
-            id = page.first { $0.transactionId == clientId }?.id
+            id = page.first { $0.transactionId != nil && $0.transactionId == event.id }?.id
             return id != nil
         }
         return id

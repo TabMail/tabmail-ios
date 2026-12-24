@@ -100,9 +100,9 @@ protocol CalendarProvider: Sendable {
     /// read that fails for another reason throws. Default: refused, as `splitSeries` is.
     func eventExists(calendarId: String, eventId: String) async throws -> Bool
 
-    /// The id of the event this app created with its own id `clientId` (`GCalEventInput.id`), starting
-    /// around `start`, or nil when the calendar doesn't have it. Default: the event of that very id.
-    func createdEventId(calendarId: String, clientId: String, start: Date) async throws -> String?
+    /// The id of the event this app asked for with `event` at `askedAt`, starting around `start`, or nil
+    /// when the calendar doesn't have it. Default: the event of the app's own id (`GCalEventInput.id`).
+    func createdEventId(calendarId: String, event: GCalEventInput, start: Date, askedAt: Date) async throws -> String?
 
     /// Finish the split `record` names: write what `splitSeries` writes after its record, the
     /// carry of the changed occurrences (when `record.mode` carries, #563) and then the cap, with
@@ -1846,14 +1846,7 @@ actor GoogleCalendarProvider: CalendarProvider {
         zone: TimeZone,
         naming named: String?
     ) async throws -> (id: String, instance: GCalEvent) {
-        guard let centerDate = RecurrenceOccurrenceResolver.windowCenter(recurrenceId: recurrenceId, zone: zone) else {
-            throw CalendarProviderError.notSupported(
-                "Invalid recurrence_id '\(recurrenceId)' — expected naive ISO8601 (e.g. '2026-05-20T17:00:00') or a date (e.g. '2026-05-20')."
-            )
-        }
-        let windowSeconds: TimeInterval = 25 * 60 * 60
-        let minDate = centerDate.addingTimeInterval(-windowSeconds)
-        let maxDate = centerDate.addingTimeInterval(windowSeconds)
+        let (minDate, maxDate) = try Self.occurrenceWindow(recurrenceId: recurrenceId, zone: zone)
         let rfc3339 = ISO8601DateFormatter()
         rfc3339.formatOptions = [.withInternetDateTime]
         let timeMin = rfc3339.string(from: minDate)
@@ -1865,8 +1858,26 @@ actor GoogleCalendarProvider: CalendarProvider {
             path: "/calendars/\(calendarId)/events/\(masterId)/instances?timeMin=\(encodedTimeMin)&timeMax=\(encodedTimeMax)"
         )
         let resp = try JSONDecoder().decode(GCalEventListResponse.self, from: data)
-        let items = resp.items ?? []
+        return try Self.selectOccurrence(
+            in: resp.items ?? [], masterId: masterId, recurrenceId: recurrenceId, zone: zone, naming: named)
+    }
 
+    /// The time around the occurrence `recurrenceId` names in which its series is listed.
+    static func occurrenceWindow(recurrenceId: String, zone: TimeZone) throws -> (from: Date, to: Date) {
+        guard let centerDate = RecurrenceOccurrenceResolver.windowCenter(recurrenceId: recurrenceId, zone: zone) else {
+            throw CalendarProviderError.notSupported(
+                "Invalid recurrence_id '\(recurrenceId)' — expected naive ISO8601 (e.g. '2026-05-20T17:00:00') or a date (e.g. '2026-05-20')."
+            )
+        }
+        let windowSeconds: TimeInterval = 25 * 60 * 60
+        return (centerDate.addingTimeInterval(-windowSeconds), centerDate.addingTimeInterval(windowSeconds))
+    }
+
+    /// The one of `items`, the occurrences of `masterId` that Google lists in `occurrenceWindow`, which
+    /// `recurrenceId` names (`resolveInstance`).
+    static func selectOccurrence(
+        in items: [GCalEvent], masterId: String, recurrenceId: String, zone: TimeZone, naming named: String?
+    ) throws -> (id: String, instance: GCalEvent) {
         var candidates: [OccurrenceCandidate] = []
         var instances: [String: GCalEvent] = [:]
         for ev in items {
@@ -2273,6 +2284,10 @@ actor GoogleCalendarProvider: CalendarProvider {
     /// before the new end keep their own title and moved time, and the ones placed after it go,
     /// wherever they were moved.
     nonisolated func editResetsChangedOccurrences(_ event: GCalEvent, edit: GCalEventInput) -> Bool {
+        Self.resetsChangedOccurrences(event, edit: edit)
+    }
+
+    static func resetsChangedOccurrences(_ event: GCalEvent, edit: GCalEventInput) -> Bool {
         // A change between all-day and timed changes the event as a whole: a series' changed
         // occurrences are reset, and a single event has none.
         if CalendarToolHelpers.editChangesKind(edit, storedIsAllDay: event.start?.date != nil) {
@@ -2771,6 +2786,9 @@ struct GCalEvent: Codable, Sendable {
     /// (Outlook's `originalStartTimeZone`, read with the event alone, not by a listing): the zone
     /// a series whose rule names none repeats in (`seriesZoneName`). Nil elsewhere; in memory only.
     var eventZoneName: String? = nil
+    /// What the account may do in the event's calendar, where the listing of its events says it
+    /// (`GoogleAssistantCalendarProvider`); other calendars say it in their own list. In memory only.
+    var calendarAccessRole: String? = nil
     /// The zone the event's end was stored in, where its calendar gives it (Outlook's
     /// `originalEndTimeZone`, read with the event alone). Nil elsewhere; in memory only.
     var eventEndZoneName: String? = nil

@@ -205,7 +205,11 @@ extension AccountManager {
             let start = CalendarToolHelpers.stringArgOpt(args, "start_iso").flatMap {
                 CalendarToolHelpers.toolInstant($0, timeZone: zone, allDay: CalendarToolHelpers.boolArg(args, "all_day") == true)
             }
-            let id = try await provider.createdEventId(calendarId: calendarId, clientId: eventId, start: start ?? op.createdAt)
+            // As the queue built it for the write.
+            var event = try CalendarToolHelpers.buildGCalEventInput(args, isAllDay: CalendarToolHelpers.boolArg(args, "all_day"))
+            event.id = eventId
+            let id = try await provider.createdEventId(
+                calendarId: calendarId, event: event, start: start ?? op.createdAt, askedAt: op.createdAt)
             return CalendarReading(isThere: id != nil, createdRealId: id)
         case .delete:
             return CalendarReading(isThere: try await provider.liveEvent(calendarId: calendarId, eventId: eventId) == nil)
@@ -252,8 +256,9 @@ extension CalendarProvider {
         }
     }
 
-    func createdEventId(calendarId: String, clientId: String, start: Date) async throws -> String? {
-        try await liveEvent(calendarId: calendarId, eventId: clientId)?.id
+    func createdEventId(calendarId: String, event: GCalEventInput, start: Date, askedAt: Date) async throws -> String? {
+        guard let clientId = event.id else { return nil }
+        return try await liveEvent(calendarId: calendarId, eventId: clientId)?.id
     }
 }
 
