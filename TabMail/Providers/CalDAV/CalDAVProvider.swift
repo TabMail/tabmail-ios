@@ -373,6 +373,13 @@ actor CalDAVProvider: CalendarProvider {
         )
     }
 
+    /// The file `createEvent` writes for `event`.
+    func createdEventId(calendarId: String, event: GCalEventInput, start: Date, askedAt: Date) async throws -> String? {
+        guard let clientId = event.id else { return nil }
+        let path = try resolveURL(calendarId).appendingPathComponent("\(clientId).ics").path
+        return try await eventExists(calendarId: calendarId, eventId: path) ? path : nil
+    }
+
     func updateEvent(
         calendarId: String,
         eventId: String,

@@ -94,12 +94,47 @@ struct PendingCalendarOperation: Codable, FetchableRecord, PersistableRecord, Id
         argumentsJSON = Self.encode(values)
     }
 
+    /// The reserved key in `argumentsJSON` for a change that is sent at once or not at all
+    /// (ADR-IOS-133): written once with the new row (`queueCalendarOperations`), never changed.
+    static let neverWaitsKey = "_never_waits"
+
+    /// Whether this change is sent at once or not at all. False on a row an older version queued,
+    /// which is sent when it can be.
+    var neverWaits: Bool {
+        if case .bool(true)? = arguments[Self.neverWaitsKey] { return true }
+        return false
+    }
+
+    /// Whether an attempt already wrote a part of this change: a split's new part, or a series whose
+    /// write the calendar confirmed. The rest is then always written: half a change is worse than a
+    /// late one. True for a series record this build can't read, with which nothing is sent.
+    var hasBegun: Bool {
+        let values = arguments
+        if values[SplitRecord.argumentKey] != nil { return true }
+        do { return try SeriesEditRecord.stored(values)?.write == .landed } catch { return true }
+    }
+
+    /// Whether a series' write was sent and no answer came. It may have reset occurrences only the
+    /// record can put back, so the calendar's `updateSeries` settles it: it puts them back when the
+    /// series holds the write, and never sends the write again (`SeriesEditRecorder.isSentOnce`).
+    var seriesWriteIsOpen: Bool { (try? SeriesEditRecord.stored(arguments))?.write == .sent }
+
     /// The keys only the queue writes. A tool call that carries one has it removed in `init`.
-    static let reservedKeys = [eventTitleKey, failureKindKey, failureSeenKey, waitReasonKey]
+    static let reservedKeys = [eventTitleKey, failureKindKey, failureSeenKey, waitReasonKey, neverWaitsKey]
 
     /// Set reserved keys in `argumentsJSON`, keeping every other argument.
     mutating func setReservedArguments(_ values: [String: JSONValue]) {
         argumentsJSON = Self.encode(arguments.merging(values) { _, new in new })
+    }
+
+    /// Marks a new row as sent at once or not at all (`neverWaitsKey`), with no record of an attempt.
+    mutating func markAsNew() {
+        var values = arguments
+        for key in [SplitRecord.argumentKey, SplitRecord.partNotFoundSinceKey, SeriesEditRecord.argumentKey] {
+            values.removeValue(forKey: key)
+        }
+        values[Self.neverWaitsKey] = .bool(true)
+        argumentsJSON = Self.encode(values)
     }
 
     /// Decoded arguments from JSON storage

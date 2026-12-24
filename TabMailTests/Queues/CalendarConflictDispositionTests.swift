@@ -69,7 +69,7 @@ struct CalendarConflictDispositionTests {
     /// Insert one `.create` against a mock whose `createEvent` behaves as
     /// configured, drain once, and report how many durable rows are left.
     ///
-    /// The row is inserted DIRECTLY rather than through `queueCalendarOperation`,
+    /// The row is inserted DIRECTLY rather than through `queueCalendarOperations`,
     /// which fires its own `Task { await drainCalendarQueue() }`: that background
     /// drain wins the `!isDrainingCalendar` guard, the test's explicit drain
     /// returns immediately ("Skipped drain — already draining"), and the durable

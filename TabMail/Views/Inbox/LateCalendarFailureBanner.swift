@@ -20,7 +20,7 @@ struct LateCalendarFailureBanner: View {
 
     var body: some View {
         HStack {
-            Image(systemName: "exclamationmark.triangle.fill")
+            Image(systemName: failure.kind == .made ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
             Text(failure.bannerText)
                 .font(.caption)
                 .fixedSize(horizontal: false, vertical: true)
@@ -39,8 +39,8 @@ struct LateCalendarFailureBanner: View {
         }
         .padding(.horizontal)
         .padding(.vertical, 8)
-        .background(Theme.errorBg)
-        .foregroundStyle(Theme.errorFg)
+        .background(failure.kind == .made ? Theme.cardBackground : Theme.errorBg)
+        .foregroundStyle(failure.kind == .made ? Theme.textPrimary : Theme.errorFg)
         .confirmationDialog(
             SavedPutBackFilesWarning.dismissTitle, isPresented: $confirmingDismiss, titleVisibility: .visible
         ) {

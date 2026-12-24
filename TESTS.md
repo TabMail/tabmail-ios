@@ -1103,7 +1103,7 @@ answer: `cancelled` refused at once; 404 or 410 keeps the row queued within
 first not-found answer's time is kept on the row and a later one within the grace does not move it); Outlook's numbered or end-dated range is kept on the new part (T4); a transient cap failure keeps
 the record on the requeued row (T5); the record is on the row when the cap arrives (T6); Outlook POSTs once,
 before every PATCH (T8); a series that already ends before the split is finished with no write (T10).
-`SplitRecordIsReservedTests` (T9): `queueCalendarOperation` drops a `_split_record` a tool call carries.
+`SplitRecordIsReservedTests` (T9): `queueCalendarOperations` drops a `_split_record` a tool call carries.
 `CalendarSplitConflictDispositionTests` (`CalendarConflictDispositionTests.swift`), Google's proven
 duplicate 409: a proof read of 404 or 410 keeps the row queued with nothing capped within the grace (the
 first such answer, or one a minute ago), is refused past it, and `cancelled` is refused at once.

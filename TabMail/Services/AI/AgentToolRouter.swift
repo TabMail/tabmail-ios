@@ -465,6 +465,19 @@ final class AgentToolRouter {
         /// Google's own question about this action. The card shows its text and its choices in place of the
         /// app's two buttons.
         let question: GoogleQuestion?
+        /// What Google's question is about, as the card's first line names it after the verb ("the whole series").
+        /// Nil: "this event", "this email".
+        let what: String?
+        /// What the app adds above Google's question because Google doesn't say it, one line each.
+        let warnings: [String]
+        /// Set when the request asks about several items, one card at a time.
+        let step: Step?
+
+        /// The card's place in its request.
+        struct Step: Sendable, Equatable {
+            let number: Int
+            let count: Int
+        }
 
         init(
             action: ActionType,
@@ -476,7 +489,10 @@ final class AgentToolRouter {
             files: [FileDetail] = [],
             onRespond: @escaping @MainActor (Bool) -> Void,
             responseState: ResponseState = ResponseState(),
-            question: GoogleQuestion? = nil
+            question: GoogleQuestion? = nil,
+            what: String? = nil,
+            warnings: [String] = [],
+            step: Step? = nil
         ) {
             self.action = action
             self.emails = emails
@@ -488,6 +504,9 @@ final class AgentToolRouter {
             self.onRespond = onRespond
             self.responseState = responseState
             self.question = question
+            self.what = what
+            self.warnings = warnings
+            self.step = step
         }
 
         @Observable @MainActor
@@ -501,9 +520,13 @@ final class AgentToolRouter {
             var failureReason: String? = nil
             /// The choice the user tapped under Google's question.
             var choice: GoogleQuestion.Choice? = nil
-            /// What came of Google's question, set by the tool. The card says nothing of its own about
-            /// that: a tap is not yet a change.
+            /// What the card says instead of its own words, set by the tool: what came of Google's question
+            /// (a tap is not yet a change), or that it isn't known whether the action was done.
             var outcome: String? = nil
+            /// Whether the change Google asked about was made, set with `outcome`. Nil while that isn't known.
+            var isMade: Bool? = nil
+            /// The user ended the whole request on this card, not only this card's action.
+            var stopped = false
             /// Created from any isolation domain — the SwiftUI card observes
             /// it on MainActor, the tool mutates it via `await MainActor.run`.
             nonisolated init() {}
@@ -661,23 +684,38 @@ final class AgentToolRouter {
             onRespond(true)
         }
 
+        /// "Stop" on the card: no answer to this one, and nothing is asked after it.
+        @MainActor
+        func stop() {
+            guard !responseState.responded else { return }
+            responseState.responded = true
+            responseState.stopped = true
+            onRespond(false)
+        }
+
         /// Suspends the calling tool until the user answers Google's question about `action`. The choice is nil
         /// when there was no answer (no chat, or the request was stopped); the card then closes.
+        /// - `what`, `warnings`: the card's words above the question (`ActionConfirmation`). They describe the
+        ///   call that is sent, never what the assistant says about it.
         static func askGoogle(
             _ question: GoogleQuestion,
             action: ActionType,
             emails: [EmailDetail] = [],
             calendarEvents: [CalendarEventDetail] = [],
+            what: String? = nil,
+            warnings: [String] = [],
+            step: Step? = nil,
             via sink: (any AgentUISink)?
         ) async -> (choice: GoogleQuestion.Choice?, state: ResponseState) {
             let (answered, state) = await awaitConfirmationInternal(
                 action: action, emails: emails, contacts: [], calendarEvents: calendarEvents, templates: [],
-                question: question, via: sink)
+                question: question, what: what, warnings: warnings, step: step, via: sink)
             return await MainActor.run {
                 guard answered else {
                     state.responded = true
                     state.choice = nil
                     state.outcome = "Nothing was changed."
+                    state.isMade = false
                     return (nil, state)
                 }
                 return (state.choice, state)
@@ -693,6 +731,9 @@ final class AgentToolRouter {
             text: TextDetail? = nil,
             files: [FileDetail] = [],
             question: GoogleQuestion? = nil,
+            what: String? = nil,
+            warnings: [String] = [],
+            step: Step? = nil,
             via sink: (any AgentUISink)?
         ) async -> (accepted: Bool, state: ResponseState) {
             // Build the state up front so the caller's tuple carries the same
@@ -731,7 +772,10 @@ final class AgentToolRouter {
                             guard_.resume(returning: accepted)
                         },
                         responseState: state,
-                        question: question
+                        question: question,
+                        what: what,
+                        warnings: warnings,
+                        step: step
                     )
                     // Deliver to the invoking session's owned channel (ADR-IOS-053).
                     // Replaces the old global `AgentToolRouter.shared.pendingAction`

@@ -10,12 +10,26 @@ enum CalendarToolHelpers {
 
     // MARK: - Queued Changes
 
-    /// The line a calendar tool's "queued" result adds when the account's calendar queue waits for a
-    /// reason the user can act on, such as a full Outlook mailbox (#865), so the model can tell the
-    /// user. It is the reason of the account's first queued change, which every later one waits behind
-    /// (`AccountManager.calendarWaitReason(accountId:)`). Nil when there is none.
-    static func waitLine(accountId: String) async -> String? {
-        await AccountManager.shared.calendarWaitReason(accountId: accountId).map { "This change is \($0.toolClause)." }
+    /// How long a calendar tool waits for the change it queued before it reads the calendar.
+    static let outcomeWaitSeconds: Double = 10
+
+    /// What `tool` answers without a connection, before any lookup and without a card; nil with one.
+    static func notConnected(tool: String) -> String? {
+        guard !NetworkMonitor.checkConnected() else { return nil }
+        return ToolJSON.string(from: [
+            "ok": false,
+            "error": "\(tool) failed: \(AccountManager.notConnectedReason) Tell the user that nothing was changed.",
+        ] as [String: Any])
+    }
+
+    /// What a calendar tool answers when it isn't known whether its change was made.
+    static func notKnown(tool: String, reason: String, title: String?) -> String {
+        ToolJSON.string(from: [
+            "ok": false,
+            "not_confirmed": true,
+            "message": "\(reason) Tell the user exactly that: not that it was made, and not that it failed. Don't call \(tool) again for it unless the user asks.",
+            "event_title": title ?? "",
+        ] as [String: Any])
     }
 
     // MARK: - Timezone Resolution
@@ -246,7 +260,7 @@ enum CalendarToolHelpers {
                                     if (event.summary?.isEmpty ?? true) {
                                         BackgroundSyncLogger.logDebug("[CalendarToolHelpers]   EMPTY id=\(event.id ?? "?") on calendar id=\(calendar.id) accessRole=\(calendar.accessRole ?? "?") attendees=\(event.attendees?.count ?? 0) locLen=\(event.location?.count ?? 0) status=\(event.status ?? "?") eventType=\(event.eventType ?? "?") iCalUID=\(event.iCalUID ?? "?") visibility=\(event.visibility ?? "?")")
                                     }
-                                    events.append((event: event, accountId: accountId, calendarId: calendar.id, accessRole: calendar.accessRole))
+                                    events.append((event: event, accountId: accountId, calendarId: calendar.id, accessRole: event.calendarAccessRole ?? calendar.accessRole))
                                 }
                             } catch {
                                 BackgroundSyncLogger.logDebug("[CalendarToolHelpers] listEvents FAILED for calendar '\(calendar.id)' acct=\(accountId): \(error.textFreeSummary)")

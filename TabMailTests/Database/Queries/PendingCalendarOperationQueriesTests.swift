@@ -155,18 +155,6 @@ struct PendingCalendarOperationQueriesTests {
             }, new: { try Queries.waitingRows($0) })
     }
 
-    @Test("One account's operations still in the queue", arguments: [(accountA, 3), (accountB, 2), ("missing", 0)])
-    func waitingRowsOfAccount(_ account: String, _ found: Int) throws {
-        try Self.expectSameRows(found,
-            old: { db in
-                try PendingCalendarOperation
-                    .filter(Column("accountId") == account)
-                    .filter([PendingStatus.queued.rawValue, PendingStatus.inFlight.rawValue].contains(Column("status")))
-                    .order(Column("createdAt").asc)
-                    .fetchAll(db)
-            }, new: { try Queries.waitingRowsOfAccount($0, accountId: account) })
-    }
-
     @Test("Every operation of one account", arguments: [(accountA, 6), (accountB, 4), ("missing", 0)])
     func rowsOfAccount(_ account: String, _ found: Int) throws {
         try Self.expectSameRows(found,
@@ -235,12 +223,6 @@ struct PendingCalendarOperationQueriesTests {
         let row = Self.changed(id)
         try Self.expectSame(written, old: { try row.insert($0); return "" }, new: { try Queries.addRow($0, row); return "" })
         #expect(try Self.outcome { try Queries.addRow($0, row); return "" }.error != nil || written == 1)
-    }
-
-    @Test("Saving an operation updates it, or adds it when it is gone", arguments: ["a-running", "missing"])
-    func saveRow(_ id: String) throws {
-        let row = Self.changed(id)
-        try Self.expectSame(1, old: { _ = try row.save($0); return "" }, new: { try Queries.saveRow($0, row); return "" })
     }
 
     @Test("Updating every column; a missing row throws", arguments: [("a-running", 1), ("missing", 0)])

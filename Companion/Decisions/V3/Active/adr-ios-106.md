@@ -64,7 +64,7 @@ series truncated.
    hands a `SplitRecord` (`series_id`, `new_part_id`, `split_at`: ids and the split point only, no
    event content, ADR-004) to its `SplitRecorder`; the queue keeps it under the reserved
    `_split_record` argument (`AccountManager.recordSplit`, a fresh fetch and an `argumentsJSON`-only
-   update). A recorder that throws stops the split before the cap. `queueCalendarOperation` strips the
+   update). A recorder that throws stops the split before the cap. `queueCalendarOperations` strips the
    key from a tool call.
 3. **A retry with a record never creates again.** It asks `CalendarProvider.eventExists` for the new
    part. There: `finishSplit` writes only the cap, from the series as it now stands, or nothing when the
