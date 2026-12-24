@@ -29,7 +29,8 @@ and the assistant's.
    carry a kind and a number, never Google's text, which can quote an event or an email.
 8. **Google's own question goes to the user, in the app's card.** Google answers some calls with a question
    (`input_required`) and has changed nothing then. `call` takes the function that asks (`Ask`), so no caller can leave it
-   out: a company can have Google ask before a read too. The card (`ActionConfirmation.askGoogle`) shows the app's line
+   out: a company can have Google ask before a read too. A caller that can't wait for the user uses
+   `call`'s parts, `start` and then `answer` or `decline` (ADR-IOS-131). The card (`ActionConfirmation.askGoogle`) shows the app's line
    about the event or email, "Google asks:", Google's text, its title above the buttons, and exactly its choices, none
    highlighted. Google's text opens no link and loads no picture. The same call then goes out once more, as a request of its
    own (another `id`), with the choice; the state Google wants

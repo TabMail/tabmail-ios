@@ -260,7 +260,7 @@ enum CalendarToolHelpers {
                                     if (event.summary?.isEmpty ?? true) {
                                         BackgroundSyncLogger.logDebug("[CalendarToolHelpers]   EMPTY id=\(event.id ?? "?") on calendar id=\(calendar.id) accessRole=\(calendar.accessRole ?? "?") attendees=\(event.attendees?.count ?? 0) locLen=\(event.location?.count ?? 0) status=\(event.status ?? "?") eventType=\(event.eventType ?? "?") iCalUID=\(event.iCalUID ?? "?") visibility=\(event.visibility ?? "?")")
                                     }
-                                    events.append((event: event, accountId: accountId, calendarId: calendar.id, accessRole: calendar.accessRole))
+                                    events.append((event: event, accountId: accountId, calendarId: calendar.id, accessRole: event.calendarAccessRole ?? calendar.accessRole))
                                 }
                             } catch {
                                 BackgroundSyncLogger.logDebug("[CalendarToolHelpers] listEvents FAILED for calendar '\(calendar.id)' acct=\(accountId): \(error.textFreeSummary)")

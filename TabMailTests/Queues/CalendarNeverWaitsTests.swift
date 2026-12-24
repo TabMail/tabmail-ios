@@ -734,6 +734,12 @@ struct CalendarNeverWaitsTests {
         }
     }
 
+    static func asked(_ id: String) -> GCalEventInput {
+        var input = GCalEventInput()
+        input.id = id
+        return input
+    }
+
     @Test("Outlook: a new event is found by the id it was sent with, on any page, near its start only")
     func outlookCreatedEvent() async throws {
         let graph = FakeGraphCalendar((0..<5).map { GraphFixture.event(id: "a-\($0)", online: false) })
@@ -748,9 +754,9 @@ struct CalendarNeverWaitsTests {
         input.startDateTime = GraphFixture.rfc3339(GraphFixture.start)
         input.endDateTime = GraphFixture.rfc3339(GraphFixture.start.addingTimeInterval(3_600))
         let created = try await provider.createEvent(calendarId: "primary", event: input, sendUpdates: "all")
-        #expect(try await provider.createdEventId(calendarId: "primary", clientId: "sent-1", start: GraphFixture.start) == created.id)
-        #expect(try await provider.createdEventId(calendarId: "primary", clientId: "sent-2", start: GraphFixture.start) == nil)
-        #expect(try await provider.createdEventId(calendarId: "primary", clientId: "sent-1", start: GraphFixture.start.addingTimeInterval(30 * 86_400)) == nil)
+        #expect(try await provider.createdEventId(calendarId: "primary", event: Self.asked("sent-1"), start: GraphFixture.start, askedAt: Date()) == created.id)
+        #expect(try await provider.createdEventId(calendarId: "primary", event: Self.asked("sent-2"), start: GraphFixture.start, askedAt: Date()) == nil)
+        #expect(try await provider.createdEventId(calendarId: "primary", event: Self.asked("sent-1"), start: GraphFixture.start.addingTimeInterval(30 * 86_400), askedAt: Date()) == nil)
     }
 
     /// Hours after the start asked for. The first day a series' rule names can be days later.
@@ -763,7 +769,7 @@ struct CalendarNeverWaitsTests {
         defer { http.close() }
         graph.install(on: http)
         let provider = ExchangeCalendarProvider(mailbox: "calendar@example.com", accessToken: { _ in "test-token" }, session: http.session)
-        #expect(try await provider.createdEventId(calendarId: "primary", clientId: "sent-1", start: GraphFixture.start) == "a-1")
+        #expect(try await provider.createdEventId(calendarId: "primary", event: Self.asked("sent-1"), start: GraphFixture.start, askedAt: Date()) == "a-1")
     }
 
     @Test("Outlook: when the answer to a create is lost, the event is found where and when it was asked for",
@@ -804,11 +810,11 @@ struct CalendarNeverWaitsTests {
         defer { http.close() }
         google.install(on: http)
         let provider = GoogleCalendarProvider(accessToken: { _ in "test-token" }, session: http.session)
-        #expect(try await provider.createdEventId(calendarId: "primary", clientId: "sent1", start: Self.start) == "sent1")
-        #expect(try await provider.createdEventId(calendarId: "primary", clientId: "sent2", start: Self.start) == nil)
+        #expect(try await provider.createdEventId(calendarId: "primary", event: Self.asked("sent1"), start: Self.start, askedAt: Date()) == "sent1")
+        #expect(try await provider.createdEventId(calendarId: "primary", event: Self.asked("sent2"), start: Self.start, askedAt: Date()) == nil)
         for reads in [FakeGoogleCalendar.DeletedRead.cancelled, .status(404), .status(410)] {
             google.userDeletes("sent1", reads: reads)
-            #expect(try await provider.createdEventId(calendarId: "primary", clientId: "sent1", start: Self.start) == nil)
+            #expect(try await provider.createdEventId(calendarId: "primary", event: Self.asked("sent1"), start: Self.start, askedAt: Date()) == nil)
         }
     }
 
@@ -822,9 +828,9 @@ struct CalendarNeverWaitsTests {
         let path = W.calendarId + "sent1.ics"
         store.seed(path: path, ics: "BEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n")
         let provider = W.makeProvider(http)
-        #expect(try await provider.createdEventId(calendarId: W.calendarId, clientId: "sent1", start: Self.start) == path)
-        #expect(try await provider.createdEventId(calendarId: W.calendarId, clientId: "sent2", start: Self.start) == nil)
+        #expect(try await provider.createdEventId(calendarId: W.calendarId, event: Self.asked("sent1"), start: Self.start, askedAt: Date()) == path)
+        #expect(try await provider.createdEventId(calendarId: W.calendarId, event: Self.asked("sent2"), start: Self.start, askedAt: Date()) == nil)
         store.userDeletes(path: path, reads: gone)
-        #expect(try await provider.createdEventId(calendarId: W.calendarId, clientId: "sent1", start: Self.start) == nil)
+        #expect(try await provider.createdEventId(calendarId: W.calendarId, event: Self.asked("sent1"), start: Self.start, askedAt: Date()) == nil)
     }
 }
