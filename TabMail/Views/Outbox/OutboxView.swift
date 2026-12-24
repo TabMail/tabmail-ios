@@ -291,7 +291,7 @@ struct OutboxRow: View {
 
     private var statusIcon: String {
         switch message.outboxStatus {
-        case .queued: return "clock"
+        case .queued, .lookThenSend: return "clock"
         case .sending: return "arrow.up.circle"
         case .failed: return "exclamationmark.triangle"
         }
@@ -299,7 +299,7 @@ struct OutboxRow: View {
 
     private var statusColor: Color {
         switch message.outboxStatus {
-        case .queued: return .secondary
+        case .queued, .lookThenSend: return .secondary
         case .sending: return Theme.accent
         case .failed: return .red
         }
@@ -361,6 +361,10 @@ struct OutboxRow: View {
                             .font(.caption2)
                             .foregroundStyle(.secondary)
                     }
+                } else if message.outboxStatus == .lookThenSend {
+                    Text("Checking if this email was sent")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
                 } else if message.outboxStatus == .failed, let error = message.errorMessage {
                     // In full: it can end with the server's own reason (`failedSendLine`).
                     Text(error)

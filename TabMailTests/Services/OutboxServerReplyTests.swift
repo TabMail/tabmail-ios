@@ -191,11 +191,11 @@ struct OutboxServerReplyTests {
         func close() async throws {}
     }
 
-    /// No reply: nothing changes. After the whole message went out, a lost connection sends it again, which
-    /// can deliver it twice: the Outbox rules take that over losing it.
+    /// No reply. A connection lost after the whole message went out never gets here
+    /// (`OutboxLostAnswerTests`).
     @Test("Without a reply, a lost connection waits and another failure is a strike")
     func noReplyIsJudgedAsBefore() {
-        let lost = SMTPSendError(phase: .content, acceptance: .ambiguous, reason: .connectionLost)
+        let lost = SMTPSendError(phase: .content, acceptance: .notAccepted, reason: .connectionLost)
         #expect(AccountManager.isTransientSendError(lost))
         let other = SMTPSendError(phase: .data, acceptance: .notAccepted, reason: .transport("unreadable reply"))
         #expect(!AccountManager.isTransientSendError(other))

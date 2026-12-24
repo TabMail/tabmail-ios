@@ -279,6 +279,10 @@ actor MockEmailProvider: EmailProvider {
     var sendHook: (@Sendable () async -> Void)?
     /// Runs in `appendToSentFolder`, after the call is recorded.
     var appendHook: (@Sendable () async -> Void)?
+    /// What a look in Sent finds (`isInSentFolder`); nil finds nothing.
+    var inSent: (@Sendable (String) async throws -> Bool)?
+    /// "<Message-ID> in <folder>" of every look.
+    private(set) var lookedForInSent: [String] = []
     /// Awaited from INSIDE `disconnect()`, after the call is logged: lets a test hold an account's
     /// teardown on the wire and observe what has already happened while it is parked.
     var disconnectHook: (@Sendable () async -> Void)?
@@ -415,6 +419,11 @@ actor MockEmailProvider: EmailProvider {
         if let hook = appendHook { await hook() }
         if let error = appendToSentThrows { throw error }
         return appendToSentResult
+    }
+
+    func isInSentFolder(messageId: String, sentFolderPath: String) async throws -> Bool {
+        lookedForInSent.append("\(messageId) in \(sentFolderPath)")
+        return try await inSent?(messageId) ?? false
     }
 
     // MARK: - Change reading (ADR-IOS-111)
@@ -563,6 +572,7 @@ actor MockEmailProvider: EmailProvider {
     }
 
     func setAppendHook(_ hook: (@Sendable () async -> Void)?) { appendHook = hook }
+    func setInSent(_ look: (@Sendable (String) async throws -> Bool)?) { inSent = look }
 
     func setSendHook(_ hook: (@Sendable () async -> Void)?) {
         sendHook = hook
@@ -590,6 +600,8 @@ actor MockEmailProvider: EmailProvider {
         moveHook = nil
         sendHook = nil
         appendHook = nil
+        inSent = nil
+        lookedForInSent = []
         disconnectHook = nil
     }
 }

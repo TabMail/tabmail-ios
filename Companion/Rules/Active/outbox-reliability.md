@@ -21,7 +21,7 @@ Added after the line beginning "9. **Auto-retry then escalate** ":
    the message is a strike, a 4yz ("not now") too, so no message stays `queued` for days without a word. The one exception is 421 (the
    server closes the connection), which keeps it `queued` with no strike. The words of the reply are never read for this;
    they are read only for an error without a reply (`AccountManager.isTransientSendError`). A connection lost after the
-   whole message went out has no reply: the message is sent again (rule 4).
+   whole message went out has no reply: see `lookThenSend` below.
    Since #2110 this holds before the message too: a refusal in the server's greeting, of `EHLO` or of `STARTTLS` (a 454
    too) arrives as `SMTPError.unexpectedResponse` with the reply, and is a strike unless it is 421. It is never a refused
    sign-in. A connection that closes or is lost has no reply and keeps the message `queued`. A server that connects and
@@ -34,6 +34,16 @@ Added after the line beginning "9. **Auto-retry then escalate** ":
    (`AccountManager.sendWithinRound`), so no send holds up the others or a sync pass. `liveOutboxSends` names the
    messages being sent: anything that resets a `sending` row or files a Sent copy skips them. When iOS is about
    to freeze the app, an SMTP send on the wire ends (`IMAPProvider.send`), and the return sends the message again.
+   Since #2167 a message that may already be out is `lookThenSend`: its whole text went out and the answer was lost
+   (`SMTPSendError.acceptance == .ambiguous`), or the app ended while sending it (reconcile). Rule 4 holds, with a look
+   first: after each round `AccountManager.lookForLostAnswers` searches Sent for its exact Message-ID. Found: it is
+   stamped `sentAt` and finished like any send. Not found once `holdUntil` has passed: it goes out again by itself. The
+   gap counts from the end of the failed try: 10 s after the first lost answer, then 30 minutes, 1 h, 2 h and so on
+   (`OutboxTries.waitForAnotherSend`); it never ends as Failed, and the user is never asked, since nobody knows more
+   than the app does. An end of the app is not counted and waits 10 s. `retryCount` holds both counts: refusals (rule 9)
+   in the units, lost answers in the tens; read it only through `OutboxTries`. Looks run beside the rounds and hold up
+   no send. A look that fails changes nothing. Gmail and Outlook accounts have no look yet (#2169): theirs goes out
+   again after the wait.
 <!-- COMPANION-CURRENT-NOTE-END -->
 ## Outbox Reliability Rules
 

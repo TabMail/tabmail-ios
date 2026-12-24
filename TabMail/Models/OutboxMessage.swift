@@ -9,6 +9,28 @@ enum OutboxStatus: String, Codable, Sendable {
     case queued
     case sending
     case failed
+    /// The email may already be out: its server's last answer was lost, or the app ended while sending. The app
+    /// looks in Sent (`AccountManager.lookForLostAnswers`) and sends it again by itself only when it isn't there,
+    /// not before `holdUntil`.
+    case lookThenSend
+}
+
+/// The two counts of one send, both in `OutboxMessage.retryCount`: refusals by the server in the units (three end
+/// the send as Failed, so they never reach ten), sends whose answer was lost in the tens (they never end it).
+struct OutboxTries: Equatable, Sendable {
+    var refused: Int
+    var unanswered: Int
+
+    init(retryCount: Int) { (unanswered, refused) = retryCount.quotientAndRemainder(dividingBy: 10) }
+    var retryCount: Int { unanswered * 10 + refused }
+
+    /// How long after its last try an unanswered send goes out again when it isn't in Sent: soon after the first,
+    /// then with a gap that doubles without an end.
+    var waitForAnotherSend: TimeInterval {
+        unanswered <= 1
+            ? SyncConfig.outboxFirstLookGapSeconds
+            : SyncConfig.outboxLostAnswerGapSeconds * pow(2, Double(unanswered - 2))
+    }
 }
 
 struct OutboxMessage: Codable, FetchableRecord, PersistableRecord, Identifiable, Sendable {

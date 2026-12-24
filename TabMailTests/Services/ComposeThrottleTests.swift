@@ -1465,7 +1465,7 @@ struct OutboxListCancellationInvariantTests {
         )
         #expect(sending.action == nil, "a sending row may already have left the provider")
         #expect(!sending.retryAvailable)
-        for status in [OutboxStatus.queued, .sending, .failed] {
+        for status in [OutboxStatus.queued, .sending, .failed, .lookThenSend] {
             let sent = OutboxHeldState.resolve(
                 status: status, sentAt: now, holdUntil: .distantFuture, at: now
             )

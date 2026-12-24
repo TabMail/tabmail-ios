@@ -1839,6 +1839,8 @@ handshake record, never a plain-text AUTH or MAIL FROM. `startTLSUpgradeFailureC
 `IMAPTLSFloorErrorTests`, `belowFloorSTARTTLSIsNamed` maps the below-floor alert in SwiftMail's upgrade-failure
 wording to the TLS-floor error, and `floorTokenOutsideTheHandshakeFailureIsNotRelabelled` shows that the token in a
 host name (STARTTLS and 465), a 454 reply, or a refused greeting leaves the error unchanged. `bytesAfterSTARTTLS(count:within:)` waits, bounded, for the fake to keep each connection's bytes, which it does only when the client hangs up.
+`OutboxLostAnswerTests` covers a send whose answer was lost or that the app's end broke off: looked for in Sent, filed
+when found, sent again by itself when not, the growing gap, refusals counted apart, a hanging look, Move to Drafts.
 
 ## Account deletion — the confirmation after sign-out
 
