@@ -139,10 +139,9 @@ actor IMAPProvider: EmailProvider, MessageExistenceProbe {
     /// server")` (`SMTPServer.applyPostEHLOTLSPolicy`).
     ///
     /// Only the library's exact case with its complete reason counts, never text
-    /// that merely contains these words: other errors of the same cases carry the
-    /// server's own reply (a rejected EHLO, a refused STARTTLS command), and a
-    /// reply that repeated the words would otherwise turn a passing failure into
-    /// a permanent one. The end-to-end tests against servers that offer no
+    /// that merely contains these words: other IMAP errors of the same case carry the
+    /// server's own reply, and a reply that repeated the words would otherwise turn a
+    /// passing failure into a permanent one. The end-to-end tests against servers that offer no
     /// STARTTLS pin both reasons against the pinned library.
     nonisolated static func isStartTLSNotOffered(_ error: Error, port: Int) -> Bool {
         if case IMAPError.connectionFailed(let reason) = error {

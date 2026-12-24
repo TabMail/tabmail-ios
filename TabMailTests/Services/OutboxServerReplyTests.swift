@@ -140,22 +140,16 @@ struct OutboxServerReplyTests {
             == "Your mail server refused the connection. It said: \"Authentication failed, wrong password\".")
     }
 
-    @Test("A greeting that never comes keeps the message queued with no strike")
-    func missingGreetingKeepsItQueued() async throws {
+    /// One real wait of `SyncConfig.smtpSendTimeoutSeconds`: the app's limit ends the send long before the
+    /// library's own greeting timeout. A server that never answers may never do so, and only a failed row says it.
+    @Test("A server that connects and never answers costs a strike")
+    func silentServerIsAStrike() async throws {
         let smtp = FakeSMTPServer(greeting: nil)
         try smtp.start()
         defer { smtp.stop() }
-        let port = smtp.port
-        let (states, _) = try await MailTransportEncryptionTests.drainSend(smtpPort: port, drains: 1) { provider in
-            provider.setSMTPSessionFactoryForTesting {
-                SMTPServer(host: "127.0.0.1", port: port, transportSecurity: .startTLS,
-                           connectionTimeouts: SMTPConnectionTimeouts(greeting: Self.shortWaitSeconds))
-            }
-        }
-        #expect(states == ["\(Self.queued) 0"], "\(states)")
+        let (states, _) = try await MailTransportEncryptionTests.drainSend(smtpPort: smtp.port, drains: 1)
+        #expect(states == ["\(Self.queued) 1"], "\(states)")
     }
-    /// The library's own greeting timeout, short so the test does not wait out the real one.
-    private static let shortWaitSeconds = 0.3
 
     /// No reply: nothing changes. After the whole message went out, a lost connection sends it again, which
     /// can deliver it twice: the Outbox rules take that over losing it.

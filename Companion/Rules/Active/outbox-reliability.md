@@ -24,7 +24,8 @@ Added after the line beginning "9. **Auto-retry then escalate** ":
    whole message went out has no reply: the message is sent again (rule 4).
    Since #2110 this holds before the message too: a refusal in the server's greeting, of `EHLO` or of `STARTTLS` (a 454
    too) arrives as `SMTPError.unexpectedResponse` with the reply, and is a strike unless it is 421. It is never a refused
-   sign-in. A greeting that never comes, and a connection that closes, have no reply and keep the message `queued`.
+   sign-in. A connection that closes or is lost has no reply and keeps the message `queued`. A server that connects and
+   never answers is a strike: the app ends the send after `SyncConfig.smtpSendTimeoutSeconds`.
 <!-- COMPANION-CURRENT-NOTE-END -->
 ## Outbox Reliability Rules
 

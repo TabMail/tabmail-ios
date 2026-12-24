@@ -129,8 +129,10 @@ extension MailTransportEncryptionTests {
 
     // MARK: - Failures that can clear stay queued with no strike
 
-    @Test("Control: a server that never answers STARTTLS keeps the send queued with no strike")
-    func unansweredSTARTTLSStaysQueued() async throws {
+    /// Only with a wait this short: the app ends a send after `SyncConfig.smtpSendTimeoutSeconds`, before the
+    /// library's real STARTTLS timeout, and that is a strike (`OutboxServerReplyTests.silentServerIsAStrike`).
+    @Test("Control: SwiftMail's own STARTTLS timeout keeps the send queued with no strike")
+    func libraryStartTLSTimeoutStaysQueued() async throws {
         let smtp = FakeSMTPServer(startTLSAnswer: .silence)
         try smtp.start()
         defer { smtp.stop() }
