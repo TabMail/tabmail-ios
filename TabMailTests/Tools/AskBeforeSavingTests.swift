@@ -355,6 +355,25 @@ struct AskBeforeSavingTests {
         }
     }
 
+    @Test("An entry whose hidden value this device does not hold is found: not added again, and removed once accepted")
+    func entryWithoutItsValueIsFound() async throws {
+        try await withTag { tag in
+            await seed("- [Pinned] \(tag) gate [CODE_k3m9q2x7wd].")
+            let words = "\(tag) gate [CODE_k3m9q2x7wd]"
+            let adding = CardAnswerSink(accept: true)
+            let added = try await KBAddTool().execute(arguments: ["statement": .string(words)], invocation: adding.invocation)
+            #expect(added.contains("No change"))
+            #expect(adding.cards.isEmpty)
+            #expect(lines(tag).count == 1)
+
+            let removing = CardAnswerSink(accept: true)
+            let removed = try await KBDelTool().execute(arguments: ["statement": .string("[Pinned] " + words)], invocation: removing.invocation)
+            #expect(removed == "Removed from knowledge base.")
+            #expect(removing.cards.map(\.action) == [.knowledgeRemove])
+            #expect(lines(tag).isEmpty)
+        }
+    }
+
     @Test("kb_del removes only an entry that is the whole statement")
     func removeMatchesOneEntry() async throws {
         try await withTag { tag in

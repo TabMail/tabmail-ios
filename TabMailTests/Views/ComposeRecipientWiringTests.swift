@@ -132,6 +132,8 @@ struct ComposeRecipientWiringTests {
         #expect(add.contains("try save(contact, addressbookId.isEmpty ? nil : addressbookId) AIContactSaves.shared.add(id: contact.identifier, emails: contact.emailAddresses.map { $0.value as String })"))
         let edit = try Self.source("TabMail/Services/AI/Tools/ContactEditTool.swift")
         #expect(edit.contains("try update(mutable) AIContactSaves.shared.add(id: mutable.identifier, emails: mutable.emailAddresses.map { $0.value as String })"))
+        #expect(add.contains("= { try CNContactStoreHelper.addContact($0, toContainerWithIdentifier: $1) }"), "what `save` is in the app")
+        #expect(edit.contains("= { try CNContactStoreHelper.updateContact($0) }"), "what `update` is in the app")
         let read = try Self.source("TabMail/Services/ContactSearchService.swift")
         #expect(read.contains("switch CNContactStore.authorizationStatus(for: .contacts) { case .authorized, .limited: await readAll() default: [] }"))
         #expect(read.contains("if let read = Self.contact(contact, saves: .shared) { contacts.append(read) }"))

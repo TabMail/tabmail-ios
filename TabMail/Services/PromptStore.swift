@@ -566,7 +566,8 @@ final class PromptStore {
         await edit(label) { try $0.commitAIEdit(capture, text: text, values: values) }
     }
 
-    /// `field` as a person sees it, in one brief hold, for a tool that only compares with it and gives the AI none of it.
+    /// `field` as a person sees it, in one brief hold: the whole text `editText` will change. Only for a tool that compares
+    /// with it and gives the AI none of it; an AI writer uses `readBeforeAI`.
     func readToCompare(_ field: BulletField, _ label: String, entered: Int) async -> PromptReadOutcome {
         do {
             return try await withPromptStore(label, entered: entered) { access in
