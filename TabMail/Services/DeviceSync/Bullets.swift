@@ -354,6 +354,15 @@ enum Bullets {
         PrivacyValues(bullets.flatMap(\.values.entries))
     }
 
+    /// Whether an id stands in `bullet`'s text without its entry, so the bullet can't be read as its value here: it came
+    /// from another device to an app version that kept no entries.
+    static func lacksEntry(_ bullet: Bullet) -> Bool {
+        guard let tokenPatterns else { return false }
+        return tokenPatterns.tokens(in: bullet.text).contains { token in
+            !bullet.values.entries.contains { $0.kind == token.placeholder.kind && $0.id == token.placeholder.id }
+        }
+    }
+
     /// The bundled config's token patterns, read once.
     private static let tokenPatterns: PrivacyPlaceholderPatterns? = try? PrivacyExchange.Engine.bundled.get().restore.check.patterns
 

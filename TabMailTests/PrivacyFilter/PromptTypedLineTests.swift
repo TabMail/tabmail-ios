@@ -248,6 +248,23 @@ struct PromptTypedLineTests {
         await PromptStoreTestCleanup.remove(tag: tag, from: store)
     }
 
+    @Test("A typed text that only looks like an id lacks no entry: it reads as typed, and an AI writer reads it", arguments: [PromptSection.knowledgeBase, .deleteRules])
+    func settingsKeepsATypedIdShapeWhole(section: PromptSection) async throws {
+        let restore = quiet()
+        defer { restore() }
+        let tag = PromptStoreTestCleanup.tag()
+        #expect(await type("\(tag) label [CODE_a1b2c3d4e5]", into: section) == .saved)
+        let shown = store.shown(section).filter { $0.text.contains(tag) }
+        #expect(shown.map(\.decoded) == ["\(tag) label [CODE_a1b2c3d4e5]"])
+        #expect(!shown.flatMap(\.labels).contains(where: Bullets.lacksEntry))
+        guard case .read(let capture) = await store.readBeforeAI(section == .knowledgeBase ? .kb : .action, "typed id shape") else {
+            Issue.record("not read")
+            return
+        }
+        #expect(capture.text.contains("\(tag) label"))
+        await PromptStoreTestCleanup.remove(tag: tag, from: store)
+    }
+
     @Test("Through Settings, a filter failure saves nothing")
     func settingsSavesNothingOnAFilterFailure() async throws {
         let restore = quiet()

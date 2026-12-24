@@ -153,10 +153,6 @@ actor DraftStore {
         guard let current = try Draft.fetchOne(db, key: draft.id) else {
             var inserted = draft
             if inserted.serverPushStatus == "pushed" { inserted.serverPushStatus = "dirty" }
-            // PORT — assign the monotonic eviction-recency key. On an INSERT the MAX
-            // excludes this not-yet-inserted row, so the new seq is strictly greater
-            // than every existing row and the new draft sorts newest.
-            inserted.lastTouchedSeq = try Self.nextLastTouchedSeq(db)
             try inserted.insert(db)
             return .applied
         }
@@ -166,7 +162,7 @@ actor DraftStore {
         // authored content and move `updatedAt` BACKWARD (a local lost update). If the
         // incoming snapshot is older than the row already on disk, the newer edit
         // already won — SKIP the write entirely, leaving the row (including its
-        // `serverPushStatus`, its provider linkage and its `lastTouchedSeq`) untouched.
+        // `serverPushStatus` and its provider linkage) untouched.
         // `updatedAt` is a full-precision Double of epoch seconds: an equal-`updatedAt`
         // save is a negligible no-op, and a clock-backward snapshot is a rare accepted
         // edge.
@@ -198,12 +194,6 @@ actor DraftStore {
             || current.serverPushStatus == "unconfirmed" {
             merged.serverPushStatus = "dirty"
         }
-        // PORT — bump the monotonic eviction-recency key. This save TOUCHED the draft,
-        // so it floats to the top of the eviction order. `MAX+1` under the single
-        // serialized writer is strictly increasing (no wall-clock tie, no rollback).
-        // The `.notApplied` stale path above returned WITHOUT reaching here, so a
-        // losing snapshot never bumps.
-        merged.lastTouchedSeq = try Self.nextLastTouchedSeq(db)
         try merged.update(db)
         return .applied
     }
@@ -216,30 +206,8 @@ actor DraftStore {
     /// it keeps `"pushed"` and its exact address; the user's first edit goes through
     /// `admitSave`/`applySave` like any other. A brand-new key, so like `admitSave`'s
     /// insert arm there is no predecessor generation to check.
-    ///
-    /// Eviction rank 0, below every draft saved on this device: opening another
-    /// app's draft is not a save, so it must never push a draft typed here, whose
-    /// text may not have reached the server yet, past the keep-limit. An evicted
-    /// adopted row is a server copy the next open adopts again. Its first edit
-    /// ranks it like any save (`applySave`).
     static func applyAdoption(_ draft: Draft, db: Database) throws {
-        var inserted = draft
-        inserted.lastTouchedSeq = 0
-        try inserted.insert(db)
-    }
-
-    /// PORT — v2final `DraftStore.nextLastTouchedSeq`. The next monotonic
-    /// eviction-recency sequence, computed INSIDE the save write transaction. GRDB's
-    /// `DatabasePool` serializes writers, so `MAX+1` across concurrent saves is
-    /// strictly increasing with no wall-clock ties and no clock rollback.
-    ///
-    /// The value is distinct and increasing among CURRENTLY-RETAINED rows, which is
-    /// all eviction recency needs; it is NOT a global-across-time identity. A value
-    /// freed by deleting the MAX row may be reused, which is harmless because
-    /// eviction only ever compares surviving rows (`MAX+1` always exceeds every
-    /// survivor). Never use it as a conflict version — that is `pushAttemptVersion`.
-    private static func nextLastTouchedSeq(_ db: Database) throws -> Int {
-        (try Int.fetchOne(db, sql: "SELECT COALESCE(MAX(lastTouchedSeq), 0) FROM draft") ?? 0) + 1
+        try draft.insert(db)
     }
 
     // MARK: - Load
@@ -1156,228 +1124,51 @@ actor DraftStore {
     }
 
 
-    // MARK: - Eviction
+    // MARK: - Chat turns without a draft
 
-    /// Evict old compose drafts beyond the limit.
-    /// Drafts tied to inbox messages (reply/forward where message isInInbox) are exempt.
-    /// Returns the number of evicted drafts.
-    @discardableResult
-    func evict(limit: Int) throws -> Int {
-        try Self.evictImpl(dbPool: AppDatabase.dbPool, limit: limit)
-    }
-
-    /// Nonisolated eviction for background maintenance thread.
-    nonisolated func evictSync(dbPool: PrioritizedDatabase, limit: Int) throws -> Int {
-        try Self.evictImpl(dbPool: dbPool, limit: limit)
-    }
-
-    /// SUBTRACT — v2final's `pendingSaveDraftIds` exemption (G8-5a) is not ported.
-    /// It existed to stop an evicted Draft un-gating an epoch-aligned recovery
-    /// `.saveDraft` frontier outside the matched 4-wake set, stranding the global
-    /// FIFO — machinery v3 does not have. Here a `.saveDraft` whose Draft row is
-    /// gone reaches `pushDraftToServer`, fails the `load(id:)` guard, returns
-    /// `.notApplied`, and the producer retires normally. No wedge, so no exemption.
-
-    private static func evictImpl(dbPool: PrioritizedDatabase, limit: Int) throws -> Int {
-        // Collect attachment dirs to delete outside the DB transaction (file I/O outside transaction)
-        var attachmentDirsToDelete: [String] = []
-
-        // PORT — snapshot the compose sessions the user currently has OPEN. Every
-        // deletion below EXEMPTS them so background maintenance never drops a draft
-        // (or its authored chat turns) mid-compose. Both guard forms are derived from
-        // ONE snapshot so the draft-row guard and the orphan-session guard can never
-        // disagree (a register/unregister landing between two separate reads would
-        // otherwise protect one but not the other).
-        //
-        // 🚨 THIS SNAPSHOT IS THE CHEAP FIRST FILTER, NOT THE AUTHORITY. It is read
-        // BEFORE `dbPool.write` opens, so a compose that calls `register(draftId)`
-        // after this line is invisible to it. ⚠️ CORRECTED 2026-08-05: this comment
-        // previously claimed the register-vs-commit window "only ever costs a
-        // retention, and the next maintenance pass reclaims a genuinely stale row".
-        // That was the exact OPPOSITE of the truth — a compose registering after the
-        // snapshot was not exempt, so the sweep deleted its draft row, its authored
-        // compose chat turns and its attachment directory while the user was typing
-        // into it. That is a loss of authored user bytes, not a retention.
-        //
-        // Both loops below therefore re-ask the registry LIVE, inside the write
-        // transaction, at the point the deletion decision for that row is taken.
-        // `DraftSessionRegistry` is a `Sendable final class` over a `Mutex`, so its
-        // reads are nonisolated and synchronous and are legal inside this block.
-        //
-        // RESIDUAL, stated precisely rather than claimed closed: the live check moves
-        // the exposure from [snapshot .. commit] down to [this row's own check ..
-        // commit]. A `register` that lands after this row has already been examined
-        // still misses, because the row is by then deleted inside the open
-        // transaction.
-        //
-        // ⚠️ CORRECTED AGAIN 2026-08-05 — the justification that used to sit here
-        // ("the compose holds the draft in memory and its next save re-inserts the
-        // row") is FALSE for the case that actually matters. `ComposeView` calls
-        // `DraftSessionRegistry.shared.register(draftId)` and only THEN kicks off
-        // `Task { await loadDraftOrPrepopulate() }`, so in the failing interleaving
-        // the compose is still OPENING: it holds nothing in memory, its load queues
-        // behind this writer and observes the committed deletion. What is lost is
-        // the draft row, its authored compose chat turns and its attachment
-        // directory — authored user bytes, and for a local-only draft nothing
-        // re-derives them.
-        //
-        // THE BOUND: this function records `DraftSessionRegistry`'s registration
-        // generation before opening the transaction and re-reads it as the LAST
-        // statement inside it. Any compose that registered anywhere in between —
-        // before the snapshot's window, between two rows, or after the final row —
-        // makes the two readings differ, and the whole eviction is rolled back by
-        // throwing. Nothing is deleted, the caller sees zero evicted, and the next
-        // maintenance pass tries again against a registry that now includes the new
-        // compose. The attachment directories, which are the one part that is not
-        // re-derivable, are deleted only AFTER a successful commit, so the rollback
-        // path must not reach that loop — see the early return below.
-        //
-        // The irreducible remainder is a `register` landing between that final read
-        // and the commit itself (`IOS-DRAFT-012`). It is not closable without a
-        // lock held across a DB write, which is forbidden here.
-        let activeDraftIds = DraftSessionRegistry.shared.snapshot()
-        let activeComposeSessions = Set(activeDraftIds.flatMap { ["compose:\($0)", "demo:compose:\($0)"] })
+    /// Deletes the chat turns of compose sessions whose draft is gone (sent, discarded or never
+    /// saved). Background maintenance; returns the number of sessions deleted.
+    ///
+    /// It never deletes a draft, whatever their number (#1685): a draft goes only when it is sent
+    /// or discarded.
+    ///
+    /// A new email has chat turns before its first save, so an open compose's session looks
+    /// orphaned. It is kept if it was open before the write (it may close meanwhile, its save
+    /// waiting behind this write) or is open when its session is examined, inside the write. A
+    /// compose that opens after its own session was examined changes the registration
+    /// generation, read before the write and again as its last statement, and the whole write is
+    /// rolled back; the next pass runs against a registry that holds the new compose. What is
+    /// left is an open between that last read and the commit (`IOS-DRAFT-012`), which cannot be
+    /// closed without a lock held across a database write.
+    nonisolated static func deleteOrphanedComposeSessions(dbPool: PrioritizedDatabase) throws -> Int {
+        let openAtStart = DraftSessionRegistry.shared.activeComposeSessionIds()
         let registrationsAtStart = DraftSessionRegistry.shared.registrationGeneration()
-
-        let evictedCount: Int
         do {
-        // (The transaction body below keeps its original indentation so this
-        // change reads as the guard it is, not as a reformat.)
-        evictedCount = try dbPool.write { db in
-            // Also clean orphaned compose sessions (chatTurn with no matching draft)
-            let orphanedSessions = try Row.fetchAll(db, sql: """
-                SELECT DISTINCT ct.sessionId
-                FROM chatTurn ct
-                LEFT JOIN draft d ON d.id = SUBSTR(ct.sessionId, 9)
-                WHERE ct.sessionId LIKE 'compose:%' AND d.id IS NULL
-            """)
-            var orphanEvicted = 0
-            for row in orphanedSessions {
-                let sid: String = row["sessionId"]
-                // PORT — a brand-new compose has chat turns BEFORE its first Draft-row
-                // save, so it looks "orphaned" here. Never delete an ACTIVE compose's
-                // turns: the user is mid-conversation and those are authored bytes.
-                //
-                // Snapshot first (cheap), then the LIVE registry as the authority —
-                // see the header comment above. `activeComposeSessionIds()` is the
-                // registry's OWN derivation of the `compose:<id>` / `demo:compose:<id>`
-                // forms; deriving them here by hand would fork the key format. Its cost
-                // is O(open composes) — 0–2 in practice — not O(orphans).
-                if activeComposeSessions.contains(sid)
-                    || DraftSessionRegistry.shared.activeComposeSessionIds().contains(sid) { continue }
-                _ = try ChatTurn.filter(Column("sessionId") == sid).deleteAll(db)
-                orphanEvicted += 1
-            }
-            if orphanEvicted > 0 {
-                if DebugModeManager.isLoggingEnabled() {
-                    print("[DraftStore] Cleaned \(orphanEvicted) orphaned compose sessions")
+            return try dbPool.write { db in
+                let orphanedSessions = try Row.fetchAll(db, sql: """
+                    SELECT DISTINCT ct.sessionId
+                    FROM chatTurn ct
+                    LEFT JOIN draft d ON d.id = SUBSTR(ct.sessionId, 9)
+                    WHERE ct.sessionId LIKE 'compose:%' AND d.id IS NULL
+                """)
+                var deleted = 0
+                for row in orphanedSessions {
+                    let sid: String = row["sessionId"]
+                    if openAtStart.contains(sid)
+                        || DraftSessionRegistry.shared.activeComposeSessionIds().contains(sid) { continue }
+                    _ = try ChatTurn.filter(Column("sessionId") == sid).deleteAll(db)
+                    deleted += 1
                 }
-            }
-
-            // Evict oldest drafts beyond limit. PORT — order by the MONOTONIC
-            // `lastTouchedSeq` (DESC) so a fresh save is never mis-ranked beyond the
-            // keep-limit by an equal or rolled-back wall-clock `updatedAt`. `updatedAt`
-            // is the secondary key only to order legacy rows that share a seq (none,
-            // post-v79-seed; belt-and-suspenders for any future 0-defaulted row).
-            let allDrafts = try Draft
-                .order(Column("lastTouchedSeq").desc, Column("updatedAt").desc)
-                .fetchAll(db)
-
-            var kept = 0
-            var evicted = 0
-            for draft in allDrafts {
-                // PORT — never evict a draft the user currently has OPEN in a
-                // ComposeView (mirrors the inbox-tied exemption below: `continue`, so
-                // it is neither evicted nor counted toward `kept`).
-                //
-                // Snapshot first (cheap), then the LIVE registry as the authority —
-                // see the header comment above. This is the point at which THIS row's
-                // eviction is decided, so this is where the question has to be asked.
-                if activeDraftIds.contains(draft.id)
-                    || DraftSessionRegistry.shared.isActive(draft.id) { continue }
-                // Exempt: reply/forward drafts where the original message is still in inbox.
-                // Strategy 1: lookup by GRDB PK (replyToId).
-                // Strategy 2: if PK stale (IMAP MOVE), extract stableId from draft key
-                //             and search by rfc822MessageId.
-                //
-                // T5.8 — THE REPLY-TARGET IDENTITY GUARD DELIBERATELY DOES NOT RUN HERE,
-                // and must never be "completed" by adding it. `Draft.acceptsReplyTargetHit`
-                // exists to stop an impostor row AUTHORIZING something (a quote, an
-                // attribution, a carried-forward attachment). This lookup authorizes
-                // nothing: it decides only whether to KEEP the draft alive. Its safe
-                // direction is therefore the opposite one — a permissive hit costs at
-                // most one retained row, while a REFUSAL makes an authored draft
-                // eligible for eviction, i.e. it DELETES the user's own bytes on the
-                // strength of an identity doubt. Same predicate, inverted consumer
-                // direction; porting it across would turn a leak guard into a data-loss
-                // mechanism.
-                if let replyToId = draft.replyToId {
-                    if let header = try MessageHeader.fetchOne(db, key: replyToId), header.isInInbox {
-                        continue
-                    }
-                    // Fallback: the parent's stableId from the draft key, the one Send
-                    // follows (`Draft.replyKeyParent`): a reply, forward or adopted reply
-                    // key, its stableId possibly holding colons (rare but valid in
-                    // rfc822MessageId local-parts).
-                    if let stableId = Draft.replyKeyParent(draftKey: draft.id, isForward: draft.isForward)?.stableId {
-                        let normalizedStableId = EmailFilter.normalizeMessageId(stableId)
-                        if !normalizedStableId.isEmpty,
-                           let header = try MessageHeader
-                            .filter(Column("rfc822MessageId") == normalizedStableId)
-                            .fetchOne(db), header.isInInbox {
-                            continue
-                        }
-                    }
+                guard DraftSessionRegistry.shared.registrationGeneration() == registrationsAtStart else {
+                    throw ComposeRegisteredDuringEviction()
                 }
-
-                kept += 1
-                if kept > limit {
-                    if let dirName = draft.attachmentsDirName {
-                        attachmentDirsToDelete.append(dirName)
-                    }
-                    // Both plain and demo-prefixed variants (see applyDelete).
-                    let sessionIds = ["compose:\(draft.id)", "demo:compose:\(draft.id)"]
-                    _ = try ChatTurn.filter(sessionIds.contains(Column("sessionId"))).deleteAll(db)
-                    try draft.delete(db)
-                    evicted += 1
-                }
+                return deleted
             }
-
-            if evicted > 0 {
-                if DebugModeManager.isLoggingEnabled() {
-                    print("[DraftStore] Evicted \(evicted) drafts (limit=\(limit))")
-                }
-            }
-
-            // THE LAST STATEMENT INSIDE THE TRANSACTION, deliberately. Everything
-            // above has already been decided; this asks the one question a per-row
-            // `isActive` check cannot answer — did ANY compose open while this
-            // sweep was running? Throwing here makes GRDB roll the whole
-            // transaction back, so a compose that is still loading finds its draft
-            // exactly where it left it.
-            guard DraftSessionRegistry.shared.registrationGeneration() == registrationsAtStart else {
-                throw ComposeRegisteredDuringEviction()
-            }
-            return evicted + orphanEvicted
-        }
         } catch is ComposeRegisteredDuringEviction {
-            // Rolled back — nothing was deleted, so nothing may be reclaimed. In
-            // particular this must return BEFORE the attachment loop: the local
-            // `attachmentDirsToDelete` array keeps the appends made inside the
-            // transaction even though the transaction itself was discarded, and
-            // those directories are the one part of a draft that no re-save
-            // rebuilds.
             if DebugModeManager.isLoggingEnabled() {
-                BackgroundSyncLogger.logDebug("[DraftStore] Eviction rolled back — a compose registered while the sweep was in flight; retrying on the next pass")
+                BackgroundSyncLogger.logDebug("[DraftStore] Compose session clean-up rolled back: a compose opened while it ran; the next pass tries again")
             }
             return 0
         }
-
-        // Delete attachment files outside DB transaction
-        for dirName in attachmentDirsToDelete {
-            DraftAttachmentStorage.deleteAttachments(dirName: dirName)
-        }
-
-        return evictedCount
     }
 }

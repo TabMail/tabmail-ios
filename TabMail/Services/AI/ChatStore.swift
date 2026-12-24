@@ -312,7 +312,7 @@ actor ChatStore {
     /// line and inside the same transaction.
     ///
     /// 🚨 **A LIVE PER-SWEEP READ IS STILL NOT ENOUGH ON ITS OWN** — the same gap
-    /// `DraftStore.evictImpl` closed in `20cd7b688`, which was left open here for one
+    /// `DraftStore.deleteOrphanedComposeSessions` closed in `20cd7b688`, which was left open here for one
     /// round (`MIS-006`: fixed the instance, not the class). A compose that calls
     /// `register` AFTER the read below but before the caller commits was absent from
     /// `exemptSessions`, so its authored turns were already deleted inside the open
@@ -321,7 +321,7 @@ actor ChatStore {
     /// statement of the sweep, rolling the deletions back when it moved.
     ///
     /// ⚠️ **THE ROLLBACK IS A SAVEPOINT, NOT THE WHOLE TRANSACTION — and that is the
-    /// one deliberate difference from `DraftStore.evictImpl`.** `evictImpl`'s
+    /// one deliberate difference from `DraftStore.deleteOrphanedComposeSessions`.** That
     /// transaction contains nothing but eviction, so rolling all of it back is free.
     /// THIS function runs inside `appendTurn`'s transaction, which also carries the
     /// user's BRAND-NEW turn and its `chatHistory` twin. Rolling those back to save
@@ -334,7 +334,7 @@ actor ChatStore {
     /// RESIDUAL, stated precisely rather than claimed closed: the guard narrows the
     /// exposure to a `register` landing between the final generation read and the
     /// savepoint's release. It is not closable without holding a lock across a DB
-    /// write, which is forbidden here — the same irreducible remainder `evictImpl`
+    /// write, which is forbidden here — the same irreducible remainder `DraftStore`
     /// records as `IOS-DRAFT-012`.
     ///
     /// TERMINATION — each loop iterates a materialized array fetched BEFORE the
@@ -357,7 +357,7 @@ actor ChatStore {
         // (Rule A6): once per sweep, never per row.
         let exemptSessions = activeComposeSessions
             .union(DraftSessionRegistry.shared.activeComposeSessionIds())
-        // Read AFTER the exemption set, matching `DraftStore.evictImpl`'s ordering. A
+        // Read AFTER the exemption set, matching `DraftStore.deleteOrphanedComposeSessions`'s ordering. A
         // `register` landing between the two readings is in the exemption set AND
         // trips the guard — one redundant rollback, never a missed one.
         let registrationsAtStart = DraftSessionRegistry.shared.registrationGeneration()
@@ -874,14 +874,14 @@ actor ChatStore {
         // This read happens BEFORE `dbPool.write` opens, so a compose that called
         // `register` in between was absent from the exemption and its history rows were
         // selected and DELETED — the stale-snapshot shape `DraftSessionRegistry`'s doc
-        // header forbids, and the shape `DraftStore.evictImpl` carried until
+        // header forbids, and the shape `DraftStore.deleteOrphanedComposeSessions` carried until
         // `eda55f4ca` the same day. The exemption actually used is the union with a
         // LIVE read taken inside the write block, below.
         //
         // 🚨 **AND A LIVE RE-ASK IS STILL NOT ENOUGH ON ITS OWN.** A compose that
         // registers AFTER the live read below but before the commit is absent from the
         // `NOT IN` list, so its history rows are already selected and deleted inside
-        // the open transaction. Same class `DraftStore.evictImpl` closed in
+        // the open transaction. Same class `DraftStore.deleteOrphanedComposeSessions` closed in
         // `20cd7b688` and left open here for one round (`MIS-006`). This function
         // therefore also records `registrationGeneration()` before opening the write
         // and re-checks it as the LAST statement inside it, throwing to roll the whole
@@ -1049,13 +1049,13 @@ actor ChatStore {
         // commit was absent from the exemption and the sweep deleted its authored turns
         // while it was on screen. That is the stale-snapshot shape
         // `DraftSessionRegistry`'s doc header forbids, and the direct analogue of
-        // `DraftStore.evictImpl`'s orphan-session loop, fixed in `eda55f4ca` the same
+        // `DraftStore.deleteOrphanedComposeSessions`'s loop, fixed in `eda55f4ca` the same
         // day. The loop below re-asks the registry LIVE at each deletion decision.
         //
         // 🚨 **AND THE PER-ROW LIVE RE-ASK IS STILL NOT ENOUGH ON ITS OWN.** A compose
         // that registers AFTER its own session row was examined cannot be seen by any
         // per-row check — its turns are by then deleted inside the open transaction.
-        // Same class `DraftStore.evictImpl` closed in `20cd7b688` and left open here
+        // Same class `DraftStore.deleteOrphanedComposeSessions` closed in `20cd7b688` and left open here
         // for one round (`MIS-006`). This function therefore also records
         // `registrationGeneration()` before opening the write and re-checks it as the
         // LAST statement inside it, throwing to roll the whole transaction back. Safe
@@ -1079,7 +1079,7 @@ actor ChatStore {
                 // Snapshot first (cheap), then the LIVE registry as the authority —
                 // this is the point at which THIS session's deletion is decided, so
                 // this is where the question has to be asked. Mirrors
-                // `DraftStore.evictImpl`'s orphan-session loop exactly.
+                // `DraftStore.deleteOrphanedComposeSessions`'s loop exactly.
                 //
                 // Per-row is affordable here and is NOT the `enforceTurnBudgets` case
                 // (Rule A6): `sessionRows` is the DISTINCT expired `compose:%` sessions

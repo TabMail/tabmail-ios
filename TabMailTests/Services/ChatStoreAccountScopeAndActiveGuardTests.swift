@@ -514,7 +514,7 @@ private final class ChatStoreLateComposeHook: Sendable {
 /// opened during the sweep was invisible and its authored turns were deleted:
 /// `enforceTurnBudgets` (reached from the ORDINARY `appendTurn` path),
 /// `evictHistoryBeyondCapImpl`, and `evictComposeSessionsImpl`. That is the shape
-/// `DraftSessionRegistry`'s doc header forbids and that `DraftStore.evictImpl` carried
+/// `DraftSessionRegistry`'s doc header forbids and that `DraftStore.deleteOrphanedComposeSessions` carried
 /// until `eda55f4ca`. Three sites, three tests — one test would be a census that
 /// inherited its own search shape.
 ///
@@ -679,7 +679,7 @@ struct ChatStoreLiveComposeRegistryGuardTests {
         #expect(state.victim?.userMessage == "authored cap-victim")
         // …and so does the control, because a registration anywhere inside the
         // transaction now ROLLS THE WHOLE SWEEP BACK rather than deleting around the
-        // new compose (the generation guard, matching `DraftStore.evictImpl`). The
+        // new compose (the generation guard, matching `DraftStore.deleteOrphanedComposeSessions`). The
         // sweep's selection was taken against a registry reading that is no longer
         // current, and re-running it costs nothing. Non-vacuity for THIS direction —
         // that the cap is still enforced at all — is carried by the second pass below.
@@ -789,7 +789,7 @@ struct ChatStoreLiveComposeRegistryGuardTests {
 /// which is strictly after the exemption decision, and are therefore the tests that
 /// actually distinguish the generation guard.
 ///
-/// `MIS-006` — `DraftStore.evictImpl` got this guard in `20cd7b688` and `ChatStore`'s
+/// `MIS-006` — `DraftStore.deleteOrphanedComposeSessions` got this guard in `20cd7b688` and `ChatStore`'s
 /// three sites did not, for one round: the instance was fixed, the class was not. One
 /// test per site, because a single test would be a census that inherited its own
 /// search shape.
@@ -846,7 +846,7 @@ struct ChatStoreEvictionGenerationGuardTests {
 
     /// 🚨 **THE ASSERTION THAT MATTERS MOST HERE IS `budget-appended`.** This sweep runs
     /// inside `appendTurn`'s transaction, which also carries the user's brand-new turn.
-    /// Copying `DraftStore.evictImpl`'s whole-transaction rollback would have discarded
+    /// Copying `DraftStore.deleteOrphanedComposeSessions`'s whole-transaction rollback would have discarded
     /// it — dropping the very intention the call exists to persist, the exact mirror
     /// image of the bug being fixed. The guard therefore scopes its undo to a SAVEPOINT.
     @Test("A compose that opens after its own turn was deleted gets the sweep rolled back — and keeps the new turn")

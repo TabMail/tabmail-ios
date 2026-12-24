@@ -195,9 +195,9 @@ struct PromptAccess {
 
     /// `field`'s text now, and the labels it shows, to change and pass to `commitEdit`. Nil while an
     /// upgrade is unsaved (DS-UNSAVED-UPGRADE).
-    func readForEdit(_ field: BulletField) throws -> PromptCapture? {
+    func readForEdit(_ field: BulletField, forAI: Bool = false) throws -> PromptCapture? {
         try check()
-        return store.readForEdit(field, counter: hold.counter)
+        return store.readForEdit(field, forAI: forAI, counter: hold.counter)
     }
 
     /// Saves `text` as the captured field's new text (DS-CAPTURE). `values` are the entries the writer holds for the
@@ -335,6 +335,10 @@ final class PromptStore {
     /// Knowledge base text.
     private(set) var rawKB: String
 
+    /// Counts each field's saves that changed only its entries, as when a bullet gets its missing one (DS-ENTRIES-ASK).
+    /// The equal text notifies no view, so a view showing decoded text observes this beside it.
+    private(set) var entriesArrived: [BulletField: Int] = [:]
+
     /// Reply templates as shown (JSON-encoded, same format as TB's `user_templates`): the demo's while the demo
     /// is active. Changed only by `commitTemplates` and the demo switch.
     private(set) var templates: [ReplyTemplate]
@@ -351,9 +355,9 @@ final class PromptStore {
     /// The bullets of `section` as a screen shows them, each with the labels it carries now
     /// (DS-DISPLAYED). In demo the overlay has no labels.
     func shown(_ section: PromptSection) -> [ShownBullet] {
-        // The engine is not observed: the rendered text, which every commit sets, is, so a view reading
-        // the shown bullets is invalidated by a change.
-        _ = raw(section.field)
+        // The engine is not observed: the rendered text, which every commit sets, and the count of commits that change
+        // only entries are, so a view reading the shown bullets is invalidated by a change.
+        _ = (raw(section.field), entriesArrived)
         if DemoModeStore.isDemoActive { return bullets(section).map { ShownBullet(text: $0, labels: []) } }
         return bullets.shown(section.field, section: section.key)
     }
@@ -408,8 +412,8 @@ final class PromptStore {
         bulletStore.willCommit = { [unowned self] kind, changedText in
             self.willCommitBullets(kind, changedText: changedText)
         }
-        bulletStore.didCommit = { [unowned self] kind, fields in
-            self.didCommitBullets(kind, fields: fields)
+        bulletStore.didCommit = { [unowned self] kind, fields, entriesOnly in
+            self.didCommitBullets(kind, fields: fields, entriesOnly: entriesOnly)
         }
         NSEDataBridge.mirrorPrompts()
     }
@@ -480,7 +484,7 @@ final class PromptStore {
         }
     }
 
-    private func didCommitBullets(_ kind: BulletCommitKind, fields: [BulletField]) {
+    private func didCommitBullets(_ kind: BulletCommitKind, fields: [BulletField], entriesOnly: [BulletField]) {
         // DS-COUNTER: an upgrade's save does not renew the counter.
         if kind != .upgrade { semaphore.renewCounter() }
         if fields.contains(.kb) { ReminderBuilder.invalidateCache() }
@@ -490,6 +494,7 @@ final class PromptStore {
         for field in fields {
             setRaw(field, UserDefaultsBulletStore.renderedKeys[field].flatMap { defaults.string(forKey: $0) } ?? "")
         }
+        for field in entriesOnly { entriesArrived[field, default: 0] += 1 }
         if kind == .edit {
             for field in fields { debouncedRecordHistory(field: field.rawValue) }
         }
@@ -547,12 +552,12 @@ final class PromptStore {
     nonisolated static var switchesSeen: Int { ChangeCounter.device.switches }
 
     /// An AI writer's read (DS-AI step 1), in one brief hold: `field` now and the labels it shows, with
-    /// the change counter as read. A tap that starts the writer in a task passes the `entered` count it took
+    /// the change counter as read. A bullet lacking an entry is left out, and so is never rewritten. A tap that starts the writer in a task passes the `entered` count it took
     /// in the tap (as for `withPromptStore`).
     func readBeforeAI(_ field: BulletField, _ label: String, entered: Int? = nil) async -> PromptReadOutcome {
         do {
             return try await withPromptStore(label, entered: entered) { access in
-                guard let capture = try access.readForEdit(field) else { return .refused(.unsaved) }
+                guard let capture = try access.readForEdit(field, forAI: true) else { return .refused(.unsaved) }
                 return .read(capture)
             }
         } catch {
@@ -564,6 +569,19 @@ final class PromptStore {
     /// counter moved since `readBeforeAI`. The result is then dropped.
     func writeAfterRead(_ capture: PromptCapture, text: String, values: PrivacyValues = .empty, _ label: String) async -> PromptEditOutcome {
         await edit(label) { try $0.commitAIEdit(capture, text: text, values: values) }
+    }
+
+    /// `field` as a person sees it, in one brief hold: the whole text `editText` will change. Only for a tool that compares
+    /// with it and gives the AI none of it; an AI writer uses `readBeforeAI`.
+    func readToCompare(_ field: BulletField, _ label: String, entered: Int) async -> PromptReadOutcome {
+        do {
+            return try await withPromptStore(label, entered: entered) { access in
+                guard let capture = try access.readForEdit(field) else { return .refused(.unsaved) }
+                return .read(capture)
+            }
+        } catch {
+            return .refused(Self.outcome(error))
+        }
     }
 
     /// A refusal as an edit's outcome.
@@ -586,12 +604,12 @@ final class PromptStore {
     /// `field`'s text now, and the labels it shows, to change and pass to `commitEdit`. Nil while an
     /// upgrade is unsaved (DS-UNSAVED-UPGRADE): the field can't be saved, so the caller reports that and
     /// stops.
-    fileprivate func readForEdit(_ field: BulletField, counter: UUID) -> PromptCapture? {
+    fileprivate func readForEdit(_ field: BulletField, forAI: Bool = false, counter: UUID) -> PromptCapture? {
         // The demo's overlay keeps no entries: its text is plain.
         if DemoModeStore.isDemoActive {
             return PromptCapture(field: field, text: raw(field), values: .empty, labels: [], counter: counter)
         }
-        let (text, values, captured) = bullets.readForEdit(field)
+        let (text, values, captured) = bullets.readForEdit(field, forAI: forAI)
         guard let captured else {
             BackgroundSyncLogger.logDebug("[PromptStore] \(field.rawValue) read for editing refused: its upgrade is unsaved")
             return nil

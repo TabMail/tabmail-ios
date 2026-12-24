@@ -1,4 +1,27 @@
 <!-- COMPANION-CURRENT-NOTE-BEGIN -->
+> **Amendment, 2026-12-23: the assistant asks before it saves a fact.** `contacts_add`, `kb_add`, `kb_del` and
+> `change_setting` turning web search on now confirm on this card too, on every account; seventeen tools call the gate.
+> What goes into the user's contacts or knowledge base is what the user has seen.
+> - **The card shows all of what is saved:** a contact's every field, read from the contact about to be saved; a
+>   knowledge base entry whole, in a text row, decoded. No row of a contact or a text is cut to one line.
+> - **`kb_del` shows the entry it found, not the model's words for it,** and removes exactly that line. If the line
+>   changed while the card was up, nothing is removed. The same for a contact edited while its edit card was up.
+> - **An entry is one line, stored as the card shows it** (`KBPatchApplier.entryLine`, `reminder_add` too): each line
+>   break is a space, and characters nobody sees are dropped, also inside a hidden value, which stays hidden and is
+>   kept as shown under an id of its own. A contact's fields are saved the same way. Entries stored before stay as they
+>   are.
+> - **The web search card says where the switch applies:** in every request, so also when replies are prepared and emails
+>   are written, not only in the chat.
+> - **No card when nothing would change:** an entry already there, or web search already on.
+> - **Reminders have no card.** The app itself writes one line in the chat with the exact text and date saved, removed
+>   or turned off (`AgentUISink.deliverNotice`, `ChatMessage.Role.notice`), never as markdown. Like a card, the line
+>   is live state and is not stored with the chat.
+> - One of these changes, or a contact edit, that was accepted and could not be made says so on its card
+>   (`failureReason`). A card whose turn was stopped is answered as cancelled and takes no tap after.
+>
+> Where the note below counts thirteen tools, or lists `contacts_add`, `kb_add`, `kb_del` and `change_setting` as asking
+> nothing, this amendment wins.
+>
 > **⚠️ CURRENT ROUTING NOTE (2026-08-07) — the `Currently applies to:` line below is STALE. It names
 > FOUR tools; the real set is THIRTEEN.** The body is preserved unedited because its bytes are pinned by
 > `Companion/Decisions/manifest.tsv` and reconstruct `v1.6.38:DECISIONS.md`; read this note in its

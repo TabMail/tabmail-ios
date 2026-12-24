@@ -490,6 +490,24 @@ The owner's rulings of 2026-11-09:
      `catchUpExpensiveNetworkMaxWaitSeconds` of waiting (`CatchUpSchedule.waitedTooLong`, kept); least
      recently attempted folder first; the pass budget before every request and
      `catchUpRequestTimeoutSeconds` on each. *Superseded 2026-11-19 (#1063): scans always run; see the amendment of that date.*
+     - **The tracking gate (amended 2026-12-24, #1071).** The listing a lapse asks for does not
+       start while the folder is untracked (`GmailProvider.catchUpTrackingGateOpen`); a first listing
+       with no lapse, and a listing in progress, are never held. A listing starts at the folder's newest LOCAL row. After an expired history
+       read in the background, the background job's catch-up could list the folder before the next
+       foreground pass had listed the newest mail: that listing settled the lapse, the pass then
+       inserted only its window, and new mail between the two was never loaded. Now the check waits
+       until `commitChangeBaseline` has tracked the folder. A folder the full sync does not list
+       (`CatchUpContext.otherFolderIds`) is never tracked that way, so its gate is always open. Cost:
+       no request; after a lapse older mail is checked only once the app has been opened. A label
+       still owed the check for a lapse when the user first uses it joins the full sync, and its check
+       then waits for the next one (at most 15 minutes in the foreground). Opening it lists its newest
+       mail at once; what lies between that and the mail the phone already held loads with the check
+       (scrolling only loads mail older than the oldest row). Accepted limits: a folder with no
+       catch-up state at all carries no lapse mark, so its first listing is not held; and a folder the
+       full sync does not list is checked at once after a lapse, from its newest local row, so newer
+       mail can still be left out there if more than a window of it arrived before the folder is
+       opened. Tests: `GmailCatchUpTests.catchUpBeforeTheForegroundPassLeavesNoNewMailOut`,
+       `untrackedFoldersWaitOnlyIfTheFullSyncListsThem`.
      - **Why no periodic check (owner 2026-11-12).** While the history cursor is valid the delta
        follows every folder, All Mail included (#731), and every lapse lists every folder again, so
        the weekly check only backed up what neither reveals: a change whose delta GET failed while
@@ -954,7 +972,8 @@ The owner's rulings of 2026-11-09:
        lost history held may sit in a range that listing had already passed. *Superseded 2026-11-19 (#1063): scans always run; see the amendment of that date.* With no listing in
        progress, the plan starts one at the next full sync. *Amended 2026-11-12 (#766):* at the
        backfill worker's next slice, which the next poll's worker (or the background job) runs; no
-       full sync is needed. So a change is repaired within at most
+       full sync is needed. *Superseded 2026-12-24 (#1071):* the new listing waits for the foreground
+       pass that tracks the folder again (the tracking gate, above). So a change is repaired within at most
        two listings' worth of ranges: the rest of the listing in progress, then the new one, newest
        first, however often lapses come. The lapse runs under the account's one-sync-at-a-time
        lock, as the catch-up does, so no catch-up reads a state before a lapse and writes it after.

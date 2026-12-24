@@ -1062,10 +1062,15 @@ extension IMAPMissingByUIDTests {
             case .refusedProof, .oversizedProof: return ["UID \(Suite.siteRange.lowerBound):\(Suite.siteRange.upperBound)"]
             case .refusedOwedSearch, .oversizedOwedSearch, .refusedUnreadableSearch, .oversizedUnreadableSearch:
                 return ["UID \(Suite.siteMissing)"]
-            case .refusedHeaderLoad, .oversizedHeaderLoad: return ["ENVELOPE"]
+            // Every form of a header load asks for the date; the listing does not.
+            case .refusedHeaderLoad, .oversizedHeaderLoad: return ["INTERNALDATE"]
             case .budgetBeforeHeaderLoad, .budgetBeforeOwedSearch, .budgetBeforeUnreadableSearch: return []
             }
         }
+
+        /// How many requests in a row this stop's failure answers: a header load
+        /// answered as too large to read is asked again in each smaller form (#1008).
+        var answers: Int { self == .oversizedHeaderLoad ? IMAPProvider.headerReadForms.count : 1 }
 
         /// The answer this stop's failure gives; nil for a budget stop.
         var failingReply: Suite.FailingReply? {
@@ -1096,7 +1101,7 @@ extension IMAPMissingByUIDTests {
         /// Arm this stop's answered failure for one call.
         func arm(_ w: Suite.World) {
             guard let reply = failingReply else { return }
-            for fragment in failingFragments { Suite.arm(reply, w.server, containing: fragment) }
+            for _ in 0..<answers { for fragment in failingFragments { Suite.arm(reply, w.server, containing: fragment) } }
         }
 
         /// The requests this stop's call may send: for a budget stop, every
@@ -1191,7 +1196,7 @@ extension IMAPMissingByUIDTests {
             let reading = context()
             let read = try await w.read(reading)
             let malformed = stop.failingReply == .overLimit || stop.failingReply == .undecodable
-            #expect(w.server.malformedAnswersSent() == malformedBefore + (malformed ? 1 : 0),
+            #expect(w.server.malformedAnswersSent() == malformedBefore + (malformed ? stop.answers : 0),
                     "setup: \(stop): the call's request got the malformed reply, which the client's parser fails on")
             #expect(budget - reading.requestsLeft == stop.leaves.charged, "setup: \(stop): the call stopped where this stop stops it")
             #expect(read.results.count == 1, "setup: \(stop): the folder's call returned a result")
@@ -1258,15 +1263,15 @@ extension IMAPMissingByUIDTests {
             let asked = Self.requests(to: Self.path, w.server, from: start)
             let fragments = stop.failingFragments.map { $0.uppercased() }
             func isTheFailingRequest(_ command: String) -> Bool { fragments.contains { command.uppercased().contains($0) } }
-            let failed = try #require(asked.first { isTheFailingRequest($0.command) },
-                                      "setup: \(stop): the folder's request that failed was asked")
+            let failed = try #require(asked.filter { isTheFailingRequest($0.command) }.dropFirst(stop.answers - 1).first,
+                                      "setup: \(stop): the folder's request that failed was asked, in every form it has")
             // The injected failure answered the folder's own request, of the
-            // intended verb, once.
+            // intended verb, once per form.
             let verb = try #require(stop.failingVerb)
             #expect(failed.command.uppercased().hasPrefix(verb),
                     "setup: \(stop): the failure answered the folder's \(verb): \(failed.command)")
-            #expect(w.server.consumedInjectedFailureCount() == consumedBefore + 1,
-                    "setup: \(stop): the injected failure answered one request")
+            #expect(w.server.consumedInjectedFailureCount() == consumedBefore + stop.answers,
+                    "setup: \(stop): the injected failure answered the request in every form it has")
             // The failure ended the folder's call: the folder gets nothing more in
             // that slice. A LOGOUT of a connection dropped after the answer, or a
             // liveness check, asks the folder nothing; a selection does.

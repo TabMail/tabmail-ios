@@ -84,7 +84,8 @@ struct GmailCatchUpTests {
     private static let syncFolders: [(path: String, role: FolderRole)] = [(inboxPath, .inbox), (allMailPath, .archive)]
 
     /// One prepared world. Every folder starts with its backfill complete, so no
-    /// background walk runs unless a test starts one. `concurrency` is the work
+    /// background walk runs unless a test starts one, and tracked, as after a
+    /// foreground pass, so the check a lapse asks for may start (#1071). `concurrency` is the work
     /// queue's width: 1 by default; a test of the one-sync-at-a-time turn passes
     /// production's (`SyncConfig.imapMaxConnectionCeiling`), so that a width-1
     /// queue cannot serialize a delta behind a slice in the lock's place.
@@ -108,7 +109,9 @@ struct GmailCatchUpTests {
             try FolderEpochTestFixture.insertFolder(accountId: name, path: folder.path, role: folder.role, pool: pool)
         }
         try await pool.write { db in
-            try db.execute(sql: "UPDATE folder SET backfillComplete = 1 WHERE accountId = ?", arguments: [name])
+            try db.execute(
+                sql: "UPDATE folder SET backfillComplete = 1, changeState = ? WHERE accountId = ?",
+                arguments: [FolderChangeState(tracking: true).encoded, name])
         }
         try insert(local, accountId: name, pool: pool)
 
@@ -1008,20 +1011,30 @@ struct GmailCatchUpTests {
             lapseCount: 4, listedLapseCount: 2)
         let neverListed = GmailCatchUpState(lastAttemptAt: now.addingTimeInterval(-60))
 
-        #expect(GmailProvider.catchUpPlan(state: nil) == .list(.init()))
-        #expect(GmailProvider.catchUpPlan(state: neverListed) == .list(.init()),
+        func plan(_ state: GmailCatchUpState?, gate: Bool = true) -> GmailProvider.CatchUpPlan {
+            GmailProvider.catchUpPlan(state: state, trackingGateOpen: gate)
+        }
+        #expect(plan(nil) == .list(.init()))
+        #expect(plan(neverListed) == .list(.init()),
                 "a folder with no completed listing is listed")
-        #expect(GmailProvider.catchUpPlan(state: fresh) == .none, "not every pass")
-        #expect(GmailProvider.catchUpPlan(state: old) == .none,
+        #expect(plan(fresh) == .none, "not every pass")
+        #expect(plan(old) == .none,
                 "no periodic re-check, however long ago the last listing completed")
-        #expect(GmailProvider.catchUpPlan(state: running) == .list(.init(nextBeforeSecond: 42)))
-        #expect(GmailProvider.catchUpPlan(state: lapsed) == .list(.init(lapseCountAtStart: 3)),
+        #expect(plan(running) == .list(.init(nextBeforeSecond: 42)))
+        #expect(plan(lapsed) == .list(.init(lapseCountAtStart: 3)),
                 "a lapse after the last listing started makes a new one due at once, recording the count it covers")
-        #expect(GmailProvider.catchUpPlan(state: lapseListed) == .none,
+        #expect(plan(lapseListed) == .none,
                 "a lapse a completed listing already covered asks for nothing")
-        #expect(GmailProvider.catchUpPlan(state: lapsedNeverListed) == .list(.init(lapseCountAtStart: 1)))
-        #expect(GmailProvider.catchUpPlan(state: lapsedWhileRunning)
+        #expect(plan(lapsedNeverListed) == .list(.init(lapseCountAtStart: 1)))
+        #expect(plan(lapsedWhileRunning)
                 == .list(.init(nextBeforeSecond: 42, lapseCountAtStart: 3)), "a lapse never interrupts a listing in progress")
+
+        // The tracking gate (#1071) holds the listing a lapse asks for, and no other.
+        #expect(plan(nil, gate: false) == .list(.init()), "a first listing never waits")
+        #expect(plan(neverListed, gate: false) == .list(.init()))
+        #expect(plan(lapsed, gate: false) == .none, "the listing after a lapse waits")
+        #expect(plan(lapsedNeverListed, gate: false) == .none)
+        #expect(plan(running, gate: false) == .list(.init(nextBeforeSecond: 42)), "a listing in progress continues")
     }
 
     /// The schedule end to end: a tracked Gmail folder whose listing completed
@@ -6102,6 +6115,113 @@ struct GmailCatchUpTests {
 
             #expect(try Self.rows(world, inboxPath)["o0"]?.isRead == true, "the change in the lost history is applied")
             #expect(try Self.cursor(world) == world.server.currentHistoryId())
+        }
+    }
+
+    /// #1071: the history expires while the app is in the background and more new
+    /// mail arrived than the full sync's window holds. A background pass reads the
+    /// refusal, and the background job's catch-up runs before the next foreground
+    /// pass. A listing starts at the newest LOCAL row, so one started there would
+    /// count as the check for this lapse without having seen the new mail, and what
+    /// lies between that row and the window the foreground pass then lists would
+    /// have no row and no check left to load it. The whole order runs here for
+    /// real: refusal, job, foreground pass, worker cycles.
+    @Test("G5: a catch-up that runs between an expired history and the next foreground pass leaves no new mail out",
+          .enabled(if: !NetworkMonitor.checkExpensive()))
+    func catchUpBeforeTheForegroundPassLeavesNoNewMailOut() async throws {
+        let clock = Clock()
+        let (seeds, local) = Self.lapseWorld(clock)
+        try await Self.withWorld("gcu-g5", seeds: seeds, local: local, folders: Self.syncFolders, userLabels: [:]) { world async throws in
+            world.server.serveProfile()
+            try await Self.completeCatchUp(world, at: Date())
+            try Self.setAccount(world, cursor: world.server.currentHistoryId(), lastFullSyncAt: Date())
+
+            let ids = (0..<Self.lapseNewCount).map { "n\($0)" }
+            for (index, id) in ids.enumerated() {
+                world.server.addMessage(Self.seed(id, clock.hoursAgo(1 + Double(index) / 2), [inboxPath]))
+            }
+            world.server.expireHistory()
+
+            let account = try await Self.account(world)
+            _ = try await world.engine.performDeltaSync(account: account, provider: world.provider)
+            #expect(try Self.cursor(world) == nil, "precondition: the background pass read the refusal")
+            let deadline = Date().addingTimeInterval(SyncConfig.backgroundBackfillDeadlineSeconds)
+            _ = await world.engine.performBackfill(account: account, deadline: deadline, walkAllowed: false)
+            let early = try Self.rows(world, inboxPath)
+            #expect(ids.allSatisfy { early[$0] == nil }, "precondition: nothing has listed the new mail yet")
+
+            try await Self.syncPass(world)
+            try await Self.backfillCycles(world)
+
+            let inbox = try Self.rows(world, inboxPath)
+            let absent = ids.filter { inbox[$0] == nil }
+            #expect(absent.isEmpty, "all \(ids.count) new messages have a row; \(absent.count) absent, first \(absent.prefix(3))")
+            let state = try #require(try Self.state(world, inboxPath))
+            #expect(state.listing == nil && !state.lapsedSinceLastListing, "the check for the lapse has run")
+        }
+    }
+
+    /// #1071: which folders wait. A lapse leaves every folder untracked. The Inbox,
+    /// which the next full sync lists, waits for it; the label, which no full sync
+    /// lists and so nothing would ever track, is checked at once. A listing of the
+    /// Inbox that was under way goes on to its end, and the new one its lapse asks
+    /// for waits too.
+    @Test("While its folders are untracked, a label outside the full sync is checked, and the Inbox starts no new check",
+          arguments: [false, true])
+    func untrackedFoldersWaitOnlyIfTheFullSyncListsThem(listingUnderWay: Bool) async throws {
+        let clock = Clock()
+        let seeds = [Self.seed("i1", clock.daysAgo(30), [inboxPath]), Self.seed("l1", clock.daysAgo(30), [labelPath])]
+        let local = [Local(id: "i1", path: inboxPath, date: clock.daysAgo(30)), Local(id: "l1", path: labelPath, date: clock.daysAgo(30))]
+        try await Self.withWorld("gcu-gate-\(listingUnderWay)", seeds: seeds, local: local) { world async throws in
+            await Self.pass(world)
+            let accountId = world.accountId
+            try await world.pool.write { db in try SyncEngine.applyChangeRefusal(accountId: accountId, db: db) }
+            if listingUnderWay {
+                var state = try #require(try Self.state(world, inboxPath))
+                state.listing = .init(lapseCountAtStart: 0)
+                let raw = state.encoded()
+                let folderId = world.folderId(inboxPath)
+                try await world.pool.write { db in
+                    try db.execute(sql: "UPDATE folder SET catchUpState = ? WHERE id = ?", arguments: [raw, folderId])
+                }
+            }
+            world.server.applyLabelChange(providerMessageId: "i1", add: ["UNREAD"])
+            world.server.applyLabelChange(providerMessageId: "l1", add: ["UNREAD"])
+            let listsBefore = world.server.listRequests().count
+
+            var context = Self.unlimited()
+            context.otherFolderIds = [world.folderId(labelPath)]
+            await Self.pass(world, context: context)
+
+            #expect(try Self.rows(world, labelPath)["l1"]?.isRead == false, "the label's check ran")
+            let labelState = try #require(try Self.state(world, labelPath))
+            #expect(!labelState.lapsedSinceLastListing)
+            #expect(try Self.rows(world, inboxPath)["i1"]?.isRead == !listingUnderWay, "only a listing under way reads the Inbox")
+            let inboxLists = world.server.listRequests().dropFirst(listsBefore).filter { $0.labelId == inboxPath }
+            #expect(inboxLists.count == (listingUnderWay ? 1 : 0), "no new listing of the Inbox started")
+            let inboxState = try #require(try Self.state(world, inboxPath))
+            #expect(inboxState.listing == nil && inboxState.lapsedSinceLastListing, "the Inbox's check for the lapse is still owed")
+        }
+    }
+
+    /// #1071: only a lapse makes a folder wait. A first check starts at once, also in a folder no
+    /// foreground pass has tracked yet.
+    @Test("A folder's first check starts before the folder is tracked")
+    func firstCheckNeverWaits() async throws {
+        let clock = Clock()
+        try await Self.withWorld(
+            "gcu-gate-first", seeds: [Self.seed("i1", clock.daysAgo(30), [inboxPath])],
+            local: [Local(id: "i1", path: inboxPath, date: clock.daysAgo(30))]
+        ) { world async throws in
+            let folderId = world.folderId(inboxPath)
+            try await world.pool.write { db in
+                try db.execute(sql: "UPDATE folder SET changeState = NULL WHERE id = ?", arguments: [folderId])
+            }
+            #expect(try Self.state(world, inboxPath) == nil, "control: never checked")
+            world.server.applyLabelChange(providerMessageId: "i1", add: ["UNREAD"])
+            await Self.pass(world)
+            #expect(try Self.rows(world, inboxPath)["i1"]?.isRead == false, "the check ran")
+            #expect(try Self.state(world, inboxPath)?.listing == nil, "and finished")
         }
     }
 

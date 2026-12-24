@@ -58,7 +58,7 @@ queues, optimistic UI, retries, reconciliation, Undo, Outbox, drafts, or notific
 | ADR-IOS-021 | Active | Backfill Power Optimization | [read in full](Companion/Decisions/Active/adr-ios-021.md) |
 | ADR-IOS-022 | Active; note 2026-11-16: an email's chat is its thread's (ADR-IOS-114) | Agent Chat with Persistent History | [read in full](Companion/Decisions/Active/adr-ios-022.md) |
 | ADR-IOS-023 | Active; note 2026-11-16: the pill on an email shows its thread's chat (ADR-IOS-114) | Mobile-Native Chat UX (Exception to TB Parity) | [read in full](Companion/Decisions/Active/adr-ios-023.md) |
-| ADR-IOS-024 | Active confirmation contract; delivery amended by 053 | Destructive Tool Confirmation with ToolDeclinedError | [read in full](Companion/Decisions/Active/adr-ios-024.md) |
+| ADR-IOS-024 | Active confirmation contract; delivery amended by 053; 2026-12-23: `contacts_add`, `kb_add`, `kb_del` and turning web search on ask too, a reminder shows a chat line (`deliverNotice`) | Destructive Tool Confirmation with ToolDeclinedError | [read in full](Companion/Decisions/Active/adr-ios-024.md) |
 | ADR-IOS-025 | Active | Backfill Crawl Progress Must Not Use Date-Based Anchors From Unrelated Queries | [read in full](Companion/Decisions/Active/adr-ios-025.md) |
 | ADR-IOS-026 | Active | Proactive Local Notifications (Replicating TB's Nudge System) | [read in full](Companion/Decisions/Active/adr-ios-026.md) |
 | ADR-IOS-027 | Active | Ever-Rolling FIFO Queues — Leave Only on Confirmed Success or Confirmed Stale | [read in full](Companion/Decisions/Active/adr-ios-027.md) |

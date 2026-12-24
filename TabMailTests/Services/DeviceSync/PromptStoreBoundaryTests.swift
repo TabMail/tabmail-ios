@@ -42,6 +42,26 @@ struct PromptStoreBoundaryTests {
         await PromptStoreTestCleanup.remove(tag: tag, from: store)
     }
 
+    @Test("A bullet lacking its entry, deleted or replaced by the user while an AI rewrite runs, stays as the user left it", arguments: [true, false])
+    func aiWriteAfterTheUserChangedALeftOutBullet(replaced: Bool) async throws {
+        let tag = PromptStoreTestCleanup.tag()
+        let seeded = await store.edit("seed") { try $0.addBullet("\(tag) gate [CODE_k3m9q2x7wd]", to: .knowledgeBase) }
+        #expect(seeded == .saved)
+        guard case .read(let capture) = await store.readBeforeAI(.kb, "boundary read") else {
+            Issue.record("not read")
+            return
+        }
+        #expect(!capture.text.contains(tag), "control: the bullet is left out")
+        let shown = try #require(store.shown(.knowledgeBase).first { $0.text.contains(tag) })
+        #expect(await store.edit("user delete") { try $0.deleteShown(shown, from: .knowledgeBase) } == .saved)
+        if replaced {
+            #expect(await store.edit("user add") { try $0.addBullet("\(tag) gate by the lift", to: .knowledgeBase) } == .saved)
+        }
+        #expect(await store.writeAfterRead(capture, text: capture.text + "\n- \(tag) ai", "boundary write") == .dropped)
+        #expect(store.shown(.knowledgeBase).map(\.text).filter { $0.contains(tag) } == (replaced ? ["\(tag) gate by the lift"] : []))
+        await PromptStoreTestCleanup.remove(tag: tag, from: store)
+    }
+
     @Test("An AI write is dropped after a reset, which is kept (DS-AI, DS-RESET)")
     func aiWriteAfterReset() async throws {
         let tag = PromptStoreTestCleanup.tag()

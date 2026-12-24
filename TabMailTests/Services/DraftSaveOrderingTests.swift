@@ -51,10 +51,8 @@ struct DraftSaveOrderingTests {
         let survivor = try db.read { try Draft.fetchOne($0, key: newer.id) }
         #expect(survivor?.body == "the newer authored body")
         #expect(survivor?.updatedAt == now)
-        // A losing snapshot writes NOTHING — not the body, not the conflict
-        // version, not the eviction-recency key.
+        // A losing snapshot writes NOTHING — not the body, not the conflict version.
         #expect(survivor?.pushAttemptVersion == afterInsert.pushAttemptVersion)
-        #expect(survivor?.lastTouchedSeq == afterInsert.lastTouchedSeq)
     }
 
     @Test("An equal-or-newer snapshot is applied and bumps the conflict version")
@@ -75,7 +73,6 @@ struct DraftSaveOrderingTests {
         let merged = try db.read { try Draft.fetchOne($0, key: first.id) }
         #expect(merged?.body == "second")
         #expect(merged?.pushAttemptVersion == afterInsert.pushAttemptVersion + 1)
-        #expect((merged?.lastTouchedSeq ?? 0) > afterInsert.lastTouchedSeq)
     }
 
     @Test("A newer save cannot resurrect provider linkage the row no longer holds")

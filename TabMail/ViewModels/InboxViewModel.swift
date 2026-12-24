@@ -1765,7 +1765,8 @@ final class InboxViewModel {
                 // would leave two predicates to reconcile at merge instead of one. Fold all
                 // 14 into that symbol when the branches meet; do not add a 15th copy in the
                 // meantime. (Found by audit.)
-                if "\(error)".contains("PayloadTooLargeError") {
+                // A structure read in no form (#1008) is recorded the same way.
+                if error is ProviderStructureUnreadable || "\(error)".contains("PayloadTooLargeError") {
                     await BodyFetchProcessor.markOversizedDurably(headerId: item.headerId)
                 }
                 // Only blacklist on non-connection errors (e.g., messageNotFound).

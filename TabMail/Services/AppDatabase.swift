@@ -3005,6 +3005,9 @@ final class AppDatabase: Sendable {
         // PORT — v2final `v78_addDraftLastTouchedSeq` (commit `fc90bcc2c`), taken
         // here as v79 (v78 is already registered above and is immutable).
         //
+        // The clean-up by number this column served, and every write to it, were removed
+        // (#1685): nothing reads it now. The rest describes the app that shipped v79.
+        //
         // `DraftStore.evictImpl` previously ordered by wall-clock `updatedAt`, so
         // equal timestamps or a clock rollback could rank a freshly-saved draft
         // beyond the keep-limit and DELETE it — authored user bytes lost to routine
@@ -3050,13 +3053,8 @@ final class AppDatabase: Sendable {
             //   100 rows → 2 ms · 300 rows → 9 ms · 1,000 rows → 93 ms ·
             //   3,000 rows → 841 ms.
             //
-            // **Raising `maxComposeDraftSessions` makes this migration quadratically
-            // more expensive for every device that has not yet run it** — a database
-            // sitting at v78 today still pays the new cost tomorrow — and so does
-            // anything that widens the exemption predicate, which is the input this
-            // comment used to be blind to. If the RETAINED count (cap + exempt, not
-            // the cap alone) can reach ~1,000, re-measure this body or replace the
-            // subquery with a window function before shipping.
+            // The clean-up is gone (#1685), so a database that has not run v79 yet is one
+            // last written by an app that still had it: the count above still holds there.
             try db.alter(table: "draft") { t in
                 t.add(column: "lastTouchedSeq", .integer).notNull().defaults(to: 0)
             }

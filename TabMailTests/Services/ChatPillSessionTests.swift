@@ -463,44 +463,6 @@ struct EvictionEdgeCaseTests {
         }
         #expect(evicted == 1)
     }
-
-    @Test("Draft eviction does not evict inbox-linked reply drafts")
-    func draftEvictionExemptsInboxReply() throws {
-        let db = try TestDatabase.make()
-        try TestDatabase.insertAccount(db, id: "acc1")
-        try TestDatabase.insertFolder(db, name: "INBOX", path: "INBOX", role: .inbox, accountId: "acc1")
-        try TestDatabase.insertMessageHeader(db, messageId: "inboxMsg", folderId: "acc1:INBOX", accountId: "acc1", isInInbox: true)
-
-        // Draft replying to inbox message (should be exempt)
-        let replyDraft = Draft(id: "reply:acc1:INBOX:inboxMsg", accountId: "acc1", toJSON: "[]", ccJSON: "[]", bccJSON: "[]", subject: "Re: Hi", body: "reply", replyToId: "acc1:INBOX:inboxMsg", isForward: false, editHistoryJSON: nil, createdAt: 1000, updatedAt: 1000)
-        // Draft replying to non-existent message (should be evictable)
-        let orphanDraft = Draft(id: "reply:deleted", accountId: "acc1", toJSON: "[]", ccJSON: "[]", bccJSON: "[]", subject: "Re: Gone", body: "reply", replyToId: "deleted-msg", isForward: false, editHistoryJSON: nil, createdAt: 500, updatedAt: 500)
-
-        try db.write { db in
-            try replyDraft.insert(db)
-            try orphanDraft.insert(db)
-        }
-
-        // Evict with limit=0 (evict all non-exempt)
-        let allDrafts = try db.read { try Draft.order(Column("updatedAt").desc).fetchAll($0) }
-        var kept = 0
-        var evicted = 0
-        try db.write { db in
-            for draft in allDrafts {
-                if let replyToId = draft.replyToId, let header = try MessageHeader.fetchOne(db, key: replyToId), header.isInInbox { continue }
-                kept += 1
-                if kept > 0 {
-                    try draft.delete(db)
-                    evicted += 1
-                }
-            }
-        }
-        #expect(evicted == 1)
-
-        // Inbox-linked draft should still exist
-        let remaining = try db.read { try Draft.fetchOne($0, key: "reply:acc1:INBOX:inboxMsg") }
-        #expect(remaining != nil)
-    }
 }
 
 // MARK: - Draft attachment storage
