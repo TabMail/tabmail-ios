@@ -23,9 +23,12 @@ enum CalendarOpOutcome: Sendable {
     /// `reason` is a short string we surface to the LLM verbatim so it can
     /// adjust the next call (e.g. fix a missing field).
     case permanentFailure(reason: String)
-    /// Transient — retried, still queued. The LLM should treat this as
-    /// "the action is in flight, the user will see it appear shortly".
+    /// A part of the change is made and the queue makes the rest later
+    /// (`PendingCalendarOperation.hasBegun`); also a row an older version queued.
     case stillQueued
+    /// The request left the phone and it isn't known whether the change was made. `reason` says so
+    /// to the user.
+    case unknown(reason: String)
     /// We waited but the drain didn't reach this op in time.
     case timedOut
 }
@@ -145,7 +148,7 @@ extension AccountManager {
     /// 🚨 **THE RETURN VALUE IS THE POINT (R16-1).** This used to return `Void` and
     /// no caller could tell a delivered outcome from one that reached nobody — which
     /// is why the silent case survived so long. Enumerate the drain's SIX production
-    /// triggers and only ONE of them (`queueCalendarOperation`'s
+    /// triggers and only ONE of them (`queueCalendarOperations`'s
     /// `Task { await drainCalendarQueue() }`) is causally paired with an awaiter
     /// registration; `reconcilePendingOperations`, both `NetworkMonitor` arms and both
     /// `SyncScheduler` arms can never have one. So "the tool is told" is not a race
@@ -290,7 +293,7 @@ extension AccountManager {
     /// rg -n --pcre2 '^(?!\s*(///|//)).*\.permanentFailure\(' \
     ///    TabMail/Services/Account/AccountManagerCalendarQueue.swift
     /// ```
-    /// → exactly one hit, inside this function. The two remaining
+    /// → no hit here: this function's outcome is `outcome(kind:reason:createdRealId:)`. The two remaining
     /// `signalCalendarOpOutcome` calls in `drainCalendarQueue` are deliberately
     /// NOT members: `.success` follows a completed provider write (true whatever
     /// the local delete did) and `.stillQueued` is the transient arm, which is
@@ -310,32 +313,38 @@ extension AccountManager {
     /// stays `failed` as the record of the failure. When nobody was waiting (the chat turn
     /// had ended, or another trigger ran the drain), the inbox shows it until the user
     /// dismisses it (`LateCalendarFailureStore`).
-    private func retireAndAnnounce(
+    func retireAndAnnounce(
         _ op: PendingCalendarOperation,
         reason: String,
-        kind: CalendarFailureKind
+        kind: CalendarFailureKind,
+        createdRealId: String? = nil
     ) async {
         let retired = await retireCalendarOperation(op, reason: reason, kind: kind)
         let told = signalCalendarOpOutcome(
             opId: op.id,
-            outcome: retired ? .permanentFailure(reason: reason) : .stillQueued)
+            outcome: retired ? Self.outcome(kind: kind, reason: reason, createdRealId: createdRealId) : .stillQueued)
         guard retired else { return }
         if told {
-            do {
-                try await retryWrite(dbPool, label: "CalendarQueue") { db in
-                    guard var row = try PendingCalendarOperationQueries.row(db, id: op.id) else { return }
-                    row.setReservedArguments([PendingCalendarOperation.failureSeenKey: .bool(true)])
-                    try PendingCalendarOperationQueries.updateArguments(db, row)
-                }
-            } catch {
-                // The row stays unseen, so the inbox also shows a failure the card
-                // already showed: shown twice, never lost.
-                BackgroundSyncLogger.logError(
-                    "[CalendarQueue] failed to mark op \(op.id) seen after its card showed the failure — the inbox will show it too: \(error)",
-                    source: "CalendarQueue")
-            }
+            await markCalendarFailureSeen(op.id)
         } else {
             await LateCalendarFailureStore.shared.reload()
+        }
+    }
+
+    /// Mark a retired operation as told on its card, so the inbox does not show it too.
+    func markCalendarFailureSeen(_ opId: String) async {
+        do {
+            try await retryWrite(dbPool, label: "CalendarQueue") { db in
+                guard var row = try PendingCalendarOperationQueries.row(db, id: opId) else { return }
+                row.setReservedArguments([PendingCalendarOperation.failureSeenKey: .bool(true)])
+                try PendingCalendarOperationQueries.updateArguments(db, row)
+            }
+        } catch {
+            // The row stays unseen, so the inbox also shows a failure the card
+            // already showed: shown twice, never lost.
+            BackgroundSyncLogger.logError(
+                "[CalendarQueue] failed to mark op \(opId) seen after its card showed the failure — the inbox will show it too: \(error)",
+                source: "CalendarQueue")
         }
     }
 
@@ -431,45 +440,28 @@ extension AccountManager {
 
     // MARK: - Calendar Operation Queue
 
-    /// Queue a calendar mutation for async execution.
-    /// Persists the operation to GRDB before returning — survives crashes/kills.
-    /// `SplitRecord.argumentKey`, `SplitRecord.partNotFoundSinceKey` and
-    /// `SeriesEditRecord.argumentKey` are reserved for the queue (`recordSplit`,
-    /// `noteSplitPartNotFound`, `recordSeriesEdit`); a tool call that carries them has them
-    /// removed here. `eventTitle` is the title the confirmation card showed; it names the
-    /// event if the change fails after the chat turn (`LateCalendarFailureStore`).
-    func queueCalendarOperation(
-        type: CalendarOperationType,
-        accountId: String,
-        eventId: String? = nil,
-        calendarId: String? = nil,
-        arguments: [String: JSONValue],
-        eventTitle: String
-    ) async throws -> PendingCalendarOperation {
-        var arguments = arguments
-        arguments.removeValue(forKey: SplitRecord.argumentKey)
-        arguments.removeValue(forKey: SplitRecord.partNotFoundSinceKey)
-        arguments.removeValue(forKey: SeriesEditRecord.argumentKey)
-        let op = PendingCalendarOperation(
-            operationType: type,
-            accountId: accountId,
-            eventId: eventId,
-            calendarId: calendarId,
-            arguments: arguments,
-            eventTitle: eventTitle
-        )
-        try await queueCalendarOperations([op])
-        return op
-    }
-
     /// Queue several calendar mutations in ONE write: every row is persisted, or none is (the
     /// write is one transaction, so a failure rolls back the rows already inserted). One
     /// confirmation that asks for several writes (`calendar_event_edit`'s `exdates_add`, one
     /// delete per occurrence) is never left half queued. Each row then drains as an ordinary
-    /// operation of its own.
+    /// operation of its own, which is sent now or never (`neverWaitsKey`).
+    /// `SplitRecord.argumentKey`, `SplitRecord.partNotFoundSinceKey` and
+    /// `SeriesEditRecord.argumentKey` are the queue's own (`recordSplit`, `noteSplitPartNotFound`,
+    /// `recordSeriesEdit`): a tool call that carries them has them removed here.
     func queueCalendarOperations(_ ops: [PendingCalendarOperation]) async throws {
-        try await dbPool.write { db in
-            for op in ops { try PendingCalendarOperationQueries.addRow(db, op) }
+        let ops = ops.map { op in
+            var op = op
+            op.markAsNew()
+            return op
+        }
+        calendarOpsToSend.formUnion(ops.map(\.id))
+        do {
+            try await dbPool.write { db in
+                for op in ops { try PendingCalendarOperationQueries.addRow(db, op) }
+            }
+        } catch {
+            calendarOpsToSend.subtract(ops.map(\.id))
+            throw error
         }
         for op in ops {
             BackgroundSyncLogger.logDebug("[CalendarQueue] Queued \(op.operationType) for account \(op.accountId) (id: \(op.id))")
@@ -482,6 +474,7 @@ extension AccountManager {
     /// multi-pass re-fetch for ops inserted during drain.
     func drainCalendarQueue() async {
         guard !isDrainingCalendar else {
+            needsCalendarRedrain = true
             BackgroundSyncLogger.logDebug("[CalendarQueue] Skipped drain — already draining")
             return
         }
@@ -490,7 +483,14 @@ extension AccountManager {
             return
         }
         isDrainingCalendar = true
-        defer { isDrainingCalendar = false }
+        defer {
+            isDrainingCalendar = false
+            // A new change queued after this drain's last look at the rows would wait for nobody and be withdrawn.
+            // Without one, nothing is read again.
+            let runsAgain = needsCalendarRedrain && !calendarOpsToSend.isEmpty
+            needsCalendarRedrain = false
+            if runsAgain { Task { await drainCalendarQueue() } }
+        }
 
         // Saved put-back files whose operation row is gone (#718): a crash between a row's
         // deletion and its directory's removal. Race-free: only an operation this drain executes
@@ -501,6 +501,8 @@ extension AccountManager {
         // Whether a queued change's wait reason may have been written, cleared, or left the queue
         // with its row, so the inbox's waiting banners are read again after the drain (#865).
         var waitReasonsChanged = false
+        // Changes this drain read back and found on the calendar.
+        var foundThere: [PendingCalendarOperation] = []
 
         for pass in 0..<3 {
             let ops: [PendingCalendarOperation]
@@ -541,7 +543,13 @@ extension AccountManager {
                     BackgroundSyncLogger.logDebug("[CalendarQueue] ERROR: Failed to re-read op \(op.id): \(error)")
                     continue
                 }
-                if failedAccounts.contains(currentOp.accountId) { continue }
+                if failedAccounts.contains(currentOp.accountId) {
+                    // A new change is not sent past one of its account that didn't go through.
+                    if calendarOpsToSend.remove(currentOp.id) != nil {
+                        await retireAndAnnounce(currentOp, reason: Self.earlierNotSettledReason, kind: .notSent)
+                    }
+                    continue
+                }
                 if currentOp.status == PendingStatus.inFlight.rawValue { continue }
 
                 guard let calProvider = calendarProviders[currentOp.accountId] else {
@@ -549,12 +557,12 @@ extension AccountManager {
                     continue
                 }
 
-                // Mark in-flight for crash recovery
+                // Mark in-flight for crash recovery. A row its tool has just withdrawn is gone and not run.
                 do {
                     try await dbPool.write { db in
                         var updated = currentOp
                         updated.status = PendingStatus.inFlight.rawValue
-                        try PendingCalendarOperationQueries.saveRow(db, updated)
+                        try PendingCalendarOperationQueries.updateRow(db, updated)
                     }
                 } catch {
                     BackgroundSyncLogger.logDebug("[CalendarQueue] WARNING: Could not mark \(currentOp.id) in-flight — skipping: \(error)")
@@ -562,11 +570,39 @@ extension AccountManager {
                 }
 
                 let opType = currentOp.operationType
+                let sendsNow = calendarOpsToSend.remove(currentOp.id) != nil
+                if currentOp.neverWaits, !currentOp.hasBegun, !currentOp.seriesWriteIsOpen {
+                    if !sendsNow {
+                        // An earlier attempt left open whether it was made, or the app was closed on it.
+                        guard let isThere = await settleCalendarOp(currentOp, provider: calProvider) else {
+                            failedAccounts.insert(currentOp.accountId)
+                            continue
+                        }
+                        if isThere { foundThere.append(currentOp) }
+                        executedAny = true
+                        continue
+                    }
+                    if let earlier = foundThere.first(where: { Self.asksForTheSame(currentOp, as: $0) }) {
+                        await retireAndAnnounce(
+                            currentOp, reason: Self.earlierIsThereReason(earlier, new: currentOp), kind: .notSent)
+                        executedAny = true
+                        continue
+                    }
+                }
                 BackgroundSyncLogger.logDebug("[CalendarQueue] Executing \(opType) (id: \(currentOp.id), event: \(currentOp.eventId ?? "new"))")
 
                 do {
                     let ids = try await executeCalendarOperation(currentOp, provider: calProvider)
                     if currentOp.waitReason != nil { waitReasonsChanged = true }
+                    // Its tool has stopped waiting and said that it isn't known yet: the inbox says it was made.
+                    if currentOp.neverWaits, calendarOpAwaiters[currentOp.id] == nil {
+                        executedAny = true
+                        if !sendsNow { foundThere.append(currentOp) }
+                        EKEventStoreHelper.refreshSources()
+                        await retireAndAnnounce(
+                            currentOp, reason: CalendarFailureKind.made.userReason, kind: .made, createdRealId: ids.createdRealId)
+                        continue
+                    }
                     // Post-execution delete MUST succeed — remote op already completed.
                     //
                     // 🚨 R17b-B2 — OF THE THREE DURABLE BOOKKEEPING WRITES IN THIS
@@ -624,6 +660,9 @@ extension AccountManager {
                         opId: currentOp.id,
                         outcome: .success(newSeriesId: ids.newSeriesId, createdRealId: ids.createdRealId)
                     )
+                } catch is SeriesEditRecord.NotShown {
+                    await retireAndAnnounce(currentOp, reason: CalendarFailureKind.notShown.userReason, kind: .notShown)
+                    executedAny = true
                 } catch {
                     let ageHours = Date().timeIntervalSince(currentOp.createdAt) / 3600
                     // A reason the user can act on, kept on the row if it stays queued (#865).
@@ -668,7 +707,14 @@ extension AccountManager {
                         executedAny = true
                         continue
                     }
-                    if Self.isCalendarMissingScopeError(error) {
+                    let row = try? await dbPool.read { db in try PendingCalendarOperationQueries.row(db, id: currentOp.id) }
+                    // A series' write is made, or was sent before and is still to be read: its occurrences may
+                    // have to be put back, so a refused sign-in doesn't end the change. It goes on after the
+                    // user signed in again. A write the sign-in refused is not open: its record says so (`refusedUnwritten`).
+                    let staysOnRefusedSignIn = currentOp.neverWaits
+                        && (row?.hasBegun != false || row?.seriesWriteIsOpen == true)
+                    if staysOnRefusedSignIn, Self.isCalendarMissingScopeError(error) { markAuthFailed(currentOp.accountId) }
+                    if !staysOnRefusedSignIn, Self.isCalendarMissingScopeError(error) {
                         BackgroundSyncLogger.logDebug("[CalendarQueue] Calendar scope not granted for \(opType) — retiring. User must re-authenticate in Settings.")
                         // 🚨 R16-5 — RAISE THE PERSISTENT RE-AUTH SIGNAL HERE TOO.
                         // This arm's own reason string ends *"user must
@@ -686,7 +732,9 @@ extension AccountManager {
                         // no such write anywhere, because it was a durable wedge
                         // rather than a signal (see the auth arm below).
                         markAuthFailed(currentOp.accountId)
-                        let reason = "calendar permission missing — user must re-authenticate in Settings"
+                        let reason = currentOp.neverWaits
+                            ? "Nothing was changed. " + CalendarFailureKind.missingPermission.userReason
+                            : "calendar permission missing — user must re-authenticate in Settings"
                         await retireAndAnnounce(currentOp, reason: reason, kind: .missingPermission)
                         executedAny = true
                         failedAccounts.insert(currentOp.accountId)
@@ -724,10 +772,12 @@ extension AccountManager {
                     // itself now reaches the user like every terminal failure: on the
                     // waiting card, or else as an inbox banner
                     // (`LateCalendarFailureStore`).
-                    if Self.isCalendarAuthError(error) {
+                    if !staysOnRefusedSignIn, Self.isCalendarAuthError(error) {
                         let isCalDAV = Self.isCalDAVAuthError(error)
                         BackgroundSyncLogger.logDebug("[CalendarQueue] Auth failed for \(opType) (\(isCalDAV ? "CalDAV" : "OAuth")) — stopping retries, user must re-authenticate")
-                        let reason = Self.calendarAuthFailureReason(error)
+                        let reason = currentOp.neverWaits
+                            ? "Nothing was changed. " + CalendarFailureKind.signInFailed.userReason
+                            : Self.calendarAuthFailureReason(error)
                         await retireAndAnnounce(currentOp, reason: reason, kind: .signInFailed)
                         executedAny = true
                         failedAccounts.insert(currentOp.accountId)
@@ -760,6 +810,19 @@ extension AccountManager {
                         let reason = badRequestReason(error)
                         await retireAndAnnounce(currentOp, reason: reason, kind: .refused)
                         executedAny = true
+                        continue
+                    }
+
+                    // A change that never waits is not sent again (ADR-IOS-133). When the error proves
+                    // that nothing was changed, that is its end; else its row stays below and is only
+                    // read from now on. One whose attempt already wrote a part is finished as ever; a
+                    // row that can't be read counts as one, which sends nothing by itself.
+                    let isRead = currentOp.neverWaits && row?.hasBegun == false
+                    // Only of its own sending: an error at a later reading says nothing about that.
+                    if isRead, sendsNow, let end = Self.nothingChanged(error) {
+                        await retireAndAnnounce(currentOp, reason: end.reason, kind: end.kind)
+                        executedAny = true
+                        failedAccounts.insert(currentOp.accountId)
                         continue
                     }
 
@@ -820,7 +883,9 @@ extension AccountManager {
                     failedAccounts.insert(currentOp.accountId)
                     // Surface the still-queued status so the agent at least
                     // hears "in flight, will retry" rather than blocking until
-                    // timeout.
+                    // timeout. A change that is only read from now on is read by its tool when the
+                    // tool's wait ends (`outcomeAfterWait`).
+                    if isRead { continue }
                     signalCalendarOpOutcome(opId: currentOp.id, outcome: .stillQueued)
                 }
             }
@@ -1233,7 +1298,8 @@ extension AccountManager {
                     record: SeriesEditRecorder(
                         kept: kept,
                         keep: { record in try await self.recordSeriesEdit(opId: opId, record) },
-                        files: CalendarPutBackFiles.savedFiles(opId: opId)))
+                        files: CalendarPutBackFiles.savedFiles(opId: opId),
+                        isSentOnce: op.neverWaits))
                 BackgroundSyncLogger.logDebug("[CalendarQueue] Updated event id=\(writeId) scope=all")
             default:
                 // Unknown edit_scope value — reject rather than silently defaulting
@@ -1369,27 +1435,6 @@ extension AccountManager {
     static func calendarWaitReason(_ error: Error) -> CalendarWaitReason? {
         if case ExchangeCalendarError.mailboxFull = error { return .mailboxFull }
         return nil
-    }
-
-    /// Why the account's still-queued calendar changes wait (#865), or nil: the reason the drain last
-    /// stored on the account's FIRST queued row in queue order (`createdAt`). The drain stops an
-    /// account at its first failure (`failedAccounts`), so every later change of the account waits
-    /// behind that row whether or not it was attempted, and only that row is stamped. Read by a
-    /// calendar tool whose change is still queued, so its result can say why. Rows created at the
-    /// same instant are one batch (an exdate edit's deletes) whose order the drain does not fix, so
-    /// the head is that whole batch. An in-flight row is still in the queue.
-    func calendarWaitReason(accountId: String) async -> CalendarWaitReason? {
-        let rows: [PendingCalendarOperation]
-        do {
-            rows = try await dbPool.read { db in
-                try PendingCalendarOperationQueries.waitingRowsOfAccount(db, accountId: accountId)
-            }
-        } catch {
-            BackgroundSyncLogger.logDebug("[CalendarQueue] Could not read the calendar queue of \(accountId): \(error)")
-            return nil
-        }
-        guard let head = rows.first else { return nil }
-        return rows.prefix { $0.createdAt == head.createdAt }.compactMap(\.waitReason).first
     }
 
     /// ⚠️ THE TYPED `.missingScope` IS NOT THE ONLY SPELLING (R12-T1, 2026-08-06).

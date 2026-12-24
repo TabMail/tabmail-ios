@@ -619,6 +619,10 @@ final class FakeGraphCalendar: Sendable {
     /// The next `method` request is answered with `status` and does nothing.
     func failNext(_ method: String, with status: Int) { failingRequests.withLock { $0[method, default: []].append(status) } }
 
+    /// The next PATCH never leaves the device: the connection fails with `code`, and nothing arrives.
+    func refuseConnection(_ code: URLError.Code) { connectionFailure.withLock { $0 = code } }
+    private let connectionFailure = Mutex<URLError.Code?>(nil)
+
     private func takeFailure(_ method: String) -> Int? {
         failingRequests.withLock { $0[method]?.isEmpty == false ? $0[method]?.removeFirst() : nil }
     }
@@ -877,6 +881,30 @@ final class FakeGraphCalendar: Sendable {
             }
             return Self.json(out)
         }
+        // The events and series of one calendar that start in the range `$filter` names, `eventPageSize`
+        // a page. Graph refuses a filter by `transactionId`, so nothing but the start's range is read.
+        for calendar in [nil, Self.secondCalendar] { http.register(path: Self.eventsPath(calendar), method: "GET") { [self] request in
+            if let status = takeFailure("GET") { return .status(status) }
+            let items = URLComponents(url: request.url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+            let bounds = (items.first { $0.name == "$filter" }?.value ?? "")
+                .matches(of: /start\/dateTime (ge|lt) '([^']+)'/).compactMap { ISO8601DateFormatter().date(from: String($0.output.2)) }
+            guard bounds.count == 2 else { return .status(400) }
+            let listed = events.withLock { Array($0.values) }
+                .compactMap { (try? JSONSerialization.jsonObject(with: $0)) as? [String: Any] }
+                .filter { $0["seriesMasterId"] == nil }
+                .filter { listed in inSecondCalendar.withLock { $0.contains(listed["id"] as? String ?? "") } == (calendar != nil) }
+                .filter { GraphFixture.instant($0["start"] as? [String: Any]).map { $0 >= bounds[0] && $0 < bounds[1] } == true }
+                .sorted { ($0["id"] as? String ?? "") < ($1["id"] as? String ?? "") }
+            let skip = items.first { $0.name == "$skip" }?.value.flatMap { Int($0) } ?? 0
+            let page = Array(listed.dropFirst(skip).prefix(eventPageSize.withLock { $0 }))
+            var body: [String: Any] = ["value": page.map { Self.only(Self.selected(request.url), of: $0) }]
+            if skip + page.count < listed.count {
+                var next = URLComponents(url: request.url, resolvingAgainstBaseURL: false)
+                next?.queryItems = items.filter { $0.name != "$skip" } + [URLQueryItem(name: "$skip", value: String(skip + page.count))]
+                body["@odata.nextLink"] = next?.url?.absoluteString
+            }
+            return Self.json(body)
+        } }
         http.register(path: "/v1.0/me/calendarView", method: "GET") { [self] request in
             if let status = takeFailure("GET") { return .status(status) }
             let select = Self.selected(request.url)
@@ -888,6 +916,7 @@ final class FakeGraphCalendar: Sendable {
             return Self.json(["value": listed.map { Self.only(select, of: Self.rendered($0, in: prefer, named: preferName)) }])
         }
         http.register(path: "/v1.0/me/events/", method: "PATCH") { [self] request in
+            if let code = connectionFailure.withLock({ failure in defer { failure = nil }; return failure }) { return .transportError(code) }
             patchAuthorizationLog.withLock { $0.append(request.header("Authorization") ?? "none") }
             let parts = Self.pathParts(request.url)
             if let id = parts.first {
@@ -966,7 +995,7 @@ final class FakeGraphCalendar: Sendable {
             if takeLoss("PATCH") { return .transportError(.networkConnectionLost) }
             return Self.json(stored)
         }
-        http.register(path: "/v1.0/me/events", method: "POST") { [self] request in
+        for calendar in [nil, Self.secondCalendar] { http.register(path: Self.eventsPath(calendar), method: "POST") { [self] request in
             arrived("POST", "")
             if let status = takeFailure("POST") { return .status(status) }
             if let refused = refusal("POST") { return refused }
@@ -988,12 +1017,13 @@ final class FakeGraphCalendar: Sendable {
             if Self.allDaySeriesLengthened(created, stored: [:]) { Self.lengthen(&created, written: created, storedStart: nil) }
             Self.defaultRecurrenceZone(in: &created, created: true)
             store(created)
+            if calendar != nil, let id = created["id"] as? String { inSecondCalendar.withLock { _ = $0.insert(id) } }
             if created["recurrence"] != nil, let make = createHook.withLock({ $0 }) {
                 for occurrence in make(created) { store(occurrence) }
             }
             if takeLoss("POST") { return .transportError(.networkConnectionLost) }
             return Self.json(created)
-        }
+        } }
         // An attachment added to an event: one POST, or an upload session and its ranges.
         http.register(path: "/v1.0/me/events/", method: "POST") { [self] request in
             let parts = Self.pathParts(request.url)
@@ -1069,6 +1099,15 @@ final class FakeGraphCalendar: Sendable {
         }
     }
 
+    /// A calendar of the user's besides the default one. It serves creates and the listing by start.
+    static let secondCalendar = "cal-2"
+    private let inSecondCalendar = Mutex<Set<String>>([])
+    private static func eventsPath(_ calendar: String?) -> String {
+        "/v1.0/me/" + (calendar.map { "calendars/\($0)/" } ?? "") + "events"
+    }
+
+    /// How many events a listing by start gives per page.
+    let eventPageSize = Mutex(250)
     /// The ids every DELETE that landed removed, in order.
     var deleted: [String] { deleteLog.withLock { $0 } }
     private let deleteLog = Mutex<[String]>([])

@@ -100,6 +100,10 @@ protocol CalendarProvider: Sendable {
     /// read that fails for another reason throws. Default: refused, as `splitSeries` is.
     func eventExists(calendarId: String, eventId: String) async throws -> Bool
 
+    /// The id of the event this app created with its own id `clientId` (`GCalEventInput.id`), starting
+    /// around `start`, or nil when the calendar doesn't have it. Default: the event of that very id.
+    func createdEventId(calendarId: String, clientId: String, start: Date) async throws -> String?
+
     /// Finish the split `record` names: write what `splitSeries` writes after its record, the
     /// carry of the changed occurrences (when `record.mode` carries, #563) and then the cap, with
     /// the series as it is now (read in `zone`, the operation's `recurrenceIdZone`). `guests` is
@@ -212,6 +216,17 @@ enum SeriesWrite: Sendable {
 enum CalendarHTTPStatus {
     static func isComeBackLater(_ code: Int) -> Bool {
         code == 408 || code == 409 || code == 423 || code == 425 || code == 429
+    }
+}
+
+extension URLError {
+    /// Whether no connection was made, so the request never left the device.
+    var madeNoConnection: Bool {
+        switch code {
+        case .notConnectedToInternet, .cannotFindHost, .cannotConnectToHost, .dnsLookupFailed,
+             .dataNotAllowed, .internationalRoamingOff, .callIsActive: true
+        default: false
+        }
     }
 }
 

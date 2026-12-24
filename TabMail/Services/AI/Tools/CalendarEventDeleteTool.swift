@@ -25,6 +25,7 @@ struct CalendarEventDeleteTool: AgentTool, Sendable {
         // The device's zone, read once: a `recurrence_id` is read in it, where the read tools print
         // an occurrence's start, whatever `timezone` names (#794), and the card shows its times in it.
         let deviceZone = ctx.deviceZone
+        if let offline = CalendarToolHelpers.notConnected(tool: name) { return offline }
         guard case .string(let rawEventId) = arguments["event_id"],
               !rawEventId.trimmingCharacters(in: .whitespaces).isEmpty else {
             return #"{"error": "missing event_id — use calendar_event_read or calendar_search to look up the event first"}"#
@@ -36,7 +37,7 @@ struct CalendarEventDeleteTool: AgentTool, Sendable {
         // why the non-numeric branch is deliberately kept, is on the same block in
         // `CalendarEventReadTool.execute`. This tool reaches irreversible wire op #5
         // (`CalDAVProvider.deleteEvent` — RFC 4918/4791 define no trash), so the
-        // refusal matters most here; it happens before `queueCalendarOperation`, so
+        // refusal matters most here; it happens before `makeCalendarChanges`, so
         // nothing durable and nothing acknowledged is discarded.
         let compoundId: String
         let numericId: Int?
@@ -124,7 +125,7 @@ struct CalendarEventDeleteTool: AgentTool, Sendable {
         // being wrong there cannot be undone (C3).
         //
         // ⚠️ THIS IS NOT A DROPPED INTENTION, and the distinction is the whole
-        // argument: the refusal happens BEFORE `queueCalendarOperation`, so no
+        // argument: the refusal happens BEFORE `makeCalendarChanges`, so no
         // `PendingCalendarOperation` row and no user-visible acknowledgement exists
         // yet. Never-drop governs intentions that were persisted or acknowledged;
         // this one is neither. The agent is handed a structured error naming the
@@ -348,8 +349,8 @@ struct CalendarEventDeleteTool: AgentTool, Sendable {
     private func queueCalendarDelete(accountId: String, calendarId: String?, target: Target, compoundId: String, arguments: [String: JSONValue], eventTitle: String, cardState: AgentToolRouter.ActionConfirmation.ResponseState) async throws -> String {
         let eventId = target.eventId
         let manager = AccountManager.shared
-        let op = try await manager.queueCalendarOperation(
-            type: .delete,
+        let op = PendingCalendarOperation(
+            operationType: .delete,
             accountId: accountId,
             eventId: eventId,
             calendarId: calendarId,
@@ -361,10 +362,9 @@ struct CalendarEventDeleteTool: AgentTool, Sendable {
         await ctx.translator.evictEventDetail(realId: compoundId)
         BackgroundSyncLogger.logDebug("[CalendarEventDeleteTool] Queued delete (op: \(op.id), event: \(eventId))")
 
-        // Mirror edit/create: wait briefly for the drain to surface a terminal
-        // outcome so a provider-side failure (404, permission denied, etc.)
-        // flips the card to its failed state and tells the LLM the truth.
-        let outcome = await manager.awaitCalendarOpOutcome(opId: op.id, timeoutSeconds: 10.0)
+        // Made now or not at all, as edit and create (ADR-IOS-133): a provider-side failure
+        // (404, permission denied, etc.) flips the card to its failed state and tells the LLM the truth.
+        let outcome = try await manager.makeCalendarChanges([op], timeoutSeconds: CalendarToolHelpers.outcomeWaitSeconds)[0]
         if case .permanentFailure(let reason) = outcome {
             BackgroundSyncLogger.logDebug("[CalendarEventDeleteTool] Permanent failure for op \(op.id) (reason len=\(reason.count))")
             await MainActor.run { cardState.failureReason = reason }
@@ -374,7 +374,11 @@ struct CalendarEventDeleteTool: AgentTool, Sendable {
                 "event_id": compoundId,
             ] as [String: Any])
         }
-        let confirmedSync: Bool = if case .success = outcome { true } else { false }
+        guard case .success = outcome else {
+            let reason = if case .unknown(let reason) = outcome { reason } else { AccountManager.cantTellReason }
+            await MainActor.run { cardState.outcome = reason }
+            return CalendarToolHelpers.notKnown(tool: name, reason: reason, title: eventTitle)
+        }
         // What went, by the scope written, in the Thunderbird add-on's words.
         let deleted = switch target.scope {
         case "this_only": "Occurrence deleted successfully; the rest of the series stays."
@@ -382,15 +386,10 @@ struct CalendarEventDeleteTool: AgentTool, Sendable {
         case "all": "Repeating event deleted successfully: every occurrence."
         default: "Calendar event deleted successfully."
         }
-        // Why the change still waits, when its account's queue waits for a reason the user can act on (#865).
-        var waitLine: String?
-        if !confirmedSync { waitLine = await CalendarToolHelpers.waitLine(accountId: op.accountId) }
         return [
-            confirmedSync ? deleted : "Calendar event deletion queued successfully.",
+            deleted,
             target.scope.map { "which_ones: \(CalendarWhichOnes.value(forScope: $0))" },
             "event_id: \(compoundId)",
-            confirmedSync ? nil : "The event will be removed from the calendar shortly. Cancellation notices will be sent to attendees.",
-            waitLine,
         ].compactMap { $0 }.joined(separator: "\n")
     }
 }

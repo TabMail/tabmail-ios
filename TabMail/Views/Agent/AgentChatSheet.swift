@@ -416,7 +416,7 @@ struct ActionConfirmationCard: View {
     }
 
     var headerText: String {
-        if responded && confirmation.question == nil {
+        if responded, confirmation.question == nil, confirmation.responseState.outcome == nil {
             if failed {
                 return itemCount == 1
                     ? "Failed to \(actionVerb.lowercased()) this \(itemNoun)"
@@ -436,9 +436,9 @@ struct ActionConfirmationCard: View {
     }
 
     var resultText: String {
+        if let outcome = confirmation.responseState.outcome { return outcome }
         if confirmation.question != nil {
-            let state = confirmation.responseState
-            return state.outcome ?? state.choice.map { "You chose \"\($0.name)\"." } ?? ""
+            return confirmation.responseState.choice.map { "You chose \"\($0.name)\"." } ?? ""
         }
         if accepted {
             return itemCount == 1

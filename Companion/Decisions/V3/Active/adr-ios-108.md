@@ -137,8 +137,7 @@ of the resource, which holds every occurrence (irreversible wire operation #5, n
      the VEVENTs, framed as the reader frames them (#603), never by RECURRENCE-ID text
      (`CalDAVProvider.occurrenceDeletedResource`). A moved occurrence is excluded at its
      original slot. A missing, excluded or cancelled occurrence is `CalDAVError.notFound` with
-     nothing written (so a retry after a lost response is retired as not found, as on Google and
-     Outlook); a resource that holds only changed occurrences is refused with nothing written; and
+     nothing written (after a lost response the calendar is read instead of retried, ADR-IOS-133); a resource that holds only changed occurrences is refused with nothing written; and
      the built resource must keep the series and every other changed occurrence and no longer have
      the occurrence (`CalDAVOccurrences.requireDeletedAlone`), or nothing is written. The PUT is an
      irreversible wire operation (memory 102). Tests: `CalDAVOccurrenceDeleteWireTests` (every
@@ -282,7 +281,7 @@ as its series not being in this calendar, #720),
 after the user confirmed, on an unmoved occurrence and on one moved past later ones; on a resource
 that holds only changed occurrences, every RECURRENCE-ID form × every scope: `this_only` written,
 the rest refused before the card with the resource byte for byte, #720; and a move whose
-response is lost retired as not found on its retry, nothing written again, the queue left empty),
+response is lost found in the calendar and told as made, nothing written again, the queue left empty: ADR-IOS-133),
 `CalDAVOccurrenceDeleteToolToWireTests` (the same from `calendar_read` /
 `calendar_search` through `calendar_event_delete`) and `CalDAVOccurrenceToolOutputTests`. `ICSParserTests.skipsRecurrenceExceptions` and
 `ICSParserTests.multipleVEventsReturnsFirst` now pin only the series view; the listing contract they

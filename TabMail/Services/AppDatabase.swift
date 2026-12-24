@@ -3801,7 +3801,7 @@ final class AppDatabase: Sendable {
         // A terminal arm of `drainCalendarQueue` used to `deleteOne` the row and
         // report the failure ONLY through `signalCalendarOpOutcome`, an in-memory
         // continuation. Five of the six drain triggers can never have a waiter
-        // registered at all (only `queueCalendarOperation`'s trigger is causally
+        // registered at all (only `queueCalendarOperations`'s trigger is causally
         // paired with one, and even it loses the waiter after the tool's 10 s
         // budget), so on the majority of paths a permanent failure was delivered to
         // nobody and the user's intention was destroyed with no record — after the

@@ -27,6 +27,7 @@ struct CalendarEventCreateTool: AgentTool, Sendable {
         // the event is written where the card showed it even if the device's zone changes before
         // the queue drains.
         let deviceZone = ctx.deviceZone
+        if let offline = CalendarToolHelpers.notConnected(tool: name) { return offline }
         let title = CalendarToolHelpers.stringArg(arguments, "title")
         let startIso = CalendarToolHelpers.stringArg(arguments, "start_iso")
         let endIso = CalendarToolHelpers.stringArg(arguments, "end_iso")
@@ -191,8 +192,8 @@ struct CalendarEventCreateTool: AgentTool, Sendable {
 
         let title = CalendarToolHelpers.stringArg(arguments, "title")
         let eventTitle = title.isEmpty ? "(No title)" : title
-        let op = try await manager.queueCalendarOperation(
-            type: .create,
+        let op = PendingCalendarOperation(
+            operationType: .create,
             accountId: accountId,
             eventId: generatedEventId,
             calendarId: calendarId,
@@ -200,14 +201,9 @@ struct CalendarEventCreateTool: AgentTool, Sendable {
             eventTitle: eventTitle
         )
 
-        BackgroundSyncLogger.logDebug("[CalendarEventCreateTool] Queued create (op: \(op.id))")
-
-        // Wait briefly for the drain to surface a terminal outcome so the LLM
-        // can react in-turn. On permanent failure (HTTP 4xx — e.g. "Missing
-        // end time") the agent gets a structured error and can retry with
-        // corrected args. On timeout we fall through to the existing async
-        // success message so the user is not blocked forever.
-        let outcome = await manager.awaitCalendarOpOutcome(opId: op.id, timeoutSeconds: 10.0)
+        // The event is created now or not at all (ADR-IOS-133). On permanent failure (HTTP 4xx, e.g.
+        // "Missing end time") the agent gets a structured error and can retry with corrected args.
+        let outcome = try await manager.makeCalendarChanges([op], timeoutSeconds: CalendarToolHelpers.outcomeWaitSeconds)[0]
         switch outcome {
         case .permanentFailure(let reason):
             BackgroundSyncLogger.logDebug("[CalendarEventCreateTool] Permanent failure for op \(op.id) (reason len=\(reason.count))")
@@ -223,21 +219,18 @@ struct CalendarEventCreateTool: AgentTool, Sendable {
                 "event_title": eventTitle,
             ])
         case .success:
-            // Fall through to the normal "queued/created" cache+return path.
             break
+        case .unknown(let reason):
+            await MainActor.run { cardState.outcome = reason }
+            return CalendarToolHelpers.notKnown(tool: name, reason: reason, title: eventTitle)
         case .stillQueued, .timedOut:
-            // Drain is taking longer than expected (offline, retry backoff,
-            // server slow). Keep the optimistic cache and tell the LLM the
-            // event is in flight.
-            break
+            await MainActor.run { cardState.outcome = AccountManager.cantTellReason }
+            return CalendarToolHelpers.notKnown(tool: name, reason: AccountManager.cantTellReason, title: eventTitle)
         }
 
         // Provider-assigned real id (Exchange/CalDAV) — we use this in the
-        // result string and the cache. Falls back to our pre-id if the drain
-        // didn't return a real id (timedOut / stillQueued — the event will
-        // be on the server eventually; the pre-id is the best optimistic
-        // identifier we have until then). Without this fallback the LLM's
-        // next edit would send Graph the pre-id and get HTTP 400.
+        // result string and the cache. Without it the LLM's next edit would
+        // send Graph the pre-id and get HTTP 400.
         let resolvedRealId: String = {
             if case .success(_, let createdRealId) = outcome,
                let id = createdRealId, !id.isEmpty { return id }
@@ -284,20 +277,13 @@ struct CalendarEventCreateTool: AgentTool, Sendable {
         let echoIsoFmt = FixedDateFormat.formatter(isAllDay ? "yyyy-MM-dd" : "yyyy-MM-dd'T'HH:mm:ss", timeZone: resolvedTz)
         let startIsoLine = "start_iso: \(echoIsoFmt.string(from: startDate))"
         let endIsoLine = "end_iso: \(echoIsoFmt.string(from: endDate))"
-        // Why the change still waits, when its account's queue waits for a reason the user can act on (#865).
-        let made: Bool = if case .success = outcome { true } else { false }
-        var waitLine: String?
-        if !made { waitLine = await CalendarToolHelpers.waitLine(accountId: op.accountId) }
-
         return [
-            "Calendar event creation queued successfully.",
+            "Calendar event created successfully.",
             "event_id: \(CompoundEventId.make(accountId: accountId, eventId: resolvedRealId))",
             "event_title: \(eventTitle)",
             startIsoLine,
             endIsoLine,
             "timezone: \(resolvedTz.identifier)",
-            "The event will appear on the calendar shortly.",
-            waitLine,
-        ].compactMap { $0 }.joined(separator: "\n")
+        ].joined(separator: "\n")
     }
 }

@@ -22,6 +22,16 @@ enum CalendarFailureKind: String, Sendable, CaseIterable {
     /// An edit of every occurrence wrote the series but could not put back everything the write
     /// reset (`CalendarProviderError.seriesPutBackIncomplete`, #718).
     case putBackIncomplete
+    /// Not sent: no connection, or an earlier change of the account didn't go through.
+    case notSent
+    /// The calendar refused the change for now (too many requests, or locked).
+    case busy
+    /// The mailbox is over its storage quota (`ExchangeCalendarError.mailboxFull`).
+    case mailboxFull
+    /// It was not known whether the change was made, and the calendar doesn't show it.
+    case notShown
+    /// No failure: it was not known whether the change was made, and it was.
+    case made
 
     /// The plain line the inbox shows for this kind. The stored `failureReason` is text for
     /// the assistant and is never shown, but for `putBackIncomplete`, whose reason is written for
@@ -34,6 +44,11 @@ enum CalendarFailureKind: String, Sendable, CaseIterable {
         case .unsupported: return "This calendar can't make this kind of change."
         case .refused: return "The calendar refused the change."
         case .putBackIncomplete: return "The series was changed, but not everything it had could be restored. Check it in your calendar."
+        case .notSent: return "Please ask again."
+        case .busy: return "The calendar is busy. Please ask again in a few minutes."
+        case .mailboxFull: return "Your Outlook mailbox is full. Please free up space and ask again."
+        case .notShown: return "Your calendar doesn't show this change. Please ask again if you still want it."
+        case .made: return "It was made."
         }
     }
 }
@@ -49,13 +64,6 @@ enum CalendarWaitReason: String, Sendable, CaseIterable {
     var userReason: String {
         switch self {
         case .mailboxFull: return "Your Outlook mailbox is full. Free up space and it will go through."
-        }
-    }
-
-    /// The clause a calendar tool's "queued" result adds, so the model can tell the user why.
-    var toolClause: String {
-        switch self {
-        case .mailboxFull: return "waiting because the Outlook mailbox is full"
         }
     }
 }
@@ -94,6 +102,13 @@ struct LateCalendarFailure: Identifiable, Equatable, Sendable {
 
     /// The inbox banner's line.
     var bannerText: String {
+        switch kind {
+        case .made: return "Your change to \(title) was made."
+        case .notShown:
+            let line = "Your calendar doesn't show your change to \(title). Please ask again if you still want it."
+            return holdsFiles ? "\(line) \(PutBackFile.mayBeMissingMessage(heldFiles.count))" : line
+        default: break
+        }
         if let outcome { return "A calendar change wasn't finished: \(title). \(outcome)" }
         guard holdsFiles else { return "A calendar change couldn't be made: \(title). \(kind.userReason)" }
         return "A calendar change wasn't finished: \(title). \(PutBackFile.notRestoredMessage(heldFiles.count))"

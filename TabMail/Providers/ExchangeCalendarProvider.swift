@@ -309,6 +309,28 @@ actor ExchangeCalendarProvider: CalendarProvider {
         return toGCalEvent(created)
     }
 
+    /// The event that carries `clientId` as its `transactionId` (`createEventJSON`). Graph can't filter
+    /// by that property, so the events and series that start around `start` are listed and compared. A
+    /// series starts on the first day its rule names, which can be days after the start asked for.
+    func createdEventId(calendarId: String = "primary", clientId: String, start: Date) async throws -> String? {
+        struct Created: Decodable { let id: String; let transactionId: String? }
+        let calPath = calendarId == "primary"
+            ? "" : "/calendars/\(try Self.encodedGraphPathSegment(calendarId, context: "Graph calendar id"))"
+        let day: TimeInterval = 86_400
+        let from = start.addingTimeInterval(-ExchangeCalendarConfig.createdEventDaysBefore * day).iso8601String()
+        let to = start.addingTimeInterval(ExchangeCalendarConfig.createdEventDaysAfter * day).iso8601String()
+        let filter = "start/dateTime ge '\(from)' and start/dateTime lt '\(to)'"
+        var id: String?
+        try await readPages(
+            path: "\(calPath)/events?$top=\(ExchangeCalendarConfig.listPageSize)&$select=id,transactionId&$filter=\(filter)",
+            logLabel: "createdEventId"
+        ) { (page: [Created]) in
+            id = page.first { $0.transactionId == clientId }?.id
+            return id != nil
+        }
+        return id
+    }
+
     func updateEvent(
         calendarId: String = "primary",
         eventId: String,
@@ -385,7 +407,7 @@ actor ExchangeCalendarProvider: CalendarProvider {
     ///    applied; what it held as the series did follows the series as it is then.
     /// Whether the series' write was sent is kept in the record (`SeriesEditRecord.Write`): `sent`
     /// before the PATCH, `landed` once it is answered, `notSent` again when Graph answers this
-    /// attempt's first send of it with a refusal. Once sent, a retry puts back the kept record,
+    /// attempt's first send of it with a refusal, or no connection was made. Once sent, a retry puts back the kept record,
     /// which is never replaced or shrunk but by the put-back itself, while the series is the one
     /// it was read from or already holds the write; one `landed` is not sent again. The write is
     /// sent again only while the series does not hold it yet (the read shows whether it does), and
@@ -399,6 +421,8 @@ actor ExchangeCalendarProvider: CalendarProvider {
     /// answered 404 is done, so one that lands twice changes nothing. A put-back that fails for
     /// good after the PATCH (`putBackFailsForGood`) retires the operation with how many were not
     /// put back (`CalendarProviderError.seriesPutBackIncomplete`). Any other edit is `updateEvent`'s.
+    /// With `record.isSentOnce` a write an earlier attempt sent is never sent again: the put-back runs
+    /// when the series holds it, else `SeriesEditRecord.NotShown` is thrown.
     func updateSeries(
         calendarId: String = "primary", eventId: String, event: GCalEventInput, sendUpdates: String = "all",
         record: SeriesEditRecorder
@@ -470,6 +494,14 @@ actor ExchangeCalendarProvider: CalendarProvider {
                 json = nil
             }
             if let json, !json.isEmpty {
+                if record.isSentOnce, record.kept?.write == .sent {
+                    // The series still has the version the write was conditional on: nothing was
+                    // written, and the calendar holds every file.
+                    if let sent = kept, let etag = existing.raw["@odata.etag"] as? String, etag == sent.seriesEtag {
+                        await Self.keepUnsent(sent, eventId: eventId, record: record)
+                    }
+                    throw SeriesEditRecord.NotShown()
+                }
                 // The etag the write is conditional on: the record's, or with no record (this read
                 // found nothing changed or deleted) this read's, so an occurrence the user changes
                 // between the read and the write is read and kept before the write resets it.
@@ -491,6 +523,7 @@ actor ExchangeCalendarProvider: CalendarProvider {
                         answer = try await sendPatch(eventId: eventId, json: json, ifMatch: ifMatch)
                     } catch ExchangeCalendarError.httpError(let code, _) where code == Self.preconditionFailed {
                         answer = nil
+                        if keptHere, !sentBefore, let sent = kept { await Self.keepUnsent(sent, eventId: eventId, record: record) }
                     } catch where keptHere && !sentBefore && Self.refusedUnwritten(error) {
                         // Graph answered the first send of this record's write with a refusal:
                         // nothing was written, and the series still holds its occurrences. A write
@@ -500,10 +533,7 @@ actor ExchangeCalendarProvider: CalendarProvider {
                     }
                 }
                 guard let answer else {
-                    guard reads < ExchangeCalendarConfig.putBackConflictReads else {
-                        if keptHere, !sentBefore, let sent = kept { await Self.keepUnsent(sent, eventId: eventId, record: record) }
-                        throw ExchangeCalendarError.seriesBusy
-                    }
+                    guard reads < ExchangeCalendarConfig.putBackConflictReads else { throw ExchangeCalendarError.seriesBusy }
                     if DebugModeManager.isLoggingEnabled() {
                         BackgroundSyncLogger.logDebug("[ExchangeCalendar] the write of \(eventId) refused by its etag (read \(reads)): reading it again")
                     }
@@ -833,12 +863,13 @@ actor ExchangeCalendarProvider: CalendarProvider {
     }
 
     /// Whether the series' write (`patchEdit`) failed with nothing written: refused before it was
-    /// sent (`CalendarProviderError`, an id that can't be a path segment), or answered by Graph
+    /// sent (`CalendarProviderError`, an id that can't be a path segment), without a token to send it with
+    /// (`OAuthError`, also after Graph refused the old one), no connection made, or answered by Graph
     /// with a refusal (4xx: a request it validated and refused, a missing permission, a full
     /// mailbox, a series that is gone). Anything else may have landed: a lost answer, a 5xx (the
     /// write may have been made behind it), an answer that can't be read.
     nonisolated static func refusedUnwritten(_ error: Error) -> Bool {
-        if error is CalendarProviderError { return true }
+        if error is CalendarProviderError || error is OAuthError || (error as? URLError)?.madeNoConnection == true { return true }
         switch error as? ExchangeCalendarError {
         case .invalidPathSegment?, .missingScope?, .mailboxFull?, .eventNotFound?: return true
         case .httpError(let code, _)?: return (400...499).contains(code)
@@ -4492,8 +4523,8 @@ enum ExchangeCalendarError: Error {
     /// A collection did not end within `ExchangeCalendarConfig.maxListPages` pages.
     case listingIncomplete
     /// A put-back's guarded write kept meeting a changed series (412 on every read,
-    /// `ExchangeCalendarConfig.putBackConflictReads`): someone is editing it. No terminal arm
-    /// claims it, so the operation stays queued (#718).
+    /// `ExchangeCalendarConfig.putBackConflictReads`): someone is editing it. The operation stays
+    /// queued (#718), but one that is sent once and has written nothing ends (`nothingChanged`).
     case seriesBusy
     /// A file a put-back attached again does not read back on its occurrence. No terminal arm
     /// claims it, so the operation stays queued and the retry reads and adds again (#718), at
@@ -4522,6 +4553,9 @@ enum ExchangeCalendarConfig {
     /// and a search's usual window is still one request. The calendar list sends no `$top`
     /// and reads Graph's own pages.
     static let listPageSize = 250
+    /// The days around a new event's start in which it is looked for (`createdEventId`).
+    static let createdEventDaysBefore: Double = 1
+    static let createdEventDaysAfter: Double = 8
     /// Pages of one listing read before giving up. A window the read tool asks for
     /// (`maxResults` 2,500 per calendar) is 10 pages; the rest is room for the cancelled,
     /// empty and non-matching rows a page also holds. The cap bounds the walk at 10,000 rows
