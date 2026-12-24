@@ -16,3 +16,7 @@ drafts; migration `v79`; `lastTouchedSeq`; `DraftStore.evictImpl`; eviction cap;
 ## Full detail
 
 Comment-only correction. Do NOT edit the `v79` body and do NOT change the eviction exemption to "fix" the cap.
+<!-- KNOWN-ISSUES-AMENDMENT-BEGIN -->
+
+*(Amended 2026-12-24, #1685: the eviction cap and its exemption are gone. A database that has not run v79 was last written by an app that still had both, so the bound described here holds for it.)*
+<!-- KNOWN-ISSUES-AMENDMENT-END -->

@@ -137,7 +137,7 @@ struct MigrationForeignKeyModeTests {
         }
     }
 
-    /// Raw SQL, not the model types: `Draft` carries `lastTouchedSeq` (v79),
+    /// Raw SQL, not the model types: `Draft` carries `pushAttemptVersion` (v75),
     /// `UserLabel` carries `providerLabelId` (v82) and `MessageHeader` carries
     /// `observedUidValidity` (v77) — none of which exist yet at v67, so a model
     /// insert would fail against the very schema this test needs to seed.

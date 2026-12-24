@@ -380,8 +380,6 @@ enum SyncConfig {
     static let splitPartNotFoundGraceMinutes = 10
     /// Max message-detail chat sessions to keep (non-inbox messages only; inbox exempt).
     static let maxMessageChatSessions = 10
-    /// Max compose drafts to keep (drafts for inbox reply/forward exempt).
-    static let maxComposeDraftSessions = 10
     /// TTL for compose chat session turns. Compose sessions are never resumable;
     /// turns are kept for MemorySearchTool until this TTL, then deleted.
     static let composeChatSessionTTLDays = 30

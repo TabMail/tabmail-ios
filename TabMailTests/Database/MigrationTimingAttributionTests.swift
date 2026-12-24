@@ -70,7 +70,7 @@ struct MigrationTimingAttributionTests {
     /// with the recording gate OFF so the setup migrations are not recorded.
     ///
     /// Raw SQL, not the model types: at v67 `MessageHeader` has no
-    /// `observedUidValidity` (v77) and `Draft` has no `lastTouchedSeq` (v79), so
+    /// `observedUidValidity` (v77) and `Draft` has no `pushAttemptVersion` (v75), so
     /// a model insert would fail against the very schema being seeded.
     private static func makeSeededV67Database(
         headers: Int, refs: Int

@@ -1218,7 +1218,7 @@ extension SyncEngine {
             // A saved reply or forward draft names its original the same way and
             // follows on the same proof. The provider id is unchanged here (this
             // re-key keeps `messageId`), so only the header key moves. The draft
-            // table holds only the user's open drafts.
+            // table holds only the drafts the user keeps.
             try db.execute(
                 sql: "UPDATE draft SET replyToId = ? WHERE replyToId = ?",
                 arguments: [canonicalId, oldId])
@@ -1426,7 +1426,7 @@ extension SyncEngine {
     /// stale-deletes these (#519): the server cannot list what it never received,
     /// and the placeholder header is the only row such a draft opens from
     /// (`LocallyAuthoredDraftOpenAuthority.resolve`). A placeholder whose draft is
-    /// gone (sent, deleted, evicted) or has a server copy is not in this set and
+    /// gone (sent or deleted) or has a server copy is not in this set and
     /// is removed as before.
     nonisolated static func neverUploadedDraftPlaceholderIds(accountId: String, db: Database) throws -> Set<String> {
         let drafts = try Draft.filter(Column("accountId") == accountId).fetchAll(db)

@@ -120,8 +120,7 @@ struct DraftGenerationSafetyTests {
             try authoredTurn.insert(db)
         }
 
-        _ = try DraftStore.shared.evictSync(
-            dbPool: PrioritizedDatabase(pool: fixture.0), limit: 10)
+        _ = try DraftStore.deleteOrphanedComposeSessions(dbPool: PrioritizedDatabase(pool: fixture.0))
 
         let state = try fixture.0.read { db in
             (try Draft.fetchOne(db, key: liveDraft.id),

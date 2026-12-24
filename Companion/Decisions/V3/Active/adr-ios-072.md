@@ -112,3 +112,6 @@ BLESSED the old drop-silently behaviour**, with an unregistered control in every
 truth), ADR-IOS-047, ADR-IOS-070 (066's disposition), global `CLAUDE.md` rule 11 (never truncate
 user content), migration `v79`.
 <!-- preserved-block-end -->
+
+**Amended 2026-12-24 (#1685).** Point 6's draft eviction is gone: no draft is deleted because of its number,
+so nothing reads `lastTouchedSeq` any more ([ADR-IOS-091](adr-ios-091.md)).
