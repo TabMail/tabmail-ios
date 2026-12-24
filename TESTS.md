@@ -1211,6 +1211,9 @@ nothing is ever decided about a UID whose numbering is unproven (ADR-IOS-107). C
   range is applied by the re-list that the moved counter triggers. It fails if the completion stamp
   is the last range's.
 - **Nothing due.** No request is sent when HIGHESTMODSEQ is unchanged and the daily check is not due.
+- **A listing in which requests failed (all three providers).** It is repeated at once, then daily, until one
+  completes with no failed request; an answer that cannot be read does not repeat it. While a repeat is owed the
+  account does not read complete (`BackfillProgress.isFullyComplete`). IMAP lists a folder once after its UID walk.
 - **Network.** The daily check waits for a non-expensive network, while a HIGHESTMODSEQ change still
   lists on an expensive one.
 - **Turnover shapes.** A turnover that reuses the same UIDs applies no flags; one that lands between

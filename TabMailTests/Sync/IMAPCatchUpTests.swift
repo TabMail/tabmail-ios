@@ -906,7 +906,7 @@ struct IMAPCatchUpTests {
         }
     }
 
-    @Test("The plan for a folder its change bookmark covers: listed only first, while a listing runs, or after a lapse (ADR-IOS-111)")
+    @Test("The plan for a folder its change bookmark covers: listed only first, while a listing runs, after a lapse, or after failed requests (ADR-IOS-111)")
     func planTrackedFolder() {
         let now = Date()
         let fresh = now.addingTimeInterval(-60)
@@ -934,6 +934,15 @@ struct IMAPCatchUpTests {
                 == .list(.init(firstStamp: 5, nextUid: 1, lapseCountAtStart: 2)))
         #expect(P.catchUpPlan(state: state(fresh, lapses: 2, listed: 2), freshModSeq: 5, now: now, isTracked: true) == .none,
                 "a lapse already covered by a completed listing lists nothing")
+        // Requests failed in the last listing: at once after the first, then daily.
+        func failed(_ completed: Date, _ count: Int) -> IMAPCatchUpState {
+            var s = state(completed)
+            s.failedListings = count
+            return s
+        }
+        #expect(P.catchUpPlan(state: failed(fresh, 1), freshModSeq: 5, now: now, isTracked: true) == .list(.init(firstStamp: 5, nextUid: 1)))
+        #expect(P.catchUpPlan(state: failed(fresh, 2), freshModSeq: 5, now: now, isTracked: true) == .none)
+        #expect(P.catchUpPlan(state: failed(stale, 2), freshModSeq: 5, now: now, isTracked: true) == .list(.init(firstStamp: 5, nextUid: 1)))
         // An untracked folder lists on a lapse too, inside the daily interval.
         #expect(P.catchUpPlan(state: state(fresh, lapses: 1, listed: 0), freshModSeq: 5, now: now)
                 == .list(.init(firstStamp: 5, nextUid: 1, lapseCountAtStart: 1)))

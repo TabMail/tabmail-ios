@@ -44,6 +44,10 @@ struct BackfillProgress {
     /// `isFullyComplete`).
     var pendingBodyCount: Int = 0
 
+    /// A folder's listing of older mail went past something because a request
+    /// failed, and its repeat has not completed yet (`CatchUpSchedule.repeatOwed`).
+    var olderMailRepeatOwed: Bool = false
+
     // EMA rate tracking — messages per second.
     var lastIndexedCount: Int = 0
     var lastRateUpdate: Date = .distantPast
@@ -62,7 +66,10 @@ struct BackfillProgress {
         return min(1.0, Double(ftsIndexed) / Double(totalEmails))
     }
 
-    /// True when the header crawl is done AND every fetchable body is indexed.
+    /// True when the header crawl is done, every fetchable body is indexed AND no
+    /// folder owes a repeat of its older-mail listing: while part of a folder may be
+    /// missing, the account does not read complete. For display only: the backfill
+    /// worker and the keep-awake lock follow the folders' walk (`folderWalkDone`).
     ///
     /// Gates on `pendingBodyCount == 0` rather than `ftsIndexed >= totalEmails`.
     /// `totalEmails` is a server-reported denominator for Gmail/Exchange that
@@ -87,7 +94,7 @@ struct BackfillProgress {
     /// No message count is required: `headersDone` is true only once a folder list is stored and every folder's walk is
     /// done (`SyncEngine.folderWalkDone`), so an account with no messages at all reads complete too (#1283).
     var isFullyComplete: Bool {
-        headersDone && pendingBodyCount == 0
+        headersDone && pendingBodyCount == 0 && !olderMailRepeatOwed
     }
 
     /// ETA in seconds based on exponential moving average of indexing rate.
@@ -1473,7 +1480,7 @@ actor AccountManager {
     func updateBackfillProgress(accountId: String, email: String, headersDone: Bool,
                                 isPaused: Bool, totalEmails: Int = 0, ftsIndexed: Int = 0,
                                 uidTotal: Int = 0, uidWalked: Int = 0,
-                                pendingBodyCount: Int = 0) {
+                                pendingBodyCount: Int = 0, olderMailRepeatOwed: Bool = false) {
         if var existing = _backfillBacking[accountId] {
             existing.headersDone = headersDone
             existing.isPaused = isPaused
@@ -1482,6 +1489,7 @@ actor AccountManager {
             existing.uidTotal = uidTotal
             existing.uidWalked = uidWalked
             existing.pendingBodyCount = pendingBodyCount
+            existing.olderMailRepeatOwed = olderMailRepeatOwed
             existing.updateRate()
             _backfillBacking[accountId] = existing
         } else {
@@ -1493,6 +1501,7 @@ actor AccountManager {
             progress.uidTotal = uidTotal
             progress.uidWalked = uidWalked
             progress.pendingBodyCount = pendingBodyCount
+            progress.olderMailRepeatOwed = olderMailRepeatOwed
             progress.lastIndexedCount = ftsIndexed
             progress.lastRateUpdate = Date()
             _backfillBacking[accountId] = progress

@@ -1698,6 +1698,7 @@ actor ExchangeProvider: EmailProvider {
                     result.unanswered[id] = item.status
                 default:
                     result.unreadable.append(id)
+                    if item.status >= 500 { result.serverErrors.insert(id) }
                 }
             }
         }
@@ -2108,6 +2109,8 @@ struct ExchangeDetailBatch: Sendable {
     var details: [ExchangeMessageDetail] = []
     var gone: [String] = []
     var unreadable: [String] = []
+    /// Those of `unreadable` the server answered with an error of its own (5xx).
+    var serverErrors: Set<String> = []
     /// Id -> the status Graph answered it with (0: no answer in the batch).
     var unanswered: [String: Int] = [:]
 }

@@ -748,13 +748,13 @@ extension SyncEngine {
     /// state included: the listing stays where it was and the provider lists
     /// those ranges again on a later pass. `readStartedAt` is when the read that
     /// produced `result` began, on `CatchUpWallClock`. A load the user's own
-    /// newer action stands on (`catchUpReadPredatesAction`), and every load of an
-    /// over-age read (`catchUpReadIsOverAge`), is not inserted. That is not a
-    /// failure: the state is written, and the message, if the server still lists
-    /// it in the folder, is missing again at the next listing. Over-age is one
-    /// latch (`CatchUpReadLatch`, #1062), checked before the insert, in each insert
-    /// chunk and in the transaction: once over-age, everything after it is, and any
-    /// load it dropped makes the listing unclean.
+    /// newer action stands on (`catchUpReadPredatesAction`) is not inserted. That is
+    /// not a failure: the state is written, and the message, if the server still
+    /// lists it in the folder, is missing again at the next listing. A load an
+    /// over-age read (`catchUpReadIsOverAge`) dropped did not land: nothing is
+    /// written, and the same ranges are read again. Over-age is one latch
+    /// (`CatchUpReadLatch`, #1062), checked before the insert, in each insert chunk
+    /// and in the transaction: once over-age, everything after it is.
     @discardableResult
     func applyCatchUpResult(
         _ result: CatchUpFolderResult, windowMode: StaleWindowMode, readStartedAt: Date,
@@ -768,6 +768,12 @@ extension SyncEngine {
         if !result.loaded.isEmpty, latch.checkOverAge() { latch.noteLoadsSkipped() }
         if !result.loaded.isEmpty, !latch.loadsSkipped, !(await insertCatchUpLoads(result, latch: latch)) {
             BackgroundSyncLogger.logDebug("[CatchUp] \(folderId): \(result.loaded.count) loaded message(s) did not all land — nothing written, the listing stays where it was")
+            return .skipped
+        }
+        if latch.loadsSkipped {
+            if DebugModeManager.isLoggingEnabled() {
+                BackgroundSyncLogger.logDebug("[CatchUp] \(folderId): the read was over-age before its \(result.loaded.count) load(s) landed — nothing written, the listing stays where it was")
+            }
             return .skipped
         }
 
@@ -787,13 +793,13 @@ extension SyncEngine {
         case .applied(let updatedFlags, let removedIds):
             let readAge = CatchUpWallClock.now().timeIntervalSince(readStartedAt)
             if latch.checkOverAge()
-                && !(result.flagUpdates.isEmpty && result.loaded.isEmpty) && DebugModeManager.isLoggingEnabled() {
-                BackgroundSyncLogger.logDebug("[CatchUp] \(folderId): read began \(Int(readAge)) s ago — \(result.flagUpdates.count) read/flag update(s) not applied; of \(result.loaded.count) load(s), \(latch.loadsSkipped ? "those after the over-age latch set were dropped" : "none was dropped")")
+                && !result.flagUpdates.isEmpty && DebugModeManager.isLoggingEnabled() {
+                BackgroundSyncLogger.logDebug("[CatchUp] \(folderId): read began \(Int(readAge)) s ago — \(result.flagUpdates.count) read/flag update(s) not applied")
             }
             // Logged here, outside the write (no logDebug inside a write context).
-            if let completed = result.completedListing, !completed.clean || latch.loadsSkipped,
+            if let completed = result.completedListing, !completed.clean,
                DebugModeManager.isLoggingEnabled() {
-                BackgroundSyncLogger.logDebug("[CatchUp] \(folderId): listing completed unclean (passed over, top unknown (topUnknown), nothing to check (no load floor of the epoch and no local row), or skipped loads); an owed folder stays owed")
+                BackgroundSyncLogger.logDebug("[CatchUp] \(folderId): listing completed unclean (passed over, top unknown (topUnknown), or nothing to check (no load floor of the epoch and no local row)); an owed folder stays owed")
             }
             if !removedIds.isEmpty { removeHeadersFromFTS(removedIds) }
             if updatedFlags > 0 || !removedIds.isEmpty {
@@ -905,8 +911,9 @@ extension SyncEngine {
 
     /// A catch-up read at least as old as the completion log's retention may
     /// predate an entry the log already dropped, so nothing it carries per
-    /// message (a read or flag update, a load) applies; its removals and its
-    /// state do, so the listing always moves on. `now` is on `CatchUpWallClock`.
+    /// message (a read or flag update, a load) applies. One that carries loads
+    /// writes nothing at all (`applyCatchUpResult`); else its removals and its state
+    /// apply, and the listing moves on. `now` is on `CatchUpWallClock`.
     nonisolated static func catchUpReadIsOverAge(readStartedAt: Date, now: Date) -> Bool {
         now.timeIntervalSince(readStartedAt) >= SyncConfig.catchUpCompletionLogRetentionSeconds
     }
@@ -914,7 +921,7 @@ extension SyncEngine {
     /// The transaction itself. Everything it decides on is read INSIDE it: the folder
     /// row (quarantine, epoch), the pending operations and the recent completions.
     /// `latch`: the read's one-way over-age verdict (`CatchUpReadLatch`), checked
-    /// again here inside the write; it also says whether a load was dropped (#1062).
+    /// again here inside the write.
     /// `selfHealOwedAtRead`: the folder's `FolderChangeState.selfHealOwed` when
     /// the read began (nil: not known, nothing is re-marked).
     nonisolated static func applyCatchUpTransaction(
@@ -1011,18 +1018,6 @@ extension SyncEngine {
                 ELSE :new END
             WHERE id = :id
             """, arguments: ["new": result.newState, "key": CatchUpLapse.countKey, "id": folder.id])
-        // Loads this apply dropped as an over-age read make the listing unclean
-        // in its SAVED state (#1062): the state moves the listing past them, so a
-        // later slice that completes it must not settle the owed mark. The key is
-        // provider-neutral (`CatchUpSkippedLoads`); the provider reads it when the
-        // listing completes. A completing result needs no mark: `clean` below.
-        let skippedLoads = latch.loadsSkipped && !result.loaded.isEmpty
-        if skippedLoads, result.completedListing == nil {
-            try db.execute(sql: """
-                UPDATE folder SET catchUpState = json_set(catchUpState, '$.' || ?, json('true'))
-                WHERE id = ? AND json_valid(catchUpState) AND json_type(catchUpState) = 'object'
-                """, arguments: [CatchUpSkippedLoads.key, folder.id])
-        }
         if let windowFloor {
             try Self.recordCatchUpWindowFloor(folderId: folder.id, lowest: windowFloor.uid, epoch: windowFloor.epoch, db: db)
         }
@@ -1039,14 +1034,13 @@ extension SyncEngine {
         var changeState = FolderChangeState(raw: folder.changeState)
         let markedDuringRead = selfHealOwedAtRead.map { changeState.selfHealOwed > $0 } ?? false
         // Only a CLEAN completion settles the mark (#1062): every missing UID was
-        // loaded or proven gone. A listing that passed anything over, or whose
-        // loads this apply skipped as an over-age read, is unclean: the folder
+        // loaded or proven gone. A listing that passed anything over is unclean: the folder
         // stays owed and is listed again at the daily full check (an owed folder
         // gets it even with a bookmark, in the provider's catch-up plan), or
         // sooner when the folder's change counter (HIGHESTMODSEQ) moves.
         // *Superseded (#1062, in place):* "never sooner": an owed folder is
         // untracked, so a moved counter lists it before the daily check.
-        let clean = result.completedListing.map { $0.clean && !skippedLoads } ?? false
+        let clean = result.completedListing?.clean ?? false
         let startedAfterMark = result.completedListing.map {
             $0.lapseCountAtStart >= (changeState.selfHealLapse ?? 0)
         } ?? false

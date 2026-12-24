@@ -75,6 +75,27 @@ struct BackfillProgressCompletionTests {
         #expect(!progress(headersDone: false, totalEmails: 0, ftsIndexed: 0, pendingBodyCount: 0).isFullyComplete)
     }
 
+    @Test("Not complete while a folder's older-mail listing is to be repeated, though every folder is walked and every body indexed")
+    func owedRepeatBlocksCompletion() {
+        var p = progress(headersDone: true, totalEmails: 100, ftsIndexed: 100, pendingBodyCount: 0)
+        p.olderMailRepeatOwed = true
+        #expect(!p.isFullyComplete)
+        p.olderMailRepeatOwed = false
+        #expect(p.isFullyComplete)
+    }
+
+    @Test("A repeat is owed after a listing in which requests failed, completed or still in progress, and in no other state",
+          arguments: [
+            (nil, false), ("", false), ("not json", false), ("{}", false),
+            (#"{"lapseCount":2,"listing":{"nextUid":5}}"#, false), (#"{"failedListings":0}"#, false),
+            (#"{"listing":{"requestFailed":false}}"#, false),
+            (#"{"failedListings":1}"#, true), (#"{"failedListings":3,"listing":{"nextUid":5}}"#, true),
+            (#"{"listing":{"requestFailed":true}}"#, true),
+          ] as [(String?, Bool)])
+    func repeatOwedStates(state: String?, owed: Bool) {
+        #expect(CatchUpSchedule.repeatOwed(in: state) == owed)
+    }
+
     @Test("IMAP sound path stays sound")
     func imapCompletes() {
         // IMAP uses grdbTotal as the denominator (uidTotal > 0). Walk done, no

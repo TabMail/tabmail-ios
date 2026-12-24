@@ -249,17 +249,6 @@ enum CatchUpLapse {
     }
 }
 
-/// Loads the engine dropped from a listing in progress (#1062): an apply whose
-/// read was over-age (`CatchUpReadLatch`) moved the listing past messages it did
-/// not insert. The engine sets this key to `true` in the state's JSON object; a
-/// provider carries it while the listing runs, reports the listing's completion
-/// unclean (`CatchUpCompletedListing.clean` false) when it is set, and clears it
-/// when the listing completes. Provider-neutral, like `CatchUpLapse.countKey`.
-enum CatchUpSkippedLoads {
-    /// The key of the flag in a state's JSON object.
-    static let key = "skippedLoads"
-}
-
 /// The lowest id a window listing of the folder has named, with the epoch it
 /// belongs to, for a provider that windows by UID (#1062). The full sync's window
 /// merge (`SyncEngine.recordCatchUpWindowFloor`) keeps it under `key` in the
@@ -336,10 +325,43 @@ enum CatchUpSchedule {
     /// completed at least `interval` ago. A provider with a periodic check passes
     /// its own interval from `SyncConfig`, below the provider boundary (IMAP:
     /// daily, weekly for an other folder, #1110). Gmail has no periodic check
-    /// (`GmailProvider.catchUpPlan`).
+    /// (`GmailProvider.catchUpPlan`); `repeatDue` uses this for the daily repeat.
     static func fullCheckDue(lastCompletedAt: Date?, now: Date, interval: TimeInterval) -> Bool {
         guard let lastCompletedAt else { return true }
         return now.timeIntervalSince(lastCompletedAt) >= interval
+    }
+
+    /// The state's `failedListings` when a listing completes: one more when it
+    /// went past something because a request failed (`requestFailed`), else none.
+    static func failedListings(after previous: Int?, requestFailed: Bool?) -> Int? {
+        requestFailed == true ? (previous ?? 0) + 1 : nil
+    }
+
+    /// Whether a folder whose last listing went past something because a request
+    /// failed is due again, tracked or not: at once after the first such listing,
+    /// then daily, so a request that always fails never lists it in a loop.
+    static func repeatDue(failedListings: Int?, lastCompletedAt: Date?, now: Date) -> Bool {
+        guard let failedListings, failedListings > 0 else { return false }
+        return failedListings == 1
+            || fullCheckDue(lastCompletedAt: lastCompletedAt, now: now, interval: SyncConfig.catchUpFullCheckIntervalSeconds)
+    }
+
+    /// Whether the folder whose catch-up state is `state` still owes a listing
+    /// because requests failed: in its last completed one, or already in the one in
+    /// progress. For what the screens show (`BackfillProgress.isFullyComplete`)
+    /// only; `repeatDue` decides when it is listed. Read from the raw JSON, as
+    /// `CatchUpLapse.read`, so nothing above the providers needs their state types.
+    static func repeatOwed(in state: String?) -> Bool {
+        guard let data = state?.data(using: .utf8),
+              let read = try? JSONDecoder().decode(OwedRepeat.self, from: data) else { return false }
+        return (read.failedListings ?? 0) > 0 || read.listing?.requestFailed == true
+    }
+
+    /// The keys of every provider's state that `repeatOwed` reads.
+    private struct OwedRepeat: Decodable {
+        struct Listing: Decodable { var requestFailed: Bool? }
+        var failedListings: Int?
+        var listing: Listing?
     }
 
     /// `folders` in the order a slice works them: the folders in `later` (the
