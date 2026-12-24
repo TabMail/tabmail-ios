@@ -399,7 +399,7 @@ struct AssistantGoogleSignInTests {
     func notTheAccounts() {
         let errors: [GoogleAssistantError] = [
             .signInNeeded, .permissionMissing(.calendar), .permissionMissing(.mail), .wrongAccount, .signInIncomplete,
-            .refused(401), .refused(403), .refused(404), .toolFailed, .confirmationNeeded, .unreadableAnswer,
+            .refused(401), .refused(403), .refused(404), .toolFailed, .declined, .cannotAsk, .unreadableAnswer,
         ]
         for error in errors {
             #expect(!AccountManager.isCalendarAuthError(error), "\(error)")

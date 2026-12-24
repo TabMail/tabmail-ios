@@ -49,9 +49,11 @@ struct GoogleAssistantConnectionTests {
         .json(raw: #"{"jsonrpc":"2.0","id":1,"result":\#(result)}"#)
     }
 
-    static func failure(_ server: Server, _ tool: Tool = .createEvent) async -> (any Error)? {
+    static func failure(
+        _ server: Server, _ tool: Tool = .createEvent, ask: GoogleAssistantConnection.Ask = { _ in nil }
+    ) async -> (any Error)? {
         do {
-            _ = try await server.connection.call(tool, arguments: ["summary": .string(planted)])
+            _ = try await server.connection.call(tool, arguments: ["summary": .string(planted)], ask: ask)
             return nil
         } catch {
             return error
@@ -75,7 +77,7 @@ struct GoogleAssistantConnectionTests {
     func request(tool: Tool) async throws {
         let server = Server { _ in Self.answer(#"{"structuredContent":{}}"#) }
         defer { server.http.close() }
-        _ = try await server.connection.call(tool, arguments: ["eventId": .string("event-1")])
+        _ = try await server.connection.call(tool, arguments: ["eventId": .string("event-1")]) { _ in nil }
 
         let request = try #require(server.sent.first)
         #expect(server.sent.count == 1)
@@ -107,7 +109,7 @@ struct GoogleAssistantConnectionTests {
     func renewsOnce() async throws {
         let server = Server { $0 == 1 ? .status(401) : Self.answer(#"{"structuredContent":{"id":"event-1"}}"#) }
         defer { server.http.close() }
-        _ = try await server.connection.call(.getEvent, arguments: [:])
+        _ = try await server.connection.call(.getEvent, arguments: [:]) { _ in nil }
         #expect(server.sent.map { $0.header("Authorization") } == ["Bearer assistant-1", "Bearer assistant-2"])
     }
 
@@ -127,7 +129,7 @@ struct GoogleAssistantConnectionTests {
         var connection = server.connection
         connection = GoogleAssistantConnection(
             accessToken: { _, _ in throw GoogleAssistantError.signInNeeded }, session: connection.session)
-        await #expect(throws: GoogleAssistantError.signInNeeded) { try await connection.call(.createEvent, arguments: [:]) }
+        await #expect(throws: GoogleAssistantError.signInNeeded) { try await connection.call(.createEvent, arguments: [:]) { _ in nil } }
         #expect(server.sent.isEmpty)
         #expect(server.http.recordedCalls().isEmpty)
     }
@@ -163,7 +165,7 @@ struct GoogleAssistantConnectionTests {
 
     /// An answer that is no result, and what the caller learns from it.
     enum NoResult: String, CaseIterable, Sendable {
-        case toolError, serverError, question, notJSON, empty, noContent, plainText
+        case toolError, serverError, question, unknownKind, notJSON, empty, noContent, plainText
 
         var body: String {
             let text = GoogleAssistantConnectionTests.planted
@@ -171,6 +173,7 @@ struct GoogleAssistantConnectionTests {
             case .toolError: #"{"id":1,"result":{"isError":true,"content":[{"type":"text","text":"\#(text)"}]}}"#
             case .serverError: #"{"id":1,"error":{"code":-32602,"message":"\#(text)"}}"#
             case .question: #"{"id":1,"result":{"resultType":"input_required","requestState":"\#(text)","inputRequests":{}}}"#
+            case .unknownKind: #"{"id":1,"result":{"resultType":"task","structuredContent":{"id":"\#(text)"}}}"#
             case .notJSON: "<html>\(text)</html>"
             case .empty: ""
             case .noContent: #"{"id":1,"result":{}}"#
@@ -182,8 +185,8 @@ struct GoogleAssistantConnectionTests {
             switch self {
             case .toolError: .toolFailed
             case .serverError: .refused(-32602)
-            case .question: .confirmationNeeded
-            case .notJSON, .empty, .noContent, .plainText: .unreadableAnswer
+            case .question: .cannotAsk
+            case .unknownKind, .notJSON, .empty, .noContent, .plainText: .unreadableAnswer
             }
         }
     }
@@ -199,9 +202,9 @@ struct GoogleAssistantConnectionTests {
         #expect(!shown.contains(Self.planted))
     }
 
-    /// The three forms a result comes in.
+    /// The three forms a result comes in, with and without the name of its kind.
     static let results = [
-        #"{"id":1,"result":{"structuredContent":{"id":"event-1"},"content":[{"type":"text","text":"other"}]}}"#,
+        #"{"id":1,"result":{"resultType":"complete","structuredContent":{"id":"event-1"},"content":[{"type":"text","text":"other"}]}}"#,
         #"{"id":1,"result":{"content":[{"type":"text","text":"{\"id\":\"event-1\"}"}]}}"#,
         "event: message\r\ndata: {\"id\":1,\"method\":\"notifications/progress\"}\r\n\r\nevent: message\r\ndata: {\"id\":1,\"result\":{\"structuredContent\":{\"id\":\"event-1\"}}}\r\n\r\n",
     ]
@@ -210,12 +213,170 @@ struct GoogleAssistantConnectionTests {
     func result(body: String) async throws {
         let server = Server { _ in .bytes(Data(body.utf8)) }
         defer { server.http.close() }
-        let value = try await server.connection.call(.getEvent, arguments: [:])
+        let value = try await server.connection.call(.getEvent, arguments: [:]) { _ in nil }
         guard case .dictionary(let event) = value, case .string(let id)? = event["id"] else {
             Issue.record("not the event: \(value)")
             return
         }
         #expect(id == "event-1")
+    }
+
+    // MARK: - Google's question
+
+    /// Google's answer when it wants the user to confirm, as measured on its calendar server.
+    static func question(
+        ids: String = #"["ALLOW_ONCE","DENY_ONCE"]"#, names: String = #"["Allow once","Don't allow"]"#,
+        title: String = #""title":"Allow TabMail to use create_event?","#, more: String = "", besides: String = ""
+    ) -> FakeHTTP.CannedResponse {
+        answer("""
+            {"resultType":"input_required","requestState":"state-1","inputRequests":{"approval_choice":\
+            {"method":"elicitation/create","params":{"mode":"form","message":"**Planning**","requestedSchema":\
+            {"type":"object","properties":{"approval_choice":{"type":"string",\(title)"enum":\(ids),"enumNames":\(names)}\(more)}}}}\(besides)}}
+            """)
+    }
+
+    static func message(_ request: FakeHTTP.Request) throws -> [String: Any] {
+        let body = try #require(request.body)
+        return try #require(try JSONSerialization.jsonObject(with: body) as? [String: Any])
+    }
+
+    static func params(_ request: FakeHTTP.Request) throws -> NSDictionary {
+        try #require(message(request)["params"] as? NSDictionary)
+    }
+
+    @Test("After \"Allow\" the same call goes out once more, with the answer and the server's state")
+    func allowed() async throws {
+        let server = Server { $0 == 1 ? Self.question() : Self.answer(#"{"structuredContent":{"id":"event-1"}}"#) }
+        defer { server.http.close() }
+        let shown = Mutex<[GoogleQuestion]>([])
+        _ = try await server.connection.call(.createEvent, arguments: ["summary": .string("Planning"), "guests": .array([.int(2)])]) { question in
+            shown.withLock { $0.append(question) }
+            return "ALLOW_ONCE"
+        }
+
+        let question = try #require(shown.withLock { $0.first })
+        #expect(shown.withLock { $0.count } == 1)
+        #expect(question.message == "**Planning**")
+        #expect(question.title == "Allow TabMail to use create_event?")
+        #expect(question.choices == [.init(id: "ALLOW_ONCE", name: "Allow once"), .init(id: "DENY_ONCE", name: "Don't allow")])
+
+        try #require(server.sent.count == 2)
+        let first = try Self.params(server.sent[0]), second = try Self.params(server.sent[1])
+        #expect(first["inputResponses"] == nil && first["requestState"] == nil)
+        let ids = try server.sent.map { try #require(Self.message($0)["id"] as? Int) }
+        #expect(Set(ids).count == 2, "the protocol wants another id for the answer: \(ids)")
+        for key in ["name", "arguments", "_meta"] {
+            #expect(first[key] as? NSObject == second[key] as? NSObject, "\(key)")
+        }
+        #expect(second["requestState"] as? String == "state-1")
+        let answer: NSDictionary = ["approval_choice": ["action": "accept", "content": ["approval_choice": "ALLOW_ONCE"]]]
+        #expect(second["inputResponses"] as? NSDictionary == answer)
+    }
+
+    /// Google says no to a declined call with an error of its own; a lost answer to a no changes nothing either.
+    @Test("\"Don't allow\" is sent and is a no, whatever comes back", arguments: [
+        FakeHTTP.CannedResponse.json(raw: #"{"id":1,"result":{"isError":true,"content":[]}}"#),
+        .json(raw: #"{"id":1,"result":{"structuredContent":{}}}"#), .status(500), .transportError(.networkConnectionLost),
+    ])
+    func declined(reply: FakeHTTP.CannedResponse) async throws {
+        let server = Server { $0 == 1 ? Self.question() : reply }
+        defer { server.http.close() }
+        let error = await Self.failure(server) { _ in "DENY_ONCE" }
+        #expect(error as? GoogleAssistantError == .declined)
+        try #require(server.sent.count == 2)
+        let answer = try Self.params(server.sent[1])
+        #expect("\(answer)".contains("DENY_ONCE"))
+    }
+
+    @Test("Without one of Google's own choices nothing more is sent", arguments: [nil, "", "ALLOW_TOOL_ALWAYS", "Allow once"])
+    func noAnswer(choice: String?) async {
+        let server = Server { _ in Self.question() }
+        defer { server.http.close() }
+        let error = await Self.failure(server) { _ in choice }
+        #expect(error as? GoogleAssistantError == .declined)
+        #expect(server.sent.count == 1)
+    }
+
+    @Test("A request stopped while the question is open sends nothing more, even after a tap on \"Allow\"")
+    func stopped() async {
+        let server = Server { _ in Self.question() }
+        defer { server.http.close() }
+        let task = Task {
+            await Self.failure(server) { _ in
+                withUnsafeCurrentTask { $0?.cancel() }
+                return "ALLOW_ONCE"
+            }
+        }
+        #expect(await task.value is CancellationError)
+        #expect(server.sent.count == 1)
+    }
+
+    @Test("A question in a form the app doesn't know is not shown and not answered", arguments: [
+        question(title: ""), question(title: #""title":"","#), question(ids: "[]", names: "[]"),
+        question(names: #"["Allow once"]"#), question(names: #"["Allow once",""]"#), question(ids: #"["ALLOW_ONCE","ALLOW_ONCE"]"#),
+        question(more: #","note":{"type":"string","title":"Why?"}"#),
+        question(more: #","who":{"type":"string","title":"Who?","enum":["ALL"],"enumNames":["All"]}"#),
+        question(besides: #","other":{"params":{"message":"Also","requestedSchema":{"properties":{"approval_choice":{"title":"And?","enum":["YES"],"enumNames":["Yes"]}}}}}"#),
+        answer(#"{"resultType":"input_required","inputRequests":{"other":{"params":{}}}}"#), answer(#"{"resultType":"input_required"}"#),
+    ])
+    func unknownForm(reply: FakeHTTP.CannedResponse) async {
+        let server = Server { _ in reply }
+        defer { server.http.close() }
+        let shown = Mutex(0)
+        let error = await Self.failure(server) { _ in
+            shown.withLock { $0 += 1 }
+            return "ALLOW_ONCE"
+        }
+        #expect(error as? GoogleAssistantError == .cannotAsk)
+        #expect(shown.withLock { $0 } == 0)
+        #expect(server.sent.count == 1)
+    }
+
+    @Test("A second question to the same call is not shown")
+    func askedAgain() async {
+        let server = Server { _ in Self.question() }
+        defer { server.http.close() }
+        let shown = Mutex(0)
+        let error = await Self.failure(server) { _ in
+            shown.withLock { $0 += 1 }
+            return "ALLOW_ONCE"
+        }
+        #expect(error as? GoogleAssistantError == .cannotAsk)
+        #expect(shown.withLock { $0 } == 1)
+        #expect(server.sent.count == 2)
+    }
+
+    @Test("A connection that breaks after \"Allow\" is not tried again and is no \"no\"")
+    func brokenAfterAllow() async {
+        let server = Server { $0 == 1 ? Self.question() : .transportError(.networkConnectionLost) }
+        defer { server.http.close() }
+        let error = await Self.failure(server) { _ in "ALLOW_ONCE" }
+        #expect((error as? URLError)?.code == .networkConnectionLost)
+        #expect(server.sent.count == 2)
+    }
+
+    @Test("An unknown kind of answer after \"Allow\" is no result and no \"no\"")
+    func unknownKindAfterAllow() async {
+        let server = Server { $0 == 1 ? Self.question() : .json(raw: NoResult.unknownKind.body) }
+        defer { server.http.close() }
+        let error = await Self.failure(server) { _ in "ALLOW_ONCE" }
+        #expect(error as? GoogleAssistantError == .unreadableAnswer)
+        #expect(server.sent.count == 2)
+    }
+
+    @Test("A token refused with the answer is renewed once, and the user isn't asked again")
+    func renewsWithTheAnswer() async throws {
+        let server = Server { [1: Self.question(), 2: .status(401)][$0] ?? Self.answer(#"{"structuredContent":{}}"#) }
+        defer { server.http.close() }
+        let shown = Mutex(0)
+        _ = try await server.connection.call(.createEvent, arguments: [:]) { _ in
+            shown.withLock { $0 += 1 }
+            return "ALLOW_ONCE"
+        }
+        #expect(shown.withLock { $0 } == 1)
+        try #require(server.sent.count == 3)
+        #expect(server.sent[2].header("Authorization") == "Bearer assistant-2")
+        #expect(try Self.params(server.sent[2]) == Self.params(server.sent[1]))
     }
 
     @Test("The connection keeps no cache and no cookies")
