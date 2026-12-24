@@ -290,6 +290,13 @@ struct ComposeAttachmentCarryTests {
         #expect(!picker.contains("try? await item.loadTransferable"),
                 "a selected attachment that fails to load must be surfaced, not silently omitted")
 
+        let leaveOut = try functionBody(
+            "private func leaveOutLoadingAttachments(",
+            before: "private func closeLoadingQuestion()",
+            in: source)
+        #expect(leaveOut.contains("photoPickerItems = []"),
+                "the picker's selection clears too, else the next pick brings back what was left out")
+
         let body = try functionBody(
             "private func addPickedPhotos<Item>(",
             before: "// MARK: - File Import",

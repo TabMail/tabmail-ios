@@ -103,10 +103,15 @@ struct ComposeLoadingAttachmentsTests {
     private final class HeldPhoto: @unchecked Sendable {
         private let lock = NSLock()
         private var completion: ((Data?, (any Error)?) -> Void)?
+        private var isReleased = false
         private(set) lazy var provider: NSItemProvider = {
             let provider = NSItemProvider()
             provider.registerDataRepresentation(forTypeIdentifier: UTType.png.identifier, visibility: .all) { completion in
-                self.lock.withLock { self.completion = completion }
+                let released = self.lock.withLock {
+                    if !self.isReleased { self.completion = completion }
+                    return self.isReleased
+                }
+                if released { completion(nil, CocoaError(.fileReadUnknown)) }
                 return nil
             }
             return provider
@@ -116,6 +121,12 @@ struct ComposeLoadingAttachmentsTests {
         func finish(_ data: Data?) {
             let completion = lock.withLock { defer { self.completion = nil }; return self.completion }
             completion?(data, data == nil ? CocoaError(.fileReadUnknown) : nil)
+        }
+
+        /// Fails it now, or as soon as it is asked for: nothing waits once the test is over.
+        func release() {
+            lock.withLock { isReleased = true }
+            finish(nil)
         }
     }
 
@@ -137,7 +148,8 @@ struct ComposeLoadingAttachmentsTests {
         let controller: UIViewController
         let stage: Stage
         let pool: DatabasePool
-        let photo: HeldPhoto
+        let photos: [HeldPhoto]
+        var photo: HeldPhoto { photos[0] }
 
         /// The question or report over the card.
         var alert: UIAlertController? {
@@ -173,8 +185,8 @@ struct ComposeLoadingAttachmentsTests {
         alert.dismiss(animated: false) { handler(action) }
     }
 
-    /// Opens a new email's card with one picked photo that is still loading.
-    private func withCard(_ body: @MainActor (Card) async throws -> Void) async throws {
+    /// Opens a new email's card with picked photos that are still loading; they load one after another.
+    private func withCard(photos count: Int = 1, _ body: @MainActor (Card) async throws -> Void) async throws {
         #expect(HostedAccessibility.isAvailable, "control: accessibility automation is available")
         try await HostedAccessibility.withAutomation {
             let (pool, directory, previous) = try FolderEpochTestFixture.makeAppDB()
@@ -182,11 +194,11 @@ struct ComposeLoadingAttachmentsTests {
             try FolderEpochTestFixture.insertFolder(accountId: account.id, path: "Drafts", role: .drafts, pool: pool)
             let store = NavigationStore()
             store.accounts = [account]
-            let photo = HeldPhoto()
+            let photos = (0..<count).map { _ in HeldPhoto() }
             let stage = Stage()
             let card = ComposeView(
                 account: account, prefillTo: ["kim@example.com"], prefillSubject: "Photos", prefillBody: "Here they are.",
-                attachmentPick: .photos([photo.provider]), prefillDraftId: Self.draftId)
+                attachmentPick: .photos(photos.map(\.provider)), prefillDraftId: Self.draftId)
             let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
             let window = UIWindow(windowScene: scene)
             window.frame = CGRect(x: 0, y: 0, width: 393, height: 852)
@@ -195,7 +207,7 @@ struct ComposeLoadingAttachmentsTests {
             window.rootViewController = controller
             window.makeKeyAndVisible()
             @MainActor func takeDown() async {
-                photo.finish(nil)
+                photos.forEach { $0.release() }
                 controller.dismiss(animated: false)
                 stage.isOpen = false
                 try? await Task.sleep(for: .milliseconds(300))
@@ -205,10 +217,10 @@ struct ComposeLoadingAttachmentsTests {
                 for dir in dirs { DraftAttachmentStorage.deleteAttachments(dirName: dir) }
                 InstalledTestDatabaseLifetime.finish(previous: previous, pool: pool, directory: directory)
             }
-            let opened = Card(controller: controller, stage: stage, pool: pool, photo: photo)
+            let opened = Card(controller: controller, stage: stage, pool: pool, photos: photos)
             do {
-                try await Self.waitUntil { photo.isAsked && opened.element(ComposePreparingAttachments.id) != nil }
-                #expect(photo.isAsked, "control: the card asked for the photo")
+                try await Self.waitUntil { opened.photo.isAsked && opened.element(ComposePreparingAttachments.id) != nil }
+                #expect(opened.photo.isAsked, "control: the card asked for the photo")
                 try await body(opened)
             } catch {
                 await takeDown()
@@ -230,13 +242,18 @@ struct ComposeLoadingAttachmentsTests {
         return try #require(card.alert, "it asks")
     }
 
-    /// Close, then Save, and returns what Save asks once it has waited.
-    private func askToSave(_ card: Card) async throws -> UIAlertController {
+    /// Close, then Save.
+    private func tapSave(_ card: Card) async throws {
         let view = try #require(card.view)
         let close = try #require(HostedAccessibility.elements(under: view).first { $0.accessibilityLabel == "Close" })
         #expect(close.accessibilityActivate())
         try await Self.waitUntil { card.alert?.title == "Save Draft?" }
         try Self.press("Save", on: try #require(card.alert, "Close asks whether to save"))
+    }
+
+    /// Close, then Save, and returns what Save asks once it has waited.
+    private func askToSave(_ card: Card) async throws -> UIAlertController {
+        try await tapSave(card)
         try await Self.waitUntil { card.alert?.title == "A photo is still loading" }
         return try #require(card.alert, "Save asks")
     }
@@ -305,6 +322,58 @@ struct ComposeLoadingAttachmentsTests {
             #expect(!card.stage.isOpen, "the save goes on by itself")
             let saved = try #require(try await card.draft(), "the draft is saved")
             #expect(saved.attachmentsDirName != nil)
+        }
+    }
+
+    @Test("Saving: a photo that lands within the wait is saved with the draft, and nothing is asked")
+    func landingWithinTheWaitSaves() async throws {
+        try await withCard { card in
+            try await tapSave(card)
+            try await Task.sleep(for: .milliseconds(500))
+            #expect(card.alert == nil && card.stage.isOpen, "Save waits")
+            card.photo.finish(Data([7]))
+            try await Self.waitUntil { !card.stage.isOpen }
+            #expect(!card.stage.isOpen, "the card closes")
+            let saved = try #require(try await card.draft(), "the draft is saved")
+            #expect(saved.attachmentsDirName != nil)
+        }
+    }
+
+    /// The Save that goes on by itself, or after "Save without it", can fail while the question is still closing.
+    @Test("Saving: when the save after the question fails, the card stays open and says so", arguments: [true, false])
+    func failingSaveAfterTheQuestion(landing: Bool) async throws {
+        try await withCard { card in
+            let asked = try await askToSave(card)
+            try await card.pool.write { db in
+                try db.execute(sql: """
+                    CREATE TRIGGER test_draft_save_fails BEFORE INSERT ON \(Draft.databaseTableName)
+                    BEGIN SELECT RAISE(ABORT, 'test: draft save fails'); END
+                    """)
+            }
+            if landing { card.photo.finish(Data([7])) } else { try Self.press("Save without it", on: asked) }
+            try await Self.waitUntil { card.alert?.title == "Send Failed" }
+            #expect(card.alert?.title == "Send Failed")
+            try await Task.sleep(for: .seconds(1))
+            #expect(card.stage.isOpen, "the email is still there")
+            #expect(card.alert?.title == "Send Failed", "and it still says so")
+            let saved = try await card.draft()
+            #expect(saved == nil)
+        }
+    }
+
+    @Test("A photo that failed is reported once the one still loading is left out", arguments: [true, false])
+    func failedThenLeftOut(_ saving: Bool) async throws {
+        try await withCard(photos: 2) { card in
+            card.photos[0].finish(nil)
+            try await Self.waitUntil { card.photos[1].isAsked }
+            #expect(card.photos[1].isAsked, "control: the second photo loads after the first failed")
+            let asked = saving ? try await askToSave(card) : try await askToSend(card)
+            try Self.press(saving ? "Save without it" : "Remove it", on: asked)
+            try await Self.waitUntil { card.alert?.title == "Attachments Not Added" }
+            #expect(card.alert?.title == "Attachments Not Added")
+            #expect(card.stage.isOpen)
+            let saved = try await card.draft()
+            #expect(saved == nil)
         }
     }
 
