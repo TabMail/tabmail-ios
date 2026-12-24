@@ -39,35 +39,9 @@ struct Draft: Codable, FetchableRecord, PersistableRecord, Sendable {
     var rfc822MessageId: String?  // Stable Message-ID for IMAP dedup
     var attachmentsDirName: String? // Disk directory under draft_attachments/
 
-    /// PORT — v2final `Draft.lastTouchedSeq` (its v78; ours is v79). The monotonic
-    /// eviction-recency key. Assigned `MAX(lastTouchedSeq) + 1` INSIDE the save
-    /// transaction (`DraftStore.applySave`), so under GRDB's single serialized
-    /// writer it is strictly increasing with no wall-clock ties and no clock
-    /// rollback. `DraftStore.evictImpl` orders by this (DESC) instead of
-    /// `updatedAt`, so a just-saved draft can never be mis-ranked beyond the
-    /// keep-limit and evicted.
-    ///
-    /// It is EVICTION RECENCY, NEVER A CONFLICT VERSION — that is
-    /// `pushAttemptVersion`, which the Stage A/B CAS compares. Nothing may CAS,
-    /// fence, or admit on `lastTouchedSeq`.
-    ///
-    /// Contract: distinct and increasing among CURRENTLY-RETAINED rows, which is
-    /// all eviction needs. It is NOT a global-across-time identity — a value freed
-    /// by deleting the MAX row may be reused, which is harmless because eviction
-    /// only ever compares survivors (`MAX+1` always exceeds every survivor).
-    ///
-    /// The declaration default `0` keeps every memberwise-init caller compiling;
-    /// the value a caller's snapshot carries is IGNORED — `applySave` overrides it
-    /// in-transaction (migration `v79` seeds pre-existing rows with a distinct rank).
-    /// A row adopted from another app's server draft (#217, `DraftStore.applyAdoption`)
-    /// keeps rank 0 until its first save, so opening drafts never evicts one saved
-    /// here; ties among such rows break on `updatedAt`.
-    var lastTouchedSeq: Int = 0
-
     /// PORT — compose generation from v2final commit 3f2cc4c34.
     var instanceEpoch: String? = nil
-    /// PORT — conflict version used by the v2final Stage A/B CAS. SEPARATE from
-    /// `lastTouchedSeq` above (eviction recency, never a conflict version).
+    /// PORT — conflict version used by the v2final Stage A/B CAS.
     var pushAttemptVersion: Int = 0
     /// Mailbox component of the strong IMAP draft address.
     var serverDraftFolderPath: String? = nil
@@ -558,8 +532,7 @@ struct Draft: Codable, FetchableRecord, PersistableRecord, Sendable {
         let normalized = EmailFilter.normalizeMessageId(stableId)
         // An EMPTY normalized id is not an identity — without this it would match any
         // header in the account whose `rfc822MessageId` is the empty string, which is
-        // a wrong-message resolution (C3). `DraftStore.evictImpl`'s twin of this query
-        // already carries the same guard.
+        // a wrong-message resolution (C3).
         guard !normalized.isEmpty else { return nil }
         // 🚨 AUDIT ROUND 1 / C-2 — CARDINALITY IS PART OF THE PROOF. This was a bare
         // `fetchOne`, which silently picked an ARBITRARY row whenever more than one

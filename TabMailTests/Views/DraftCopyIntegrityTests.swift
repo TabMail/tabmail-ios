@@ -1419,11 +1419,11 @@ struct DraftCopyIntegrityTests {
 
     // MARK: - A reply's parent after it moves
 
-    @Test("A reply edited but unsent survives eviction while its parent, moved out of Inbox and back, is still in Inbox",
+    @Test("An edited, unsent reply still finds its parent after it moved out of Inbox and back",
           arguments: [true, false], ["evict-parent@example.com", "\u{0301}evict-parent@example.com"])
-    func movedInboxParentKeepsTheReply(adopted: Bool, parentId: String) async throws {
+    func movedInboxParentIsStillFound(adopted: Bool, parentId: String) async throws {
         try await withInstalledPool { pool in
-            let draftId = try await pool.write { db -> String in
+            try await pool.write { db in
                 var account = Account(emailAddress: "owner@example.com", displayName: "Test", provider: .imap)
                 account.id = Self.accountId
                 try account.insert(db)
@@ -1478,21 +1478,7 @@ struct DraftCopyIntegrityTests {
                 let resolved = try Draft.resolveReplyToHeader(draftKey: id, replyToId: edited.replyToId, isForward: false,
                     expectedProviderMessageId: edited.replyToProviderMessageId, expectedUidValidity: edited.replyToUidValidity, db: db)
                 #expect(resolved?.id == parent.id, "Send follows the parent to its new key")
-                for index in 0..<SyncConfig.maxComposeDraftSessions {
-                    var other = Draft(id: "new:cap-\(index)", accountId: account.id, toJSON: "[]", ccJSON: "[]", bccJSON: "[]",
-                        subject: "other", body: "other text", replyToId: nil, isForward: false, editHistoryJSON: nil,
-                        createdAt: 1, updatedAt: Date().timeIntervalSince1970, serverDraftId: nil, serverPushStatus: nil,
-                        rfc822MessageId: nil, attachmentsDirName: nil)
-                    other.instanceEpoch = "fill-\(index)"
-                    try DraftStore.applySave(other, db: db)
-                }
-                return id
             }
-            let before = try #require(try await pool.read { try Draft.fetchOne($0, key: draftId) })
-            try #require(before.serverPushStatus == "dirty" && before.body == "UNSENT LOCAL EDIT")
-            _ = try DraftStore.shared.evictSync(dbPool: PrioritizedDatabase(pool: pool), limit: SyncConfig.maxComposeDraftSessions)
-            let after = try await pool.read { try Draft.fetchOne($0, key: draftId) }
-            #expect(after?.body == "UNSENT LOCAL EDIT", "the unsent reply to an Inbox message is kept")
         }
     }
 

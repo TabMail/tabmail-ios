@@ -894,3 +894,23 @@ before; that is last save wins. An Outlook change that alters none of the compar
 a file replaced under the same name) keeps the earlier time: display only.
 
 **Tests:** `DraftOpenReloadTests`, section 1b.
+
+### No draft is deleted because of its number (#1685, 2026-12-24)
+
+Background maintenance kept the ten newest drafts and deleted older ones, their chat and their files.
+It did not ask whether a draft's words were anywhere else: one written offline, one whose upload had
+failed and one with edits made during an upload were lost for good, and a queued upload then found no
+draft and ended.
+
+**Decision.** That clean-up is gone, not made safer: a draft goes when it is sent or discarded, as in
+Gmail. Supersedes the eviction rules above (rank 0 for an adopted draft, a reply kept while its original
+is in the Inbox). Nothing reads or writes `draft.lastTouchedSeq` any more; the column stays, because
+v79 is released. The second job of the same function stays as `DraftStore.deleteOrphanedComposeSessions`,
+with its statements and its guard for open emails unchanged: it deletes the chat turns of emails that have
+no draft.
+
+**Trade-off.** The table grows with the drafts a person keeps, so the reads of a whole account's drafts
+(#1395) are no longer short by construction. A draft removed on the server still leaves its row on the
+phone, as before; without the clean-up it stays there until it is sent or discarded.
+
+**Tests:** `MaintenanceKeepsDraftsTests` (red on the old clean-up), `DraftSessionRegistryTests`.

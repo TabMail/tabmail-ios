@@ -735,8 +735,7 @@ enum ComposeDraftGuards {
     /// transaction, a missing draft / empty `instanceEpoch`, or no Drafts folder) means the user's
     /// authored text committed to `Draft` but gained NO route back to it: drafts
     /// open header-led, and `DraftStore.loadAll()` has zero production callers, so a
-    /// header-less row is unreachable by the user and is then evicted outright once
-    /// `SyncEngineMaintenance` trims to `SyncConfig.maxComposeDraftSessions`.
+    /// header-less row is unreachable by the user.
     /// **Retained is not reachable** — the row surviving is not recovery.
     ///
     /// So `dismiss` runs ONLY on `.queued`; otherwise `onAdmissionFailure` surfaces the
@@ -781,9 +780,8 @@ enum ComposeDraftGuards {
     /// `MessageHeader`, the `MessageBody` AND the durable `.saveDraft`
     /// `PendingOperation` in ONE write transaction, so any other result means the user's
     /// authored text committed to `Draft` but gained NO route back to it — drafts
-    /// open header-led, `DraftStore.loadAll()` has zero production callers, and
-    /// `SyncEngineMaintenance` later trims the row outright once it exceeds
-    /// `SyncConfig.maxComposeDraftSessions`. **Retained is not reachable.**
+    /// open header-led, and `DraftStore.loadAll()` has zero production callers.
+    /// **Retained is not reachable.**
     /// Until R14-F3 the chat path discarded the verdict entirely
     /// (`await AccountManager.shared.queueDraftSave(…)` as a bare statement, the
     /// producer being `@discardableResult`), which made that outcome

@@ -21,7 +21,7 @@ import Synchronization
 /// BEFORE THE TRANSACTION.** A deletion site that reads `snapshot()` /
 /// `activeComposeSessionIds()` once and then opens a write transaction has only a
 /// STALE answer: a compose that calls `register` in between is invisible to it, and
-/// the sweep deletes the draft the user is typing into. `DraftStore.evictImpl` did
+/// the sweep deletes the turns the user is adding to. The draft clean-up did
 /// exactly that until 2026-08-05, and so did all THREE of `ChatStore`'s consumers
 /// (`enforceTurnBudgets` via `appendTurn`, `evictHistoryBeyondCapImpl`,
 /// `evictComposeSessionsImpl`) until later the same day — the rule is a statement
@@ -70,8 +70,8 @@ import Synchronization
 /// bucket. Its open set depends on nothing but `Synchronization`, so `DraftStoreStageAB`,
 /// `DraftLineage`, `ComposeCloseState` and `ComposeGenerationCursor` do not arrive
 /// with it. It stores a PLAIN `draftId`, never a generation-bearing key, because
-/// the durable consumers (`DraftStore.evictImpl`'s row loop and its
-/// `compose:<id>` / `demo:compose:<id>` session join) read the bare form.
+/// the durable consumers (the `compose:<id>` / `demo:compose:<id>` sessions) read
+/// the bare form.
 ///
 /// Thread-safe (a `Mutex` from Synchronization, per the project rule over
 /// `nonisolated(unsafe)`) so the nonisolated background-maintenance thread can read it.
@@ -193,7 +193,7 @@ final class DraftSessionRegistry: Sendable {
 ///
 /// It lives beside the counter rather than inside one store because it is ONE
 /// mechanism with FOUR users, and forking a second error type per store is how a
-/// guard drifts apart: `DraftStore.evictImpl` (whole transaction),
+/// guard drifts apart: `DraftStore.deleteOrphanedComposeSessions` (whole transaction),
 /// `ChatStore.enforceTurnBudgets` (a SAVEPOINT — its caller's transaction also
 /// carries the user's brand-new turn, which must NOT roll back with the sweep),
 /// `ChatStore.evictHistoryBeyondCapImpl` and `ChatStore.evictComposeSessionsImpl`
