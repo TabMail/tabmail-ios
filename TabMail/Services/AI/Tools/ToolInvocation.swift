@@ -168,6 +168,9 @@ struct ComposeOrigin: Hashable, Sendable {
 /// `.onChange`. See ADR-IOS-053.
 protocol AgentUISink: Sendable {
     @MainActor func deliverConfirmation(_ confirmation: AgentToolRouter.ActionConfirmation)
+    /// Shows a line of the app's own in the session's chat: what a tool saved or removed without a card,
+    /// exactly as written (`deliverNote` is for the app's fixed words).
+    @MainActor func deliverNotice(_ text: String)
     /// A line the app itself writes into the chat, not the assistant. Default: none.
     @MainActor func deliverNote(_ text: String)
     /// The app's line above the assistant's question about `series` (`CalendarSeriesQuestion`).
@@ -204,6 +207,10 @@ struct SessionUISink: AgentUISink {
         session.chatMessages.append(
             ChatMessage(role: .agent, content: "", timestamp: Date(), actionConfirmation: confirmation)
         )
+    }
+
+    @MainActor func deliverNotice(_ text: String) {
+        session.chatMessages.append(ChatMessage(role: .notice, content: text, timestamp: Date()))
     }
 
     @MainActor func deliverNote(_ text: String) {

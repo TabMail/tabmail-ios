@@ -85,7 +85,8 @@ struct PrivacyBulletEntryWritersTests {
         }
         _ = try await withAIOn {
             try await Loop.client(http).sendCompletionsWithToolsDirect(Loop.chatRequest(Loop.codeText),
-                                                                       privacy: try Loop.sessionLoop())
+                                                                       privacy: try Loop.sessionLoop(),
+                                                                       invocation: CardAnswerSink(accept: true).invocation)
         }
         #expect(http.recordedCalls().count == 2, "control: the tool round and the answer")
         for marker in ["\(tag) door code", "\(tag) call about"] {

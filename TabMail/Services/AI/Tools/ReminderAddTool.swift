@@ -25,7 +25,7 @@ struct ReminderAddTool: AgentTool, Sendable {
             return #"{"error": "missing text"}"#
         }
 
-        let text = AIService.normalizeUnicode(rawText).trimmingCharacters(in: .whitespaces)
+        let text = PatchApplierUtils.oneLine(AIService.normalizeUnicode(rawText))
         guard !text.isEmpty else {
             BackgroundSyncLogger.logDebug("[ReminderAddTool] Empty text after normalization")
             return #"{"error": "missing text"}"#
@@ -66,9 +66,10 @@ struct ReminderAddTool: AgentTool, Sendable {
         // Stored AI text: the knowledge base keeps the model's own form of the text, its ids in place, with their
         // entries. The result the model reads is the entry as the call gave it (the round's filter hides it again).
         let stored = try invocation.storedArgument("text", restored: text)
-        let storedEntry = formatReminderEntry(
-            text: AIService.normalizeUnicode(stored.text).trimmingCharacters(in: .whitespaces), dueDate: dueDate, dueTime: dueTime)
-        let patchText = "ADD\n\(storedEntry)"
+        let storedEntry = try KBPatchApplier.entryLine(formatReminderEntry(
+            text: PatchApplierUtils.oneLine(AIService.normalizeUnicode(stored.text)), dueDate: dueDate, dueTime: dueTime),
+            values: stored.values)
+        let patchText = "ADD\n\(storedEntry.text)"
 
         // One read-change-save of the KB through the prompt store (DS-CAPTURE); the commit sends it
         // (Device Sync).
@@ -78,7 +79,7 @@ struct ReminderAddTool: AgentTool, Sendable {
                 try hold.editText(.kb) { current in
                     guard let updated = KBPatchApplier.applyKBPatch(content: current.text, patchText: patchText) else { return nil }
                     patched = true
-                    return PrivacyEncodedText(text: updated, values: current.values.merging(stored.values))
+                    return PrivacyEncodedText(text: updated, values: current.values.merging(storedEntry.values))
                 }
             }
             return KBToolEdit(patched: patched, outcome: outcome)
@@ -104,6 +105,10 @@ struct ReminderAddTool: AgentTool, Sendable {
         }
 
         BackgroundSyncLogger.logDebug("[ReminderAddTool] Success")
+        // No card: the chat shows what was saved, in the app's own words (ADR-IOS-024).
+        let saved = KBPatchApplier.shown(
+            PrivacyStoredText.decode(PatchApplierUtils.normalizeContent(storedEntry.text), values: storedEntry.values), reminder: true)
+        await invocation.uiSink?.deliverNotice("Reminder saved: \(saved)")
         // Return JSON matching TB's return format
         let resultDict: [String: Any] = ["ok": true, "reminder": entry]
         return ToolJSON.string(from: resultDict)
