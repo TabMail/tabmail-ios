@@ -225,6 +225,86 @@ struct GoogleQuestionCardTests {
         #expect(shown == (standsOut && ids.count == 2 ? ["DENY_ONCE", "ALLOW_ONCE"] : ids).map { "Name of \($0)" }, "\(labels)")
     }
 
+    /// How different two points of a picture are, over all colours.
+    private struct Picture {
+        let bytes: [UInt8], width: Int, scale: CGFloat
+
+        @MainActor init(_ window: UIWindow) throws {
+            let format = UIGraphicsImageRendererFormat()
+            format.scale = 3
+            let image = try #require(UIGraphicsImageRenderer(bounds: window.bounds, format: format).image { _ in
+                window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
+            }.cgImage)
+            var bytes = [UInt8](repeating: 0, count: image.width * image.height * 4)
+            let isRead = bytes.withUnsafeMutableBytes { raw in
+                guard let context = CGContext(
+                    data: raw.baseAddress, width: image.width, height: image.height, bitsPerComponent: 8, bytesPerRow: image.width * 4,
+                    space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
+                context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+                return true
+            }
+            try #require(isRead, "control: the picture was read")
+            (self.bytes, width, scale) = (bytes, image.width, format.scale)
+        }
+
+        func difference(_ x: CGFloat, _ y: CGFloat, from other: CGFloat) -> Int {
+            func start(_ y: CGFloat) -> Int { (Int(y * scale) * width + Int(x * scale)) * 4 }
+            return (0..<3).reduce(0) { $0 + abs(Int(bytes[start(y) + $1]) - Int(bytes[start(other) + $1])) }
+        }
+    }
+
+    @Test("On the screen only \"Allow once\" is filled, every \"Always allow\" and unknown choice has just a border, and \"Don't allow\" neither",
+          arguments: [["ALLOW_ONCE", "DENY_ONCE"], ["ALLOW_ONCE", "ALLOW_TOOL_ALWAYS", "DENY_ONCE"], ["ALLOW_ONCE", "DENY_ONCE", "ALLOW_SESSION"]])
+    func drawn(ids: [String]) async throws {
+        let question = try Self.question(ids: ids, names: ids.map { "Name of \($0)" }), isKnown = !ids.contains("ALLOW_SESSION")
+        _ = try await Self.labels(of: Self.card(question, emails: [Self.email]), until: "Name of DENY_ONCE") { window in
+            let picture = try Picture(window)
+            for id in ids {
+                let element = HostedAccessibility.elements(under: window).first { $0.accessibilityLabel == "Name of \(id)" }
+                let frame = try #require(element?.accessibilityFrame)
+                // Above the button's words and inside it, against the card just above the button.
+                let fill = picture.difference(frame.midX, frame.minY + 4, from: frame.minY - 4)
+                let border = [-1, 0, 1].map { picture.difference(frame.midX, frame.minY + $0 / 3, from: frame.minY - 4) }.max() ?? 0
+                #expect((fill > 60) == (isKnown && id == "ALLOW_ONCE"), "\(id): fill \(fill)")
+                if fill <= 60 { #expect((border > 15) == (!isKnown || id == "ALLOW_TOOL_ALWAYS"), "\(id): border \(border)") }
+            }
+        }
+    }
+
+    @Test("The app's own cards never say that Google asks", arguments: [Confirmation.ActionType.archive, .calendarEventDelete])
+    func ownCards(action: Confirmation.ActionType) async throws {
+        let isEmail = action == .archive
+        let own = Confirmation(action: action, emails: isEmail ? [Self.email] : [], contacts: [], calendarEvents: isEmail ? [] : [Self.planning()],
+                               templates: [], onRespond: { _ in })
+        let labels = try await Self.labels(of: own, until: ActionConfirmationCard(confirmation: own).actionVerb)
+        #expect(labels.contains("Decline") && labels.contains("Planning"), "control: the open card is read: \(labels)")
+        #expect(!labels.contains { $0.contains("asks for permission") }, "\(labels)")
+    }
+
+    @Test("The headline is a heading for VoiceOver and wraps in the largest text size instead of being cut")
+    func headline() async throws {
+        let card = ActionConfirmationCard(confirmation: Self.card(try Self.question(), .calendarEventDelete, events: [Self.planning()]))
+        let line = UIFont.preferredFont(
+            forTextStyle: .headline, compatibleWith: UITraitCollection(preferredContentSizeCategory: .accessibilityExtraExtraExtraLarge)).lineHeight
+        _ = try await Self.labels(in: card.dynamicTypeSize(.accessibility5), until: "Google Calendar asks for permission") { window in
+            let element = HostedAccessibility.elements(under: window).first { $0.accessibilityLabel == "Google Calendar asks for permission" }
+            let found = try #require(element)
+            #expect(found.accessibilityTraits.contains(.header))
+            #expect(found.accessibilityFrame.height > 1.5 * line, "\(found.accessibilityFrame) \(line)")
+        }
+    }
+
+    /// Without it a tap on the empty part of a button that has no fill does nothing; no test here can touch the screen.
+    @Test("A button of Google's question takes a tap on all of its area")
+    func wholeButton() throws {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let source = try String(contentsOf: root.appendingPathComponent("TabMail/Views/Agent/AgentChatSheet.swift"), encoding: .utf8)
+        let view = try #require(source.range(of: "struct GoogleQuestionView: View {"))
+        let end = try #require(source.range(of: "static func shows(", range: view.upperBound..<source.endIndex))
+        let code = source[view.upperBound..<end.lowerBound].split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        #expect(code.components(separatedBy: "} .contentShape(RoundedRectangle(cornerRadius: 6)) } .buttonStyle(.plain)").count == 2)
+    }
+
     @Test("\"Always allow\" keeps a distance from the buttons beside it", arguments: [DynamicTypeSize.large, .accessibility5])
     func distance(size: DynamicTypeSize) async throws {
         let question = try Self.question(ids: ["ALLOW_ONCE", "ALLOW_TOOL_ALWAYS", "DENY_ONCE"], names: ["Allow once", "Always allow this", "Don't allow"])
