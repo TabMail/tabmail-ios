@@ -127,32 +127,6 @@ extension MailTransportEncryptionTests {
         #expect(Self.askedForSTARTTLS(smtp.receivedLines()) == 3)
     }
 
-    // MARK: - Failures that can clear stay queued with no strike
-
-    /// Only with a wait this short: the app ends a send after `SyncConfig.smtpSendTimeoutSeconds`, before the
-    /// library's real STARTTLS timeout, and that is a strike (`OutboxServerReplyTests.silentServerIsAStrike`).
-    @Test("Control: SwiftMail's own STARTTLS timeout keeps the send queued with no strike")
-    func libraryStartTLSTimeoutStaysQueued() async throws {
-        let smtp = FakeSMTPServer(startTLSAnswer: .silence)
-        try smtp.start()
-        defer { smtp.stop() }
-        let port = smtp.port
-
-        let (states, last) = try await Self.drainSend(smtpPort: port, drains: 1) { provider in
-            // The real SwiftMail session with a short STARTTLS wait, so the
-            // library's own timeout ends the upgrade.
-            provider.setSMTPSessionFactoryForTesting {
-                SMTPServer(
-                    host: "127.0.0.1", port: port, transportSecurity: .startTLS,
-                    connectionTimeouts: SMTPConnectionTimeouts(startTLSResponse: 0.3))
-            }
-        }
-
-        #expect(states == ["\(Self.queued) 0"], "\(states)")
-        #expect(last?.errorMessage == Self.stored("SMTP connection failed: STARTTLS timeout"),
-                "\(String(describing: last?.errorMessage))")
-    }
-
     // MARK: - EHLO keywords in any case
 
     @Test("A server that offers STARTTLS in lower case is upgraded, not refused for offering no encryption")
@@ -180,16 +154,28 @@ extension MailTransportEncryptionTests {
 
     // MARK: - The classifier on SwiftMail's exact wording
 
-    /// The EHLO timeout after a completed upgrade needs a real handshake, which
-    /// no loopback fake gives without a certificate, so its text is written out
-    /// here. SwiftMail's `SMTPStartTLSFailureTests` pins this exact text, and the
-    /// STARTTLS-timeout case above checks the same wrapping, word for
-    /// word, through the pinned library.
+    @Test("Only SwiftMail's complete time-out reason is a time-out")
+    func onlyTheCompleteTimeoutReasonIsMapped() {
+        for reason in IMAPProvider.smtpStepTimeoutReasons {
+            for error in [SMTPError.connectionFailed(reason),
+                          .tlsFailed("STARTTLS upgrade failed: SMTP connection failed: \(reason)")] {
+                #expect(IMAPProvider.mapSMTPStepTimeout(error, after: 1) is TimeoutError, "\(error)")
+            }
+        }
+        for error in [SMTPError.connectionFailed("Connection closed"),
+                      .connectionFailed("read(descriptor:pointer:size:): Operation timed out) (errno: 60)"),
+                      .connectionFailed("Greeting timeout of the peer"),
+                      .tlsFailed("EHLO timeout"),
+                      .authenticationFailed("Response timeout")] {
+            #expect(IMAPProvider.mapSMTPStepTimeout(error, after: 1) is SMTPError, "\(error)")
+        }
+    }
+
+    /// SwiftMail's time-outs never get here: `IMAPProvider.mapSMTPStepTimeout` turns them into
+    /// `TimeoutError`, a strike (`OutboxServerReplyTests.silentServerEndsFailed`).
     @Test("A failed STARTTLS upgrade is transient only when SwiftMail's own SMTP error or a connection problem ended it")
     func startTLSUpgradeFailureClassification() {
         let transient = [
-            "STARTTLS upgrade failed: SMTP connection failed: EHLO timeout",
-            "STARTTLS upgrade failed: SMTP connection failed: STARTTLS timeout",
             "STARTTLS upgrade failed: SMTP connection failed: Connection closed",
             // The server closed after accepting STARTTLS, before any TLS byte.
             "STARTTLS upgrade failed: SMTP connection failed: Connection closed before the TLS handshake started",

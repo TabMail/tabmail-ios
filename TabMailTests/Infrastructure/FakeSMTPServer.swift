@@ -28,6 +28,8 @@ final class FakeSMTPServer: @unchecked Sendable {
         /// with these raw bytes instead of a handshake, then close once the
         /// client has.
         case acceptThenAnswerHandshake([UInt8])
+        /// Accept with 220 and never answer the client's TLS bytes.
+        case acceptThenSilence
     }
 
     /// A fatal TLS alert record (type 21, version 3.1, length 2, level fatal,
@@ -39,19 +41,22 @@ final class FakeSMTPServer: @unchecked Sendable {
 
     private let greeting: String?
     private let ehloRefusal: String?
+    private let answersEHLO: Bool
     private let startTLSAnswer: StartTLSAnswer?
     private let startTLSKeyword: String
 
     /// `greeting` is the server's first reply (CRLF appended), `nil` for a server
-    /// that never greets. `ehloRefusal`, when given, answers every EHLO.
+    /// that never greets. `ehloRefusal`, when given, answers every EHLO; without
+    /// `answersEHLO` no EHLO gets an answer.
     /// `startTLSKeyword` is the EHLO line that offers STARTTLS, as the server
     /// spells it; it is advertised only with a `startTLSAnswer`.
     init(
         greeting: String? = "220 smtp.example.com ESMTP", ehloRefusal: String? = nil,
-        startTLSAnswer: StartTLSAnswer? = nil, startTLSKeyword: String = "STARTTLS"
+        answersEHLO: Bool = true, startTLSAnswer: StartTLSAnswer? = nil, startTLSKeyword: String = "STARTTLS"
     ) {
         self.greeting = greeting
         self.ehloRefusal = ehloRefusal
+        self.answersEHLO = answersEHLO
         self.startTLSAnswer = startTLSAnswer
         self.startTLSKeyword = startTLSKeyword
     }
@@ -177,6 +182,7 @@ final class FakeSMTPServer: @unchecked Sendable {
                 continue
             }
             switch line.split(separator: " ").first.map({ $0.uppercased() }) ?? "" {
+            case "EHLO" where !answersEHLO: continue
             case "EHLO":
                 if let ehloRefusal {
                     reply(fd, ehloRefusal + "\r\n")
@@ -230,6 +236,11 @@ final class FakeSMTPServer: @unchecked Sendable {
                 guard more > 0 else { break }
                 received += chunk[0..<more]
             }
+            return false
+        case .acceptThenSilence?:
+            reply(fd, "220 2.0.0 Ready to start TLS\r\n")
+            var chunk = [UInt8](repeating: 0, count: 4096)
+            while recv(fd, &chunk, chunk.count, 0) > 0 {}
             return false
         case nil:
             return true

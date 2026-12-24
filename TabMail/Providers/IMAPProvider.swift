@@ -182,6 +182,26 @@ actor IMAPProvider: EmailProvider, MessageExistenceProbe {
         return error
     }
 
+    /// SwiftMail's reasons for a step before the message that the server did not answer in time
+    /// (`SMTPServer.waitForGreeting`, `fetchCapabilities`, `startTLS`, and `executeCommand` for the sign-in).
+    static let smtpStepTimeoutReasons = ["Greeting timeout", "EHLO timeout", "STARTTLS timeout", "Response timeout"]
+
+    /// A step the server did not answer in time as the app's own `TimeoutError`, any other error unchanged.
+    /// SwiftMail reports both a silent server and a lost connection as `connectionFailed`; the Outbox keeps a
+    /// send with a lost connection queued without end, and a server that never answers has to end Failed, where
+    /// the user sees it. Only the library's complete reason counts, also inside a failed STARTTLS upgrade.
+    nonisolated static func mapSMTPStepTimeout(_ error: Error, after seconds: TimeInterval) -> Error {
+        let timedOut = smtpStepTimeoutReasons.contains { reason in
+            switch error {
+            case SMTPError.connectionFailed(let text): text == reason
+            case SMTPError.tlsFailed(let text):
+                text == AccountManager.startTLSUpgradeFailurePrefix + "\(SMTPError.connectionFailed(reason))"
+            default: false
+            }
+        }
+        return timedOut ? TimeoutError(duration: seconds) : error
+    }
+
     private let host: String
     private let port: Int
     private let username: String
@@ -1062,6 +1082,19 @@ actor IMAPProvider: EmailProvider, MessageExistenceProbe {
     }
     #endif
 
+    /// The limits for the server's first answers (`SyncConfig.smtpConnectionStepTimeoutSeconds`).
+    private nonisolated let smtpConnectionTimeouts = Mutex(SMTPConnectionTimeouts(
+        greeting: SyncConfig.smtpConnectionStepTimeoutSeconds,
+        ehloResponse: SyncConfig.smtpConnectionStepTimeoutSeconds,
+        startTLSResponse: SyncConfig.smtpConnectionStepTimeoutSeconds))
+
+    #if DEBUG
+    /// Test seam: shorter limits, so a silent server is judged without the real wait.
+    nonisolated func setSMTPConnectionTimeoutsForTesting(_ timeouts: SMTPConnectionTimeouts) {
+        smtpConnectionTimeouts.withLock { $0 = timeouts }
+    }
+    #endif
+
     /// The SMTP session one send uses: always an encrypted connection
     /// (`MailTransportPolicy`), with no plain-text mode even in DEBUG.
     private nonisolated func makeSMTPSession() -> any SMTPSubmissionSession {
@@ -1071,7 +1104,8 @@ actor IMAPProvider: EmailProvider, MessageExistenceProbe {
         return SMTPServer(
             host: smtpHost,
             port: smtpPort,
-            transportSecurity: smtpTransportSecurity
+            transportSecurity: smtpTransportSecurity,
+            connectionTimeouts: smtpConnectionTimeouts.withLock { $0 }
         )
     }
 
@@ -6528,56 +6562,66 @@ actor IMAPProvider: EmailProvider, MessageExistenceProbe {
         // The SMTP session logs in with the same credentials: a retired
         // provider sends nothing.
         if openingTornDown(nil) { throw ProviderError.notConnected }
-        try await withTimeout(seconds: SyncConfig.smtpSendTimeoutSeconds) {
-            // The timeout runs this in an unstructured task: removal can land
-            // between the entry check and its start, so no connection opens then.
-            if await self.openingTornDown(nil) { throw ProviderError.notConnected }
-            if DebugModeManager.isLoggingEnabled() { BackgroundSyncLogger.logDebug("[SMTP] Sending via \(self.smtpHost):\(self.smtpPort) from=\(self.senderEmail) to=\(draft.to.count) attachments=\(draft.attachments.count)") }
-            // Built before connecting: a recipient SwiftMail cannot read fails the
-            // send without opening a connection.
-            let email = try Self.buildEmail(from: draft, senderEmail: self.senderEmail)
-            let smtpServer = self.makeSMTPSession()
-            do {
-                try await smtpServer.openConnection()
-            } catch {
-                // IOS-TLS-002, send path. The mapping gives a server below the TLS
-                // floor its own sentence, and it keeps a server that offers no
-                // STARTTLS from staying `.queued` forever: `isTransientSendError`
-                // reads that bare `.tlsFailed` refusal as transient, so without the
-                // mapping the user would never get the Retry/Move to Drafts agency Outbox
-                // Rules 7/9 promise. Any other failed STARTTLS upgrade is judged by
-                // `AccountManager.isTransientSTARTTLSFailure`.
-                throw Self.mapTransportSecurityFailure(
-                    error, host: self.smtpHost, port: self.smtpPort,
-                    encryptedPort: MailTransportPolicy.smtpImplicitTLSPort)
-            }
-            // Connect, greeting and TLS were awaited: an account removed
-            // meanwhile neither authenticates nor submits.
-            if await self.openingTornDown(nil) {
-                try? await smtpServer.close()
-                throw ProviderError.notConnected
-            }
-            try await smtpServer.authenticate(username: self.username, password: self.password)
-            if await self.openingTornDown(nil) {
-                try? await smtpServer.close()
-                throw ProviderError.notConnected
-            }
-
-            do {
-                try await smtpServer.submit(email)
-            } catch {
-                if !(error is CancellationError) && !SyncEngine.isConnectionError(error) {
-                    BackgroundSyncLogger.logError("SMTP send failed: \(error.textFreeSummary)", source: "outbox:\(self.senderEmail)")
-                }
-                // Best-effort disconnect before rethrowing
-                try? await smtpServer.close()
-                throw error
-            }
-            // Email is sent — disconnect is cleanup, must not throw
-            try? await smtpServer.close()
-            if DebugModeManager.isLoggingEnabled() { BackgroundSyncLogger.logDebug("[SMTP] Send complete") }
-        }
+        try await submitOverSMTP(draft)
         return nil
+    }
+
+    /// One send, off this actor: building a message with big attachments must not hold up the account's other
+    /// work. Every step has a limit of its own, the whole send has none (#2167): SwiftMail ends a step the
+    /// server does not answer, and `smtpConnectionTimeouts` are the ones set here.
+    private nonisolated func submitOverSMTP(_ draft: DraftMessage) async throws {
+        // Off this actor: removal can land between the entry check and here, so no connection opens then.
+        if await self.openingTornDown(nil) { throw ProviderError.notConnected }
+        if DebugModeManager.isLoggingEnabled() { BackgroundSyncLogger.logDebug("[SMTP] Sending via \(self.smtpHost):\(self.smtpPort) from=\(self.senderEmail) to=\(draft.to.count) attachments=\(draft.attachments.count)") }
+        // Built before connecting: a recipient SwiftMail cannot read fails the
+        // send without opening a connection.
+        let email = try Self.buildEmail(from: draft, senderEmail: self.senderEmail)
+        let smtpServer = self.makeSMTPSession()
+        let started = Date()
+        do {
+            try await smtpServer.openConnection()
+        } catch {
+            // IOS-TLS-002, send path. The mapping gives a server below the TLS
+            // floor its own sentence, and it keeps a server that offers no
+            // STARTTLS from staying `.queued` forever: `isTransientSendError`
+            // reads that bare `.tlsFailed` refusal as transient, so without the
+            // mapping the user would never get the Retry/Move to Drafts agency Outbox
+            // Rules 7/9 promise. Any other failed STARTTLS upgrade is judged by
+            // `AccountManager.isTransientSTARTTLSFailure`.
+            throw Self.mapTransportSecurityFailure(
+                Self.mapSMTPStepTimeout(error, after: Date().timeIntervalSince(started)),
+                host: self.smtpHost, port: self.smtpPort,
+                encryptedPort: MailTransportPolicy.smtpImplicitTLSPort)
+        }
+        // Connect, greeting and TLS were awaited: an account removed
+        // meanwhile neither authenticates nor submits.
+        if await self.openingTornDown(nil) {
+            try? await smtpServer.close()
+            throw ProviderError.notConnected
+        }
+        do {
+            try await smtpServer.authenticate(username: self.username, password: self.password)
+        } catch {
+            throw Self.mapSMTPStepTimeout(error, after: Date().timeIntervalSince(started))
+        }
+        if await self.openingTornDown(nil) {
+            try? await smtpServer.close()
+            throw ProviderError.notConnected
+        }
+
+        do {
+            try await smtpServer.submit(email)
+        } catch {
+            if !(error is CancellationError) && !SyncEngine.isConnectionError(error) {
+                BackgroundSyncLogger.logError("SMTP send failed: \(error.textFreeSummary)", source: "outbox:\(self.senderEmail)")
+            }
+            // Best-effort disconnect before rethrowing
+            try? await smtpServer.close()
+            throw error
+        }
+        // Email is sent — disconnect is cleanup, must not throw
+        try? await smtpServer.close()
+        if DebugModeManager.isLoggingEnabled() { BackgroundSyncLogger.logDebug("[SMTP] Send complete") }
     }
 
     /// Append a sent message to the IMAP Sent folder. Dedup-safe: searches by Message-ID

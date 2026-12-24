@@ -1009,7 +1009,7 @@ extension AccountManager {
     /// staying queued for good. (A server below the TLS 1.2 floor never reaches
     /// here: `IMAPProvider.mapTransportSecurityFailure` names it first.)
     ///
-    /// Every other TLS failure stays transient: the STARTTLS and EHLO timeouts, and a socket error
+    /// Every other TLS failure stays transient: a socket error
     /// during the upgrade (a reset, a read that timed out, a network that went
     /// down). SwiftMail reports each of those with one of its own `SMTPError`s
     /// after the prefix, and every `SMTPError` renders starting with "SMTP ".

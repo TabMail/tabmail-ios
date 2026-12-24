@@ -356,7 +356,8 @@ serializer that writes recipients:
   - #256 raises the SMTP greeting, EHLO and STARTTLS defaults to minutes. `IMAPProvider.send` is still
     capped by `SyncConfig.smtpSendTimeoutSeconds` (30 s) through `withTimeout`. SwiftMail now honours
     cancellation, so a send that times out no longer keeps running after the outbox has recorded the
-    timeout.
+    timeout. (Since #2167 the app sets 60 s for each of these three steps and has no limit on the whole send:
+    `outbox-reliability.md`, rule 9's note.)
   - #253 pins swift-nio-imap to the main revision containing #849. The decoder's line cap becomes
     `responseBufferLimit` (4 MB from `IMAPFetchMapping`) instead of 8 KiB. `PayloadTooLargeError`
     handling still applies above 4 MB, and lines between 8 KiB and 4 MB now succeed. This settles the
