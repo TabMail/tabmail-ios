@@ -59,19 +59,21 @@ struct BodyQueueAdmissionTests {
         case .earlierVersion: try queue.write { try SyncEngine.createDeferredIndexes($0, EarlierBodyQueueIndex.deferredSet) }
         case .built: try queue.write { try SyncEngine.createDeferredIndexes($0) }
         }
-        for (offset, id) in accounts.enumerated() {
-            try TestDatabase.insertAccount(queue, id: id, email: "user\(offset)@example.com")
-            for scope in Scope.allCases {
-                try TestDatabase.insertFolder(queue, name: scope.folder.path, path: scope.folder.path, role: scope.folder.role, accountId: id)
-            }
-        }
+        for (offset, id) in accounts.enumerated() { try insertAccount(queue, id: id, email: "user\(offset)@example.com") }
         return queue
+    }
+
+    private static func insertAccount(_ database: any DatabaseWriter, id: String, email: String) throws {
+        try TestDatabase.insertAccount(database, id: id, email: email)
+        for scope in Scope.allCases {
+            try TestDatabase.insertFolder(database, name: scope.folder.path, path: scope.folder.path, role: scope.folder.role, accountId: id)
+        }
     }
 
     /// Writes `count` headers that wait for a body, one minute apart, the newest `newestAgeMinutes` ago.
     /// Returns their ids newest first.
     private static func insertWaiting(
-        _ queue: DatabaseQueue, account: String, scope: Scope, count: Int, newestAgeMinutes: Int, now: Date
+        _ queue: any DatabaseWriter, account: String, scope: Scope, count: Int, newestAgeMinutes: Int, now: Date
     ) throws -> [String] {
         try queue.write { db in
             try (0..<count).map { n in
@@ -168,7 +170,8 @@ struct BodyQueueAdmissionTests {
 
     // MARK: - The background pass
 
-    private static func makePool(_ indexes: Indexes) throws -> (pool: DatabasePool, directory: URL) {
+    /// With one account, and one email of it that waits for a body in each scope: `waiting`, what the reads must find.
+    private static func makePool(_ indexes: Indexes) throws -> (pool: DatabasePool, directory: URL, waiting: [Scope: [String]]) {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let pool = try DatabasePool(path: directory.appendingPathComponent("test.sqlite").path, configuration: AppDatabase.makeConfiguration())
@@ -176,7 +179,12 @@ struct BodyQueueAdmissionTests {
         if indexes == .earlierVersion {
             try pool.write { try SyncEngine.createDeferredIndexes($0, EarlierBodyQueueIndex.deferredSet) }
         }
-        return (pool, directory)
+        try insertAccount(pool, id: "acc-a", email: "user@example.com")
+        var waiting: [Scope: [String]] = [:]
+        for scope in Scope.allCases {
+            waiting[scope] = try insertWaiting(pool, account: "acc-a", scope: scope, count: 1, newestAgeMinutes: 1, now: Date())
+        }
+        return (pool, directory, waiting)
     }
 
     @Test("The background pass builds the index and drops the two it replaces, and the next pass has nothing to do",
@@ -193,9 +201,9 @@ struct BodyQueueAdmissionTests {
         #expect(before.contains(EarlierBodyQueueIndex.deferred.name) == (indexes == .earlierVersion), "setup: \(before.sorted())")
 
         // The pool's readers have read with the earlier schema when the pass changes it.
-        for scope in Scope.allCases { #expect(try await fixture.pool.read { try scope.read($0) }.isEmpty) }
+        for scope in Scope.allCases { #expect(try await fixture.pool.read { try scope.read($0) } == fixture.waiting[scope]) }
         #expect(await SyncEngine.runRefreshPlannerStatisticsIfStale(dbPool: dbPool, markerKey: key) == .refreshed)
-        for scope in Scope.allCases { #expect(try await fixture.pool.read { try scope.read($0) }.isEmpty) }
+        for scope in Scope.allCases { #expect(try await fixture.pool.read { try scope.read($0) } == fixture.waiting[scope]) }
         let after = try await fixture.pool.read { try Self.indexNames($0) }
         #expect(after.contains(BodyQueueAdmission.index.name), "the new index is there: \(after.sorted())")
         #expect(after.isDisjoint(with: BodyQueueAdmission.index.replaces), "both earlier ones are gone: \(after.sorted())")
@@ -224,7 +232,7 @@ struct BodyQueueAdmissionTests {
         #expect(after.isSuperset(of: BodyQueueAdmission.index.replaces))
         for scope in Scope.allCases {
             let read = try await fixture.pool.read { try scope.read($0) }
-            #expect(read.isEmpty, "the refill's read runs")
+            #expect(read == fixture.waiting[scope], "the refill's read still finds the waiting email")
         }
     }
 }

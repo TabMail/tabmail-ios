@@ -22,7 +22,7 @@ enum TestDatabase {
     /// Insert a test account and return it.
     @discardableResult
     static func insertAccount(
-        _ db: DatabaseQueue,
+        _ db: any DatabaseWriter,
         id: String = "acc1",
         email: String = "test@example.com",
         provider: AccountProvider = .gmail
@@ -41,7 +41,7 @@ enum TestDatabase {
     /// and this is exactly `folder.insert`.
     @discardableResult
     static func insertFolder(
-        _ db: DatabaseQueue,
+        _ db: any DatabaseWriter,
         name: String = "INBOX",
         path: String = "INBOX",
         role: FolderRole = .inbox,
