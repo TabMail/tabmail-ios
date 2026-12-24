@@ -438,16 +438,15 @@ extension SyncEngine {
             // Protection set read INSIDE the transaction (expiry-filtered at read),
             // so a completion landing during the SELECT/SEARCH that produced `ids`
             // is honoured — same rule as `runSyncMessages` (issue #106).
-            return try Self.deleteConfirmedGhostHeadersReportingProtected(
+            return try Self.deleteConfirmedGhostHeaders(
                 folderId: folderId,
                 folderPath: folderPath,
                 accountId: accountId,
                 folderRole: folderRole,
                 ids: ids,
-                idsAreUniqueInAccount: false,
                 recentlyCompleted: AccountManager.shared.liveRecentlyCompleted(),
                 db: db
-            ).deleted
+            )
         }
         guard !deleted.isEmpty else { return 0 }
         let deletedIds = deleted.map(\.id)

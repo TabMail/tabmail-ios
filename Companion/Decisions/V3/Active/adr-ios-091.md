@@ -926,10 +926,14 @@ files (`DraftStoreServerGone.swift`), as in Gmail:
   beside the sync and never inside its turn. A removed entry alone proves nothing: a list read before an upload
   finished lacks a draft that is there, and on Gmail each save, also in another app, gives the draft a new message.
   So `EmailProvider.draftOnServer` asks for the draft itself, one request per removed entry with a draft behind it.
+  On Outlook only a 404 that names the item (`ErrorItemNotFound`) means gone: Graph also answers 404 for a mailbox
+  it can't reach. On IMAP a message flagged `\Deleted` counts as gone, since a server without UIDPLUS keeps it.
   An IMAP entry counts only under the UIDVALIDITY the draft recorded. A Drafts folder that left the server's folder
   list is no proof.
 - **A Gmail draft saved again elsewhere** is still there: its row remembers the new message (`serverDraftMessageId`),
-  or the draft would not be found when that message goes. The row's time moves with it.
+  or the draft would not be found when that message goes. The row's time stays, because a save older than the row
+  is skipped and an open compose may be about to write one. Accepted: the next opening brings the new words and
+  shows the draft's old time.
 - **When it is opened** and its server copy is gone: the Drafts list says that the draft can't be opened, and Reply
   starts empty. An IMAP draft without unsent edits is asked about only when its entry has left the list, and counts
   as gone only when its folder, under the recorded UIDVALIDITY, holds no message with its UID. A renumbered or

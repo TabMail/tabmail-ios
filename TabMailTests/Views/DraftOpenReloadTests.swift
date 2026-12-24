@@ -584,13 +584,30 @@ struct DraftOpenReloadTests {
             defer { if openElsewhere { DraftSessionRegistry.shared.unregister(draft.id) } }
             let http = FakeHTTP.Scenario()
             defer { http.close() }
-            try await withRegisteredProvider(exchangeProvider(http, copyResponse: .status(404))) {
+            try await withRegisteredProvider(exchangeProvider(http, copyResponse: .graphNotFound())) {
                 let outcome = await DraftOpenPreparation.prepare(.draftId(draft.id))
                 let isRemoved = status == "pushed" && !openElsewhere
                 #expect(describe(outcome) == (isRemoved ? "unavailable:noLocalCopy" : "ready:\(draft.id)"))
                 let row = try await pool.read { try Draft.fetchOne($0, key: draft.id) }
                 #expect((row == nil) == isRemoved)
                 #expect(row?.body == (isRemoved ? nil : "phone edit"))
+            }
+        }
+    }
+
+    @Test("An Outlook mailbox that can't be reached says nothing about the draft: it opens with the phone's words")
+    func anUnreachableMailboxKeepsTheDraft() async throws {
+        try await withInstalledPool { pool in
+            let draft = try await pool.write { try insertDraft($0) }
+            let http = FakeHTTP.Scenario()
+            defer { http.close() }
+            let provider = exchangeProvider(http, copyResponse: .graphNotFound("MailboxNotEnabledForRESTAPI"))
+            try await withRegisteredProvider(provider) {
+                let check = await ExternalDraftAdoption.refreshBeforeOpen(draftId: draft.id, willReadServer: {})
+                #expect(check == .open)
+                #expect(!http.recordedCalls().isEmpty, "control: the server was asked")
+                let row = try await pool.read { try Draft.fetchOne($0, key: draft.id) }
+                #expect(row?.body == "phone edit")
             }
         }
     }
@@ -603,7 +620,7 @@ struct DraftOpenReloadTests {
             defer { DraftSessionRegistry.shared.unregister(draft.id) }
             let http = FakeHTTP.Scenario()
             defer { http.close() }
-            try await withRegisteredProvider(exchangeProvider(http, copyResponse: .status(404))) {
+            try await withRegisteredProvider(exchangeProvider(http, copyResponse: .graphNotFound())) {
                 let check = await ExternalDraftAdoption.refreshBeforeOpen(draftId: draft.id, openHere: 1, willReadServer: {})
                 #expect(check == .goneFromServer)
                 let row = try await pool.read { try Draft.fetchOne($0, key: draft.id) }
@@ -614,16 +631,18 @@ struct DraftOpenReloadTests {
 
     /// The draft `UID 3` of a mailbox under UIDVALIDITY 9, with or without its entry in the Drafts list.
     @Test("An IMAP draft is asked about only once its entry has left the Drafts list, and its text is never reloaded",
-          arguments: ["listed", "left the list", "left the list, still on the server", "left the list, server renumbered",
+          arguments: ["listed", "left the list", "left the list, flagged as deleted", "left the list, still on the server", "left the list, server renumbered",
                       "left the list, no such folder", "entry of another mailbox", "unsent edits"])
     func openingAnIMAPDraft(state: String) async throws {
-        let held = state != "left the list" && state != "entry of another mailbox"
+        let isFlagged = state == "left the list, flagged as deleted"
+        let held = state != "left the list" && state != "entry of another mailbox" && !isFlagged
         // Renumbered: the draft is there under another UID. No such folder: it was renamed, with the draft in it.
         // The server refuses to open it, as a real one does.
-        let isUnderItsUID = held && state != "left the list, server renumbered"
+        let isUnderItsUID = isFlagged || (held && state != "left the list, server renumbered")
         let server = FakeIMAPServer(mailboxes: ["Drafts": isUnderItsUID ? [FakeIMAPServer.makeMessage(
             uid: 3, rfc822Text: "From: owner@example.com\r\nTo: alice@example.com\r\nSubject: Plan\r\nMessage-ID: <d3@example.com>\r\nContent-Type: text/plain\r\n\r\nserver words\r\n")] : []])
         server.setUidValidity(state == "left the list, server renumbered" ? 10 : 9, for: "Drafts")
+        if isFlagged { server.setFlags(["\\Deleted"], in: "Drafts", uid: 3) }
         if state == "left the list, no such folder" { server.markMailboxDeleted("Drafts", includeNonexistentCode: true) }
         try server.start()
         defer { server.stop() }
@@ -2383,7 +2402,7 @@ struct DraftOpenReloadTests {
             let header = try await pool.write { try insertOutlookHeader($0) }
             let http = FakeHTTP.Scenario()
             defer { http.close() }
-            let provider = exchangeProvider(http, copyResponse: .status(404))
+            let provider = exchangeProvider(http, copyResponse: .graphNotFound())
             try await withRegisteredProvider(provider) {
                 #expect(await loaderResolution(header) == .noLocalCopy, "gone is final, never retryable")
                 let drafts = try await pool.read { try Draft.fetchCount($0) }

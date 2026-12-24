@@ -1132,8 +1132,8 @@ actor DraftStore {
     /// Deletes the chat turns of compose sessions whose draft is gone (sent, discarded or never
     /// saved). Background maintenance; returns the number of sessions deleted.
     ///
-    /// It never deletes a draft, whatever their number (#1685): a draft goes only when it is sent
-    /// or discarded.
+    /// It never deletes a draft, whatever their number (#1685): a draft goes only when it is sent,
+    /// discarded or gone from the mail server (`removeGoneFromServer`).
     ///
     /// A new email has chat turns before its first save, so an open compose's session looks
     /// orphaned. It is kept if it was open before the write (it may close meanwhile, its save

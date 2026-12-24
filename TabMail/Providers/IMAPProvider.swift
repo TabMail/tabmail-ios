@@ -6799,14 +6799,15 @@ actor IMAPProvider: EmailProvider, MessageExistenceProbe {
         }
     }
 
-    /// Gone only when the folder, under the recorded UIDVALIDITY, holds no message with the UID. A renumbered or
-    /// missing folder may hold the draft under another address, so it throws.
+    /// Gone only when the folder, under the recorded UIDVALIDITY, holds no message with the UID, or only one flagged
+    /// `\Deleted`: a server without UIDPLUS keeps it until somebody expunges (`deleteDraftStrong`), and the sync has
+    /// taken it off the list. A renumbered or missing folder may hold the draft under another address, so it throws.
     func draftOnServer(identity: DraftDeleteIdentity) async throws -> DraftOnServer {
         guard case .imap(let folder, let uidValidity, let uid) = identity, uid > 0, uidValidity > 0,
               let recordedUidValidity = UInt32(exactly: uidValidity), let target = UInt32(exactly: uid) else {
             throw ProviderError.actionIdentityResolutionFailed("IMAPProvider received an unusable draft identity")
         }
-        let answer = try await searchExistingUIDs(folder: folder, uids: [target])
+        let answer = try await searchExistingUIDs(folder: folder, uids: [target], matching: .undeleted)
         try requireUidValidity(live: answer.uidValidity, expected: recordedUidValidity, folder: folder)
         return answer.found.contains(target) ? .held(containedMessageId: nil) : .gone
     }
@@ -7651,8 +7652,10 @@ actor IMAPProvider: EmailProvider, MessageExistenceProbe {
     /// limit even in dense folders. Also returns the SELECT's UIDVALIDITY so
     /// the caller can abort when the folder's UID numbering was invalidated
     /// (a UIDVALIDITY change makes every local UID meaningless — deleting on
-    /// a "not found" result would then be unsafe).
-    func searchExistingUIDs(folder: String, uids: [UInt32]) async throws -> UIDExistenceResult {
+    /// a "not found" result would then be unsafe). `criterion` narrows what counts as existing.
+    func searchExistingUIDs(
+        folder: String, uids: [UInt32], matching criterion: SearchCriteria = .all
+    ) async throws -> UIDExistenceResult {
         guard !uids.isEmpty else { return UIDExistenceResult(found: [], uidValidity: 0) }
         try Task.checkCancellation()
 
@@ -7665,7 +7668,7 @@ actor IMAPProvider: EmailProvider, MessageExistenceProbe {
             var searchSet = UIDSet()
             for uid in uids { searchSet.insert(UID(uid)) }
             let extResult: ExtendedSearchResult<UID> = try await server.extendedSearch(
-                identifierSet: searchSet, criteria: [.all]
+                identifierSet: searchSet, criteria: [criterion]
             )
             // Membership of each requested UID, never an expansion of the
             // answer; an answer naming a UID outside the request proves nothing.

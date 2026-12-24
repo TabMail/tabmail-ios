@@ -3320,6 +3320,8 @@ final class FakeIMAPServer: @unchecked Sendable {
                     .map { Set(Self.resolveUIDSet(tokens[$0 + 1], againstMailboxUIDs: snapshotUIDs)) }
                 : []
             let omitted: Set<Int> = messageIDQuery == nil ? withState { $0.searchOmittedUIDsByMailbox[mailbox] ?? [] } : []
+            let undeletedOnly = tokens.contains { $0.uppercased() == "UNDELETED" }
+            let flags = withState { $0.flagsByMailbox[mailbox] ?? [:] }
             // The date keys are read once per SEARCH and checked last among the
             // keys, on the messages the UID keys leave; none, no date check.
             let dateCriteria = honorsDates ? SearchDateCriteria(args: subargs) : nil
@@ -3330,6 +3332,7 @@ final class FakeIMAPServer: @unchecked Sendable {
                 .filter { message in uidSets.allSatisfy { $0.contains(message.uid) } }
                 .filter { message in dateCriteria?.matches(message) ?? true }
                 .filter { !omitted.contains($0.uid) }
+                .filter { !undeletedOnly || !(flags[$0.uid] ?? []).contains("\\Deleted") }
                 .map { String($0.uid) }
             return Self.uidSearchReply(tag: tag, uids: uids, esearch: esearch, request: subargs)
         case "STORE":

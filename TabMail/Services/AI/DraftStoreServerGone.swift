@@ -76,21 +76,19 @@ extension DraftStore {
     }
 
     /// Another app saved the draft: remembers the message that holds it now, so that the draft is found again when
-    /// that entry goes. Its time moves with it: the next opening takes an equal id for an unchanged copy and keeps
-    /// the row's time (`ExternalDraftAdoption.savedAt`).
+    /// that entry goes. The row's time stays: a save older than it is skipped (`applySave`), and an open compose
+    /// may be about to write one. So the next opening brings the new words and still shows the old time.
     static func recordServerCopy(
         _ messageId: String, of decided: Draft, dbPool: PrioritizedDatabase
     ) async throws {
-        let now = Date().timeIntervalSince1970
         try await dbPool.write { db in
             guard var current = try Draft.fetchOne(db, key: decided.id), current.isSameVersion(as: decided) else { return }
             current.serverDraftMessageId = messageId
-            current.updatedAt = max(current.updatedAt, now)
             try current.update(db)
         }
     }
 
-    /// Removes `decided`, which the server no longer has, with its entry, its chat and its files. False when it
+    /// Removes `decided`, which the server no longer has, with its chat and its files. False when it
     /// stays: its row changed since `decided` was read, it holds words the server doesn't have, the Outbox needs
     /// it, or it is open (`openHere`: how many of its open composes are the caller's own, still empty). A compose
     /// that opens during the write rolls it back, as in `deleteOrphanedComposeSessions`.
