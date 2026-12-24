@@ -54,11 +54,68 @@ struct DraftsGoneFromServerTests {
         }
     }
 
+    /// The one request that asks about the draft on Gmail or Outlook.
+    static func path(_ kind: Kind) -> String { kind == .gmail ? "/drafts/r1" : "/messages/g1" }
+
+    /// What the server can say about the draft of `insertDraft`.
+    enum Answer: String, CaseIterable, Sendable {
+        case gone, stillThere, savedAgain, serverError, offline, renumbered, noSuchFolder, notConnected
+
+        /// The ways it can be not proven gone on `kind`.
+        static func notGone(_ kind: Kind) -> [Answer] {
+            switch kind {
+            case .gmail: [.stillThere, .savedAgain, .serverError, .offline, .notConnected]
+            case .outlook: [.stillThere, .serverError, .offline, .notConnected]
+            case .imap: [.stillThere, .renumbered, .noSuchFolder, .offline, .notConnected]
+            }
+        }
+    }
+
+    /// Removes the drafts behind `entries` while the server gives `answer`; how often it was asked, on IMAP nil.
+    @discardableResult
+    static func remove(_ w: World, _ entries: [MessageHeader], _ kind: Kind, _ answer: Answer) async throws -> Int? {
+        if answer == .notConnected {
+            await remove(w, entries)
+            return 0
+        }
+        guard kind == .imap else {
+            let http = FakeHTTP.Scenario()
+            defer { http.close() }
+            let response: FakeHTTP.CannedResponse = switch answer {
+            case .gone: .status(404)
+            case .stillThere: .json(raw: kind == .gmail ? #"{"id":"r1","message":{"id":"m1"}}"# : #"{"id":"g1"}"#)
+            case .savedAgain: .json(raw: #"{"id":"r1","message":{"id":"m2"}}"#)
+            case .offline: .transportError(.notConnectedToInternet)
+            default: .status(500)
+            }
+            http.register(path: path(kind), method: "GET", response: response)
+            try await withProvider(w, provider(kind, http)) { await remove(w, entries) }
+            return http.recordedCalls().count
+        }
+        // Renumbered: the draft is there under another UID. No such folder: it was renamed, with the draft in it.
+        let server = FakeIMAPServer(mailboxes: ["Drafts": answer == .stillThere ? [FakeIMAPServer.makeMessage(
+            uid: 7, rfc822Text: "From: owner@example.com\r\nSubject: Plan\r\nMessage-ID: <d7@example.com>\r\n\r\nwords\r\n")] : []])
+        server.setUidValidity(answer == .renumbered ? epoch + 1 : epoch, for: "Drafts")
+        if answer == .noSuchFolder { server.markMailboxDeleted("Drafts", includeNonexistentCode: true) }
+        try server.start()
+        let imap = IMAPProvider(
+            host: "127.0.0.1", port: server.port, username: server.username, password: server.password,
+            smtpHost: "127.0.0.1", smtpPort: 587, useTLS: false)
+        try await imap.connect()
+        if answer == .offline { server.stop() }
+        defer {
+            server.stop()
+            Task { try? await imap.disconnect() }
+        }
+        try await withProvider(w, imap) { await remove(w, entries) }
+        return nil
+    }
+
     static func provider(_ kind: Kind, _ http: FakeHTTP.Scenario) -> any EmailProvider {
         switch kind {
         case .gmail: GmailProvider(userEmail: "owner@example.com", accessToken: { _ in "token" }, session: http.session)
         case .outlook: ExchangeProvider(userEmail: "owner@example.com", accessToken: { _ in "token" }, session: http.session)
-        // Never connected: with the entry the draft is gone, and nothing is asked.
+        // Never connected: it has no answer.
         case .imap: IMAPProvider(host: "127.0.0.1", port: 1, username: "owner", password: "none",
                                  smtpHost: "127.0.0.1", smtpPort: 1, useTLS: false)
         }
@@ -138,41 +195,70 @@ struct DraftsGoneFromServerTests {
 
     // MARK: - Which draft an entry stands for
 
-    @Test("A draft goes with its entry, its chat and its files; only Gmail is asked, once", arguments: Kind.allCases)
+    @Test("A draft goes with its entry, its chat and its files once the server says it is gone, asked once", arguments: Kind.allCases)
     func goneIsRemoved(kind: Kind) async throws {
         try await ChangeApplyTests.withWorld { w in
             let draft = try Self.insertDraft(w, kind)
-            let entry = try Self.entry(w, kind)
-            let http = FakeHTTP.Scenario()
-            defer { http.close() }
-            http.register(path: "/drafts/r1", method: "GET", response: .status(404))
-            try await Self.withProvider(w, Self.provider(kind, http)) { await Self.remove(w, [entry]) }
+            let asked = try await Self.remove(w, [try Self.entry(w, kind)], kind, .gone)
+            #expect(asked == (kind == .imap ? nil : 1))
             try Self.expect(w, draft, isHeld: false, "gone from the server")
-            #expect(http.recordedCalls().count == (kind == .gmail ? 1 : 0))
         }
     }
 
-    @Test("A Gmail draft saved again elsewhere has a new message, and a question without an answer isn't a no: both stay",
-          arguments: ["saved again", "server error", "offline", "no account connection"])
-    func gmailDraftThatIsNotProvenGoneStays(answer: String) async throws {
+    /// A list read before an upload finished lacks a draft that is there; and a question without an answer isn't a no.
+    @Test("A draft the server still has stays, and so does one it gave no clear answer about",
+          arguments: Kind.allCases.flatMap { kind in Answer.notGone(kind).map { (kind, $0) } })
+    func notProvenGoneStays(kind: Kind, answer: Answer) async throws {
+        try await ChangeApplyTests.withWorld { w in
+            let draft = try Self.insertDraft(w, kind)
+            let asked = try await Self.remove(w, [try Self.entry(w, kind)], kind, answer)
+            if kind != .imap, answer != .notConnected { #expect(asked != 0, "control: the server was asked") }
+            var expected = draft
+            if answer == .savedAgain { expected.serverDraftMessageId = "m2" }
+            let id = draft.id
+            let row = try #require(try await w.pool.read { try Draft.fetchOne($0, key: id) })
+            #expect(answer == .savedAgain ? row.updatedAt > draft.updatedAt : row.updatedAt == draft.updatedAt)
+            expected.updatedAt = row.updatedAt
+            let (now, wanted) = (try row.databaseDictionary, try expected.databaseDictionary)
+            #expect(now == wanted, "nothing else of the draft changes")
+            try Self.expect(w, draft, isHeld: true, "\(kind) \(answer)")
+        }
+    }
+
+    @Test("A Gmail draft saved again elsewhere and sent later is removed: its new message is remembered")
+    func savedAgainThenSent() async throws {
         try await ChangeApplyTests.withWorld { w in
             let draft = try Self.insertDraft(w, .gmail)
-            let entry = try Self.entry(w, .gmail)
-            let http = FakeHTTP.Scenario()
-            defer { http.close() }
-            let response: FakeHTTP.CannedResponse = switch answer {
-            case "saved again": .json(raw: #"{"id":"r1","message":{"id":"m2"}}"#)
-            case "server error": .status(500)
-            default: .transportError(.notConnectedToInternet)
+            try await Self.remove(w, [try Self.entry(w, .gmail)], .gmail, .savedAgain)
+            try w.insertRow("m2", in: w.draftsId, path: "Drafts")
+            let newer = try #require(try w.row("m2", in: w.draftsId))
+            try await Self.remove(w, [newer], .gmail, .gone)
+            try Self.expect(w, draft, isHeld: false, "sent from another app")
+        }
+    }
+
+    @Test("A Gmail draft that changed while its message was asked for keeps its own record of it", arguments: ["new words", "uploaded again"])
+    func aNewerSaveKeepsItsOwnMessageId(change: String) async throws {
+        try await ChangeApplyTests.withWorld { w in
+            let judged = try Self.insertDraft(w, .gmail)
+            let newer = try await w.pool.write { db -> Draft? in
+                var row = judged
+                if change == "new words" {
+                    row.body = "newer words"
+                    row.updatedAt = 3
+                    _ = try DraftStore.applySave(row, db: db)
+                } else {
+                    row.serverDraftMessageId = "m3"
+                    try row.update(db)
+                }
+                return try Draft.fetchOne(db, key: row.id)
             }
-            http.register(path: "/drafts/r1", method: "GET", response: response)
-            if answer == "no account connection" {
-                await Self.remove(w, [entry])
-            } else {
-                try await Self.withProvider(w, Self.provider(.gmail, http)) { await Self.remove(w, [entry]) }
-                #expect(!http.recordedCalls().isEmpty, "control: Gmail was asked")
-            }
-            try Self.expect(w, draft, isHeld: true, "\(answer)")
+            try await DraftStore.recordServerCopy("m2", of: judged, dbPool: PrioritizedDatabase(pool: w.pool))
+            let id = judged.id
+            let row = try await w.pool.read { try Draft.fetchOne($0, key: id) }
+            let (now, wanted) = (try #require(row).databaseDictionary, try #require(newer).databaseDictionary)
+            #expect(now == wanted)
+            try Self.expect(w, judged, isHeld: true, "\(change)")
         }
     }
 
@@ -192,10 +278,8 @@ struct DraftsGoneFromServerTests {
                 try await w.pool.write { db in try db.execute(sql: "UPDATE draft SET serverDraftUidValidity = NULL") }
             default: entry.accountId = "someone-else"
             }
-            let http = FakeHTTP.Scenario()
-            defer { http.close() }
-            let removed = entry
-            try await Self.withProvider(w, Self.provider(.imap, http)) { await Self.remove(w, [removed]) }
+            // The server would say that the draft is gone, if it were asked.
+            try await Self.remove(w, [entry], .imap, .gone)
             try Self.expect(w, draft, isHeld: true, "\(difference)")
         }
     }
@@ -286,7 +370,7 @@ struct DraftsGoneFromServerTests {
 
     // MARK: - Every sync that takes an entry off the Drafts list
 
-    enum SyncPath: String, CaseIterable, Sendable { case changes, countCheck, listing }
+    enum SyncPath: String, CaseIterable, Sendable { case changes, countCheck, listing, catchUp }
 
     @Test("Each way a sync removes an entry from the Drafts list removes the draft too", arguments: SyncPath.allCases)
     func everySyncPathRemovesTheDraft(path: SyncPath) async throws {
@@ -295,6 +379,7 @@ struct DraftsGoneFromServerTests {
             let kept = try Self.insertDraft(w, .gmail, id: "new:kept")
             let http = FakeHTTP.Scenario()
             defer { http.close() }
+            http.register(path: "/messages/g1", method: "GET", response: .status(404))
             try await Self.withProvider(w, Self.provider(.outlook, http)) {
                 let folder = try #require(try await w.pool.read { db in try Folder.fetchOne(db, key: w.draftsId) })
                 switch path {
@@ -309,6 +394,12 @@ struct DraftsGoneFromServerTests {
                     // The whole folder, without the draft's entry.
                     await w.mock.setFetchMessagesResult([ChangeApplyTests.info("m1")])
                     _ = try await SyncEngine().syncFolderMessages(folder: folder, provider: w.mock)
+                case .catchUp:
+                    var result = CatchUpFolderResult(folderId: w.draftsId, epoch: nil)
+                    result.removedIds = ["g1"]
+                    let outcome = await SyncEngine().applyCatchUpResult(result, windowMode: .date, readStartedAt: CatchUpWallClock.now())
+                    guard case .applied(_, let ids, let entries) = outcome else { Issue.record("not applied: \(outcome)"); return }
+                    #expect(ids.count == 1 && entries.map(\.id) == ids)
                 }
                 #expect(try w.row("g1", in: w.draftsId) == nil, "control: the sync removed the entry")
                 try await Self.waitUntilGone(w, draft)

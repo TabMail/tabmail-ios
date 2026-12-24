@@ -34,7 +34,8 @@ import GRDB
 /// What applying one folder's result did.
 enum CatchUpApplyOutcome: Sendable, Equatable {
     /// Applied, with the state written in the same transaction.
-    case applied(updatedFlags: Int, removedIds: [String])
+    /// `removedDraftEntries`: the Drafts rows among the removed ones (`DraftStore.removeDraftsGoneFromServer`).
+    case applied(updatedFlags: Int, removedIds: [String], removedDraftEntries: [MessageHeader] = [])
     /// Nothing written: the folder is gone or quarantined, its epoch is unknown or
     /// unproven for this result, or the write failed (a write of the loaded
     /// messages included). The
@@ -784,7 +785,7 @@ extension SyncEngine {
         }
 
         switch outcome {
-        case .applied(let updatedFlags, let removedIds):
+        case .applied(let updatedFlags, let removedIds, let removedDraftEntries):
             let readAge = CatchUpWallClock.now().timeIntervalSince(readStartedAt)
             if latch.checkOverAge()
                 && !(result.flagUpdates.isEmpty && result.loaded.isEmpty) && DebugModeManager.isLoggingEnabled() {
@@ -796,6 +797,12 @@ extension SyncEngine {
                 BackgroundSyncLogger.logDebug("[CatchUp] \(folderId): listing completed unclean (passed over, top unknown (topUnknown), nothing to check (no load floor of the epoch and no local row), or skipped loads); an owed folder stays owed")
             }
             if !removedIds.isEmpty { removeHeadersFromFTS(removedIds) }
+            if let accountId = removedDraftEntries.first?.accountId {
+                Task { [dbPool] in
+                    await DraftStore.removeDraftsGoneFromServer(
+                        entries: removedDraftEntries, accountId: accountId, dbPool: dbPool)
+                }
+            }
             if updatedFlags > 0 || !removedIds.isEmpty {
                 await UnreadCountManager.shared.requestRecount(folderId: folderId)
             }
@@ -968,7 +975,7 @@ extension SyncEngine {
             if try row.updateChanges(db, from: original) { updatedFlags += 1 }
         }
 
-        let removedIds = try deleteConfirmedGhostHeaders(
+        let removed = try deleteConfirmedGhostHeaders(
             folderId: folder.id, folderPath: folder.path, accountId: folder.accountId,
             folderRole: folder.role, ids: result.removedIds,
             recentlyCompleted: recentlyCompleted, db: db)
@@ -1078,6 +1085,8 @@ extension SyncEngine {
             changeState.markListingDue()
             try db.execute(sql: "UPDATE folder SET changeState = ? WHERE id = ?", arguments: [changeState.encoded, folder.id])
         }
-        return .applied(updatedFlags: updatedFlags, removedIds: removedIds)
+        return .applied(
+            updatedFlags: updatedFlags, removedIds: removed.map(\.id),
+            removedDraftEntries: folder.role == .drafts ? removed : [])
     }
 }

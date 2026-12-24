@@ -1219,14 +1219,22 @@ actor ExchangeProvider: EmailProvider {
         return msgId
     }
 
-    /// #217: the draft's current copy, or nil on 404 (deleted elsewhere).
-    func fetchDraftCopy(identity: DraftDeleteIdentity) async throws -> FullMessageInfo? {
+    /// A sent or deleted draft leaves its id behind: 404.
+    func draftOnServer(identity: DraftDeleteIdentity) async throws -> DraftOnServer {
         guard case .outlook(let graphId) = identity else {
             throw ProviderError.actionIdentityResolutionFailed("ExchangeProvider received a non-Outlook draft identity")
         }
         let encodedId = try Self.encodedGraphPathSegment(graphId, context: "Graph draft message id")
         let probe = try await authedHTTP.requestAllowing404(url: baseURL + "/messages/\(encodedId)?$select=id")
-        if probe.statusCode == 404 { return nil }
+        return probe.statusCode == 404 ? .gone : .held(containedMessageId: nil)
+    }
+
+    /// #217: the draft's current copy, or nil on 404 (deleted elsewhere).
+    func fetchDraftCopy(identity: DraftDeleteIdentity) async throws -> FullMessageInfo? {
+        guard case .outlook(let graphId) = identity else {
+            throw ProviderError.actionIdentityResolutionFailed("ExchangeProvider received a non-Outlook draft identity")
+        }
+        guard try await draftOnServer(identity: identity) != .gone else { return nil }
         return try await readMessage(id: graphId, forDraft: true)
     }
 

@@ -40,9 +40,9 @@ extension DraftStore {
         return entry.messageId == draft.serverDraftMessageId ?? serverId
     }
 
-    /// After a sync removed `entries` from the Drafts list because the server no longer has them: removes the
-    /// drafts behind them. Runs outside the sync's own turn. Whatever fails here leaves the draft, and its next
-    /// opening asks the server again (`ExternalDraftAdoption.refreshBeforeOpen`).
+    /// After a sync removed `entries` from the Drafts list because the server no longer lists them: asks the server
+    /// about each draft behind them, and removes those that are gone. Runs outside the sync's own turn. Whatever
+    /// fails here leaves the draft, and its next opening asks again (`ExternalDraftAdoption.refreshBeforeOpen`).
     static func removeDraftsGoneFromServer(
         entries: [MessageHeader], accountId: String, dbPool: PrioritizedDatabase
     ) async {
@@ -57,15 +57,36 @@ extension DraftStore {
             let runtimeKind = AccountManager.draftRuntimeIdentityKind(for: provider)
             for draft in drafts {
                 do {
-                    guard let identity = priorIdentity(for: draft, runtimeKind: runtimeKind),
-                          try await provider.isDraftGone(identity: identity) else { continue }
-                    _ = try await removeGoneFromServer(draft, dbPool: dbPool)
+                    guard let identity = priorIdentity(for: draft, runtimeKind: runtimeKind) else { continue }
+                    switch try await provider.draftOnServer(identity: identity) {
+                    case .gone:
+                        _ = try await removeGoneFromServer(draft, dbPool: dbPool)
+                    case .held(let messageId?) where messageId != draft.serverDraftMessageId:
+                        try await recordServerCopy(messageId, of: draft, dbPool: dbPool)
+                    case .held:
+                        break
+                    }
                 } catch {
                     BackgroundSyncLogger.logDebug("[DraftStore] A draft whose entry is gone stays: \(error)")
                 }
             }
         } catch {
             BackgroundSyncLogger.logDebug("[DraftStore] Drafts gone from the server not looked up: \(error)")
+        }
+    }
+
+    /// Another app saved the draft: remembers the message that holds it now, so that the draft is found again when
+    /// that entry goes. Its time moves with it: the next opening takes an equal id for an unchanged copy and keeps
+    /// the row's time (`ExternalDraftAdoption.savedAt`).
+    static func recordServerCopy(
+        _ messageId: String, of decided: Draft, dbPool: PrioritizedDatabase
+    ) async throws {
+        let now = Date().timeIntervalSince1970
+        try await dbPool.write { db in
+            guard var current = try Draft.fetchOne(db, key: decided.id), current.isSameVersion(as: decided) else { return }
+            current.serverDraftMessageId = messageId
+            current.updatedAt = max(current.updatedAt, now)
+            try current.update(db)
         }
     }
 

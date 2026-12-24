@@ -320,7 +320,7 @@ extension SyncEngine {
     /// path for every server-confirmed deletion — IDLE VANISHED, the count-mismatch
     /// walk and the catch-up listing (ADR-IOS-107) all land here.
     ///
-    /// Returns the deleted header ids (for the FTS-removal channel).
+    /// Returns the deleted rows (their ids go to the FTS-removal channel).
     nonisolated static func deleteConfirmedGhostHeaders(
         folderId: String,
         folderPath: String,
@@ -329,11 +329,11 @@ extension SyncEngine {
         ids: [String],
         recentlyCompleted: [String: Date],
         db: Database
-    ) throws -> [String] {
+    ) throws -> [MessageHeader] {
         try deleteConfirmedGhostHeadersReportingProtected(
             folderId: folderId, folderPath: folderPath, accountId: accountId, folderRole: folderRole,
             ids: ids, idsAreUniqueInAccount: false, recentlyCompleted: recentlyCompleted, db: db
-        ).deleted.map(\.id)
+        ).deleted
     }
 
     /// The removal core itself. Also reports the provider ids of the rows a

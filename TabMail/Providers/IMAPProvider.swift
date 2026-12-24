@@ -6799,6 +6799,18 @@ actor IMAPProvider: EmailProvider, MessageExistenceProbe {
         }
     }
 
+    /// Gone only when the folder, under the recorded UIDVALIDITY, holds no message with the UID. A renumbered or
+    /// missing folder may hold the draft under another address, so it throws.
+    func draftOnServer(identity: DraftDeleteIdentity) async throws -> DraftOnServer {
+        guard case .imap(let folder, let uidValidity, let uid) = identity, uid > 0, uidValidity > 0,
+              let recordedUidValidity = UInt32(exactly: uidValidity), let target = UInt32(exactly: uid) else {
+            throw ProviderError.actionIdentityResolutionFailed("IMAPProvider received an unusable draft identity")
+        }
+        let answer = try await searchExistingUIDs(folder: folder, uids: [target])
+        try requireUidValidity(live: answer.uidValidity, expected: recordedUidValidity, folder: folder)
+        return answer.found.contains(target) ? .held(containedMessageId: nil) : .gone
+    }
+
     /// #217: the draft's current copy under the recorded UIDVALIDITY. Read-only.
     /// A PROVEN epoch change, a confirmed-absent mailbox or an absent UID is nil (the
     /// address names nothing any more — another app's edit is a new APPEND under a

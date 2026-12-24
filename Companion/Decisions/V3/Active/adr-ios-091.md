@@ -922,11 +922,14 @@ Supersedes the last sentence of the trade-off above, and "a gone copy opens the 
 
 **Decision.** A draft that was sent or deleted in another app is removed on the phone too, with its chat and its
 files (`DraftStoreServerGone.swift`), as in Gmail:
-- **After a sync removed its entry from the Drafts list** (a change pass, a count check, a listing), beside the
-  sync and never inside its turn. On Gmail each save, also in another app, gives the draft a new message, so a
-  removed entry proves nothing there: `EmailProvider.isDraftGone` asks for the draft itself, one request per
-  removed entry with a draft behind it. On Outlook and IMAP the entry is the draft; an IMAP entry counts only under
-  the UIDVALIDITY the draft recorded. A Drafts folder that left the server's folder list is no proof.
+- **After a sync removed its entry from the Drafts list** (a change pass, a count check, a listing, the catch-up),
+  beside the sync and never inside its turn. A removed entry alone proves nothing: a list read before an upload
+  finished lacks a draft that is there, and on Gmail each save, also in another app, gives the draft a new message.
+  So `EmailProvider.draftOnServer` asks for the draft itself, one request per removed entry with a draft behind it.
+  An IMAP entry counts only under the UIDVALIDITY the draft recorded. A Drafts folder that left the server's folder
+  list is no proof.
+- **A Gmail draft saved again elsewhere** is still there: its row remembers the new message (`serverDraftMessageId`),
+  or the draft would not be found when that message goes. The row's time moves with it.
 - **When it is opened** and its server copy is gone: the Drafts list says that the draft can't be opened, and Reply
   starts empty. An IMAP draft without unsent edits is asked about only when its entry has left the list, and counts
   as gone only when its folder, under the recorded UIDVALIDITY, holds no message with its UID. A renumbered or
