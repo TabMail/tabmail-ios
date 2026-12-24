@@ -142,53 +142,25 @@ struct OutboxServerReplyTests {
 
     // MARK: - A server that stays silent
 
-    /// The step at which a server stops answering. `handshake`: it accepts STARTTLS and answers no TLS bytes.
-    enum SilentStep: CaseIterable { case greeting, ehlo, startTLS, handshake }
-
-    /// A server that never answers may never do so, and only a failed row says it. The real SwiftMail
-    /// session with a short limit per step, so the library's own texts for a time-out are the ones judged.
-    @Test("A server that stops answering before the message ends the send Failed after three tries", arguments: SilentStep.allCases)
-    func silentServerEndsFailed(_ step: SilentStep) async throws {
-        let smtp = switch step {
-        case .greeting: FakeSMTPServer(greeting: nil)
-        case .ehlo: FakeSMTPServer(answersEHLO: false)
-        case .startTLS: FakeSMTPServer(startTLSAnswer: .silence)
-        case .handshake: FakeSMTPServer(startTLSAnswer: .acceptThenSilence)
-        }
+    /// One real wait of `SyncConfig.smtpConnectTimeoutSeconds`, at the step where SwiftMail has no limit of its
+    /// own: the server accepts STARTTLS and answers no TLS bytes. It may never do so, and only a failed row says it.
+    @Test("A server that goes silent while the app connects costs a strike")
+    func silentServerIsAStrike() async throws {
+        let smtp = FakeSMTPServer(startTLSAnswer: .acceptThenSilence)
         try smtp.start()
         defer { smtp.stop() }
-        let (states, row) = try await MailTransportEncryptionTests.drainSend(smtpPort: smtp.port, drains: 3) { provider in
-            provider.setSMTPConnectionTimeoutsForTesting(
-                SMTPConnectionTimeouts(greeting: 0.3, ehloResponse: 0.3, startTLSResponse: 0.3))
-        }
-        #expect(states == ["\(Self.queued) 1", "\(Self.queued) 2", "\(Self.failed) 3"], "\(states)")
-        #expect(row?.errorMessage == "The message couldn't be sent. Retry, or move it to Drafts.",
-                "\(String(describing: row?.errorMessage))")
-        #expect(row?.sentAt == nil, "an unsent message was stamped sent")
+        let started = Date()
+        let (states, _) = try await MailTransportEncryptionTests.drainSend(smtpPort: smtp.port, drains: 1)
+        #expect(states == ["\(Self.queued) 1"], "\(states)")
+        #expect(Date().timeIntervalSince(started) >= SyncConfig.smtpConnectTimeoutSeconds, "something else ended it")
     }
 
-    /// The sign-in has the library's own limit and its general text for a time-out.
-    @Test("A server that never answers the sign-in or a command is a strike; a lost connection is not")
-    func silenceAfterTheConnectionIsAStrike() async throws {
-        func firstDrain(_ session: any SMTPSubmissionSession) async throws -> [String] {
-            try await MailTransportEncryptionTests.drainSend(smtpPort: 1, drains: 1) { provider in
-                provider.setSMTPSessionFactoryForTesting { session }
-            }.states
-        }
-        #expect(try await firstDrain(RefusingSignIn(error: SMTPError.connectionFailed("Response timeout"))) == ["\(Self.queued) 1"])
-        #expect(try await firstDrain(RefusingSignIn(error: SMTPError.connectionFailed("Connection closed"))) == ["\(Self.queued) 0"])
+    @Test("A server that never answers a command of the message is a strike")
+    func silenceDuringTheMessageIsAStrike() {
         for phase in [SMTPSendError.Phase.mailFrom, .rcptTo, .data, .content] {
             let silent = SMTPSendError(phase: phase, acceptance: .notAccepted, reason: .timedOut, timeoutStage: .commandResponse)
             #expect(!AccountManager.isTransientSendError(silent), "\(phase)")
         }
-    }
-
-    struct RefusingSignIn: SMTPSubmissionSession {
-        let error: any Error
-        func openConnection() async throws {}
-        func authenticate(username: String, password: String) async throws { throw error }
-        func submit(_ email: Email) async throws {}
-        func close() async throws {}
     }
 
     /// No reply. A connection lost after the whole message went out never gets here

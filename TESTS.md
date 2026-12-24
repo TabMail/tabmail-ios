@@ -1823,11 +1823,11 @@ a raw protocol_version alert (what a server below TLS 1.2 sends), with plain tex
 SwiftMail reports the TLS layer's own error for a failed handshake (`SMTPServer.applyPostEHLOTLSPolicy`), so a
 below-floor server takes one strike per drain and is Failed on the third with the TLS-floor sentence, and any
 other failed handshake (the stand-in for a certificate that does not verify) or a hang-up takes the strikes as
-on port 465. A refused STARTTLS (a 454 too, also one whose
+on port 465; SwiftMail's own STARTTLS timeout stays queued with no strike. A refused STARTTLS (a 454 too, also one whose
 words repeat the TLS-floor token) is a refused connection: `OutboxServerReplyTests` runs a refusal in the greeting,
 of EHLO and of STARTTLS through the same drain, which ends Failed with the server's words, a 421 at each step, which
-stays queued, a server that stops answering at the greeting, EHLO, STARTTLS or the handshake (short limits, SwiftMail's
-own time-out texts), which ends Failed after three tries, and a Retry, which has three tries again.
+stays queued, a server that goes silent in the TLS handshake, which is a strike (the app's own limit on connecting ends
+the wait), and a Retry, which has three tries again.
 `IMAPSendTimeLimitTests` holds an answer for 31 seconds, longer than any limit on a whole send used to be: it is sent. `OutboxSlowSendTests` holds a
 send (and, in one case, the filing of its Sent copy) open past the round's wait: the messages behind it go out on its account and on
 another, repeated returns to the app neither send nor file it again, a cancelled round leaves it running, a freeze of the app ends it and the return sends it again, and one that fails later goes
@@ -1835,12 +1835,14 @@ out with the next round. A server that offers
 `starttls` in lower case is asked for STARTTLS. The stored error text is checked word for word, and
 `FakeSMTPServer.bytesAfterSTARTTLS` shows that after every accepted STARTTLS the client sent only a TLS
 handshake record, never a plain-text AUTH or MAIL FROM. `startTLSUpgradeFailureClassification` pins
-`AccountManager.isTransientSendError` on SwiftMail's exact wording, including the closed connection before the handshake (pinned in SwiftMail by `connectionClosedBeforeTheHandshakeIsAConnectionFailure`; SwiftMail's `socketErrorDuringTheHandshakeIsAConnectionFailureReportedOverTheLaterEOF` pins that the first error before the handshake completes is the one reported, and with `socketErrorBeforeTheHandshakeIsAConnectionFailure` that a socket error is reported as `SMTP connection failed: <socket error>`; the classifier checks NIO's text for a reset, a timed-out read and a network that went down), and NIOSSL's two host-name check failures for hosts whose names hold the transient words; `hostnameMismatchOnImplicitTLSIsNotTransient` checks the same error as it arrives bare on 465. In
+`AccountManager.isTransientSendError` on SwiftMail's exact wording, including the EHLO timeout after a completed
+upgrade, which no loopback fake can reach without a certificate, the closed connection before the handshake (pinned in SwiftMail by `connectionClosedBeforeTheHandshakeIsAConnectionFailure`; SwiftMail's `socketErrorDuringTheHandshakeIsAConnectionFailureReportedOverTheLaterEOF` pins that the first error before the handshake completes is the one reported, and with `socketErrorBeforeTheHandshakeIsAConnectionFailure` that a socket error is reported as `SMTP connection failed: <socket error>`; the classifier checks NIO's text for a reset, a timed-out read and a network that went down), and NIOSSL's two host-name check failures for hosts whose names hold the transient words; `hostnameMismatchOnImplicitTLSIsNotTransient` checks the same error as it arrives bare on 465. In
 `IMAPTLSFloorErrorTests`, `belowFloorSTARTTLSIsNamed` maps the below-floor alert in SwiftMail's upgrade-failure
 wording to the TLS-floor error, and `floorTokenOutsideTheHandshakeFailureIsNotRelabelled` shows that the token in a
 host name (STARTTLS and 465), a 454 reply, or a refused greeting leaves the error unchanged. `bytesAfterSTARTTLS(count:within:)` waits, bounded, for the fake to keep each connection's bytes, which it does only when the client hangs up.
 `OutboxLostAnswerTests` covers a send whose answer was lost or that the app's end broke off: looked for in Sent, filed
-when found, sent again by itself when not, the growing gap, refusals counted apart, a hanging look, Move to Drafts.
+when found, sent again by itself when not, the growing gap, refusals counted apart, a hanging look, Move to Drafts;
+a send that ends while connecting or signing in goes out again without a look.
 
 ## Account deletion — the confirmation after sign-out
 

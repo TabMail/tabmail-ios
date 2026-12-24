@@ -7,7 +7,7 @@ import SwiftMail
 import Testing
 @testable import TabMail
 
-/// THE SYSTEM PROPERTY: a send has a time limit for each step, never one for the whole send (#2167). A big
+/// THE SYSTEM PROPERTY: once signed in, a send has a time limit for each step, never one as a whole (#2167). A big
 /// message on a slow line, or a server that checks it before it answers, takes as long as it needs; ending such
 /// a send and trying again delivers the message twice.
 @Suite("IMAP send: a limit per step, none for the whole send")

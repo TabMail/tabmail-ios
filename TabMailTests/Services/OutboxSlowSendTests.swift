@@ -183,29 +183,35 @@ struct OutboxSlowSendTests {
         }
     }
 
-    @Test("A send on the wire when iOS freezes the app ends then, and goes out again on the return")
-    func freezeEndsTheSend() async throws {
+    /// What the send is doing when iOS freezes the app. `connectingStuck`: a step that ignores the cancelled send.
+    enum FreezeStep: CaseIterable { case connecting, connectingStuck, uploading }
+
+    @Test("A send under way when iOS freezes the app ends then, costs no try, and goes out again on the return",
+          arguments: FreezeStep.allCases)
+    func freezeEndsTheSend(_ step: FreezeStep) async throws {
         try await Self.withAccounts { fixture in
             let resume = { NotificationCenter.default.post(name: Database.resumeNotification, object: nil) }
             defer { resume() }
-            let onTheWire = OneShotGate(), sessions = CallCounter()
+            let underWay = OneShotGate(), sessions = CallCounter()
             let provider = IMAPProvider(
                 host: "127.0.0.1", port: 1, username: "user@example.com", password: "password",
                 senderEmail: "user@example.com", smtpHost: "127.0.0.1", smtpPort: 587, useTLS: false)
             provider.setSMTPSessionFactoryForTesting {
-                FreezeSession(answerDelay: sessions.next() == 1 ? .seconds(Self.deadline * 3) : .zero, onTheWire: onTheWire)
+                FreezeSession(waitsAt: sessions.next() == 1 ? step : nil, underWay: underWay)
             }
             try await TestProviderRegistry.withRegisteredProvider(accountId: fixture.first.id, provider: provider) {
                 let big = try fixture.queue("Big", on: fixture.first, age: 30)
                 let round = Task { await AccountManager.shared.drainOutbox() }
-                await onTheWire.wait()
+                await underWay.wait()
                 NotificationCenter.default.post(name: DatabaseSuspension.aboutToFreeze, object: nil)
                 resume()
                 await round.value
                 try await fixture.expectEventually("the send outlived its connection") {
                     await AccountManager.shared.outboxIsIdleForTesting
                 }
-                #expect(try fixture.row(big)?.sentAt == nil)
+                let ended = try #require(try fixture.row(big))
+                #expect(ended.sentAt == nil)
+                #expect(ended.retryCount == 0, "the freeze counted as a refusal by the server")
                 await AccountManager.shared.reconcileOutboxOnForeground()
                 #expect(try fixture.row(big)?.sentAt != nil, "the return did not send it again")
                 #expect(sessions.next() == 3, "one send before the freeze, one after")
@@ -214,13 +220,23 @@ struct OutboxSlowSendTests {
     }
 
     private struct FreezeSession: SMTPSubmissionSession {
-        let answerDelay: Duration
-        let onTheWire: OneShotGate
-        func openConnection() async throws {}
+        let waitsAt: FreezeStep?
+        let underWay: OneShotGate
+
+        private func wait() async throws {
+            underWay.open()
+            try await Task.sleep(for: .seconds(OutboxSlowSendTests.deadline * 3))
+        }
+        func openConnection() async throws {
+            if waitsAt == .connecting { try await wait() }
+            if waitsAt == .connectingStuck {
+                try? await wait()
+                throw TimeoutError(duration: 1)
+            }
+        }
         func authenticate(username: String, password: String) async throws {}
         func submit(_ email: Email) async throws {
-            onTheWire.open()
-            try await Task.sleep(for: answerDelay)
+            if waitsAt == .uploading { try await wait() }
         }
         func close() async throws {}
     }

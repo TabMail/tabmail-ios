@@ -112,6 +112,56 @@ struct OutboxLostAnswerTests {
         }
     }
 
+    /// Where a send ends before any of the message is out.
+    enum EarlyEnd: CaseIterable { case connecting, signingIn, signInCancelled }
+
+    private final class SubmitCounter: Sendable {
+        private let calls = Mutex(0)
+        var count: Int { calls.withLock { $0 } }
+        func add() { calls.withLock { $0 += 1 } }
+    }
+
+    private struct EarlyEndSession: SMTPSubmissionSession {
+        let end: EarlyEnd?
+        let submitted: SubmitCounter
+
+        func openConnection() async throws {
+            if end == .connecting { throw SMTPError.connectionFailed("Connection reset") }
+        }
+        func authenticate(username: String, password: String) async throws {
+            if end == .signingIn { throw SMTPError.connectionFailed("Connection reset") }
+            if end == .signInCancelled { throw CancellationError() }
+        }
+        func submit(_ email: Email) async throws { submitted.add() }
+        func close() async throws {}
+    }
+
+    @Test("Ended while connecting or signing in: nothing was sent, so it goes out again without a look or a wait",
+          arguments: EarlyEnd.allCases)
+    func endedBeforeTheMessage(_ end: EarlyEnd) async throws {
+        try await Self.withAccount { fixture in
+            let ends = Mutex<EarlyEnd?>(end), submitted = SubmitCounter()
+            let provider = IMAPProvider(
+                host: "127.0.0.1", port: 1, username: "user@example.com", password: "password",
+                senderEmail: "user@example.com", smtpHost: "127.0.0.1", smtpPort: 587, useTLS: false)
+            provider.setSMTPSessionFactoryForTesting {
+                EarlyEndSession(end: ends.withLock { let now = $0; $0 = nil; return now }, submitted: submitted)
+            }
+            try await TestProviderRegistry.withRegisteredProvider(accountId: fixture.account.id, provider: provider) {
+                let id = try fixture.queue("Early")
+                await AccountManager.shared.drainOutbox()
+                try await fixture.idle()
+                let row = try #require(try fixture.row(id))
+                #expect(row.outboxStatus == .queued, "it was taken for a lost answer")
+                #expect((row.holdUntil ?? .distantPast) < Date(), "it waits as if its answer were lost")
+                #expect(submitted.count == 0)
+                await AccountManager.shared.drainOutbox()
+                try await fixture.expectEventually("the next round did not send it") { submitted.count == 1 }
+                try await fixture.idle()
+            }
+        }
+    }
+
     @Test("Not in Sent: it waits ten seconds from the end of its try, then goes out again by itself, once")
     func notInSent() async throws {
         try await Self.withAccount { fixture in
