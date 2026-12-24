@@ -147,83 +147,64 @@ struct GoogleQuestionView: View {
                 .font(.caption)
                 .foregroundStyle(Theme.textSecondary)
                 .fixedSize(horizontal: false, vertical: true)
-            if let buttons = question.asTwoButtons {
+            if let allow = question.mainChoice, question.choices.count == 2,
+               let decline = question.choices.first(where: { $0 != allow }) {
                 // Side by side as on the app's other cards; below each other where the names don't fit.
                 ViewThatFits(in: .horizontal) {
                     HStack(spacing: 16) {
                         Spacer(minLength: 0)
-                        decline(buttons.decline)
-                        allow(buttons.allow, always: buttons.always)
+                        button(decline, .plain)
+                        button(allow, .main)
                     }
                     VStack(alignment: .trailing, spacing: 8) {
-                        allow(buttons.allow, always: buttons.always)
-                        decline(buttons.decline)
+                        button(allow, .main)
+                        button(decline, .plain)
                     }
                     .frame(maxWidth: .infinity, alignment: .trailing)
                 }
             } else {
-                ForEach(question.choices, id: \.id) { choice in
-                    Button {
-                        onChoose(choice)
-                    } label: {
-                        Text(choice.name)
-                            .font(.caption)
-                            .foregroundStyle(Theme.textPrimary)
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 8)
-                            .contentShape(RoundedRectangle(cornerRadius: 6))
-                            .overlay(RoundedRectangle(cornerRadius: 6).stroke(Theme.textSecondary.opacity(0.4), lineWidth: 1))
+                // Every choice is a button of its own, in Google's order, with room between them: an "Always allow"
+                // lasts for months.
+                VStack(spacing: 12) {
+                    ForEach(question.choices, id: \.id) { choice in
+                        button(choice, Self.look(of: choice, in: question), isWide: true)
                     }
-                    .buttonStyle(.plain)
                 }
+                .padding(.top, 4)
             }
         }
     }
 
-    private func decline(_ choice: GoogleQuestion.Choice) -> some View {
+    enum Look { case main, outlined, plain }
+
+    /// An "Always allow" is never the main button, and nothing is when a choice isn't known.
+    static func look(of choice: GoogleQuestion.Choice, in question: GoogleQuestion) -> Look {
+        guard let main = question.mainChoice else { return .outlined }
+        return choice == main ? .main : choice.id == GoogleQuestion.declineId ? .plain : .outlined
+    }
+
+    private func button(_ choice: GoogleQuestion.Choice, _ look: Look, isWide: Bool = false) -> some View {
         Button {
             onChoose(choice)
         } label: {
             Text(choice.name)
                 .font(.footnote)
-                .foregroundStyle(Theme.textSecondary)
-                .padding(.vertical, 8)
-                .contentShape(Rectangle())
+                .fontWeight(look == .main ? .semibold : .regular)
+                .foregroundStyle(look == .main ? .white : look == .plain ? Theme.textSecondary : Theme.textPrimary)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: isWide ? .infinity : nil)
+                .padding(.horizontal, look == .plain && !isWide ? 0 : 12)
+                .padding(.vertical, isWide ? 10 : 8)
+                .background(look == .main ? tint : .clear, in: RoundedRectangle(cornerRadius: 6))
+                .overlay {
+                    if look == .outlined {
+                        RoundedRectangle(cornerRadius: 6).stroke(Theme.textSecondary.opacity(0.4), lineWidth: 1)
+                    }
+                }
+                .contentShape(RoundedRectangle(cornerRadius: 6))
         }
         .buttonStyle(.plain)
-    }
-
-    private func allow(_ choice: GoogleQuestion.Choice, always: [GoogleQuestion.Choice]) -> some View {
-        HStack(spacing: 0) {
-            Button {
-                onChoose(choice)
-            } label: {
-                Text(choice.name)
-                    .font(.footnote)
-                    .fontWeight(.semibold)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 8)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            if !always.isEmpty {
-                Divider().overlay(.white.opacity(0.5)).padding(.vertical, 6)
-                Menu {
-                    GoogleAlwaysChoices(choices: always, onChoose: onChoose)
-                } label: {
-                    Image(systemName: "chevron.down")
-                        .font(.footnote)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 8)
-                        .contentShape(Rectangle())
-                }
-                .accessibilityLabel("More choices")
-            }
-        }
-        .fixedSize(horizontal: false, vertical: true)
-        .foregroundStyle(.white)
-        .background(tint)
-        .clipShape(RoundedRectangle(cornerRadius: 6))
     }
 
     /// Whether a line of Google's text is `name`, alone or after a label ("Subject: …"). A name Google shortened or
@@ -252,16 +233,6 @@ struct GoogleQuestionView: View {
         text.link = nil
         text.imageURL = nil
         return text
-    }
-}
-
-/// The lasting choices, in Google's order, as the menu beside "Allow once" lists them.
-struct GoogleAlwaysChoices: View {
-    let choices: [GoogleQuestion.Choice]
-    let onChoose: (GoogleQuestion.Choice) -> Void
-
-    var body: some View {
-        ForEach(choices, id: \.id) { choice in Button(choice.name) { onChoose(choice) } }
     }
 }
 

@@ -34,8 +34,8 @@ and the assistant's.
    the app's headline and warnings. Then come "Google Calendar asks:" or "Gmail asks:", Google's text, its title above the
    buttons, and exactly its choices. The line with Google's product separates the app's words from a text that can quote a
    stranger. The app's own line about the event or email is left out while Google's text names it, and comes back after the
-   tap. "Allow once" stands out beside "Don't allow", with the "Always allow" choices in its menu; if one of the two is
-   missing or a choice isn't known, all stand in a plain list. Google's text opens no link and loads no picture. The same call then goes out once more, as a request of its
+   tap. "Allow once" stands out beside "Don't allow". With an "Always allow" every choice is a visible button of its own, below
+   each other in Google's order; if "Allow once" or "Don't allow" is missing or a choice isn't known, none stands out. Google's text opens no link and loads no picture. The same call then goes out once more, as a request of its
    own (another `id`), with the choice; the state Google wants
    back lives only in that running call.
    - Only a tap is an answer. A stopped request, no chat, or a form the app doesn't understand completely sends nothing more,

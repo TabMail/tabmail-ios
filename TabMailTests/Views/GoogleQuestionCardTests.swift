@@ -128,11 +128,12 @@ struct GoogleQuestionCardTests {
     }
 
     @Test("The card names Google, shows its choices in its order, and a tap on one is that answer; then the buttons are gone",
-          arguments: [(["ALLOW_ONCE", "DENY_ONCE"], 0), (["ALLOW_ONCE", "DENY_ONCE"], 1)] + (0..<3).map { (["ALLOW_ONCE", "DENY_ONCE", "ALLOW_SESSION"], $0) })
+          arguments: [(["ALLOW_ONCE", "DENY_ONCE"], 0), (["ALLOW_ONCE", "DENY_ONCE"], 1)]
+            + (0..<3).map { (["ALLOW_ONCE", "DENY_ONCE", "ALLOW_SESSION"], $0) } + (0..<3).map { (["ALLOW_ONCE", "DENY_ONCE", "ALLOW_TOOL_ALWAYS"], $0) })
     func pressed(ids: [String], index: Int) async throws {
         #expect(HostedAccessibility.isAvailable, "control: the test can press the hosted buttons")
         try await HostedAccessibility.withAutomation {
-            // With a choice the app doesn't know, they stand in a plain list.
+            // With more than the two choices they stand below each other.
             let isList = ids.count > 2, names = ["Allow once", "Don't allow", "Allow for now"]
             let question = try Self.question(ids: ids, names: Array(names.prefix(ids.count))), chat = Chat()
             let window = UIWindow(windowScene: try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first))
@@ -204,48 +205,40 @@ struct GoogleQuestionCardTests {
         #expect(ActionConfirmationCard(confirmation: two).showsItems)
     }
 
-    @Test("Only \"Allow once\" beside \"Don't allow\" stands out, and never an \"Always allow\"", arguments: [
+    @Test("Every choice is a visible button in Google's order; only \"Allow once\" stands out, never an \"Always allow\"", arguments: [
         (["ALLOW_ONCE", "DENY_ONCE"], true), (["DENY_ONCE", "ALLOW_ONCE"], true), (["ALLOW_ONCE"] + always + ["DENY_ONCE"], true),
-        (always + ["ALLOW_ONCE", "DENY_ONCE"], true),
+        (["ALLOW_ONCE", "ALLOW_TOOL_ALWAYS", "DENY_ONCE"], true), (always + ["ALLOW_ONCE", "DENY_ONCE"], true),
         (["ALLOW_ONCE"], false), (["DENY_ONCE"], false), (["ALLOW_ONCE", "ALLOW_TOOL_ALWAYS"], false),
         (["ALLOW_TOOL_ALWAYS", "DENY_ONCE"], false), (["ALLOW_ONCE", "DENY_ONCE", "ALLOW_SESSION"], false),
     ])
-    func mainButton(ids: [String], isSplit: Bool) async throws {
+    func mainButton(ids: [String], standsOut: Bool) async throws {
         let question = try Self.question(ids: ids, names: ids.map { "Name of \($0)" })
-        let buttons = question.asTwoButtons
-        #expect((buttons != nil) == isSplit)
-        if let buttons {
-            #expect(buttons.allow.id == "ALLOW_ONCE" && buttons.decline.id == "DENY_ONCE")
-            #expect(buttons.always.map(\.id) == ids.filter { $0.contains("ALWAYS") }, "in Google's order")
+        #expect(question.mainChoice?.id == (standsOut ? "ALLOW_ONCE" : nil))
+        for choice in question.choices {
+            let look: GoogleQuestionView.Look = !standsOut ? .outlined : choice.id == "ALLOW_ONCE" ? .main : choice.id == "DENY_ONCE" ? .plain : .outlined
+            #expect(GoogleQuestionView.look(of: choice, in: question) == look, "\(choice.id)")
         }
         let labels = try await Self.labels(of: Self.card(question, emails: [Self.email]), until: question.title)
-        let shown = labels.drop { $0 != question.title }.dropFirst()
-        let expected = isSplit
-            ? ["Name of DENY_ONCE", "Name of ALLOW_ONCE"] + (ids.count > 2 ? ["More choices"] : [])
-            : ids.map { "Name of \($0)" }
-        #expect(Array(shown) == expected, "\(labels)")
+        let shown = Array(labels.drop { $0 != question.title }.dropFirst())
+        // Two stand side by side, "Allow once" on the right as on the app's other cards.
+        #expect(shown == (standsOut && ids.count == 2 ? ["DENY_ONCE", "ALLOW_ONCE"] : ids).map { "Name of \($0)" }, "\(labels)")
     }
 
-    @Test("The menu beside \"Allow once\" lists every \"Always allow\" in Google's order, and a tap on one is that answer")
-    func alwaysMenu() async throws {
-        let choices = Self.always.map { GoogleQuestion.Choice(id: $0, name: "Name of \($0)") }
-        try #require(choices.count == 4)
-        var chosen: [String] = []
-        let menu = VStack { GoogleAlwaysChoices(choices: choices) { chosen.append($0.id) } }
-        let labels = try await Self.labels(in: menu, until: choices[3].name) { window in
-            for choice in choices {
-                #expect(HostedAccessibility.elements(under: window).first { $0.accessibilityLabel == choice.name }?.accessibilityActivate() == true)
+    @Test("\"Always allow\" keeps a distance from the buttons beside it", arguments: [DynamicTypeSize.large, .accessibility5])
+    func distance(size: DynamicTypeSize) async throws {
+        let question = try Self.question(ids: ["ALLOW_ONCE", "ALLOW_TOOL_ALWAYS", "DENY_ONCE"], names: ["Allow once", "Always allow this", "Don't allow"])
+        var frames: [CGRect] = []
+        let card = ActionConfirmationCard(confirmation: Self.card(question, emails: [Self.email])).dynamicTypeSize(size)
+        _ = try await Self.labels(in: card, until: "Don't allow") { window in
+            frames = question.choices.compactMap { choice in
+                HostedAccessibility.elements(under: window).first { $0.accessibilityLabel == choice.name }?.accessibilityFrame
             }
         }
-        #expect(labels.filter { $0.hasPrefix("Name of ") } == choices.map(\.name))
-        #expect(chosen == Self.always)
-
-        // No test can open a menu, so the source shows that the card's menu holds all of them and gives back the one tapped.
-        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-        let source = try String(contentsOf: root.appendingPathComponent("TabMail/Views/Agent/AgentChatSheet.swift"), encoding: .utf8)
-        let text = source.split(whereSeparator: \.isWhitespace).joined(separator: " ")
-        #expect(text.contains("Menu { GoogleAlwaysChoices(choices: always, onChoose: onChoose) } label:"))
-        #expect(text.contains("allow(buttons.allow, always: buttons.always)"))
+        try #require(frames.count == 3)
+        for (upper, lower) in zip(frames, frames.dropFirst()) {
+            #expect(lower.minY - upper.maxY >= 11.5, "\(frames)")
+            #expect(abs(lower.width - upper.width) < 1, "\(frames)")
+        }
     }
 
     @Test("With several items the card says which one it is, and Stop ends the request without an answer")
