@@ -5778,7 +5778,7 @@ extension SeriesLengthKeepsExceptionsTests {
         Self.expectOutlookKept(graph, length: Self.length, "a series item")
     }
 
-    @Test("Outlook: a file Outlook refuses as too large retires the operation naming it and its date, and its bytes stay saved with the failed row")
+    @Test("Outlook: a file Outlook refuses as too large retires the operation naming its date and not the file, and its bytes stay saved with the failed row")
     func outlookTooLargeFileStaysSaved() async throws {
         let graph = Self.outlookCalendarWithOneFile("big.bin", Data("big".utf8))
         graph.tooLargeNames.withLock { $0 = ["big.bin"] }
@@ -5787,8 +5787,8 @@ extension SeriesLengthKeepsExceptionsTests {
         let date = Self.shownDate(Self.week(1).addingTimeInterval(7_200))
         let reason = rows.first?.failureReason ?? ""
         #expect(rows.count == 1 && rows.first?.status == PendingStatus.failed.rawValue
-                && reason.contains("big.bin could not be put back on \(date): too large for Outlook.")
-                && reason.contains(PutBackFile.notRestoredMessage(1)),
+                && reason.contains("A file could not be put back on \(date): too large for Outlook.")
+                && reason.contains(PutBackFile.notRestoredMessage(1)) && !reason.contains("big.bin"),
                 "rows: \(reasons(rows))")
         #expect(Self.recordFiles(rows.first) == 1, "the record: \(rows.first?.argumentsJSON ?? "")")
         #expect(disk.files == 1 && disk.counts.withLock { $0[rows.first?.id ?? ""] } == 1, "saved: \(disk.counts.withLock { $0 })")
@@ -6170,7 +6170,7 @@ extension SeriesLengthKeepsExceptionsTests {
         let date = Self.shownDate(Self.week(1).addingTimeInterval(7_200))
         let tooLarge = held.banner.withLock { $0 }
         #expect(tooLarge.count == 1 && tooLarge.first?.holdsFiles == true
-                && tooLarge.first?.bannerText.contains("big.bin could not be put back on \(date): too large for Outlook.") == true
+                && tooLarge.first?.bannerText.contains("A file could not be put back on \(date): too large for Outlook.") == true
                 && tooLarge.first?.bannerText.contains(PutBackFile.notRestoredMessage(1)) == true,
                 "the banner: \(tooLarge.map(\.bannerText))")
     }

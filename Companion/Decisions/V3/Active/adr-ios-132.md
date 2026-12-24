@@ -63,7 +63,11 @@ puts them to use in the chat. What the user does without the assistant doesn't c
    which a tool call and the shown answer get back.
    The name of an event's time zone and the values of its dates and rule can be somebody else's text too. A refusal quotes a
    zone's name only if the assistant gave it (`CalendarProviderError.unrecognizedTimeZone(given:)`), and of a value that can't
-   be read or moved only the name of its property or part, at most with a number or date the app has read from it.
+   be read or moved only the name of its property or part, at most with a number or date the app has read from it. It never
+   quotes a calendar server's own message, which can repeat parts of the event: only the status and Google's or Microsoft's
+   one-word reason (`AccountManager.badRequestReason`). Nor does it name a file somebody attached
+   (`ExchangeCalendarProvider.putBackTooLarge`). `RecurrenceTail`'s refusals for a series split in two still quote its
+   rule; the assistant can't reach them, as it can't change a series from one date on.
 
 **Consequences:** Removing the sign-in under Settings deletes it on this device only (ADR-IOS-129). The text there says so,
 and that removing TabMail's access at Google ends the mail too. `AssistantCalendarSwitchTests` runs every tool with and without the

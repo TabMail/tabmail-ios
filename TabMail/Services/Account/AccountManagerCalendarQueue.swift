@@ -827,7 +827,7 @@ extension AccountManager {
                     // (R16-10 — this sentence claimed that before it was true).
                     if Self.isCalendarBadRequestError(error) {
                         BackgroundSyncLogger.logDebug("[CalendarQueue] Bad request for \(opType) (\(error.textFreeSummary)) — retiring (will not retry)")
-                        let reason = badRequestReason(error)
+                        let reason = Self.badRequestReason(error)
                         await retireAndAnnounce(currentOp, reason: reason, kind: .refused)
                         executedAny = true
                         continue
@@ -1787,10 +1787,10 @@ extension AccountManager {
         return false
     }
 
-    /// Best-effort extract of the server's reason string from a 4xx so the LLM
-    /// has something concrete to react to (e.g. "Missing end time"). Falls back
-    /// to a code-only summary when the body is empty or unparseable.
-    private func badRequestReason(_ error: Error) -> String {
+    /// Why a server refused a change for good, for the assistant and the card in the chat: the status, and Google's or
+    /// Microsoft's own word for it. Never the server's message: it can repeat parts of the event, which somebody
+    /// else may have written.
+    static func badRequestReason(_ error: Error) -> String {
         if case ExchangeCalendarError.invalidPathSegment(let context) = error {
             return "the stored \(context) cannot be expressed as a URL path segment, so this request can never be sent — the event id needs to be re-read from the server"
         }
@@ -1803,12 +1803,8 @@ extension AccountManager {
         if case ExchangeCalendarError.httpError(let code, let body) = error {
             return parseHttpReason(code: code, body: body, source: "Exchange Calendar")
         }
-        if case CalDAVError.httpError(let code, let body) = error {
-            let bodyStr = body.flatMap { String(data: $0, encoding: .utf8) }?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            if !bodyStr.isEmpty {
-                return "CalDAV HTTP \(code): \(bodyStr.prefix(300))"
-            }
-            // iCloud frequently returns 403 with an empty body. Surface a
+        if case CalDAVError.httpError(let code, _) = error {
+            // iCloud frequently refuses with a bare 403. Surface a
             // pointer at the common causes so the agent can suggest the right
             // remedy to the user instead of just "it failed."
             if code == 403 {
@@ -1819,22 +1815,14 @@ extension AccountManager {
         return "calendar API rejected the request: \(error)"
     }
 
-    private func parseHttpReason(code: Int, body: Data?, source: String) -> String {
-        guard let body, !body.isEmpty,
-              let json = try? JSONSerialization.jsonObject(with: body) as? [String: Any] else {
-            return "\(source) HTTP \(code)"
-        }
-        // Google: { "error": { "message": "...", "errors": [{ "message": "..." }] } }
-        if let err = json["error"] as? [String: Any] {
-            if let msg = err["message"] as? String, !msg.isEmpty {
-                return "\(source) HTTP \(code): \(msg)"
-            }
-            if let arr = err["errors"] as? [[String: Any]],
-               let first = arr.first?["message"] as? String, !first.isEmpty {
-                return "\(source) HTTP \(code): \(first)"
-            }
-        }
-        return "\(source) HTTP \(code)"
+    /// The status and the one word the server gives with it: Google's `reason` ("timeRangeEmpty"), Microsoft's
+    /// `code` ("ErrorInvalidRequest"). Anything but a single word of letters is left out.
+    private static func parseHttpReason(code: Int, body: Data?, source: String) -> String {
+        let json = body.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
+        let error = json?["error"] as? [String: Any]
+        let word = (error?["errors"] as? [[String: Any]])?.first?["reason"] as? String ?? error?["code"] as? String
+        guard let word, word.wholeMatch(of: /[A-Za-z]+/) != nil else { return "\(source) HTTP \(code)" }
+        return "\(source) HTTP \(code) (\(word))"
     }
 
 }
