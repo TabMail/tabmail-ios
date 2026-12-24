@@ -289,6 +289,10 @@ struct ComposeLoadingAttachmentsTests {
             try await Self.waitUntil { card.alert == nil && card.element(ComposeView.sendButtonId) != nil && card.showsPhoto }
             #expect(card.alert == nil && card.showsPhoto)
             #expect(card.element(ComposeView.sendButtonId) != nil)
+            // Only a Save goes on by itself: the email the user wants to send stays open.
+            try await Task.sleep(for: .milliseconds(1000))
+            let saved = try await card.draft()
+            #expect(card.stage.isOpen && saved == nil, "nothing is saved and the card stays")
         }
     }
 
