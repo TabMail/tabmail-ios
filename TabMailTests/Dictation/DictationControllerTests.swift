@@ -1986,7 +1986,9 @@ struct DictationOptOutFlagTests {
         let source = try pillSource()
         #expect(source.contains("return .chatPill(title: message.subject, header: header, messages: chatMessages, input: inputText, emailId: message.id)"))
         let send = try slice(source, from: "private func sendMessage()", to: "Task { @MainActor in")
-        #expect(send.contains("dictation.inputSent(inputText)\n        // From the open sheet the input empties as it goes; a newer draft is what is typed next.\n        fieldFill.apply(.sentFromSheet)"))
+        let inputSent = try #require(send.range(of: "dictation.inputSent(inputText)"))
+        let inputCleared = try #require(send.range(of: "fieldFill.apply(.sentFromSheet)"))
+        #expect(inputSent.upperBound <= inputCleared.lowerBound)
         let disappear = try slice(source, from: ".onDisappear {", to: "// No eager cancellation")
         #expect(disappear.contains("dictation.cancel()\n            dictation.stopLearning()"))
 
