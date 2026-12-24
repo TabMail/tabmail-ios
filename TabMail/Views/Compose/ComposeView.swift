@@ -4702,8 +4702,8 @@ struct TokenField: View {
 /// `isScrollEnabled = false` (SwiftUI's `.scrollDisabled(true)`), UIKit propagates
 /// scroll-to-cursor requests to the enclosing `UIScrollView` by calling
 /// `scrollRectToVisible`. The rect it passes is the **whole text view frame** — often
-/// hundreds of points tall. `adjustedContentInset` does NOT include the keyboard in
-/// modern iOS, so the default behavior performs large, wrong-direction scrolls that
+/// hundreds of points tall. `adjustedContentInset` normally includes the keyboard, but not
+/// always (#2170), so the default behavior performs large, wrong-direction scrolls that
 /// leave the cursor near/behind the keyboard.
 ///
 /// **Fix:**
@@ -4821,6 +4821,11 @@ enum CaretAwareScroll {
         // not right at the edge of the keyboard. ~80pt ≈ 4 lines of body text.
         let paddedRect = focusRect.insetBy(dx: 0, dy: -80)
 
+        // What is hidden at the bottom: the inset, which normally holds the keyboard, or the
+        // keyboard itself where the inset lacks it. Never both.
+        var insets = scrollView.adjustedContentInset
+        insets.bottom = max(insets.bottom, scrollView.bounds.maxY - visibleRect.maxY)
+
         // Compute the target content offset manually so we can drive the animation
         // ourselves via a UIViewPropertyAnimator (smoother than UIKit's default curve).
         let targetOffset = contentOffsetThatShows(
@@ -4829,7 +4834,7 @@ enum CaretAwareScroll {
             currentOffset: scrollView.contentOffset,
             contentSize: scrollView.contentSize,
             boundsHeight: scrollView.bounds.height,
-            insets: scrollView.adjustedContentInset
+            insets: insets
         )
 
         scrollAnimator?.stopAnimation(true)
