@@ -33,7 +33,8 @@ Added after the line beginning "9. **Auto-retry then escalate** ":
    `SyncConfig.outboxSendWaitSeconds` (30 s), then sends the next message while the slow send continues
    (`AccountManager.sendWithinRound`), so no send holds up the others or a sync pass. `liveOutboxSends` names the
    messages being sent: anything that resets a `sending` row or files a Sent copy skips them. When iOS is about
-   to freeze the app, an SMTP send on the wire ends (`IMAPProvider.send`), and the return sends the message again.
+   to freeze the app, an SMTP send ends, while connecting too (`IMAPProvider.send`), costs no strike, and the return
+   sends the message again.
 <!-- COMPANION-CURRENT-NOTE-END -->
 ## Outbox Reliability Rules
 

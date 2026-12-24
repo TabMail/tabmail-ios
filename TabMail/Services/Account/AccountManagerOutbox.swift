@@ -957,6 +957,8 @@ extension AccountManager {
         // this ever misclassifies, and it still ends with the actionable message
         // visible on the Outbox row rather than an infinite silent queue.
         if error is IMAPTransportSecurityError { return false }
+        // iOS froze the app during the send (`IMAPProvider.send`): the server refused nothing.
+        if error is CancellationError || (error as? SMTPSendError)?.reason == .cancelled { return true }
         // SMTPError cases
         if let smtpError = error as? SMTPError {
             switch smtpError {

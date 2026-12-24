@@ -6550,31 +6550,37 @@ actor IMAPProvider: EmailProvider, MessageExistenceProbe {
         let smtpServer = self.makeSMTPSession()
         // Nothing of the message is out yet, so ending this is safe. SwiftMail's own limits don't cover a server
         // that accepts STARTTLS and then says nothing: its next command waits for the handshake without a limit.
-        try await withTimeout(seconds: SyncConfig.smtpConnectTimeoutSeconds) {
-            // The timeout runs this in an unstructured task: removal can land
-            // between the entry check and its start, so no connection opens then.
-            if await self.openingTornDown(nil) { throw ProviderError.notConnected }
-            do {
-                try await smtpServer.openConnection()
-            } catch {
-                // IOS-TLS-002, send path. The mapping gives a server below the TLS
-                // floor its own sentence, and it keeps a server that offers no
-                // STARTTLS from staying `.queued` forever: `isTransientSendError`
-                // reads that bare `.tlsFailed` refusal as transient, so without the
-                // mapping the user would never get the Retry/Move to Drafts agency Outbox
-                // Rules 7/9 promise. Any other failed STARTTLS upgrade is judged by
-                // `AccountManager.isTransientSTARTTLSFailure`.
-                throw Self.mapTransportSecurityFailure(
-                    error, host: self.smtpHost, port: self.smtpPort,
-                    encryptedPort: MailTransportPolicy.smtpImplicitTLSPort)
+        do {
+            try await withTimeout(seconds: SyncConfig.smtpConnectTimeoutSeconds) {
+                // The timeout runs this in an unstructured task: removal can land
+                // between the entry check and its start, so no connection opens then.
+                if await self.openingTornDown(nil) { throw ProviderError.notConnected }
+                do {
+                    try await smtpServer.openConnection()
+                } catch {
+                    // IOS-TLS-002, send path. The mapping gives a server below the TLS
+                    // floor its own sentence, and it keeps a server that offers no
+                    // STARTTLS from staying `.queued` forever: `isTransientSendError`
+                    // reads that bare `.tlsFailed` refusal as transient, so without the
+                    // mapping the user would never get the Retry/Move to Drafts agency Outbox
+                    // Rules 7/9 promise. Any other failed STARTTLS upgrade is judged by
+                    // `AccountManager.isTransientSTARTTLSFailure`.
+                    throw Self.mapTransportSecurityFailure(
+                        error, host: self.smtpHost, port: self.smtpPort,
+                        encryptedPort: MailTransportPolicy.smtpImplicitTLSPort)
+                }
+                // Connect, greeting and TLS were awaited: an account removed
+                // meanwhile neither authenticates nor submits.
+                if await self.openingTornDown(nil) {
+                    try? await smtpServer.close()
+                    throw ProviderError.notConnected
+                }
+                try await smtpServer.authenticate(username: self.username, password: self.password)
             }
-            // Connect, greeting and TLS were awaited: an account removed
-            // meanwhile neither authenticates nor submits.
-            if await self.openingTornDown(nil) {
-                try? await smtpServer.close()
-                throw ProviderError.notConnected
-            }
-            try await smtpServer.authenticate(username: self.username, password: self.password)
+        } catch {
+            // A step that ignores a cancelled send ends with an error of its own, which says nothing of the server.
+            try Task.checkCancellation()
+            throw error
         }
         if await self.openingTornDown(nil) {
             try? await smtpServer.close()
