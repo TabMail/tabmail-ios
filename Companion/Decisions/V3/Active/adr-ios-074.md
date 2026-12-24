@@ -52,7 +52,8 @@ existed in shipped v1.6.38; the broader ingress and disposition census closed th
    attachments…" becomes a button after the same time and asks: "Remove them" (nothing is sent, Send is
    back) or "Keep waiting". The question (`ComposeLoadingQuestion`) names forwarded files. What the user
    leaves out settles in the gate at once (`leaveOutLoading`) and does not join the email when it lands.
-   If everything lands first, the question closes by itself and the Save goes on. If something fails
+   If everything lands first, the question closes by itself and the Save goes on once it has left the
+   screen: a Save can fail at once, and its alert over a closing one closes the card. If something fails
    first, the question stays and the failure is reported once it is answered: an alert that replaced the
    open one closed the whole card. Nothing is left out
    without a tap. Agent autosave still waits until everything settles.

@@ -3904,7 +3904,13 @@ struct ComposeView: View {
     private func closeLoadingQuestion() {
         guard let asked = loadingQuestion, !attachmentCarryGate.hasUnacknowledgedFailure else { return }
         loadingQuestion = nil
-        if asked.purpose == .save { Task { await saveDraftAndDismiss() } }
+        guard asked.purpose == .save else { return }
+        Task {
+            // A Save can fail at once, and "Send Failed" over an alert that is still closing closes
+            // the whole card, and the email with it.
+            await ComposeLoadingQuestionAlert.waitUntilOffScreen()
+            await saveDraftAndDismiss()
+        }
     }
 
     // MARK: - Build send body

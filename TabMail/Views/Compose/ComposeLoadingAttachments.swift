@@ -84,6 +84,15 @@ struct ComposeLoadingQuestionAlert: ViewModifier {
         .onChange(of: outstanding) { if outstanding == 0 { settled() } }
         .onChange(of: question == nil) { if question == nil { closed() } }
     }
+
+    /// Returns once no alert is on the screen: a question closed by the app, not by a tap, is still
+    /// there for a moment after `question` is nil.
+    @MainActor
+    static func waitUntilOffScreen() async {
+        while ReportConcernConfirmation.topmost() is UIAlertController, !Task.isCancelled {
+            try? await Task.sleep(for: .milliseconds(ChatViewConfig.alertClosingCheckMilliseconds))
+        }
+    }
 }
 
 /// Stands in place of Send while attachments load. Once they have taken

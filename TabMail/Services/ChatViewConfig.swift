@@ -20,6 +20,10 @@ enum ChatViewConfig {
     /// whether to go on without them (`ComposeLoadingQuestion`).
     static let newEmailPhotoWaitSeconds: TimeInterval = 3
 
+    /// How often compose looks whether the question it closed itself has left the screen
+    /// (`ComposeLoadingQuestionAlert.waitUntilOffScreen`).
+    static let alertClosingCheckMilliseconds = 50
+
     /// The user's "Enable Chat View" setting. A missing key means on.
     static let enabledKey = "chatViewEnabled"
 
