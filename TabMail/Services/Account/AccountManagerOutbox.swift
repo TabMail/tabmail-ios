@@ -791,9 +791,9 @@ extension AccountManager {
             // Send failed — three-tier error classification:
             // 1. Fatal (invalid recipient, message too large): immediately mark 'failed',
             //    no retries. These will never succeed without user intervention.
-            // 2. Transient (connection, timeout, STARTTLS refused for now, a 421 reply): keep
+            // 2. Transient (connection, timeout, a 421 reply): keep
             //    'queued' indefinitely without incrementing retryCount. Resolves on its own.
-            // 3. Permanent (auth, command rejected, a TLS handshake that failed):
+            // 3. Permanent (auth, any other refusal by the server, a TLS handshake that failed):
             //    increment retryCount, mark 'failed' after 3 attempts so user can retry or move it to Drafts.
             let isFatal = Self.isFatalSendError(error)
             let isTransient = !isFatal && Self.isTransientSendError(error)
@@ -897,6 +897,12 @@ extension AccountManager {
                 return "Your mail server didn't accept the message. Check the addresses, then retry or move it to Drafts."
             }
             return "Your mail server didn't accept the message. It said: \"\(reason)\"."
+        case SMTPError.unexpectedResponse(let reply):
+            // Refused before the message and the sign-in: in the greeting, at EHLO or at STARTTLS.
+            guard let reason = serverReason(reply) else {
+                return "Your mail server refused the connection. Check the account in Settings, then retry."
+            }
+            return "Your mail server refused the connection. It said: \"\(reason)\"."
         default:
             if InboxErrorBanner.isSignInError(error) { return Self.sendSignInRefusedLine }
             return "The message couldn't be sent. Retry, or move it to Drafts."
@@ -940,16 +946,16 @@ extension AccountManager {
             case .connectionFailed, .sendFailed:
                 // Connection issues and send failures are transient
                 return true
-            case .authenticationFailed, .invalidEmailAddress, .commandFailed, .messageTooLarge, .invalidResponse, .unexpectedResponse:
+            case .unexpectedResponse(let reply):
+                // Its greeting, or its answer to EHLO or STARTTLS.
+                return isClosingReply(reply)
+            case .authenticationFailed, .invalidEmailAddress, .commandFailed, .messageTooLarge, .invalidResponse:
                 // Auth failures, bad addresses, server rejections are permanent
                 return false
             }
         }
-        // The mail server answered: its reply code decides, never the reply's own words, which can
-        // say "connection" in a refusal. 421 says the server is closing the connection. Every other
-        // reply is a strike, a 4yz too: a mailbox can stay full for days, and only a failed row says why.
         if let reply = (error as? SMTPSendError)?.response {
-            return reply.code == 421
+            return isClosingReply(reply)
         }
         // A server that asked to be tried again later (the transport decides which
         // refusals mean that, ADR-IOS-103) does not say the message is wrong, so it
@@ -966,6 +972,11 @@ extension AccountManager {
         // Default: treat as permanent to avoid infinite retries on truly broken sends
         return false
     }
+
+    /// The mail server answered: its reply code decides, never the reply's own words, which can
+    /// say "connection" in a refusal. 421 says the server is closing the connection. Every other
+    /// reply is a strike, a 4yz too: a mailbox can stay full for days, and only a failed row says why.
+    nonisolated private static func isClosingReply(_ reply: SMTPResponse) -> Bool { reply.code == 421 }
 
     /// How NIOSSL begins its two host-name check failures: a certificate that
     /// does not name the server, and a server name the check cannot match at all.
@@ -998,8 +1009,7 @@ extension AccountManager {
     /// staying queued for good. (A server below the TLS 1.2 floor never reaches
     /// here: `IMAPProvider.mapTransportSecurityFailure` names it first.)
     ///
-    /// Every other TLS failure stays transient: the server refusing STARTTLS (a
-    /// 454 asks to try later), the STARTTLS and EHLO timeouts, and a socket error
+    /// Every other TLS failure stays transient: the STARTTLS and EHLO timeouts, and a socket error
     /// during the upgrade (a reset, a read that timed out, a network that went
     /// down). SwiftMail reports each of those with one of its own `SMTPError`s
     /// after the prefix, and every `SMTPError` renders starting with "SMTP ".

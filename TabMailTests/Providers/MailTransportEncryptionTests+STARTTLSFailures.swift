@@ -7,13 +7,6 @@ import Foundation
 import SwiftMail
 @testable import TabMail
 
-/// A server's STARTTLS refusal for now. At file scope because a test's arguments
-/// cannot name a static member of its own suite.
-private let temporaryRefusal = "454 4.7.0 TLS not available due to temporary reason"
-/// The same refusal repeating the TLS-floor token in the server's own words.
-private let temporaryRefusalNamingTheFloorToken =
-    "454 4.7.0 TLS not available: " + IMAPProvider.tlsProtocolVersionAlert
-
 /// **The system property: a send to an SMTP server whose STARTTLS upgrade can
 /// never succeed ends Failed with Retry/Move to Drafts instead of staying queued for
 /// good; a server below the TLS 1.2 floor is named; a failure that can clear by
@@ -116,24 +109,25 @@ extension MailTransportEncryptionTests {
         await Self.expectOnlyTLSAfterUpgrade(smtp, connections: 1)
     }
 
-    // MARK: - Failures that can clear stay queued with no strike
-
-    /// The second reply repeats the TLS-floor token in the server's own words: a
-    /// reply is not the TLS layer refusing the version, so it stays a passing refusal.
-    @Test("Control: a server that refuses STARTTLS for now (454) keeps the send queued with no strike",
-          arguments: [temporaryRefusal, temporaryRefusalNamingTheFloorToken])
-    func temporaryRefusalStaysQueued(reply: String) async throws {
-        let smtp = FakeSMTPServer(startTLSAnswer: .refuse(reply))
+    /// The reply repeats the TLS-floor token in the server's own words: a reply is not the
+    /// TLS layer refusing the version, so it is quoted as any refusal is
+    /// (`OutboxServerReplyTests` has the others).
+    @Test("A server that refuses STARTTLS and names the TLS-floor token is quoted, not called too old")
+    func refusedSTARTTLSNamingTheFloorTokenIsQuoted() async throws {
+        let words = "TLS not available: " + IMAPProvider.tlsProtocolVersionAlert
+        let smtp = FakeSMTPServer(startTLSAnswer: .refuse("454 4.7.0 " + words))
         try smtp.start()
         defer { smtp.stop() }
 
-        let (states, last) = try await Self.drainSend(smtpPort: smtp.port, drains: 2)
+        let (states, last) = try await Self.drainSend(smtpPort: smtp.port, drains: 3)
 
-        #expect(states == ["\(Self.queued) 0", "\(Self.queued) 0"], "\(states)")
-        #expect(last?.errorMessage == Self.stored("SMTP TLS failed: STARTTLS failed: " + reply),
+        #expect(states == ["\(Self.queued) 1", "\(Self.queued) 2", "\(Self.failed) 3"], "\(states)")
+        #expect(last?.errorMessage == "Your mail server refused the connection. It said: \"\(words)\".",
                 "\(String(describing: last?.errorMessage))")
-        #expect(Self.askedForSTARTTLS(smtp.receivedLines()) == 2)
+        #expect(Self.askedForSTARTTLS(smtp.receivedLines()) == 3)
     }
+
+    // MARK: - Failures that can clear stay queued with no strike
 
     @Test("Control: a server that never answers STARTTLS keeps the send queued with no strike")
     func unansweredSTARTTLSStaysQueued() async throws {
@@ -187,14 +181,13 @@ extension MailTransportEncryptionTests {
     /// The EHLO timeout after a completed upgrade needs a real handshake, which
     /// no loopback fake gives without a certificate, so its text is written out
     /// here. SwiftMail's `SMTPStartTLSFailureTests` pins this exact text, and the
-    /// 454 and STARTTLS-timeout cases above check the same wrapping, word for
+    /// STARTTLS-timeout case above checks the same wrapping, word for
     /// word, through the pinned library.
     @Test("A failed STARTTLS upgrade is transient only when SwiftMail's own SMTP error or a connection problem ended it")
     func startTLSUpgradeFailureClassification() {
         let transient = [
             "STARTTLS upgrade failed: SMTP connection failed: EHLO timeout",
             "STARTTLS upgrade failed: SMTP connection failed: STARTTLS timeout",
-            "STARTTLS upgrade failed: SMTP TLS failed: STARTTLS failed: " + temporaryRefusal,
             "STARTTLS upgrade failed: SMTP connection failed: Connection closed",
             // The server closed after accepting STARTTLS, before any TLS byte.
             "STARTTLS upgrade failed: SMTP connection failed: Connection closed before the TLS handshake started",

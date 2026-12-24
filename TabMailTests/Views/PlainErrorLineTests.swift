@@ -40,6 +40,7 @@ struct PlainErrorLineTests {
         (ProviderError.authenticationFailed, "refused the sign-in"),
         (AuthError.refreshFailed(underlying: "server_error \(technical)"), "couldn't sign in to your mail account"),
         (SMTPError.tlsFailed(technical), "encrypted connection"),
+        (SMTPError.unexpectedResponse(SMTPResponse(code: 554, message: "554 5.7.1")), "refused the connection. Check the account"),
         (ProviderError.networkError(underlying: NSError(domain: technical, code: 400)), "couldn't be sent. Retry"),
         (NSError(domain: technical, code: 7), "couldn't be sent. Retry"),
     ]
@@ -77,6 +78,8 @@ struct PlainErrorLineTests {
     func refusalQuotesTheServer(_ reply: String, _ words: String) {
         #expect(AccountManager.failedSendLine(Self.refusal(reply))
             == "Your mail server didn't accept the message. It said: \"\(words)\".")
+        #expect(AccountManager.failedSendLine(SMTPError.unexpectedResponse(SMTPResponse(code: 550, message: reply)))
+            == "Your mail server refused the connection. It said: \"\(words)\".")
     }
 
     @Test("A reply with no words is not quoted", arguments: ["550", "550 5.7.1", "550 ...", "550-5.7.1\n550 5.7.1"])

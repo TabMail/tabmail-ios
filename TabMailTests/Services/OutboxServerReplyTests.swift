@@ -61,6 +61,8 @@ struct OutboxServerReplyTests {
     @Test("Only 421 is a connection problem", arguments: [354, 400, 420, 421, 422, 451, 499, 500, 550])
     func onlyTheClosingReply(_ code: Int) {
         #expect(AccountManager.isTransientSendError(Self.reply(code, "connection timeout")) == (code == 421))
+        let refusedConnection = SMTPError.unexpectedResponse(SMTPResponse(code: code, message: "\(code) connection timeout"))
+        #expect(AccountManager.isTransientSendError(refusedConnection) == (code == 421))
     }
 
     // MARK: - Before the message: the greeting, EHLO and STARTTLS (#2110)
@@ -102,6 +104,40 @@ struct OutboxServerReplyTests {
         let (states, row, _) = try await Self.threeDrains(refusedAt: step, with: "421 4.3.2 Too busy, blocked for now")
         #expect(states == ["\(Self.queued) 0", "\(Self.queued) 0", "\(Self.queued) 0"], "\(states)")
         #expect(row?.sentAt == nil, "an unsent message was stamped sent")
+    }
+
+    @Test("Retry after a refused connection starts over with three tries")
+    func retryAfterARefusedConnectionStartsOver() async throws {
+        let smtp = FakeSMTPServer(ehloRefusal: "554 5.7.1 No service for this address")
+        try smtp.start()
+        defer { smtp.stop() }
+        func tries() -> Int { smtp.receivedLines().count { $0.uppercased().hasPrefix("EHLO") } }
+
+        let (states, _) = try await MailTransportEncryptionTests.drainSend(smtpPort: smtp.port, drains: 3) { _ in
+        } afterwards: { id in
+            #expect(tries() == 3)
+            #expect(AccountManager.shared.retryOutboxMessage(id))
+            // Retry starts a drain of its own, so the tries are counted at the server: more drains than
+            // three find the row Failed again.
+            for _ in 0..<5 {
+                await AccountManager.shared.drainOutbox()
+                try #require(await OutboxDrainLatch.waitForClear(), "a drain never let the outbox go")
+            }
+            #expect(tries() == 6)
+        }
+        #expect(states.last == "\(Self.failed) 3", "\(states)")
+    }
+
+    /// The words are about signing in, but nobody has signed in yet: the code and the words of a refused
+    /// connection never call the password wrong.
+    @Test("A refused connection is never a refused sign-in", arguments: [530, 534, 535, 538, 554])
+    func refusedConnectionIsNoSignInError(_ code: Int) {
+        let error = SMTPError.unexpectedResponse(
+            SMTPResponse(code: code, message: "\(code) 5.7.8 Authentication failed, wrong password"))
+        #expect(!InboxErrorBanner.isSignInError(error))
+        #expect(!AccountManager.shared.isAuthError(error))
+        #expect(AccountManager.failedSendLine(error)
+            == "Your mail server refused the connection. It said: \"Authentication failed, wrong password\".")
     }
 
     @Test("A greeting that never comes keeps the message queued with no strike")

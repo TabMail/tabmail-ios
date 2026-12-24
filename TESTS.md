@@ -1823,8 +1823,10 @@ a raw protocol_version alert (what a server below TLS 1.2 sends), with plain tex
 SwiftMail reports the TLS layer's own error for a failed handshake (`SMTPServer.applyPostEHLOTLSPolicy`), so a
 below-floor server takes one strike per drain and is Failed on the third with the TLS-floor sentence, and any
 other failed handshake (the stand-in for a certificate that does not verify) or a hang-up takes the strikes as
-on port 465; a 454 refusal (also one whose words repeat the TLS-floor token) and an unanswered STARTTLS stay
-queued with no strike. A server that offers
+on port 465; an unanswered STARTTLS stays queued with no strike. A refused STARTTLS (a 454 too, also one whose
+words repeat the TLS-floor token) is a refused connection: `OutboxServerReplyTests` runs a refusal in the greeting,
+of EHLO and of STARTTLS through the same drain, which ends Failed with the server's words, a 421 at each step and a
+greeting that never comes, which stay queued, and a Retry, which has three tries again. A server that offers
 `starttls` in lower case is asked for STARTTLS. The stored error text is checked word for word, and
 `FakeSMTPServer.bytesAfterSTARTTLS` shows that after every accepted STARTTLS the client sent only a TLS
 handshake record, never a plain-text AUTH or MAIL FROM. `startTLSUpgradeFailureClassification` pins
