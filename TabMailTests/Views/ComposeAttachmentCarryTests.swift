@@ -298,7 +298,7 @@ struct ComposeAttachmentCarryTests {
                 "clearing the selection (no items) counts nothing into the gate")
         let begin = try #require(body.range(of: "attachmentCarryGate.begin(items.count)"))
         let load = try #require(body.range(of: "await DraftAttachmentImport.loadPicked("))
-        let complete = try #require(body.range(of: "attachmentCarryGate.completeOne"))
+        let complete = try #require(body.range(of: "attachmentCarryGate.complete("))
         #expect(begin.lowerBound < load.lowerBound && load.lowerBound < complete.lowerBound,
                 "every selected item must be counted before its async load and settled afterward")
         let publish = try #require(body.range(of: "publishAttachmentPreparationFailuresIfSettled()"))
@@ -310,19 +310,37 @@ struct ComposeAttachmentCarryTests {
         let bodyFlat = body.split(whereSeparator: \.isWhitespace).joined(separator: " ")
         #expect(bodyFlat.contains("publishAttachmentPreparationFailuresIfSettled() }) done() } }"),
                 "done() runs in the loading task, once the loader has returned: \(bodyFlat.suffix(160))")
-        #expect(body.contains("load: load,"), "each item loads with its picker's own loader")
+        #expect(bodyFlat.contains("load: { item in guard attachmentCarryGate.isLoading(ids[settledCount]) else { throw CancellationError() } return try await load(item) },"),
+                "each item loads with its picker's own loader, unless it was left out before its turn")
         #expect(body.contains("recordAttachmentPreparationFailure"), "a failed item is surfaced as compose's preparation failure")
         // What the loader gives compose lands in compose's own list, named by what is there.
         #expect(body.contains("existingCount: { attachments.count },"), "a picked item is named by the attachments already there")
-        #expect(body.contains("add: { attachments.append($0) },"), "every item that loads is added to the compose")
-        #expect(body.contains("fail: { recordAttachmentPreparationFailure($0) },"), "every item that does not load is surfaced")
-        #expect(body.contains("attachmentCarryGate.completeOne(succeeded: succeeded)"),
+        #expect(body.contains("add: { if attachmentCarryGate.isLoading(ids[settledCount]) { attachments.append($0) } },"),
+                "every item that loads is added to the compose, unless it was left out")
+        #expect(body.contains("fail: { if attachmentCarryGate.isLoading(ids[settledCount]) { recordAttachmentPreparationFailure($0) } },"),
+                "every item that does not load is surfaced, unless it was left out")
+        #expect(body.contains("attachmentCarryGate.complete(ids[settledCount], succeeded: succeeded)"),
                 "each item settles the gate with its own result, so a failed pick holds Save until it is seen")
         // The whole closure, so nothing wraps the call: a failed item that skipped it would leave
         // the gate waiting for it forever, and Save with it.
         let flat = body.split(whereSeparator: \.isWhitespace).joined(separator: " ")
-        #expect(flat.contains("settled: { succeeded in attachmentCarryGate.completeOne(succeeded: succeeded) publishAttachmentPreparationFailuresIfSettled() })"),
+        #expect(flat.contains("settled: { succeeded in attachmentCarryGate.complete(ids[settledCount], succeeded: succeeded) settledCount += 1 publishAttachmentPreparationFailuresIfSettled() })"),
                 "every item settles the gate, failed or not, then failures are published")
+    }
+
+    /// Each forwarded file is counted in under its name, so the question can name it (#2125), and one
+    /// left out meanwhile neither joins the email nor is reported when its download ends.
+    @Test("A forwarded attachment is counted in by name, and one left out does not join when it lands")
+    func forwardedAttachmentLeftOut() throws {
+        let body = try functionBody(
+            "private func carryForwardAttachments(from reply: MessageHeader, attachments atts: [AttachmentInfo]) {",
+            before: "/// The single capture boundary shared by send and explicit save.", in: composeSource())
+        let flat = body.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        #expect(flat.contains("let ids = attachmentCarryGate.begin(atts.map { .file($0.filename) }) for (id, att) in zip(ids, atts) {"))
+        let left = "guard self.attachmentCarryGate.isLoading(id) else { return }"
+        #expect(flat.contains("// Left out meanwhile (`leaveOutLoadingAttachments`): it no longer joins. \(left) let draftAtt = DraftAttachment("))
+        #expect(flat.contains("} catch { \(left)"))
+        #expect(flat.contains("self.attachmentCarryGate.complete(id, succeeded: succeeded)"))
     }
 
     @Test("File and camera attachment preparation failures are surfaced")

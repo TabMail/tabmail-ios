@@ -1,0 +1,120 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+import SwiftUI
+
+/// Something compose is still loading into the email, as its question names it (#2125).
+enum ComposeLoadingAttachment: Equatable, Sendable {
+    /// A photo or video from the photo library: it has no name of its own.
+    case photo
+    /// A forwarded email's attachment, by its file name.
+    case file(String)
+}
+
+/// What compose asks when an attachment takes long to load, or never lands (#2125): save the draft
+/// without it, or take it off the email so it can be sent. The attachments of a forwarded email are
+/// named, so none is left out without the user knowing which.
+struct ComposeLoadingQuestion: Equatable {
+    enum Purpose { case save, send }
+
+    /// How many file names are written out before "and 4 more".
+    static let namesShown = 3
+
+    let purpose: Purpose
+    let loading: [ComposeLoadingAttachment]
+
+    private var names: [String] {
+        loading.compactMap { if case .file(let name) = $0 { AttachmentFilename.displayLabel(name) } else { nil } }
+    }
+    private var isOne: Bool { loading.count == 1 }
+
+    var title: String {
+        if names.isEmpty { return isOne ? "A photo is still loading" : "Photos are still loading" }
+        return isOne ? "An attachment is still loading" : "Attachments are still loading"
+    }
+
+    var message: String {
+        switch purpose {
+        case .save:
+            guard !names.isEmpty else { return "If you save now, your draft is saved without \(them)." }
+            return "If you save now, your draft is saved without: \(list)."
+        case .send:
+            guard !names.isEmpty else { return "You can keep waiting, or remove \(them) from this email." }
+            return "You can keep waiting, or remove \(isOne ? "this" : "these") from this email: \(list)."
+        }
+    }
+
+    var leaveOutLabel: String { purpose == .save ? "Save without \(them)" : "Remove \(them)" }
+    var stayLabel: String { purpose == .save ? "Stay" : "Keep waiting" }
+
+    private var them: String { isOne ? "it" : "them" }
+
+    /// "report.pdf, plan.jpg and 2 photos"; past `namesShown` names, "a.pdf, b.pdf, c.pdf and 4 more".
+    private var list: String {
+        var text = names.prefix(Self.namesShown).joined(separator: ", ")
+        let more = names.count - Self.namesShown
+        if more > 0 { text += " and \(more) more" }
+        let photos = loading.count - names.count
+        if photos > 0 { text += "\(more > 0 ? "," : "") and \(photos) \(photos == 1 ? "photo" : "photos")" }
+        return text
+    }
+}
+
+/// Asks `question`, and says when everything has settled (`outstanding` is 0) and when the question
+/// has gone, whichever way. In a `ViewModifier` because the compose body's alert chain is at the
+/// type-checker's budget (see `AttachmentPreparationFailureAlert`).
+struct ComposeLoadingQuestionAlert: ViewModifier {
+    @Binding var question: ComposeLoadingQuestion?
+    let outstanding: Int
+    let leaveOut: (ComposeLoadingQuestion.Purpose) -> Void
+    let settled: () -> Void
+    let closed: () -> Void
+
+    func body(content: Content) -> some View {
+        content.alert(
+            question?.title ?? "", isPresented: Binding(get: { question != nil }, set: { if !$0 { question = nil } }),
+            presenting: question
+        ) { asked in
+            Button(asked.leaveOutLabel, role: .destructive) { leaveOut(asked.purpose) }
+            Button(asked.stayLabel, role: .cancel) {}
+        } message: { asked in
+            Text(asked.message)
+        }
+        .onChange(of: outstanding) { if outstanding == 0 { settled() } }
+        .onChange(of: question == nil) { if question == nil { closed() } }
+    }
+}
+
+/// Stands in place of Send while attachments load. Once they have taken
+/// `ChatViewConfig.newEmailPhotoWaitSeconds` it is a button that asks whether to remove them.
+struct ComposePreparingAttachments: View {
+    static let id = "composePreparingAttachments"
+    let ask: () -> Void
+    @State private var takesLong = false
+
+    var body: some View {
+        Group {
+            if takesLong {
+                Button(action: ask) { label }
+            } else {
+                label
+            }
+        }
+        .accessibilityIdentifier(Self.id)
+        .task {
+            do { try await Task.sleep(for: .seconds(ChatViewConfig.newEmailPhotoWaitSeconds)) } catch { return }
+            takesLong = true
+        }
+    }
+
+    private var label: some View {
+        HStack(spacing: 7) {
+            ProgressView()
+                .controlSize(.small)
+                .accessibilityHidden(true)
+            Text("Preparing attachments…")
+                .font(.subheadline)
+        }
+    }
+}
