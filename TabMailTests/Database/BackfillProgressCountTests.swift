@@ -453,6 +453,52 @@ struct BackfillProgressCountTests {
         try expectWindowSeek("large mailbox")
     }
 
+    /// Going back to an older version builds that version's index again beside the new one, and the next
+    /// update leaves it, since the new one is already there. When only one account has emails waiting, SQLite
+    /// then plans the read without its index name on the earlier index, which holds every account's emails:
+    /// 1,434 ms instead of 3 ms on 525,000 of them. Red when the statement does not name its index.
+    @Test("With an earlier index beside its own, the body queues' read of one account stays on its own index")
+    func theBodyReadStaysOnItsIndexBesideAnEarlierOne() throws {
+        let accounts = ["acc-a", "acc-b", "acc-c", "acc-d"]
+        let queue = try Self.makeDatabase(accounts: accounts)
+        // Every email of acc-a waits for its body, and none of the other three accounts. Theirs are in every
+        // other state a mailbox holds, which makes the earlier index look the narrower one to a fresh ANALYZE.
+        try Self.fill(queue, count: Self.bodyAdmissionPlanRows, templateAccount: "acc-a", Fill(
+            accountId: "'acc-' || char(97 + n % 4)",
+            headerComplete: "n % 4 = 0 OR n % 5 <> 0",
+            bodyComplete: "n % 4 <> 0 AND n % 11 <> 0",
+            bodyEmptyConfirmed: "n % 4 <> 0 AND n % 11 = 0",
+            bodyMetadataOversized: "n % 4 <> 0 AND n % 13 = 0"))
+        try queue.write { conn in
+            try conn.execute(sql: "UPDATE messageHeader SET isInInbox = (rowid / 4) % 4 = 0")
+            try conn.execute(sql: EarlierBodyQueueIndex.deferred.sql)
+        }
+        let sql = BodyQueueAdmission.accountWindowSQL
+        let unnamed = sql.replacingOccurrences(of: " INDEXED BY messageHeader_bodyWaiting", with: "")
+        #expect(unnamed != sql, "setup: the statement names its index")
+
+        func plan(_ sql: String, _ account: String, _ isInInbox: Bool) throws -> String {
+            try queue.read { conn in
+                try Row.fetchAll(conn, sql: "EXPLAIN QUERY PLAN " + sql, arguments: [account, isInInbox])
+                    .compactMap { $0["detail"] as String? }
+                    .joined(separator: " | ")
+            }
+        }
+        for statistics in Statistics.allCases {
+            try Self.apply(statistics, to: queue)
+            for account in accounts {
+                for isInInbox in [true, false] {
+                    let control = try plan(unnamed, account, isInInbox)
+                    #expect(control.contains("USING INDEX messageHeader_bodyRepopulateV2 "),
+                            "\(statistics.rawValue), setup: without the name the read must walk the earlier index, or this pins nothing: \(control)")
+                    let named = try plan(sql, account, isInInbox)
+                    #expect(named == "SEARCH messageHeader USING INDEX messageHeader_bodyWaiting (accountId=? AND isInInbox=?)",
+                            "\(statistics.rawValue), \(account), inbox \(isInInbox): \(named)")
+                }
+            }
+        }
+    }
+
     // MARK: - Same counts as the old statements
 
     @Test("Same counts as the old statements on an empty database and on one row in every flag combination")

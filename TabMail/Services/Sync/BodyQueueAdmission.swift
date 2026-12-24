@@ -30,9 +30,11 @@ enum BodyQueueAdmission {
             """,
         replaces: ["messageHeader_bodyRepopulateV2", "messageHeader_bodyRepopulate"])
 
-    /// One account's window. The index is named because SQLite does not always choose it, even with
-    /// statistics: when only one account had emails waiting, it walked another index and read 60 to 1,300 times
-    /// the pages. The four literals match the index's WHERE; SQLite does not match it against parameters.
+    /// One account's window. The index is named for a database that also holds one of the earlier indexes:
+    /// going back to an older version builds that one again, and SQLite then walked it, statistics or not, and
+    /// read 60 to 1,300 times the pages when only one account had emails waiting. Without the earlier ones it
+    /// chooses this index by itself. The four literals match the index's WHERE; SQLite does not match it
+    /// against parameters.
     static let accountWindowSQL = """
         SELECT id, accountId, folderPath, messageId, isInInbox, date
         FROM messageHeader INDEXED BY messageHeader_bodyWaiting

@@ -850,7 +850,7 @@ actor ActiveBodyQueue {
 
     /// The end of one batch, after its items are done. The last batch to end with no
     /// downloadable email waiting first reads the next window of waiting rows (`repopulateOnDrain`) and
-    /// only then gives up its batch count. A refill reads one window
+    /// only then gives up its batch count. A refill reads one window per account
     /// (`SyncConfig.bodyFetchRepopulateLimit`), so with more rows waiting the queue
     /// empties once per window; reading before the count drops keeps `isIdle` and
     /// `hasDownloadsLeft` from reporting the end while rows wait (#1400).

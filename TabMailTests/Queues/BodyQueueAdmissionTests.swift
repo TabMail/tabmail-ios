@@ -192,7 +192,10 @@ struct BodyQueueAdmissionTests {
         #expect(before.contains(EarlierBodyQueueIndex.v40) && !before.contains(BodyQueueAdmission.index.name), "setup: \(before.sorted())")
         #expect(before.contains(EarlierBodyQueueIndex.deferred.name) == (indexes == .earlierVersion), "setup: \(before.sorted())")
 
+        // The pool's readers have read with the earlier schema when the pass changes it.
+        for scope in Scope.allCases { #expect(try await fixture.pool.read { try scope.read($0) }.isEmpty) }
         #expect(await SyncEngine.runRefreshPlannerStatisticsIfStale(dbPool: dbPool, markerKey: key) == .refreshed)
+        for scope in Scope.allCases { #expect(try await fixture.pool.read { try scope.read($0) }.isEmpty) }
         let after = try await fixture.pool.read { try Self.indexNames($0) }
         #expect(after.contains(BodyQueueAdmission.index.name), "the new index is there: \(after.sorted())")
         #expect(after.isDisjoint(with: BodyQueueAdmission.index.replaces), "both earlier ones are gone: \(after.sorted())")

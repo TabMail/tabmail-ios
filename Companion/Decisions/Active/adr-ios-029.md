@@ -289,8 +289,12 @@ stopped leaves the earlier indexes and not the new one (`BodyQueueAdmissionTests
 **Rule 4 departed from.** The drop and the read's new shape are in one change: dropped later, both sets would be written on every
 new email for no reader, and the drop has to share the build's write in any case.
 
-**Named, although it is deferred (rule 8, and NEGATIVE CASE 3).** With the index and fresh statistics present, SQLite still walked an
-earlier index when only one account had emails waiting (1,434 ms instead of 3 ms at 525,000 emails, simulator), so the read names it. An index
+**Named, although it is deferred (rule 8, and NEGATIVE CASE 3).** As long as an earlier index is there too, SQLite walks
+that one when only one account has emails waiting, also with fresh statistics (1,434 ms instead of 3 ms at 525,000 emails, simulator).
+Without the earlier ones it chooses the new index by itself. Both can be there: going back to an older version builds
+`messageHeader_bodyRepopulateV2` again, and the next update finds the new index already built and drops nothing. That leftover costs a
+write per new email and nothing else, because the read names its index
+(`BackfillProgressCountTests.theBodyReadStaysOnItsIndexBesideAnEarlierOne`). An index
 named in an `INDEXED BY` was never deferred before, since SQLite answers a missing one with an error. This one may be: the read looks
 the index up first, in the same transaction, and runs `admissionSQL` while it is missing. A deferred index without such a second
 read still may not be named.
