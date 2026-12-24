@@ -651,6 +651,28 @@ struct AskBeforeSavingTests {
         #expect(saved().isEmpty)
     }
 
+    enum ContactAnswer: CaseIterable, Sendable { case accepted, declined, failed }
+
+    @Test("Only a contact the user let the assistant save counts as the assistant's", arguments: ContactAnswer.allCases, [true, false])
+    func assistantsContactIsNoted(answer: ContactAnswer, adding: Bool) async throws {
+        quiet()
+        let address = "kim-\(UUID().uuidString.lowercased())@example.com"
+        let sink = CardAnswerSink(accept: answer != .declined)
+        let email: [String: JSONValue] = ["email": .string(address)]
+        do {
+            if adding {
+                _ = try await contactTool(failing: answer == .failed).tool.execute(arguments: email, invocation: sink.invocation)
+            } else {
+                _ = try await editTool(failing: answer == .failed).tool.execute(
+                    arguments: email.merging(["contact_id": .string("contact-a")]) { $1 }, invocation: sink.invocation)
+            }
+        } catch is ToolDeclinedError {
+            #expect(answer == .declined)
+        }
+        #expect(sink.cards.count == 1)
+        #expect(AIContactSaves.shared.covers(id: "", emails: [address]) == (answer == .accepted))
+    }
+
     // MARK: - Web search
 
     /// `change_setting` for web search from `before` to `value`: the cards shown and the setting after.

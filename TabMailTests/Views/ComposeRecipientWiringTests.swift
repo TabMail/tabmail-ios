@@ -90,6 +90,53 @@ struct ComposeRecipientWiringTests {
         #expect(apply.lowerBound < save.lowerBound && save.lowerBound < fade.lowerBound)
     }
 
+    /// An AI edit's added recipients (ADR-IOS-130) are found from the draft before and after it and the
+    /// user's own words, under the fence that keeps Send out until the edit is done.
+    @Test("An AI edit names whom it added before Send is possible, and a removed one is named no more")
+    func aiEditNamesWhomItAdded() throws {
+        let text = try Self.source()
+        let start = try #require(text.range(of: "private func applyInlineEdit("))
+        let body = text[start.upperBound...]
+        let before = try #require(body.range(of: "let before = recipients setRecipients(recipients.applying(to: toDelta, cc: ccDelta, bcc: bccDelta)) let after = recipients "))
+        let find = try #require(body.range(of: "if after != before { let added = await AddedRecipients.find( in: after, since: .draft(before), words: ownWords.messages, contacts: UserContacts.load) addedRecipients = AddedRecipients.adding(added.named, to: addedRecipients, in: recipients)"))
+        let shown = try #require(body.range(of: "withAnimation(.easeOut(duration: 0.4)) {"))
+        #expect(before.lowerBound < find.lowerBound && find.lowerBound < shown.lowerBound)
+        #expect(text.contains(".onChange(of: recipients) { _, now in addedRecipients = AddedRecipients.stillHeld(addedRecipients, in: now) }"))
+        #expect(text.contains("composeOwnWords: ownWords,"))
+        let island = try Self.source("TabMail/Views/Inbox/DynamicIslandChatButton.swift")
+        #expect(island.contains("if anchor == nil { composeOwnWords?.said(instruction, in: nil) } else { composeOwnWords?.saidAgain(instruction, in: nil) }"))
+        #expect(island.contains("defer { composeAgentSendFence?.finishAgent() }"), "the fence ends after the draft's update")
+    }
+
+    @Test("The card starts with whom the agent added and the words that led to the draft; the chat tools read the user's contacts")
+    func cardStartsFromTheRequest() throws {
+        #expect(try Self.source().contains("if let addedByAI { addedRecipients = addedByAI.added.named shownInFull = addedByAI.added.shownInFull ownWords.start(with: addedByAI.ownWords) }"))
+        #expect(try Self.source("TabMail/Services/AI/Tools/ToolContext.swift").contains("self.deviceZoneOverride = nil self.contacts = UserContacts.load }"))
+    }
+
+    /// What a chat's agent turn counts as the user's words, and that both ways a turn runs carry them.
+    @Test("The agent's turns carry the user's own words, a tapped suggestion never among them")
+    func agentTurnsCarryOwnWords() throws {
+        let island = try Self.source("TabMail/Views/Inbox/DynamicIslandChatButton.swift")
+        #expect(island.contains("if rewound { session.ownWords.saidAgain(text, in: sid) } else if failed == nil { session.ownWords.said(text, isOwn: isOwnText && script == nil, in: sid) }"))
+        #expect(island.contains("let isOwnText = !fieldFill.mayHoldAIText"))
+        #expect(island.contains("sendAgentChat(text, isOwnText: isOwnText)"))
+        #expect(island.contains("fieldFill.apply(session.ownWords.wrote(text) ? .put(text) : .putSuggested(text))"))
+        #expect(Self.count("ownWords: session.ownWords)", in: island) == 2, "a send and a resume")
+    }
+
+    /// The assistant's own contacts never stand for the user's word, and contacts are read without asking for access.
+    @Test("Both contact tools note the contact they saved, and contacts are read only with access already given")
+    func assistantsContactsAreNoted() throws {
+        let add = try Self.source("TabMail/Services/AI/Tools/ContactAddTool.swift")
+        #expect(add.contains("try save(contact, addressbookId.isEmpty ? nil : addressbookId) AIContactSaves.shared.add(id: contact.identifier, emails: contact.emailAddresses.map { $0.value as String })"))
+        let edit = try Self.source("TabMail/Services/AI/Tools/ContactEditTool.swift")
+        #expect(edit.contains("try update(mutable) AIContactSaves.shared.add(id: mutable.identifier, emails: mutable.emailAddresses.map { $0.value as String })"))
+        let read = try Self.source("TabMail/Services/ContactSearchService.swift")
+        #expect(read.contains("switch CNContactStore.authorizationStatus(for: .contacts) { case .authorized, .limited: await readAll() default: [] }"))
+        #expect(read.contains("if let read = Self.contact(contact, saves: .shared) { contacts.append(read) }"))
+    }
+
     @Test("A reopened draft, a prefill and an AI edit fill each field from its own role")
     func fillsUseTheirRole() throws {
         let text = try Self.source()

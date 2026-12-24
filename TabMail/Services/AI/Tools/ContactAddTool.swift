@@ -94,6 +94,7 @@ struct ContactAddTool: AgentTool, Sendable {
 
         do {
             try save(contact, addressbookId.isEmpty ? nil : addressbookId)
+            AIContactSaves.shared.add(id: contact.identifier, emails: contact.emailAddresses.map { $0.value as String })
             let contactName = CNContactStoreHelper.displayName(contact)
             let contactEmail = CNContactStoreHelper.primaryEmail(contact)
             let containerId = savedBookId(contact.identifier) ?? ""

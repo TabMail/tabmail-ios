@@ -219,3 +219,12 @@ When Gmail/Graph change schemas, or a new RFC is relevant:
 1. Update the "verified YYYY-MM" date next to the affected section.
 2. Update any impacted fixture and cite the new URL / revised wording.
 3. Add a regression test if the schema change is a breaking one.
+
+---
+
+## Added recipients (`AddedRecipients/`)
+
+`added-recipients-cases.json` is shared with the Thunderbird add-on, byte for byte; each app's test pins its SHA-256, so
+a changed case is changed in both. Each case gives a draft's recipients before (`null`: a new email or a forward) and
+now, the user's own words and the contacts, and then the addresses the draft names as added, by field, or the one To
+recipient shown by address (`shownInFull`). `lines` holds the text of the line. Rule: ADR-IOS-130.

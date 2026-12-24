@@ -72,12 +72,16 @@ struct ToolContext: Sendable {
     /// host's zone) stands for a device whose zone changed between the card and the drain.
     var deviceZone: TimeZone { deviceZoneOverride ?? .current }
 
+    /// The user's contacts, for the recipients a draft names (`AddedRecipients`). Tests give their own.
+    let contacts: @Sendable () async -> [AddedRecipients.Contact]
+
     /// Production default: uses app singletons.
     init() {
         self.db = AppDatabase.rawPool
         self.translator = ChatIdTranslator.shared
         self.routerOverride = nil
         self.deviceZoneOverride = nil
+        self.contacts = UserContacts.load
     }
 
     /// Test injection: provide custom DB, translator, and (optionally) router and device zone.
@@ -87,11 +91,13 @@ struct ToolContext: Sendable {
         db: any DatabaseReader & Sendable,
         translator: any ChatIdTranslating,
         router: AgentToolRouter? = nil,
-        deviceZone: TimeZone? = nil
+        deviceZone: TimeZone? = nil,
+        contacts: @escaping @Sendable () async -> [AddedRecipients.Contact] = { [] }
     ) {
         self.db = db
         self.translator = translator
         self.routerOverride = router
         self.deviceZoneOverride = deviceZone
+        self.contacts = contacts
     }
 }

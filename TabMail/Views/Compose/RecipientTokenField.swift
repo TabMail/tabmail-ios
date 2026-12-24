@@ -16,6 +16,8 @@ struct RecipientTokenField: View {
     let searchResults: [ContactResult]
     let onFocus: () -> Void
     @Binding var revealedChipKey: String?
+    /// The address this field always shows whole (`AddedRecipients.shownInFull`).
+    var shownInFull: String?
 
     var body: some View {
         TokenField(
@@ -32,6 +34,7 @@ struct RecipientTokenField: View {
             onEditRejected: { index in set(recipients.editingRejected(at: index, in: role)) },
             canAddMore: { recipients.canAddMore },
             revealedChipKey: $revealedChipKey,
+            shownInFull: shownInFull,
             fieldKey: "\(role)")
     }
 

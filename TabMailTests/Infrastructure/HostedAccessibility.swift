@@ -153,6 +153,11 @@ enum HostedAccessibility {
         return element.accessibilityActivate()
     }
 
+    /// `activate`, of the first element that reads as `label`.
+    static func activate(labelled label: String, in view: UIView) -> Bool {
+        elements(under: view).first { $0.accessibilityLabel == label }?.accessibilityActivate() ?? false
+    }
+
     /// Performs the named action of the element `identifier` under `view`, as VoiceOver's actions
     /// rotor does. Returns whether the element and its action were found and the action ran.
     static func perform(_ action: String, on identifier: String, in view: UIView) -> Bool {
