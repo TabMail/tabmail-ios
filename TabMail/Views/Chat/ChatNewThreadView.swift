@@ -707,8 +707,8 @@ struct ChatNewThreadView: View {
         if case .refused(let message) = await model.saveInBackground() { saveRefusal = message }
     }
 
-    /// The screen opened: the draft is kept from eviction while the user writes it, as one open in
-    /// compose, and a reopened draft whose attachments could not be read says so at once.
+    /// The screen opened: the draft is marked open while the user writes it, as one open in compose,
+    /// so that maintenance keeps its chat turns, and a reopened draft whose attachments could not be read says so at once.
     private func opened() {
         guard !isOpen else { return }
         isOpen = true
@@ -719,7 +719,7 @@ struct ChatNewThreadView: View {
 
     /// The screen closed, by Back or any other way: the chat's session ends, the draft is saved
     /// when there is something to keep (after Back's save, nothing is left to keep) unless the user
-    /// chose to leave without saving, and only then is it given back to eviction. The screen is
+    /// chose to leave without saving, and only then is it marked closed. The screen is
     /// gone, so a refusal here is only logged.
     private func closed() {
         guard isOpen else { return }

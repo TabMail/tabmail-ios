@@ -2291,7 +2291,7 @@ struct ComposeView: View {
         if DebugModeManager.isLoggingEnabled() {
             BackgroundSyncLogger.logDebug("[ComposeView] onDisappear instance=\(instanceToken) draftId=\(draftId)")
         }
-        // PORT — this compose closed; drop its eviction guard (refcounted, so
+        // PORT — this compose closed; it is no longer marked open (refcounted, so
         // another registration of the same id stays protected; a reply or
         // forward whose per-email row the Outbox holds has a key of its own,
         // `ComposeDraftKey.resolve`). A
@@ -2338,8 +2338,8 @@ struct ComposeView: View {
             // a repeated appear keeps the key it has.
             draftId = Draft.draftKey(replyTo: ComposeDraftKey.parentKey(of: reply), isForward: isForward, newId: nil)
         }
-        // PORT — mark this compose OPEN so background maintenance (draft
-        // eviction, orphan compose-session cleanup) never deletes it or its
+        // PORT — mark this compose OPEN so background maintenance (the
+        // clean-up of chat turns without a draft) never deletes its
         // authored chat turns while it is on screen. Refcounted; balanced by
         // the `.onDisappear` unregister. Registered AFTER `draftId` is set
         // above. `draftId` is reassigned in one other place only, the key

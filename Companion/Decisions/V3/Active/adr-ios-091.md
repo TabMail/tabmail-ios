@@ -904,7 +904,8 @@ draft and ended.
 
 **Decision.** That clean-up is gone, not made safer: a draft goes when it is sent or discarded, as in
 Gmail. Supersedes the eviction rules above (rank 0 for an adopted draft, a reply kept while its original
-is in the Inbox). Nothing reads or writes `draft.lastTouchedSeq` any more; the column stays, because
+is in the Inbox) and ends the known limitation above that a trim could remove the kept draft row of an
+email waiting in the Outbox. Nothing reads or writes `draft.lastTouchedSeq` any more; the column stays, because
 v79 is released. The second job of the same function stays as `DraftStore.deleteOrphanedComposeSessions`,
 with its statements and its guard for open emails unchanged: it deletes the chat turns of emails that have
 no draft.

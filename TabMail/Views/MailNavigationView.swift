@@ -1506,7 +1506,7 @@ enum ServerDraftComposeLoader {
             return owner
         }
         // #217: no local owner, so this draft was written by another mail app (or
-        // this device's row was evicted). Take it over, then resolve again.
+        // this device has no row for it any more). Take it over, then resolve again.
         guard let address = try await AppDatabase.dbPool.read({ db in
             try ExternalDraftAdoption.adoptableAddress(
                 db: db, header: header, runtimeKind: runtimeKind)
