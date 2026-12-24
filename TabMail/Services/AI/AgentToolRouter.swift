@@ -455,6 +455,9 @@ final class AgentToolRouter {
         /// the continuation is set up so `awaitConfirmation` callers can hold a
         /// reference and mutate `failureReason` after the queued op fails.
         let responseState: ResponseState
+        /// Google's own question about this action. The card shows its text and its choices in place of the
+        /// app's two buttons.
+        let question: GoogleQuestion?
 
         init(
             action: ActionType,
@@ -464,7 +467,8 @@ final class AgentToolRouter {
             templates: [TemplateDetail],
             files: [FileDetail] = [],
             onRespond: @escaping @MainActor (Bool) -> Void,
-            responseState: ResponseState = ResponseState()
+            responseState: ResponseState = ResponseState(),
+            question: GoogleQuestion? = nil
         ) {
             self.action = action
             self.emails = emails
@@ -474,6 +478,7 @@ final class AgentToolRouter {
             self.files = files
             self.onRespond = onRespond
             self.responseState = responseState
+            self.question = question
         }
 
         @Observable @MainActor
@@ -485,6 +490,11 @@ final class AgentToolRouter {
             /// card's red/⚠ failure state. Nil until set; nil-on-accept means
             /// the action succeeded (or is still in flight under optimistic UI).
             var failureReason: String? = nil
+            /// The choice the user tapped under Google's question.
+            var choice: GoogleQuestion.Choice? = nil
+            /// What came of Google's question, set by the tool. The card says nothing of its own about
+            /// that: a tap is not yet a change.
+            var outcome: String? = nil
             /// Created from any isolation domain — the SwiftUI card observes
             /// it on MainActor, the tool mutates it via `await MainActor.run`.
             nonisolated init() {}
@@ -613,6 +623,38 @@ final class AgentToolRouter {
             await awaitConfirmationInternal(action: action, emails: [], contacts: [], calendarEvents: [], templates: [], files: files, via: sink)
         }
 
+        /// The user's tap on one of Google's choices. Only the first counts, and none on a closed card.
+        @MainActor
+        func choose(_ choice: GoogleQuestion.Choice) {
+            guard !responseState.responded else { return }
+            responseState.choice = choice
+            responseState.responded = true
+            onRespond(true)
+        }
+
+        /// Suspends the calling tool until the user answers Google's question about `action`. The choice is nil
+        /// when there was no answer (no chat, or the request was stopped); the card then closes.
+        static func askGoogle(
+            _ question: GoogleQuestion,
+            action: ActionType,
+            emails: [EmailDetail] = [],
+            calendarEvents: [CalendarEventDetail] = [],
+            via sink: (any AgentUISink)?
+        ) async -> (choice: GoogleQuestion.Choice?, state: ResponseState) {
+            let (answered, state) = await awaitConfirmationInternal(
+                action: action, emails: emails, contacts: [], calendarEvents: calendarEvents, templates: [],
+                question: question, via: sink)
+            return await MainActor.run {
+                guard answered else {
+                    state.responded = true
+                    state.choice = nil
+                    state.outcome = "Nothing was changed."
+                    return (nil, state)
+                }
+                return (state.choice, state)
+            }
+        }
+
         private static func awaitConfirmationInternal(
             action: ActionType,
             emails: [EmailDetail],
@@ -620,6 +662,7 @@ final class AgentToolRouter {
             calendarEvents: [CalendarEventDetail],
             templates: [TemplateDetail],
             files: [FileDetail] = [],
+            question: GoogleQuestion? = nil,
             via sink: (any AgentUISink)?
         ) async -> (accepted: Bool, state: ResponseState) {
             // Build the state up front so the caller's tuple carries the same
@@ -656,7 +699,8 @@ final class AgentToolRouter {
                         onRespond: { accepted in
                             guard_.resume(returning: accepted)
                         },
-                        responseState: state
+                        responseState: state,
+                        question: question
                     )
                     // Deliver to the invoking session's owned channel (ADR-IOS-053).
                     // Replaces the old global `AgentToolRouter.shared.pendingAction`

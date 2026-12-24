@@ -35,18 +35,67 @@ enum GoogleAssistantError: Error, Equatable {
     case refused(Int)
     /// The server answered that the tool failed. Nothing is known about why.
     case toolFailed
-    /// The server wants the user to confirm. Nothing was changed.
-    case confirmationNeeded
+    /// The server asked the user to confirm, and the user said no or gave no answer. Nothing was changed.
+    case declined
+    /// The server asked in a form the app can't show, or asked again after the answer. Nothing was changed.
+    case cannotAsk
     /// The answer can't be read, so what happened is not known.
     case unreadableAnswer
+}
+
+/// What Google wants the user to confirm before it carries out a call. It exists only if the app understands
+/// the whole form: one field with a title, and a name for every choice.
+struct GoogleQuestion: Equatable, Sendable {
+    struct Choice: Equatable, Sendable {
+        let id: String
+        let name: String
+    }
+
+    /// Google's Markdown text, with what is to be changed.
+    let message: String
+    let title: String
+    let choices: [Choice]
+
+    /// Google's name for the one request in its answer and for the one field in that.
+    static let key = "approval_choice"
+    /// Google's ID for "Don't allow".
+    static let declineId = "DENY_ONCE"
+
+    init?(_ requests: JSONValue?) {
+        guard let requests, let data = try? JSONEncoder().encode(requests),
+              let decoded = try? JSONDecoder().decode([String: Request].self, from: data), decoded.count == 1,
+              let params = decoded[Self.key]?.params, params.requestedSchema.properties.count == 1,
+              let field = params.requestedSchema.properties[Self.key],
+              !field.title.isEmpty, !field.enum.isEmpty, field.enum.count == field.enumNames.count,
+              Set(field.enum).count == field.enum.count, !field.enumNames.contains("") else { return nil }
+        message = params.message
+        title = field.title
+        choices = zip(field.enum, field.enumNames).map { Choice(id: $0, name: $1) }
+    }
+
+    private struct Request: Decodable {
+        let params: Params
+
+        struct Params: Decodable {
+            let message: String
+            let requestedSchema: Schema
+        }
+        struct Schema: Decodable { let properties: [String: Field] }
+        struct Field: Decodable {
+            let title: String
+            let `enum`: [String]
+            let enumNames: [String]
+        }
+    }
 }
 
 /// Calls a fixed list of tools on Google's two servers for assistants (Model Context Protocol, one POST per
 /// call), with the assistant's own sign-in only (`AccountManager.makeAssistantAccessor`).
 ///
 /// A call is sent once. It is never repeated after a broken connection or an error, because a change may
-/// have been made all the same; the caller looks first. The one exception is a 401: the server refused the
-/// token before it looked at the call.
+/// have been made all the same; the caller looks first. There are two exceptions. A 401: the server refused
+/// the token before it looked at the call. And a question of the server's: it has changed nothing yet, and the
+/// same call goes out once more with the user's answer.
 struct GoogleAssistantConnection: Sendable {
 
     /// Every tool the app can call. A name that is not here can't be sent.
@@ -93,9 +142,44 @@ struct GoogleAssistantConnection: Sendable {
     let accessToken: @Sendable (GoogleAssistantPermission, Bool) async throws -> String
     var session: URLSession = Self.session
 
-    /// The tool's result. `arguments` are the values of this one call.
-    func call(_ tool: Tool, arguments: [String: JSONValue]) async throws -> JSONValue {
-        let body = try JSONEncoder().encode(Request(params: .init(name: tool.rawValue, arguments: arguments)))
+    /// Shows Google's question to the user and returns the ID of the choice they tapped. Nil when they gave no
+    /// answer, or when the caller no longer wants the change; then nothing more is sent.
+    typealias Ask = @Sendable (GoogleQuestion) async -> String?
+
+    /// The tool's result. `arguments` are the values of this one call. A read can be asked about too: a
+    /// company can set that for its accounts.
+    func call(_ tool: Tool, arguments: [String: JSONValue], ask: Ask) async throws -> JSONValue {
+        var result = try await exchange(tool, id: 1, .init(name: tool.rawValue, arguments: arguments))
+        if result.asks {
+            guard let question = GoogleQuestion(result.inputRequests) else { throw GoogleAssistantError.cannotAsk }
+            let choice = await ask(question)
+            try Task.checkCancellation()
+            guard let choice, question.choices.contains(where: { $0.id == choice }) else {
+                throw GoogleAssistantError.declined
+            }
+            let answer = Request.Params(
+                name: tool.rawValue, arguments: arguments,
+                inputResponses: .dictionary([GoogleQuestion.key: .dictionary([
+                    "action": .string("accept"),
+                    "content": .dictionary([GoogleQuestion.key: .string(choice)]),
+                ])]),
+                requestState: result.requestState)
+            // A no is a no whatever comes back, or doesn't.
+            if choice == GoogleQuestion.declineId {
+                _ = try? await exchange(tool, id: 2, answer)
+                throw GoogleAssistantError.declined
+            }
+            result = try await exchange(tool, id: 2, answer)
+            if result.asks { throw GoogleAssistantError.cannotAsk }
+        }
+        if result.isError == true { throw GoogleAssistantError.toolFailed }
+        guard let value = result.value else { throw GoogleAssistantError.unreadableAnswer }
+        return value
+    }
+
+    /// The answer to a question is a request of its own, so it needs another `id` than the call it belongs to.
+    private func exchange(_ tool: Tool, id: Int, _ params: Request.Params) async throws -> Answer.ToolResult {
+        let body = try JSONEncoder().encode(Request(id: id, params: params))
         var result = try await send(tool, body: body, token: accessToken(tool.permission, false))
         if result.statusCode == 401 {
             result = try await send(tool, body: body, token: accessToken(tool.permission, true))
@@ -104,11 +188,11 @@ struct GoogleAssistantConnection: Sendable {
         guard let data = result.data else { throw GoogleAssistantError.refused(result.statusCode) }
         guard let answer = Self.answer(in: data) else { throw GoogleAssistantError.unreadableAnswer }
         if let error = answer.error { throw GoogleAssistantError.refused(error.code) }
-        guard let toolResult = answer.result else { throw GoogleAssistantError.unreadableAnswer }
-        if toolResult.resultType == "input_required" { throw GoogleAssistantError.confirmationNeeded }
-        if toolResult.isError == true { throw GoogleAssistantError.toolFailed }
-        guard let value = toolResult.value else { throw GoogleAssistantError.unreadableAnswer }
-        return value
+        // An older server names no kind. One the app doesn't know is no result: the change isn't reported as made, but it may have been.
+        guard let toolResult = answer.result, [nil, "complete", "input_required"].contains(toolResult.resultType) else {
+            throw GoogleAssistantError.unreadableAnswer
+        }
+        return toolResult
     }
 
     /// The three `M…` headers repeat what the body says; the server refuses a call where they differ.
@@ -129,13 +213,15 @@ struct GoogleAssistantConnection: Sendable {
     private struct Request: Encodable {
         static let method = "tools/call"
         let jsonrpc = "2.0"
-        let id = 1
+        let id: Int
         let method = Self.method
         let params: Params
 
         struct Params: Encodable {
             let name: String
             let arguments: [String: JSONValue]
+            var inputResponses: JSONValue?
+            var requestState: String?
             let _meta: JSONValue = .dictionary([
                 "io.modelcontextprotocol/protocolVersion": .string(GoogleAssistantConnection.protocolVersion),
                 "io.modelcontextprotocol/clientInfo": .dictionary([
@@ -161,6 +247,11 @@ struct GoogleAssistantConnection: Sendable {
             let isError: Bool?
             let structuredContent: JSONValue?
             let content: [Content]?
+            /// The question, and what the server wants back with the answer.
+            let inputRequests: JSONValue?
+            let requestState: String?
+
+            var asks: Bool { resultType == "input_required" }
 
             struct Content: Decodable { let text: String? }
 
