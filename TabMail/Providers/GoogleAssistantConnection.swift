@@ -63,6 +63,17 @@ struct GoogleQuestion: Equatable, Sendable {
     static let key = "approval_choice"
     /// Google's ID for "Don't allow".
     static let declineId = "DENY_ONCE"
+    static let allowOnceId = "ALLOW_ONCE"
+    /// "Always allow …", each for something else.
+    static let alwaysIds: Set = ["ALLOW_TOOL_ALWAYS", "ALLOW_RESOURCE_ALWAYS", "ALLOW_AUDIENCE_ALWAYS", "ALLOW_OWNER_ALWAYS"]
+
+    /// "Allow once", which stands out from the others. Nil when it or "Don't allow" is missing or a choice isn't
+    /// known: then no choice may stand out.
+    var mainChoice: Choice? {
+        guard choices.contains(where: { $0.id == Self.declineId }),
+              choices.allSatisfy({ [Self.allowOnceId, Self.declineId].contains($0.id) || Self.alwaysIds.contains($0.id) }) else { return nil }
+        return choices.first { $0.id == Self.allowOnceId }
+    }
 
     init?(_ requests: JSONValue?) {
         guard let requests, let data = try? JSONEncoder().encode(requests),

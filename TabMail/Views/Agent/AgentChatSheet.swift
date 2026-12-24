@@ -124,41 +124,103 @@ struct WarningBubble: View {
 
 // MARK: - Google's Question
 
-/// Google's own question about a change, inside the app's card: who is asking, its text, its title right above
-/// the buttons, and exactly its choices in its order and words, none of them highlighted.
+/// Google's own question about a change, inside the app's card: its text, its title right above the buttons, and
+/// exactly its choices in its words. The card's headline says that Google asks.
 struct GoogleQuestionView: View {
     let question: GoogleQuestion
+    /// Google's product that asks. VoiceOver names it before Google's text, which can quote a stranger's title or
+    /// email and must not sound like the app's own words; on the screen a line divides the two.
+    let product: String
+    let tint: Color
     let onChoose: (GoogleQuestion.Choice) -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("Google asks:")
-                .font(.caption)
-                .foregroundStyle(Theme.textSecondary)
-            Text(Self.formatted(question.message))
-                .font(.caption)
+            let text = Self.formatted(question.message)
+            Text(text)
+                .font(.footnote)
                 .foregroundStyle(Theme.textPrimary)
                 .fixedSize(horizontal: false, vertical: true)
+                .accessibilityLabel("From \(product): \(String(text.characters))")
             Text(question.title)
                 .font(.caption)
-                .fontWeight(.medium)
-                .foregroundStyle(Theme.textPrimary)
+                .foregroundStyle(Theme.textSecondary)
                 .fixedSize(horizontal: false, vertical: true)
-            ForEach(question.choices, id: \.id) { choice in
-                Button {
-                    onChoose(choice)
-                } label: {
-                    Text(choice.name)
-                        .font(.caption)
-                        .foregroundStyle(Theme.textPrimary)
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 8)
-                        .contentShape(RoundedRectangle(cornerRadius: 6))
-                        .overlay(RoundedRectangle(cornerRadius: 6).stroke(Theme.textSecondary.opacity(0.4), lineWidth: 1))
+            if let allow = question.mainChoice, question.choices.count == 2,
+               let decline = question.choices.first(where: { $0 != allow }) {
+                // Side by side as on the app's other cards; below each other where the names don't fit.
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 16) {
+                        Spacer(minLength: 0)
+                        button(decline, .plain)
+                        button(allow, .main)
+                    }
+                    VStack(alignment: .trailing, spacing: 8) {
+                        button(allow, .main)
+                        button(decline, .plain)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .trailing)
                 }
-                .buttonStyle(.plain)
+            } else {
+                // Every choice is a button of its own, in Google's order, with room between them: an "Always allow"
+                // lasts for months.
+                VStack(spacing: 12) {
+                    ForEach(question.choices, id: \.id) { choice in
+                        button(choice, Self.look(of: choice, in: question), isWide: true)
+                    }
+                }
+                .padding(.top, 4)
             }
         }
+    }
+
+    enum Look { case main, outlined, plain }
+
+    /// An "Always allow" is never the main button, and nothing is when a choice isn't known.
+    static func look(of choice: GoogleQuestion.Choice, in question: GoogleQuestion) -> Look {
+        guard let main = question.mainChoice else { return .outlined }
+        return choice == main ? .main : choice.id == GoogleQuestion.declineId ? .plain : .outlined
+    }
+
+    private func button(_ choice: GoogleQuestion.Choice, _ look: Look, isWide: Bool = false) -> some View {
+        Button {
+            onChoose(choice)
+        } label: {
+            Text(choice.name)
+                .font(.footnote)
+                .fontWeight(look == .main ? .semibold : .regular)
+                .foregroundStyle(look == .main ? .white : look == .plain ? Theme.textSecondary : Theme.textPrimary)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: isWide ? .infinity : nil)
+                .padding(.horizontal, look == .plain && !isWide ? 0 : 12)
+                .padding(.vertical, isWide ? 10 : 8)
+                .background(look == .main ? tint : .clear, in: RoundedRectangle(cornerRadius: 6))
+                .overlay {
+                    if look == .outlined {
+                        RoundedRectangle(cornerRadius: 6).stroke(Theme.textSecondary.opacity(0.4), lineWidth: 1)
+                    }
+                }
+                .contentShape(RoundedRectangle(cornerRadius: 6))
+        }
+        .buttonStyle(.plain)
+    }
+
+    /// Whether a line of Google's text is `name`, alone or after a label ("Subject: …"). A name Google shortened or
+    /// wrote in another way isn't found, and the app's own line then stays.
+    static func shows(_ name: String, in question: GoogleQuestion) -> Bool {
+        let name = comparable(name)
+        guard !name.isEmpty else { return false }
+        return String(formatted(question.message).characters).split(whereSeparator: \.isNewline).contains {
+            let line = comparable(String($0))
+            return line == name || line.hasSuffix(": \(name)")
+        }
+    }
+
+    /// Without the invisible marks and the wide "@" Google puts into addresses, and with single spaces.
+    private static func comparable(_ text: String) -> String {
+        let visible = text.precomposedStringWithCompatibilityMapping.unicodeScalars.filter { !$0.properties.isDefaultIgnorableCodePoint }
+        return String(String.UnicodeScalarView(visible)).split(whereSeparator: \.isWhitespace).joined(separator: " ")
     }
 
     /// Bold and line breaks only. The text can quote an event or an email of someone else's, so it opens no
@@ -182,6 +244,7 @@ struct GoogleQuestionView: View {
 /// Matches ComposeView's `suggestionBubble` styling with detail rows.
 struct ActionConfirmationCard: View {
     let confirmation: AgentToolRouter.ActionConfirmation
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     private var responded: Bool { confirmation.responseState.responded }
     private var accepted: Bool { confirmation.responseState.accepted }
@@ -278,6 +341,19 @@ struct ActionConfirmationCard: View {
         return "email"
     }
 
+    private var googleProduct: String { isCalendarAction ? "Google Calendar" : "Gmail" }
+
+    /// Google's question while it waits for the tap.
+    private var openQuestion: GoogleQuestion? { responded ? nil : confirmation.question }
+
+    /// Whether the card names the event or email itself. While Google's text does, it would stand there twice; after
+    /// the tap that text is gone.
+    var showsItems: Bool {
+        guard let question = openQuestion else { return true }
+        let names = isCalendarAction ? confirmation.calendarEvents.map(\.title) : confirmation.emails.map(\.subject)
+        return !names.allSatisfy { GoogleQuestionView.shows($0, in: question) }
+    }
+
     private var itemCount: Int {
         if confirmation.text != nil { return 1 }
         if confirmation.action == .attachmentOpen { return confirmation.files.count }
@@ -287,21 +363,75 @@ struct ActionConfirmationCard: View {
         return confirmation.emails.count
     }
 
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            // Header
-            HStack(spacing: 6) {
-                Image(systemName: actionIcon)
-                    .font(.caption)
-                    .foregroundStyle(responded ? Theme.textSecondary : accentColor)
-                Text(headerText)
+    /// Which of several items this card is about, and the way to end them all.
+    @ViewBuilder
+    private func place(_ step: AgentToolRouter.ActionConfirmation.Step) -> some View {
+        Text("\(step.number) of \(step.count)")
+            .font(.caption)
+            .foregroundStyle(Theme.textSecondary)
+        if !responded {
+            Button(action: confirmation.stop) {
+                Text("Stop")
                     .font(.caption)
                     .fontWeight(.medium)
+                    .foregroundStyle(Theme.accent)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Stop, ask about no more")
+        }
+    }
+
+    var body: some View {
+        let step = confirmation.step.flatMap { $0.count > 1 ? $0 : nil }
+        VStack(alignment: .leading, spacing: 8) {
+            // Header. While Google asks, that comes first and largest, then what it is about.
+            if openQuestion != nil {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Image(systemName: actionIcon)
+                        .foregroundStyle(accentColor)
+                        .accessibilityHidden(true)
+                    Text("\(googleProduct) asks for permission")
+                        .foregroundStyle(Theme.textPrimary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityAddTraits(.isHeader)
+                }
+                .font(.headline)
+            }
+            HStack(spacing: 6) {
+                if openQuestion == nil {
+                    Image(systemName: actionIcon)
+                        .font(.caption)
+                        .foregroundStyle(responded ? Theme.textSecondary : accentColor)
+                }
+                Text(headerText)
+                    .font(openQuestion == nil ? .caption : .subheadline)
+                    .fontWeight(openQuestion == nil ? .medium : .semibold)
                     .foregroundStyle(responded ? Theme.textSecondary : Theme.textPrimary)
+                    .fixedSize(horizontal: false, vertical: true)
+                if let step, !dynamicTypeSize.isAccessibilitySize {
+                    Spacer(minLength: 8)
+                    place(step)
+                }
+            }
+            // The largest letters leave no room for it beside that line.
+            if let step, dynamicTypeSize.isAccessibilitySize {
+                HStack(spacing: 16) { place(step) }
+            }
+
+            if openQuestion != nil {
+                ForEach(Array(confirmation.warnings.enumerated()), id: \.offset) { _, warning in
+                    Text(warning)
+                        .font(.subheadline)
+                        .foregroundStyle(Theme.textPrimary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
 
             // Detail rows
-            if let text = confirmation.text {
+            if !showsItems {
+                EmptyView()
+            } else if let text = confirmation.text {
                 textRow(text)
             } else if isCalendarAction {
                 VStack(spacing: 0) {
@@ -345,8 +475,9 @@ struct ActionConfirmationCard: View {
                 .clipShape(RoundedRectangle(cornerRadius: 6))
             }
 
-            if let question = confirmation.question, !responded {
-                GoogleQuestionView(question: question, onChoose: confirmation.choose)
+            if let question = openQuestion {
+                Divider()
+                GoogleQuestionView(question: question, product: googleProduct, tint: accentColor, onChoose: confirmation.choose)
             } else if responded {
                 // Result, or else the action buttons
                 if failed, let reason = failureReason {
@@ -411,7 +542,7 @@ struct ActionConfirmationCard: View {
         .clipShape(RoundedRectangle(cornerRadius: 10))
         .overlay(
             RoundedRectangle(cornerRadius: 10)
-                .stroke(accentColor.opacity(responded ? 0.1 : 0.2), lineWidth: 1)
+                .stroke(accentColor.opacity(responded ? 0.1 : openQuestion == nil ? 0.2 : 0.5), lineWidth: 1)
         )
     }
 
@@ -430,9 +561,13 @@ struct ActionConfirmationCard: View {
                 return "Cancelled"
             }
         }
-        return itemCount == 1
-            ? "\(actionVerb) this \(itemNoun)?"
-            : "\(actionVerb) \(itemCount) \(itemNoun)s?"
+        let what = confirmation.what ?? (itemCount == 1 ? "this \(itemNoun)" : "\(itemCount) \(itemNoun)s")
+        // Google's question: the tap alone says nothing about how it ended.
+        return switch confirmation.responseState.isMade {
+        case true?: "\(pastTenseVerb) \(what)"
+        case false?: "Not \(pastTenseVerb.lowercased())"
+        case nil: "\(actionVerb) \(what)?"
+        }
     }
 
     var resultText: String {
