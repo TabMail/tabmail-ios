@@ -358,7 +358,8 @@ struct AssistantCalendarSwitchTests {
         #expect(await manager.calendarProviders[account.id] is GoogleCalendarProvider)
         let assistant = await manager.assistantCalendars[account.id]
         #expect((assistant != nil) == !clientId.isEmpty)
-        if assistant != nil {
+        if let assistant {
+            #expect(assistant.provider.connection.calls.accountId == account.id, "its calls count for this account")
             #expect(await manager.calendar(ofChangeTo: account.id, neverWaits: true) is GoogleAssistantCalendarProvider)
         }
         // What an older version queued was confirmed for the account's own calendar.

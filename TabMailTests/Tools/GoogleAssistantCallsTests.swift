@@ -212,12 +212,21 @@ struct AssistantCalendarCallLimitTests {
 
     @Test("No tool sends anything, and the assistant hears why and until which day", arguments: Switch.Tool.allCases)
     func tools(_ tool: Switch.Tool) async throws {
+        try await Self.refuses(tool, calendar: "primary")
+    }
+
+    @Test("So it is for a change to an event whose calendar the app doesn't know", arguments: [Switch.Tool.edit, .delete, .deleteDates])
+    func unknownCalendar(_ tool: Switch.Tool) async throws {
+        try await Self.refuses(tool, calendar: nil)
+    }
+
+    private static func refuses(_ tool: Switch.Tool, calendar: String?) async throws {
         try await Switch.with("limit-\(tool)") { f in
             let calls = GoogleAssistantCalls(accountId: f.id)
             GoogleAssistantCallsTests.fill(calls)
             let until = try #require(calls.usedUpUntil(.calendar))
             Switch.confirm(f.chat)
-            let said = try await Switch.run(tool, f, chat: f.chat)
+            let said = try await Switch.run(tool, f, chat: f.chat, calendar: calendar)
             #expect(f.server.sent.isEmpty)
             #expect(await f.ownCalls.isEmpty, "never the account's own calendar instead")
             let reason = try #require(GoogleAssistantError.usedUp(.calendar, until: until).errorDescription)
@@ -226,6 +235,16 @@ struct AssistantCalendarCallLimitTests {
             if tool.isChange { #expect(said.contains("othing was changed"), "\(said)") }
             #expect(try await Self.nothingWaits(f))
         }
+    }
+
+    @Test("Only an event that may not be there is told as not found; any other reason is given")
+    func notRead() {
+        func said(_ error: (any Error)?) -> String { CalendarToolHelpers.eventNotRead(tool: "calendar_event_edit", eventId: "7", because: error) }
+        for error: (any Error)? in [GoogleAssistantError.toolFailed, GoogleCalendarError.eventNotFound, nil] {
+            #expect(said(error).contains("could not find event with id '7'"), "\(said(error))")
+        }
+        #expect(said(GoogleAssistantError.signInNeeded).contains("nothing was changed, because"))
+        #expect(!said(GoogleAssistantError.signInNeeded).contains("could not find"))
     }
 
     @Test("The user's tap under a question that is open still makes the change", arguments: [Switch.Tool.create, .edit, .delete])
