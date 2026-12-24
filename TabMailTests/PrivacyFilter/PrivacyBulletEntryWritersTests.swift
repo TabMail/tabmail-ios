@@ -12,7 +12,8 @@ import Testing
 ///
 /// THE PROPERTIES pinned here:
 ///  1. The knowledge-base tools, run by the chat loop on a flagged request, store the model's form with its entry.
-///  2. The knowledge-base refine keeps a stored bullet's entry and stores a new fact with its entry.
+///  2. The knowledge-base refine keeps a stored bullet's entry and stores a new fact with its entry. The refine and both
+///     action-rule writers never send, reword or delete a bullet whose entry this device lacks.
 ///  3. The extension's prompt mirror carries the entries, and the extension reads them back with the text.
 ///  4. A history entry keeps the entries: a restore brings a deleted bullet back with its entry, and the history reads
 ///     decoded; an entry recorded before entries were kept reads as written.
@@ -54,11 +55,11 @@ struct PrivacyBulletEntryWritersTests {
     }
 
     /// A knowledge-base bullet stored with the gate code's id and entry.
-    private func seedKB(_ tag: String) async -> PromptEditOutcome {
+    private func seedKB(_ tag: String, values: PrivacyValues = PrivacyValues([Self.gate])) async -> PromptEditOutcome {
         await store.edit("seed kb") { hold in
             try hold.editText(.kb) { current in
                 PrivacyEncodedText(text: current.text + "\n- \(tag) gate [CODE_k3m9q2x7wd]",
-                                   values: current.values.merging(PrivacyValues([Self.gate])))
+                                   values: current.values.merging(values))
             }
         }
     }
@@ -99,6 +100,19 @@ struct PrivacyBulletEntryWritersTests {
 
     // MARK: - 2. The knowledge-base refine
 
+    /// The knowledge-base refine, run on a chat holding the code.
+    private func refineKB(_ http: FakeHTTP.Scenario) async {
+        await withAIOn {
+            let service = KBRefinementService(backendClient: BackendClient(llmSession: http.session, isAIOff: { false }))
+            func turn(_ role: String) -> ChatTurn {
+                ChatTurn(id: ChatTurn.generateId(), timestamp: Date().timeIntervalSince1970 * 1000, role: role,
+                         content: Loop.codeText, userMessage: role == "user" ? Loop.codeText : nil, type: "normal", chars: 4,
+                         renderedContent: nil, sessionId: nil, remindersSnapshot: nil, emailContextJSON: nil, thinkingContent: nil, privacyValues: role == "user" ? nil : "[]")
+            }
+            await service.refineKB(sessionTurns: [turn("user"), turn("assistant"), turn("user"), turn("assistant"), turn("user"), turn("assistant")])
+        }
+    }
+
     @Test("The knowledge-base refine keeps a stored bullet's entry and stores a new fact as its id with its entry")
     func refineKeepsEntries() async throws {
         let restore = quiet()
@@ -109,15 +123,7 @@ struct PrivacyBulletEntryWritersTests {
         let sent = PromptStore.storedSnapshot(.kb).text
         let http = Caller.echoing { p in ["refined_kb": sent + "\n- \(tag) new code \(p)"] }
         defer { http.close() }
-        await withAIOn {
-            let service = KBRefinementService(backendClient: BackendClient(llmSession: http.session, isAIOff: { false }))
-            func turn(_ role: String) -> ChatTurn {
-                ChatTurn(id: ChatTurn.generateId(), timestamp: Date().timeIntervalSince1970 * 1000, role: role,
-                         content: Loop.codeText, userMessage: role == "user" ? Loop.codeText : nil, type: "normal", chars: 4,
-                         renderedContent: nil, sessionId: nil, remindersSnapshot: nil, emailContextJSON: nil, thinkingContent: nil, privacyValues: role == "user" ? nil : "[]")
-            }
-            await service.refineKB(sessionTurns: [turn("user"), turn("assistant"), turn("user"), turn("assistant"), turn("user"), turn("assistant")])
-        }
+        await refineKB(http)
         #expect(http.recordedCalls().count == 1)
         let kept = line(.kb, "\(tag) gate")
         #expect(kept.stored.contains("[CODE_k3m9q2x7wd]"), "the stored bullet keeps its id: \(kept.stored)")
@@ -126,6 +132,82 @@ struct PrivacyBulletEntryWritersTests {
         #expect(added.stored.contains("\(tag) new code [CODE_"), "the new fact is stored as its id: \(added.stored)")
         #expect(!added.stored.contains(Loop.code), "the new fact holds no value")
         #expect(added.shown.contains("\(tag) new code \(Loop.code)"), "and reads as the value: \(added.shown)")
+        await PromptStoreTestCleanup.remove(tag: tag, from: store)
+    }
+
+    /// The bullets shown in `section` whose text holds a marker: their texts and labels.
+    private struct ShownBullets: Equatable {
+        let texts: [String]
+        let labels: [BulletLabelKey]
+    }
+
+    private func bullets(_ section: PromptSection, _ marker: String) -> ShownBullets {
+        let shown = store.shown(section).filter { $0.text.contains(marker) }
+        return ShownBullets(texts: shown.map(\.text), labels: shown.flatMap(\.labels).map { BulletLabelKey($0) })
+    }
+
+    @Test("The knowledge-base refine never sends a bullet lacking its entry: the bullet keeps its text and label with no copy beside it, and the rest is refined")
+    func refineLeavesABulletLackingItsEntry() async throws {
+        let restore = quiet()
+        defer { restore() }
+        let tag = PromptStoreTestCleanup.tag()
+        #expect(await seedKB(tag, values: .empty) == .saved)
+        let before = bullets(.knowledgeBase, "\(tag) gate")
+        #expect(before.texts == ["\(tag) gate [CODE_k3m9q2x7wd]"], "control: the bullet is there")
+        // The model gives back every line exactly as it was sent, and one new fact.
+        let http = FakeHTTP.Scenario()
+        defer { http.close() }
+        http.register(path: "/completions/chat", method: "POST") { request in
+            let kb = Caller.message(request.body)?["current_user_kb_md"] as? String ?? ""
+            return Shot.finalEvent(["refined_kb": kb + "\n- \(tag) new fact"])
+        }
+        await refineKB(http)
+        #expect(http.recordedCalls().count == 1)
+        let sent = try #require(Caller.message(http.recordedCalls().first?.body)?["current_user_kb_md"] as? String)
+        #expect(!sent.contains("\(tag) gate"), "the bullet is not sent")
+        #expect(bullets(.knowledgeBase, "\(tag) gate") == before, "it keeps its text and label, with no copy")
+        #expect(bullets(.knowledgeBase, "\(tag) new fact").texts.count == 1, "the rest is refined")
+        await PromptStoreTestCleanup.remove(tag: tag, from: store)
+    }
+
+    @Test("An action rule lacking its entry is never sent to the compaction or to the rule refine, and keeps its text and label", arguments: [true, false])
+    func actionWritersLeaveARuleLackingItsEntry(compact: Bool) async throws {
+        let restore = quiet()
+        defer { restore() }
+        let tag = PromptStoreTestCleanup.tag()
+        let seeded = await store.edit("seed rules") { hold in
+            try hold.editText(.action) { current in
+                ActionPatchApplier.applyActionPatch(content: current.text, patchText: "ADD\ndelete\n\(tag) gate [CODE_k3m9q2x7wd]")
+                    .map { PrivacyEncodedText(text: $0, values: current.values) }
+            }
+        }
+        #expect(seeded == .saved)
+        #expect(await store.edit("seed rule") { try $0.addBullet("\(tag) newsletters", to: .deleteRules) } == .saved)
+        let before = bullets(.deleteRules, "\(tag) gate")
+        #expect(before.texts.count == 1, "control: the rule is there")
+        // The model merges away the gate rule when it is sent one, and the newsletters rule otherwise.
+        let http = FakeHTTP.Scenario()
+        defer { http.close() }
+        http.register(path: "/completions/chat", method: "POST") { request in
+            let rules = Caller.message(request.body)?["current_user_action_md"] as? String ?? ""
+            let gate = rules.split(separator: "\n").first { $0.contains("\(tag) gate") }
+            let rule = gate.map { String($0.dropFirst(2)) } ?? "\(tag) newsletters"
+            let patch = try! JSONSerialization.data(withJSONObject: ["patch": "DEL\ndelete\n\(rule)", "reason": "merged"])
+            return Shot.finalEvent(["assistant": String(decoding: patch, as: UTF8.self)])
+        }
+        await withAIOn {
+            if compact {
+                _ = await Caller.service(http).compactActionRulesNow()
+            } else if case .read(let capture) = await store.readBeforeAI(.action, "action-rule refine") {
+                await Caller.service(http).autoUpdateUserPromptOnTag(
+                    subject: "Weekly news", from: "news@example.com", summaryBlurb: "News", summaryTodos: "", summaryValues: .empty,
+                    originalAction: "none", userManualTag: "delete", actionCapture: capture, emailBody: nil)
+            }
+        }
+        #expect(http.recordedCalls().count == 1)
+        #expect(!Caller.sentText(http).contains("\(tag) gate"), "the rule is not sent")
+        #expect(bullets(.deleteRules, "\(tag) gate") == before, "it keeps its text and label")
+        #expect(bullets(.deleteRules, "\(tag) newsletters").texts.isEmpty, "the rest is compacted")
         await PromptStoreTestCleanup.remove(tag: tag, from: store)
     }
 

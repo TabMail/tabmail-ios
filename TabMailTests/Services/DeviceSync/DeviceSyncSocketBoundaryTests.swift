@@ -181,7 +181,7 @@ struct DeviceSyncSocketBoundaryTests {
         if let failure { throw failure }
     }
 
-    @Test("Sync Now on a connected device sends all three bullet fields, as on connect (DS-NO-REQUEST)")
+    @Test("Sync Now on a connected device sends all three bullet fields, as on connect, after the ask of a field lacking an entry (DS-NO-REQUEST, DS-ENTRIES-ASK)")
     func syncNowSendsTheBulletFields() async throws {
         let defaults = UserDefaults.standard
         let savedAuto = defaults.object(forKey: "device_sync_auto_enabled")
@@ -189,6 +189,9 @@ struct DeviceSyncSocketBoundaryTests {
         let sync = DeviceSyncService.shared
         defaults.set(false, forKey: "device_sync_auto_enabled")
         sync.disconnect()
+        let store = PromptStore.shared
+        let tag = PromptStoreTestCleanup.tag()
+        #expect(await store.edit("seed") { try $0.addBullet("\(tag) gate [CODE_k3m9q2x7wd]", to: .knowledgeBase) } == .saved)
         let server = try LoopbackWebSocketServer()
         let session = URLSession(configuration: .ephemeral)
         var failure: Error?
@@ -211,16 +214,27 @@ struct DeviceSyncSocketBoundaryTests {
                 }
                 return Set(server.bulletFields)
             }
+            /// The knowledge base goes first: an ask that lists and has seen nothing, then its state.
+            func expectAskThenState(_ when: Comment) {
+                let sent = server.messages(ofType: "bullet_state").filter { $0["field"] as? String == "kb" }
+                #expect(sent.count >= 2, when)
+                #expect((sent.first?["bullets"] as? [Any])?.isEmpty == true, when)
+                #expect((sent.first?["seen"] as? [String: Any])?.isEmpty == true, when)
+                #expect((sent.dropFirst().first?["bullets"] as? [Any])?.isEmpty == false, when)
+            }
             #expect(try await fieldsSent() == ["kb", "composition", "action"], "on connect")
+            expectAskThenState("on connect")
             server.forgetReceived()
             sync.syncNow()
             #expect(try await fieldsSent() == ["kb", "composition", "action"], "Sync Now")
+            expectAskThenState("Sync Now")
         } catch {
             failure = error
         }
         sync.disconnect()
         session.invalidateAndCancel()
         server.stop()
+        await PromptStoreTestCleanup.remove(tag: tag, from: store)
         if let failure { throw failure }
     }
 

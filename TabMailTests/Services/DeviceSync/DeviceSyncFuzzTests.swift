@@ -17,7 +17,11 @@ import Testing
 //   checked at every step; at the end every label still held somewhere is held everywhere.
 // - I2 (convergence): connected and settled, every device holds the same labels.
 // - I3 (bounded messages): each message's `seen` names every bullet it carries and, besides them, only
-//   those of the last snapshot the sender merged (DS-SEEN-OUT), and settling ends.
+//   those of the last snapshot the sender merged (DS-SEEN-OUT), and settling ends. Only a device lacking
+//   an entry sends the message that names nothing (DS-ENTRIES-ASK).
+// - I4 (entries): some texts hold an id with its entry, and some devices lose their entries, as an app
+//   version that kept none leaves them. Once settled, a label any device held with its entry has it everywhere, also
+//   when one device lost its entries and nothing else differs.
 //
 // A failure names its seed and step; the DEVICE_SYNC_FUZZ_SEEDS environment variable runs more seeds.
 
@@ -27,6 +31,10 @@ private let maxDevices = 6
 /// More deliveries than settling ever needs: messages that never stop (I3).
 private let maxDeliveries = 50_000
 private let words = ["alpha", "beta", "gamma", "delta", "epsilon", "zeta", "eta", "theta", "iota", "kappa", "lambda", "mu"]
+/// Texts holding an id, each with its entry.
+private let hidden = [("a1b2c3d4e5", "482193"), ("k3m9q2x7wd", "731904")].map { id, value in
+    (text: "code [CODE_\(id)]", values: PrivacyValues([PrivacyValue(kind: "CODE", id: id, value: value)]))
+}
 private let future = "2099-01-01T00:00:00.000Z"
 
 /// A seeded generator (mulberry32): the same seed, the same run.
@@ -134,6 +142,7 @@ private final class Fuzz {
             violations.append("\(from) sent a message the test can't read")
             return
         }
+        if seen.isEmpty, (message["bullets"] as? [Any])?.isEmpty == true, device.state(field).bullets.contains(where: Bullets.lacksEntry) { return }
         let own = Set(device.state(field).bullets.map(\.name))
         let last = merged["\(from)|\(field.rawValue)"] ?? []
         let extra = seen.keys.filter { !own.contains($0) && !last.contains($0) }.sorted()
@@ -342,6 +351,23 @@ private final class Fuzz {
             device.disconnect()
             return false
         }
+        if roll < 0.55 {
+            // An app version that keeps no entries ran on the device.
+            log.append("\(device.id) loses its entries")
+            reads[device.id] = nil
+            forgetMerged(device)
+            device.disconnect()
+            _ = device.store.dropEntries()
+            device.restart()
+            return false
+        }
+        if roll < 0.58 {
+            guard let item = pick(hidden) else { return false }
+            let section = section(field)
+            log.append("\(device.id) add \(field.rawValue)/\(section) \(item.text)")
+            device.add(field, section, item.text, values: item.values)
+            return false
+        }
         if roll < 0.65 {
             let section = section(field)
             let text = text()
@@ -460,11 +486,42 @@ private final class Fuzz {
         return false
     }
 
+    /// The labels a device holds with every entry of an id in their text.
+    func readable() -> Set<String> {
+        var labels = Set<String>()
+        for device in devices {
+            for field in BulletField.allCases {
+                for bullet in device.state(field).bullets where !bullet.values.isEmpty && !Bullets.lacksEntry(bullet) { labels.insert(key(field, bullet)) }
+            }
+        }
+        return labels
+    }
+
     /// Every device connected afresh, and everything delivered (I3).
     func settle() throws {
         for device in devices { device.store.failNext = false }
         for device in devices { device.disconnect() }
         for device in devices { device.connect() }
+        try deliverAll()
+    }
+
+    /// Settled, one device loses its entries and connects again by itself: every label is the same everywhere, so only
+    /// its ask brings them back (DS-ENTRIES-ASK). Returns how many of its bullets lost one.
+    func loseEntriesOnceSettled() throws -> Int {
+        let device = pick(devices)!
+        log.append("settled, \(device.id) loses its entries")
+        reads[device.id] = nil
+        forgetMerged(device)
+        device.disconnect()
+        _ = device.store.dropEntries()
+        device.restart()
+        let lost = BulletField.allCases.reduce(0) { $0 + device.state($1).bullets.filter(Bullets.lacksEntry).count }
+        device.connect()
+        try deliverAll()
+        return lost
+    }
+
+    private func deliverAll() throws {
         var deliveries = 0
         while let entry = relay.pending.first {
             try autoreleasepool { try deliver(entry.snapshot.id, to: entry.to, part: entry.part) }
@@ -485,10 +542,13 @@ struct DeviceSyncFuzzTests {
         #expect(seeds > 0)
         // The run never returns to a run loop, so nothing drains the autorelease pool: each seed and each
         // step drains its own, or the objects every JSONSerialization read leaves pile up for the whole run.
-        for seed in 1...seeds { try autoreleasepool { try run(seed) } }
+        var lost = 0
+        for seed in 1...seeds { try autoreleasepool { lost += try run(seed) } }
+        #expect(lost > 0, "control: a settled device lost an entry")
     }
 
-    private func run(_ seed: Int) throws {
+    /// Returns how many entries were lost once settled.
+    private func run(_ seed: Int) throws -> Int {
         let fuzz = Fuzz(seed: seed)
         defer { fuzz.dispose() }
         func fail(_ message: String) -> DeviceSyncTestError {
@@ -512,6 +572,7 @@ struct DeviceSyncFuzzTests {
             }
         }
         let bullets = fuzz.bulletsHeld()
+        let readable = fuzz.readable()
         do { try fuzz.settle() } catch { throw fail("settling: \(error)") }
         if !fuzz.violations.isEmpty { throw fail("settling: \(fuzz.violations.joined(separator: "; "))") }
         let after = fuzz.held()
@@ -525,6 +586,22 @@ struct DeviceSyncFuzzTests {
                 if case .oversize = device.prompts.engine.outgoing(field) { throw fail("\(device.id) held \(field.rawValue) back as oversize") }
             }
         }
+        // I4: a label any device held with its entry has it on every device.
+        func checkEntries(_ readable: Set<String>) throws {
+            for device in fuzz.devices {
+                for field in BulletField.allCases {
+                    for bullet in device.state(field).bullets where readable.contains(key(field, bullet)) && Bullets.lacksEntry(bullet) {
+                        throw fail("I4: \(device.id) lacks the entry of \"\(bullet.text)\" (\(key(field, bullet)))")
+                    }
+                }
+            }
+        }
+        try checkEntries(readable)
+        let settled = fuzz.readable()
+        let lost: Int
+        do { lost = try fuzz.loseEntriesOnceSettled() } catch { throw fail("losing entries once settled: \(error)") }
+        if !fuzz.violations.isEmpty { throw fail("losing entries once settled: \(fuzz.violations.joined(separator: "; "))") }
+        try checkEntries(settled)
         // I2: every device holds the same labels.
         for field in BulletField.allCases {
             let first = fuzz.devices.first.map { $0.state(field).bullets.map { key(field, $0) }.sorted() } ?? []
@@ -533,5 +610,6 @@ struct DeviceSyncFuzzTests {
                 if labels != first { throw fail("I2: \(device.id)'s \(field.rawValue) \(labels) differs from A's \(first)") }
             }
         }
+        return lost
     }
 }

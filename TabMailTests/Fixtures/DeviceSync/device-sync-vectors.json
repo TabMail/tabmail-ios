@@ -9624,6 +9624,571 @@
           }
         }
       ]
+    },
+    {
+      "id": "entries-asked-for-on-connect",
+      "rules": [
+        "DS-ENTRIES-ASK",
+        "DS-VALUES",
+        "DS-SEND"
+      ],
+      "fields": [
+        "kb"
+      ],
+      "note": "A device holding an id without its entry sends an empty snapshot with nothing seen just before the field's own: a device with the entry answers with its full state. Once it has the entry it asks no more.",
+      "devices": [
+        {
+          "id": "A",
+          "init": "empty"
+        },
+        {
+          "id": "B",
+          "init": {
+            "state": {
+              "kb": {
+                "bullets": [
+                  [
+                    "",
+                    "Code [CODE_a1b2c3d4e5]",
+                    "0000000100000001",
+                    1
+                  ]
+                ],
+                "seen": {
+                  "0000000100000001": 1
+                }
+              }
+            }
+          }
+        }
+      ],
+      "steps": [
+        {
+          "op": "add",
+          "device": "A",
+          "field": "kb",
+          "section": "",
+          "text": "Code [CODE_a1b2c3d4e5]",
+          "values": [
+            {
+              "kind": "CODE",
+              "id": "a1b2c3d4e5",
+              "value": "482193"
+            }
+          ]
+        },
+        {
+          "op": "connect",
+          "device": "A"
+        },
+        {
+          "op": "quiesce"
+        },
+        {
+          "op": "connect",
+          "device": "B"
+        },
+        {
+          "op": "quiesce"
+        },
+        {
+          "op": "expect",
+          "device": "B",
+          "field": "kb",
+          "live": [
+            [
+              "",
+              "Code [CODE_a1b2c3d4e5]",
+              "0000000100000001",
+              1,
+              [
+                {
+                  "kind": "CODE",
+                  "id": "a1b2c3d4e5",
+                  "value": "482193"
+                }
+              ]
+            ]
+          ],
+          "seen": {
+            "0000000100000001": 1
+          }
+        },
+        {
+          "op": "expect",
+          "device": "A",
+          "field": "kb",
+          "live": [
+            [
+              "",
+              "Code [CODE_a1b2c3d4e5]",
+              "0000000100000001",
+              1,
+              [
+                {
+                  "kind": "CODE",
+                  "id": "a1b2c3d4e5",
+                  "value": "482193"
+                }
+              ]
+            ]
+          ],
+          "seen": {
+            "0000000100000001": 1
+          }
+        },
+        {
+          "op": "expect_sent",
+          "device": "A",
+          "field": "kb",
+          "count": 2
+        },
+        {
+          "op": "expect_sent",
+          "device": "B",
+          "field": "kb",
+          "count": 2
+        },
+        {
+          "op": "expect_quiet"
+        },
+        {
+          "op": "disconnect",
+          "device": "B"
+        },
+        {
+          "op": "connect",
+          "device": "B"
+        },
+        {
+          "op": "quiesce"
+        },
+        {
+          "op": "expect_sent",
+          "device": "A",
+          "field": "kb",
+          "count": 2
+        },
+        {
+          "op": "expect_sent",
+          "device": "B",
+          "field": "kb",
+          "count": 3
+        },
+        {
+          "op": "expect_quiet"
+        }
+      ]
+    },
+    {
+      "id": "entries-not-asked-for-when-none-is-missing",
+      "rules": [
+        "DS-ENTRIES-ASK",
+        "DS-VALUES",
+        "DS-SEND"
+      ],
+      "fields": [
+        "kb"
+      ],
+      "note": "A device whose ids all have their entries sends its state and nothing else.",
+      "devices": [
+        {
+          "id": "A",
+          "init": "empty"
+        },
+        {
+          "id": "B",
+          "init": "empty"
+        }
+      ],
+      "steps": [
+        {
+          "op": "add",
+          "device": "A",
+          "field": "kb",
+          "section": "",
+          "text": "Code [CODE_a1b2c3d4e5]",
+          "values": [
+            {
+              "kind": "CODE",
+              "id": "a1b2c3d4e5",
+              "value": "482193"
+            }
+          ]
+        },
+        {
+          "op": "add",
+          "device": "A",
+          "field": "kb",
+          "section": "",
+          "text": "plain"
+        },
+        {
+          "op": "connect",
+          "device": "A"
+        },
+        {
+          "op": "expect_sent",
+          "device": "A",
+          "field": "kb",
+          "count": 1
+        },
+        {
+          "op": "connect",
+          "device": "B"
+        },
+        {
+          "op": "expect_sent",
+          "device": "B",
+          "field": "kb",
+          "count": 1
+        },
+        {
+          "op": "quiesce"
+        },
+        {
+          "op": "expect_quiet"
+        },
+        {
+          "op": "disconnect",
+          "device": "A"
+        },
+        {
+          "op": "connect",
+          "device": "A"
+        },
+        {
+          "op": "expect_sent",
+          "device": "A",
+          "field": "kb",
+          "count": 3
+        },
+        {
+          "op": "quiesce"
+        },
+        {
+          "op": "expect_sent",
+          "device": "B",
+          "field": "kb",
+          "count": 2
+        },
+        {
+          "op": "expect_quiet"
+        }
+      ]
+    },
+    {
+      "id": "entries-asked-for-that-no-device-has",
+      "rules": [
+        "DS-ENTRIES-ASK",
+        "DS-VALUES",
+        "DS-SEND"
+      ],
+      "fields": [
+        "kb"
+      ],
+      "note": "Asked for on each connect and answered once, without the entry: nothing changes and the devices go quiet.",
+      "devices": [
+        {
+          "id": "A",
+          "init": {
+            "state": {
+              "kb": {
+                "bullets": [
+                  [
+                    "",
+                    "Code [CODE_a1b2c3d4e5]",
+                    "0000000100000001",
+                    1
+                  ]
+                ],
+                "seen": {
+                  "0000000100000001": 1
+                }
+              }
+            }
+          }
+        },
+        {
+          "id": "B",
+          "init": {
+            "state": {
+              "kb": {
+                "bullets": [
+                  [
+                    "",
+                    "Code [CODE_a1b2c3d4e5]",
+                    "0000000100000001",
+                    1
+                  ]
+                ],
+                "seen": {
+                  "0000000100000001": 1
+                }
+              }
+            }
+          }
+        }
+      ],
+      "steps": [
+        {
+          "op": "connect",
+          "device": "A"
+        },
+        {
+          "op": "expect_sent",
+          "device": "A",
+          "field": "kb",
+          "count": 2
+        },
+        {
+          "op": "connect",
+          "device": "B"
+        },
+        {
+          "op": "expect_sent",
+          "device": "B",
+          "field": "kb",
+          "count": 2
+        },
+        {
+          "op": "quiesce"
+        },
+        {
+          "op": "expect",
+          "device": "A",
+          "field": "kb",
+          "live": [
+            [
+              "",
+              "Code [CODE_a1b2c3d4e5]",
+              "0000000100000001",
+              1
+            ]
+          ],
+          "seen": {
+            "0000000100000001": 1
+          }
+        },
+        {
+          "op": "expect",
+          "device": "B",
+          "field": "kb",
+          "live": [
+            [
+              "",
+              "Code [CODE_a1b2c3d4e5]",
+              "0000000100000001",
+              1
+            ]
+          ],
+          "seen": {
+            "0000000100000001": 1
+          }
+        },
+        {
+          "op": "expect_sent",
+          "device": "A",
+          "field": "kb",
+          "count": 3
+        },
+        {
+          "op": "expect_sent",
+          "device": "B",
+          "field": "kb",
+          "count": 2
+        },
+        {
+          "op": "expect_quiet"
+        }
+      ]
+    },
+    {
+      "id": "entries-ask-deletes-and-brings-back-nothing",
+      "rules": [
+        "DS-ENTRIES-ASK",
+        "DS-VALUES",
+        "DS-SEND",
+        "DS-MERGE-1",
+        "DS-MERGE-2"
+      ],
+      "fields": [
+        "kb"
+      ],
+      "note": "The ask names nothing as seen, so the device answering deletes nothing for it; a bullet deleted there meanwhile stays deleted, and one added on the asking device arrives.",
+      "devices": [
+        {
+          "id": "A",
+          "init": "empty"
+        },
+        {
+          "id": "B",
+          "init": {
+            "state": {
+              "kb": {
+                "bullets": [
+                  [
+                    "",
+                    "Code [CODE_a1b2c3d4e5]",
+                    "0000000100000001",
+                    1
+                  ],
+                  [
+                    "",
+                    "Old",
+                    "0000000100000001",
+                    2
+                  ],
+                  [
+                    "",
+                    "Mine",
+                    "ffffffff00000001",
+                    1
+                  ]
+                ],
+                "seen": {
+                  "0000000100000001": 2,
+                  "ffffffff00000001": 1
+                }
+              }
+            }
+          }
+        }
+      ],
+      "steps": [
+        {
+          "op": "add",
+          "device": "A",
+          "field": "kb",
+          "section": "",
+          "text": "Code [CODE_a1b2c3d4e5]",
+          "values": [
+            {
+              "kind": "CODE",
+              "id": "a1b2c3d4e5",
+              "value": "482193"
+            }
+          ]
+        },
+        {
+          "op": "add",
+          "device": "A",
+          "field": "kb",
+          "section": "",
+          "text": "Old"
+        },
+        {
+          "op": "delete",
+          "device": "A",
+          "field": "kb",
+          "section": "",
+          "text": "Old"
+        },
+        {
+          "op": "connect",
+          "device": "A"
+        },
+        {
+          "op": "quiesce"
+        },
+        {
+          "op": "connect",
+          "device": "B"
+        },
+        {
+          "op": "deliver",
+          "msg": "B:kb#1"
+        },
+        {
+          "op": "expect",
+          "device": "A",
+          "field": "kb",
+          "live": [
+            [
+              "",
+              "Code [CODE_a1b2c3d4e5]",
+              "0000000100000001",
+              1,
+              [
+                {
+                  "kind": "CODE",
+                  "id": "a1b2c3d4e5",
+                  "value": "482193"
+                }
+              ]
+            ]
+          ],
+          "seen": {
+            "0000000100000001": 2
+          }
+        },
+        {
+          "op": "quiesce"
+        },
+        {
+          "op": "expect",
+          "device": "A",
+          "field": "kb",
+          "live": [
+            [
+              "",
+              "Code [CODE_a1b2c3d4e5]",
+              "0000000100000001",
+              1,
+              [
+                {
+                  "kind": "CODE",
+                  "id": "a1b2c3d4e5",
+                  "value": "482193"
+                }
+              ]
+            ],
+            [
+              "",
+              "Mine",
+              "ffffffff00000001",
+              1
+            ]
+          ],
+          "seen": {
+            "0000000100000001": 2,
+            "ffffffff00000001": 1
+          }
+        },
+        {
+          "op": "expect",
+          "device": "B",
+          "field": "kb",
+          "live": [
+            [
+              "",
+              "Code [CODE_a1b2c3d4e5]",
+              "0000000100000001",
+              1,
+              [
+                {
+                  "kind": "CODE",
+                  "id": "a1b2c3d4e5",
+                  "value": "482193"
+                }
+              ]
+            ],
+            [
+              "",
+              "Mine",
+              "ffffffff00000001",
+              1
+            ]
+          ],
+          "seen": {
+            "0000000100000001": 2,
+            "ffffffff00000001": 1
+          }
+        },
+        {
+          "op": "expect_quiet"
+        }
+      ]
     }
   ],
   "privacyKey": {

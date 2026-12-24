@@ -3655,7 +3655,7 @@ private var collapseQuotesJS: String {
             // Patterns from EmailFilter.quoteAttributionPatterns (single source of truth)
             \(EmailFilter.quoteAttributionPatternsAsJS())
             // "On ..." (multi-line: next line ends with "wrote:")
-            if (/^On\\s+.+$/i.test(trimmed) && i + 1 < lines.length) {
+            if (/^On\\s.+$/i.test(trimmed) && i + 1 < lines.length) {
                 var nextLine = lines[i + 1].trim();
                 _log('[QuoteDetect] On... candidate at line ' + i + ': len=' + trimmed.length + ' | next len=' + (nextLine || '').length);
                 if (/wrote:\\s*$/i.test(nextLine)) {
@@ -3677,7 +3677,7 @@ private var collapseQuotesJS: String {
                 var joined = trimmed + ' ' + lines[i + 1].trim();
                 var nextTrimmed = lines[i + 1].trim();
                 // Chinese Gmail: "Name <email> 于2026年3月17日周二 01:16写道："
-                var _cnRe = /^.+\\u4E8E.+\\u5199\\u9053[\\uFF1A:]\\s*$/;
+                var _cnRe = /^.[^\\u4E8E\\r\\n\\u2028\\u2029]*\\u4E8E.+\\u5199\\u9053[\\uFF1A:]\\s*$/;
                 if (_cnRe.test(joined) && !_cnRe.test(nextTrimmed)) {
                     boundaryLine = i;
                     _log('[QuoteDetect] MATCH multi-line Chinese attribution at lines ' + i + '-' + (i+1) + ', boundaryLine=' + boundaryLine);
@@ -3691,17 +3691,17 @@ private var collapseQuotesJS: String {
                     break;
                 }
                 // Generic "wrote:" across line break
-                var _wrRe = /^.+\\s+wrote:\\s*$/i;
+                var _wrRe = /^.+\\swrote:\\s*$/i;
                 if (_wrRe.test(joined) && !_wrRe.test(nextTrimmed)) {
                     boundaryLine = i;
                     _log('[QuoteDetect] MATCH multi-line generic wrote: at lines ' + i + '-' + (i+1) + ', boundaryLine=' + boundaryLine);
                     break;
                 }
                 // French/German/Spanish/Portuguese across line break
-                var _frRe = /^Le\\s+.+\\s+a\\s+.+crit\\s*:\\s*$/i;
-                var _deRe = /^Am\\s+.+\\s+schrieb\\s+.+:\\s*$/i;
-                var _esRe = /^El\\s+.+\\s+escribi.+:\\s*$/i;
-                var _ptRe = /^Em\\s+.+\\s+escreveu\\s*:\\s*$/i;
+                var _frRe = /^Le\\s(?=.*crit\\s*:\\s*$).+\\sa\\s.+crit\\s*:\\s*$/i;
+                var _deRe = /^Am\\s(?=.*:\\s*$).+\\sschrieb\\s.+:\\s*$/i;
+                var _esRe = /^El\\s(?=.*:\\s*$).+\\sescribi.+:\\s*$/i;
+                var _ptRe = /^Em\\s.+\\sescreveu\\s*:\\s*$/i;
                 var _intlNextAlone = _frRe.test(nextTrimmed) || _deRe.test(nextTrimmed) || _esRe.test(nextTrimmed) || _ptRe.test(nextTrimmed);
                 if ((_frRe.test(joined) || _deRe.test(joined) || _esRe.test(joined) || _ptRe.test(joined)) && !_intlNextAlone) {
                     boundaryLine = i;

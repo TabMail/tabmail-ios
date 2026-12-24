@@ -70,6 +70,60 @@ struct PromptStoreInvariantTests {
         await PromptStoreTestCleanup.remove(tag: tag, from: store)
     }
 
+    @Test("A bullet that only gets its missing entry invalidates a view that read the displayed bullets, once and for its field; a connect, a Sync Now or a merge that brings no entry doesn't (DS-ENTRIES-ASK)",
+          arguments: [PromptSection.knowledgeBase, .deleteRules])
+    func arrivingEntryInvalidatesTheView(section: PromptSection) async throws {
+        quiet()
+        let tag = PromptStoreTestCleanup.tag()
+        let field = section.field
+        #expect(await store.edit("invariant seed") { try $0.addBullet("\(tag) gate [CODE_k3m9q2x7wd]", to: section) } == .saved)
+        var healed = try #require(store.bullets.engine.state(field).bullets.first { $0.text.contains(tag) })
+        #expect(healed.values.isEmpty, "control: the bullet lacks its entry")
+        healed.values = PrivacyValues([PrivacyValue(kind: "CODE", id: "k3m9q2x7wd", value: "731904")])
+        func receive(_ bullets: [Bullet], seen: [String: Int], _ snap: String) async throws {
+            let message = BulletJSON.message(field: field, sender: "c1c1000000000001", snap: snap, part: 1, parts: 1, bullets: bullets,
+                                             seen: seen.map { (name: $0.key, n: $0.value) })
+            let object = try #require(try JSONSerialization.jsonObject(with: Data(message.utf8)) as? [String: Any])
+            _ = try await store.withPromptStore("invariant receive") { try $0.receive(object) }
+        }
+        let textBefore = field == .kb ? store.rawKB : store.rawAction
+        let before = store.entriesArrived
+        let changed = ObservationFlag()
+        _ = withObservationTracking { store.shown(section).map(\.text) } onChange: { changed.value.withLock { $0 = true } }
+        try await receive([healed], seen: [healed.name: healed.n], "d1d1000000000001")
+        #expect((field == .kb ? store.rawKB : store.rawAction) == textBefore, "control: the rendered text is the same")
+        #expect(store.shown(section).map(\.decoded).contains("\(tag) gate 731904"))
+        #expect(changed.value.withLock { $0 }, "the list read is invalidated by the entry")
+        var expected = before
+        expected[field, default: 0] += 1
+        #expect(store.entriesArrived == expected, "counted for its field alone")
+
+        // An ordinary connect and Sync Now between devices with equal states, and a merge that only learns a seen count.
+        for round in 2...3 {
+            _ = try await store.withPromptStore("invariant connect") { try $0.sendAll() }
+            let state = store.bullets.engine.state(field)
+            try await receive(state.bullets, seen: state.seen, "d1d100000000000\(round)")
+        }
+        let writer = "b1b1" + UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased().prefix(12)
+        try await receive([], seen: [writer: 1], "d1d1000000000004")
+        #expect(store.bullets.engine.state(field).seen[writer] == 1, "control: the merge was saved")
+        #expect(store.entriesArrived == expected)
+        await PromptStoreTestCleanup.remove(tag: tag, from: store)
+    }
+
+    /// Read from the source: the chat button is mounted by no test.
+    @Test("The chat's reminders are rebuilt for a changed knowledge base text and for a value that arrives (DS-ENTRIES-ASK)")
+    func remindersFollowAnArrivingEntry() throws {
+        let root = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let source = try String(contentsOf: root.appendingPathComponent("TabMail/Views/Inbox/DynamicIslandChatButton.swift"), encoding: .utf8)
+            .split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        let watched = try #require(source.range(
+            of: ".onChange(of: [PromptStore.shared.rawKB, String(PromptStore.shared.entriesArrived[.kb] ?? 0)]) { _, _ in"))
+        let body = source[watched.upperBound...].prefix { $0 != "}" }
+        #expect(source[body.endIndex...].hasPrefix("} regenerateReminders() }") && body.hasSuffix("guard isInboxChat else { return "), "\(body)")
+    }
+
     @Test("An accepted restore of identical text still refuses an AI write read before it (DS-COUNTER)")
     func identicalRestoreInvalidatesOlderAI() async throws {
         quiet()
