@@ -4,6 +4,7 @@
 
 import Foundation
 import GRDB
+import SwiftMail
 import Synchronization
 import Testing
 @testable import TabMail
@@ -180,6 +181,48 @@ struct OutboxSlowSendTests {
             try await fixture.expectEventually("the cancelled round took its send with it") { try fixture.row(big) == nil }
             #expect(await fixture.mail.sentDrafts.count == 1)
         }
+    }
+
+    @Test("A send on the wire when iOS freezes the app ends then, and goes out again on the return")
+    func freezeEndsTheSend() async throws {
+        try await Self.withAccounts { fixture in
+            let resume = { NotificationCenter.default.post(name: Database.resumeNotification, object: nil) }
+            defer { resume() }
+            let onTheWire = OneShotGate(), sessions = CallCounter()
+            let provider = IMAPProvider(
+                host: "127.0.0.1", port: 1, username: "user@example.com", password: "password",
+                senderEmail: "user@example.com", smtpHost: "127.0.0.1", smtpPort: 587, useTLS: false)
+            provider.setSMTPSessionFactoryForTesting {
+                FreezeSession(answerDelay: sessions.next() == 1 ? .seconds(Self.deadline * 3) : .zero, onTheWire: onTheWire)
+            }
+            try await TestProviderRegistry.withRegisteredProvider(accountId: fixture.first.id, provider: provider) {
+                let big = try fixture.queue("Big", on: fixture.first, age: 30)
+                let round = Task { await AccountManager.shared.drainOutbox() }
+                await onTheWire.wait()
+                NotificationCenter.default.post(name: DatabaseSuspension.aboutToFreeze, object: nil)
+                resume()
+                await round.value
+                try await fixture.expectEventually("the send outlived its connection") {
+                    await AccountManager.shared.outboxIsIdleForTesting
+                }
+                #expect(try fixture.row(big)?.sentAt == nil)
+                await AccountManager.shared.reconcileOutboxOnForeground()
+                #expect(try fixture.row(big)?.sentAt != nil, "the return did not send it again")
+                #expect(sessions.next() == 3, "one send before the freeze, one after")
+            }
+        }
+    }
+
+    private struct FreezeSession: SMTPSubmissionSession {
+        let answerDelay: Duration
+        let onTheWire: OneShotGate
+        func openConnection() async throws {}
+        func authenticate(username: String, password: String) async throws {}
+        func submit(_ email: Email) async throws {
+            onTheWire.open()
+            try await Task.sleep(for: answerDelay)
+        }
+        func close() async throws {}
     }
 
     @Test("A round waits 30 seconds for one send, as long as a send could take when it had a limit")

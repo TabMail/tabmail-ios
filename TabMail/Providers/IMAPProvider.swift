@@ -6562,7 +6562,14 @@ actor IMAPProvider: EmailProvider, MessageExistenceProbe {
         // The SMTP session logs in with the same credentials: a retired
         // provider sends nothing.
         if openingTornDown(nil) { throw ProviderError.notConnected }
-        try await submitOverSMTP(draft)
+        let sending = Task { try await submitOverSMTP(draft) }
+        // A frozen app's connection is taken as dead, as in `markDirty()`. SwiftMail's limits stand still while the
+        // device sleeps, so after the return the send could wait minutes for an answer that never comes.
+        let freeze = NotificationCenter.default.addObserver(
+            forName: DatabaseSuspension.aboutToFreeze, object: nil, queue: nil
+        ) { _ in sending.cancel() }
+        defer { NotificationCenter.default.removeObserver(freeze) }
+        try await withTaskCancellationHandler { try await sending.value } onCancel: { sending.cancel() }
         return nil
     }
 

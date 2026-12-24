@@ -564,8 +564,6 @@ actor MockEmailProvider: EmailProvider {
 
     func setAppendHook(_ hook: (@Sendable () async -> Void)?) { appendHook = hook }
 
-    func setSendThrows(_ error: Error?) { sendThrows = error }
-
     func setSendHook(_ hook: (@Sendable () async -> Void)?) {
         sendHook = hook
     }

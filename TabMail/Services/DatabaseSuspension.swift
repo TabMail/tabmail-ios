@@ -72,6 +72,9 @@ final class DatabaseSuspension {
     }
     #endif
 
+    /// Posted at the last moment before iOS freezes the app, and only then: no connection can be trusted after it.
+    nonisolated static let aboutToFreeze = Database.suspendNotification
+
     /// Active "db-quiesce" background task assertion. `.invalid` = no window armed.
     private var quiesceTask: UIBackgroundTaskIdentifier = .invalid
 
