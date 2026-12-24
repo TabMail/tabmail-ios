@@ -313,6 +313,9 @@ struct DraftsGoneFromServerTests {
                 try await w.pool.write { db in try db.execute(sql: "UPDATE draft SET serverDraftUidValidity = NULL") }
             default: entry.accountId = "someone-else"
             }
+            let id = draft.id
+            let stored = try #require(try await w.pool.read { try Draft.fetchOne($0, key: id) })
+            #expect(!DraftStore.isServerCopy(entry, of: stored))
             // The server would say that the draft is gone, if it were asked.
             try await Self.remove(w, [entry], .imap, .gone)
             try Self.expect(w, draft, isHeld: true, "\(difference)")
