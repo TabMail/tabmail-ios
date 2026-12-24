@@ -261,8 +261,7 @@ struct OutboxReliabilityTests {
         #expect(AccountManager.isTransientSendError(error) == false)
     }
 
-    // Note: SMTPError.unexpectedResponse requires SMTPResponse which has internal init.
-    // Covered implicitly — it falls into the permanent default branch of the switch.
+    // SMTPError.unexpectedResponse (a refused connection): `OutboxServerReplyTests`.
 
     @Test("invalidResponse is permanent")
     func invalidResponseIsPermanent() {

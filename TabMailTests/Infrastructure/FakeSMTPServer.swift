@@ -37,12 +37,21 @@ final class FakeSMTPServer: @unchecked Sendable {
 
     private(set) var port: Int = 0
 
+    private let greeting: String?
+    private let ehloRefusal: String?
     private let startTLSAnswer: StartTLSAnswer?
     private let startTLSKeyword: String
 
+    /// `greeting` is the server's first reply (CRLF appended), `nil` for a server
+    /// that never greets. `ehloRefusal`, when given, answers every EHLO.
     /// `startTLSKeyword` is the EHLO line that offers STARTTLS, as the server
     /// spells it; it is advertised only with a `startTLSAnswer`.
-    init(startTLSAnswer: StartTLSAnswer? = nil, startTLSKeyword: String = "STARTTLS") {
+    init(
+        greeting: String? = "220 smtp.example.com ESMTP", ehloRefusal: String? = nil,
+        startTLSAnswer: StartTLSAnswer? = nil, startTLSKeyword: String = "STARTTLS"
+    ) {
+        self.greeting = greeting
+        self.ehloRefusal = ehloRefusal
         self.startTLSAnswer = startTLSAnswer
         self.startTLSKeyword = startTLSKeyword
     }
@@ -153,7 +162,7 @@ final class FakeSMTPServer: @unchecked Sendable {
             lock.unlock()
             close(fd)
         }
-        reply(fd, "220 smtp.example.com ESMTP\r\n")
+        if let greeting { reply(fd, greeting + "\r\n") }
         var buffer = Data()
         var inData = false
         while let line = readLine(fd, &buffer) {
@@ -169,6 +178,10 @@ final class FakeSMTPServer: @unchecked Sendable {
             }
             switch line.split(separator: " ").first.map({ $0.uppercased() }) ?? "" {
             case "EHLO":
+                if let ehloRefusal {
+                    reply(fd, ehloRefusal + "\r\n")
+                    continue
+                }
                 let offer = startTLSAnswer == nil ? "" : "250-\(startTLSKeyword)\r\n"
                 reply(fd, "250-smtp.example.com\r\n\(offer)250-AUTH PLAIN\r\n250 8BITMIME\r\n")
             case "STARTTLS" where startTLSAnswer != nil:
