@@ -391,7 +391,7 @@ enum SyncConfig {
     static let maxInlineImageBytes = BodyRenderer.maxInlineImageBytes
     /// Max undo stack depth — oldest actions evicted when exceeded. In-memory only, no persistence.
     static let undoStackMaxSize = 20
-    /// Body fetch repopulate limit — max headers loaded per repopulate cycle.
+    /// Body fetch repopulate limit — max headers of each account loaded per repopulate cycle.
     /// Queue self-replenishes: drains this batch, next repopulate loads more.
     static let bodyFetchRepopulateLimit = 500
     /// BackfillBodyQueue dispatch batch — items collected per dispatch cycle.
