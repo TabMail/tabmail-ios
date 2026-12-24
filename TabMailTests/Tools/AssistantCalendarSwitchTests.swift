@@ -120,6 +120,7 @@ struct AssistantCalendarSwitchTests {
                     address: address,
                     connection: GoogleAssistantConnection(
                         accessToken: manager.makeAssistantAccessor(accountId: id) { _ in throw OAuthError.tokenExchangeFailed("invalid_grant") },
+                        calls: GoogleAssistantCalls(accountId: id),
                         session: GoogleAssistantConnection.makeSession(server.http.session.configuration)),
                     askAboutRead: { _ in nil }),
                 account: account))
@@ -133,6 +134,7 @@ struct AssistantCalendarSwitchTests {
         try? ProviderCredentialStore.shared.remove(accountId: id)
         AssistantSignInRequest.shared.forgetNotNow(accountId: id)
         AssistantAsksFirst.forget(accountId: id)
+        GoogleAssistantCalls.forget(accountId: id)
         for (key, value) in zip(keys, preferences) {
             if let value { defaults.set(value, forKey: key) } else { defaults.removeObject(forKey: key) }
         }
@@ -716,7 +718,7 @@ struct AssistantCalendarSwitchTests {
         (GoogleAssistantError.signInNeeded, true, false), (.permissionMissing(.calendar), true, false), (.declined, true, true),
         (.cannotAsk, true, true), (.refused(400), true, true), (.refused(403), true, true), (.refused(429), true, false),
         (.refused(-32602), true, true), (.refused(408), false, false), (.refused(409), false, false), (.refused(500), false, false),
-        (.refused(-32603), false, false), (.toolFailed, false, true), (.unreadableAnswer, false, true),
+        (.refused(-32603), false, false), (.usedUp(.calendar, until: Date()), true, false), (.toolFailed, false, true), (.unreadableAnswer, false, true),
     ])
     func errors(_ error: GoogleAssistantError, nothingChanged: Bool, lasting: Bool) {
         let ended = AccountManager.nothingChanged(error)

@@ -78,6 +78,7 @@ struct CalendarEventDeleteTool: AgentTool, Sendable {
 
         // Fetch current event details from API for confirmation card
         var fetchedEvent: GCalEvent?
+        var readError: (any Error)?
 
         let provider: (any CalendarProvider)?
         if !resolvedAccountId.isEmpty {
@@ -89,7 +90,7 @@ struct CalendarEventDeleteTool: AgentTool, Sendable {
         var lookupCalendarId: String?
         if let provider, let calId = calendarId {
             lookupCalendarId = calId
-            fetchedEvent = try? await provider.getEvent(calendarId: calId, eventId: eventId)
+            do { fetchedEvent = try await provider.getEvent(calendarId: calId, eventId: eventId) } catch { readError = error }
             if let event = fetchedEvent {
                 Task {
                     await CalendarToolHelpers.cacheEventDetailsForPills(
@@ -101,7 +102,7 @@ struct CalendarEventDeleteTool: AgentTool, Sendable {
         } else if let provider {
             let defaultCalId = await CalendarProviderDispatch.defaultCalendarIdForCreation(for: provider)
             lookupCalendarId = defaultCalId
-            fetchedEvent = try? await provider.getEvent(calendarId: defaultCalId, eventId: eventId)
+            do { fetchedEvent = try await provider.getEvent(calendarId: defaultCalId, eventId: eventId) } catch { readError = error }
             if let event = fetchedEvent {
                 // Update cache with discovered calendarId for this session
                 Task {
@@ -141,7 +142,7 @@ struct CalendarEventDeleteTool: AgentTool, Sendable {
             BackgroundSyncLogger.logDebug("[CalendarEventDeleteTool] Could not dereference event_id='\(eventId.prefix(50))' (compound='\(compoundId.prefix(50))') — refusing delete")
             return ToolJSON.string(from: [
                 "ok": false,
-                "error": "calendar_event_delete failed: could not find event with id '\(compoundId)'. The id may be wrong or the event may have been deleted. Call calendar_event_read or calendar_search to look up the correct event, then retry.",
+                "error": CalendarToolHelpers.eventNotRead(tool: name, eventId: compoundId, because: readError),
                 "event_id": compoundId,
             ] as [String: Any])
         }

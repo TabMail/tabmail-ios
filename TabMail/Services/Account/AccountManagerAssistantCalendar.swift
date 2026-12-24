@@ -47,7 +47,7 @@ extension AccountManager {
         }
         assistantCalendars[account.id] = AssistantCalendar(
             provider: GoogleAssistantCalendarProvider(
-                address: { try await Self.googleAddress(of: accessToken, service: service) }, connection: GoogleAssistantConnection(accessToken: accessToken),
+                address: { try await Self.googleAddress(of: accessToken, service: service) }, connection: GoogleAssistantConnection(accessToken: accessToken, calls: GoogleAssistantCalls(accountId: account.id)),
                 // Only a tool can ask the user (`CalendarProviderDispatch`), the queue can't.
                 askAboutRead: { _ in nil }),
             account: account)
@@ -65,13 +65,16 @@ extension AccountManager {
     }
 
     /// The calendar a queued change goes to and is read back from. A change that an older version queued
-    /// (`neverWaits` is false) keeps the account's own.
+    /// (`neverWaits` is false) keeps the account's own. Without a `send` the change was sent before, and is only read.
     func calendar(ofChangeTo accountId: String, neverWaits: Bool, send: CalendarSend? = nil) -> (any CalendarProvider)? {
         guard let own = calendarProviders[accountId] else { return nil }
         let assistant = neverWaits ? assistantCalendars[accountId]?.provider : nil
+        switch send {
         // The answer belongs to the assistant's server, and to nothing else.
-        if case .answer(let open, let choice)? = send { return assistant?.answering(open, choice: choice) }
-        return assistant ?? own
+        case .answer(let open, let choice): return assistant?.answering(open, choice: choice)
+        case .first, .unasked: return assistant ?? own
+        case nil: return assistant?.finishing() ?? own
+        }
     }
 
     /// The user looks at their calendars, where new ones can be: the assistant's next request lists them again.
@@ -131,13 +134,15 @@ extension GoogleAssistantError: LocalizedError {
         case .declined: "the user said no to Google's question, or gave no answer"
         case .cannotAsk: "Google asked a question TabMail can't show"
         case .unreadableAnswer: "Google's answer can't be read"
+        case .usedUp(let kind, let day):
+            "the assistant has used up its requests to \(kind == .calendar ? "Google Calendar" : "Gmail") for now. It works again on \(FixedDateFormat.formatter("MMMM d", timeZone: .gmt).string(from: day))"
         }
     }
 
     /// The server took back or refused the request before it changed anything. Of any other error it isn't known.
     var provesNothingChanged: Bool {
         switch self {
-        case .signInNeeded, .permissionMissing, .wrongAccount, .signInIncomplete, .declined, .cannotAsk: true
+        case .signInNeeded, .permissionMissing, .wrongAccount, .signInIncomplete, .declined, .cannotAsk, .usedUp: true
         // The server may still be at work on one that timed out (408) or met another change (409).
         case .refused(let code): (300..<500).contains(code) && ![408, 409].contains(code) || Self.neverStarted.contains(code)
         case .toolFailed, .eventNotFound, .unreadableAnswer: false
@@ -148,7 +153,7 @@ extension GoogleAssistantError: LocalizedError {
     var isLasting: Bool {
         switch self {
         case .toolFailed, .eventNotFound, .declined, .cannotAsk, .unreadableAnswer: true
-        case .signInNeeded, .permissionMissing, .wrongAccount, .signInIncomplete: false
+        case .signInNeeded, .permissionMissing, .wrongAccount, .signInIncomplete, .usedUp: false
         case .refused(let code): provesNothingChanged && code != 429
         }
     }

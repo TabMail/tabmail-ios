@@ -43,6 +43,9 @@ struct GoogleAssistantCalendarProviderTests {
         let calls = Mutex<[Call]>([])
         let shown = Mutex(0)
         let addressReads = Mutex(0)
+        let counted = GoogleAssistantCalls(accountId: "calendar-\(UUID().uuidString)")
+
+        deinit { GoogleAssistantCalls.forget(accountId: counted.accountId) }
 
         init(serverTime: String? = nil, _ answer: @escaping Answer) {
             http.register(path: "mcp/v1", method: "POST") { [self] request in
@@ -68,7 +71,7 @@ struct GoogleAssistantCalendarProviderTests {
                     return GoogleAssistantCalendarProviderTests.me
                 },
                 connection: GoogleAssistantConnection(
-                    accessToken: { _, _ in "assistant-1" }, session: GoogleAssistantConnection.makeSession(http.session.configuration)),
+                    accessToken: { _, _ in "assistant-1" }, calls: counted, session: GoogleAssistantConnection.makeSession(http.session.configuration)),
                 askAboutRead: { [self] _ in
                     shown.withLock { $0 += 1 }
                     return "ALLOW_ONCE"
@@ -183,7 +186,7 @@ struct GoogleAssistantCalendarProviderTests {
         let provider = GoogleAssistantCalendarProvider(
             address: { throw GoogleAssistantError.unreadableAnswer },
             connection: GoogleAssistantConnection(
-                accessToken: { _, _ in throw GoogleAssistantError.signInNeeded },
+                accessToken: { _, _ in throw GoogleAssistantError.signInNeeded }, calls: server.counted,
                 session: GoogleAssistantConnection.makeSession(server.http.session.configuration)),
             askAboutRead: { _ in nil })
         for attempt in [
