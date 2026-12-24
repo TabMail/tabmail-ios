@@ -37,7 +37,8 @@ enum DraftOpenPreparation {
     }
 
     enum Failure: Equatable {
-        /// AUTHORITATIVE ABSENCE (`ServerDraftComposeLoader.Resolution.noLocalCopy`).
+        /// AUTHORITATIVE ABSENCE (`ServerDraftComposeLoader.Resolution.noLocalCopy`), or the server no longer
+        /// has the draft (`ExternalDraftAdoption.OpenCheck.goneFromServer`).
         case noLocalCopy
         /// The draft holds an attachment TabMail cannot carry (#241). Final.
         case unsupportedAttachment
@@ -126,6 +127,8 @@ enum DraftOpenPreparation {
             return .unavailable(.unsupportedAttachment)
         case .replacedElsewhere:
             return .unavailable(.changedWhileOpening)
+        case .goneFromServer:
+            return .unavailable(.noLocalCopy)
         }
         return await load(draftId: draftId, openAuthority: openAuthority)
     }

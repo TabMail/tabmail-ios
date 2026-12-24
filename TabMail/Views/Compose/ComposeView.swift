@@ -3057,13 +3057,15 @@ struct ComposeView: View {
         } else {
             openCheck = await ExternalDraftAdoption.refreshBeforeOpen(
                 draftId: draftKey,
+                openHere: 1,
                 willReadServer: { isCheckingServerCopy = true })
             isCheckingServerCopy = false
         }
         // The server copy holds an attachment TabMail cannot carry (#241): editing
         // the local row would let its save overwrite the server's version.
         switch openCheck {
-        case .open:
+        case .open, .goneFromServer:
+            // Gone from the server: its row went too, so the read below finds none and Reply starts empty.
             break
         case .unsupportedAttachment:
             draftReadState = .error

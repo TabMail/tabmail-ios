@@ -97,3 +97,8 @@ complete (every inline image; IMAP attachment bytes from the proven read) or the
 Graph draft update now replaces the server's attachments so the reload brings back what was saved.
 Search terms: last save wins; always reload; `reloadsBeforeOpen`; `ExternalDraftOpenConfig`;
 `completeDraftCopy`; `attachmentData`; `replaceDraftAttachments`; #233.
+
+## Amendment, 2026-12-24 (#1685)
+
+Still `resolved`. A server copy that is gone no longer opens the local row: a draft without unsent edits is
+removed on the phone (ADR-IOS-091, "A draft gone from the server is removed on the phone").

@@ -97,7 +97,7 @@ struct AuthedHTTP: Sendable {
                 session: session, logLabel: logLabel, gate: gate
             )
         }
-        return HTTPAuthedResult(data: result.data, statusCode: result.statusCode)
+        return HTTPAuthedResult(data: result.data, statusCode: result.statusCode, errorBody: result.errorBody)
     }
 
     /// Like `post`/`get`/`patch`, but on a final (post-401-retry) `400`
@@ -206,6 +206,9 @@ struct AuthedHTTP: Sendable {
 
 /// Result type that preserves status code for callers that need to branch on 404 / 410.
 struct HTTPAuthedResult: Sendable {
+    /// Nil for every status that isn't a success.
     let data: Data?
     let statusCode: Int
+    /// The body of an answer that isn't a success (`HTTPRequestResult.errorBody`).
+    let errorBody: Data?
 }
