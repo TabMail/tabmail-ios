@@ -30,15 +30,20 @@ and the assistant's.
 8. **Google's own question goes to the user, in the app's card.** Google answers some calls with a question
    (`input_required`) and has changed nothing then. `call` takes the function that asks (`Ask`), so no caller can leave it
    out: a company can have Google ask before a read too. A caller that can't wait for the user uses
-   `call`'s parts, `start` and then `answer` or `decline` (ADR-IOS-131). The card (`ActionConfirmation.askGoogle`) shows the app's line
-   about the event or email, "Google asks:", Google's text, its title above the buttons, and exactly its choices, none
-   highlighted. Google's text opens no link and loads no picture. The same call then goes out once more, as a request of its
+   `call`'s parts, `start` and then `answer` or `decline` (ADR-IOS-131). The card (`ActionConfirmation.askGoogle`) starts with
+   the app's headline and warnings. Then come "Google Calendar asks:" or "Gmail asks:", Google's text, its title above the
+   buttons, and exactly its choices. The line with Google's product separates the app's words from a text that can quote a
+   stranger. The app's own line about the event or email is left out while Google's text names it, and comes back after the
+   tap. "Allow once" stands out beside "Don't allow", with the "Always allow" choices in its menu; if one of the two is
+   missing or a choice isn't known, all stand in a plain list. Google's text opens no link and loads no picture. The same call then goes out once more, as a request of its
    own (another `id`), with the choice; the state Google wants
    back lives only in that running call.
    - Only a tap is an answer. A stopped request, no chat, or a form the app doesn't understand completely sends nothing more,
      and nothing was changed. "Don't allow" is a no whatever comes back.
    - A second question to the same call is not shown.
-   - The card says which choice was tapped, never that something changed. That comes from the tool (`ResponseState.outcome`).
+   - The card says which choice was tapped, never on its own that something changed. That comes from the tool
+     (`ResponseState.outcome`, `isMade`). Then the first line says how it ended ("Deleted this event", "Not deleted"); while
+     that isn't known, it stays the question.
 
 **Consequences:** Nothing in the app uses the connection yet, and no screen offers the sign-in. The first change that does
 brings the line that offers it and the settings text: TabMail deletes its sign-in on the device, Google goes on listing the

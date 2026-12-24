@@ -63,6 +63,18 @@ struct GoogleQuestion: Equatable, Sendable {
     static let key = "approval_choice"
     /// Google's ID for "Don't allow".
     static let declineId = "DENY_ONCE"
+    static let allowOnceId = "ALLOW_ONCE"
+    /// "Always allow …", each for something else.
+    static let alwaysIds: Set = ["ALLOW_TOOL_ALWAYS", "ALLOW_RESOURCE_ALWAYS", "ALLOW_AUDIENCE_ALWAYS", "ALLOW_OWNER_ALWAYS"]
+
+    /// The choices as two buttons, "Allow once" being the main one, with the "Always allow" ones in its menu. Nil
+    /// when one of the two is missing or a choice isn't known: then no choice may stand out.
+    var asTwoButtons: (allow: Choice, decline: Choice, always: [Choice])? {
+        guard let allow = choices.first(where: { $0.id == Self.allowOnceId }),
+              let decline = choices.first(where: { $0.id == Self.declineId }) else { return nil }
+        let always = choices.filter { $0 != allow && $0 != decline }
+        return always.allSatisfy { Self.alwaysIds.contains($0.id) } ? (allow, decline, always) : nil
+    }
 
     init?(_ requests: JSONValue?) {
         guard let requests, let data = try? JSONEncoder().encode(requests),
