@@ -2791,7 +2791,7 @@ actor ExchangeCalendarProvider: CalendarProvider {
             throw CalendarProviderError.notSupported(refusal.noZone)
         }
         guard let zone = CalendarTimeZoneResolver.zone(named: zoneName, in: .none) else {
-            throw CalendarProviderError.unrecognizedTimeZone(zoneName, consequence: refusal.consequence, remedy: refusal.remedy)
+            throw CalendarProviderError.unrecognizedTimeZone(consequence: refusal.consequence, remedy: refusal.remedy)
         }
         return zone
     }
@@ -3179,7 +3179,7 @@ actor ExchangeCalendarProvider: CalendarProvider {
         var rangeZone: TimeZone?
         if allowRecurrence, patch.recurrence != nil, let storedZoneName {
             guard let zone = CalendarTimeZoneResolver.zone(named: storedZoneName, in: .none) else {
-                throw CalendarProviderError.unrecognizedTimeZone(storedZoneName, consequence: "it did not change the event")
+                throw CalendarProviderError.unrecognizedTimeZone(consequence: "it did not change the event")
             }
             rangeZone = zone
         }
@@ -3646,7 +3646,7 @@ actor ExchangeCalendarProvider: CalendarProvider {
             }
             guard let startZone = CalendarTimeZoneResolver.zone(named: start.timeZone ?? "UTC", in: .none) else {
                 throw CalendarProviderError.notSupported(
-                    "Microsoft Graph returned an occurrence of \(masterId) in an unrecognized timezone ('\(start.timeZone ?? "")') — refusing to edit an occurrence that may not be the one you named."
+                    "Microsoft Graph returned an occurrence of \(masterId) in an unrecognized timezone — refusing to edit an occurrence that may not be the one you named."
                 )
             }
             let fmt = FixedDateFormat.formatter("yyyy-MM-dd'T'HH:mm:ss", timeZone: startZone)

@@ -183,7 +183,7 @@ struct CalendarToolResolvedAccountTests {
             #expect(createdElsewhere.isEmpty,
                     "the create reached a calendar the resolver did not name — got \(createdElsewhere.count)")
 
-            #expect(output.contains("event_id: \(CompoundEventId.make(accountId: f.accountB, eventId: ""))"),
+            #expect(output.contains("\"event_id\":\"\(CompoundEventId.make(accountId: f.accountB, eventId: ""))"),
                     "the event id handed back must name the account that holds the event — got: \(output)")
         }
     }

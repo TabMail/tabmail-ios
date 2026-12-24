@@ -103,8 +103,8 @@ struct RecurrenceDayShiftTests {
     @Test("a day of the year, a week number, a day counted from the month's end, and one moved out of the month are refused, naming the part")
     func unmovableIsRefused() throws {
         for (rule, part, move) in [
-            ("RRULE:FREQ=YEARLY;BYYEARDAY=100", "BYYEARDAY=100", try Self.withinMonth(1)),
-            ("RRULE:FREQ=YEARLY;BYWEEKNO=20;BYDAY=MO", "BYWEEKNO=20", try Self.withinMonth(1)),
+            ("RRULE:FREQ=YEARLY;BYYEARDAY=100", "(BYYEARDAY)", try Self.withinMonth(1)),
+            ("RRULE:FREQ=YEARLY;BYWEEKNO=20;BYDAY=MO", "(BYWEEKNO)", try Self.withinMonth(1)),
             ("RRULE:FREQ=MONTHLY;BYMONTHDAY=-1", "BYMONTHDAY=-1", try Self.withinMonth(1)),
             ("RRULE:FREQ=MONTHLY;BYMONTHDAY=28,30", "BYMONTHDAY=30", try Self.withinMonth(2, from: 20)),
         ] {

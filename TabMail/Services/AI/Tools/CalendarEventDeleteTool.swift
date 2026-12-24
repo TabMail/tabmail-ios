@@ -360,14 +360,14 @@ struct CalendarEventDeleteTool: AgentTool, Sendable {
         if outcome.isDeclined { throw ConfirmedCalendarChange.declined }
         // Evict cached details — the event was to be deleted
         await ctx.translator.evictEventDetail(realId: compoundId)
-        if case .permanentFailure(let reason) = outcome {
+        if case .permanentFailure(let reason, let earlierTitle) = outcome {
             BackgroundSyncLogger.logDebug("[CalendarEventDeleteTool] Permanent failure for op \(op.id) (reason len=\(reason.count))")
             await MainActor.run { card?.failureReason = reason }
-            return ToolJSON.string(from: [
+            return CalendarToolHelpers.eventAnswer([
                 "ok": false,
                 "error": "calendar_event_delete failed: \(reason). The event was NOT deleted.",
                 "event_id": compoundId,
-            ] as [String: Any])
+            ], titles: earlierTitle)
         }
         guard case .success = outcome else {
             let reason = if case .unknown(let reason) = outcome { reason } else { AccountManager.cantTellReason }

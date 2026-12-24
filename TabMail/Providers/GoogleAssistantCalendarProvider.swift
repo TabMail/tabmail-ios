@@ -448,7 +448,7 @@ struct GoogleAssistantCalendarProvider: CalendarProvider {
         let name = event.startTimeZone ?? event.endTimeZone
         let known = name.map { CalendarTimeZoneResolver.zone(named: $0, in: .none) } ?? .current
         guard let zone = known else {
-            throw CalendarProviderError.unrecognizedTimeZone(name ?? "", consequence: "it did not change the event")
+            throw CalendarProviderError.unrecognizedTimeZone(consequence: "it did not change the event")
         }
         return ["allDay": .bool(false), "startTime": .string(localTime(start, in: zone)), "endTime": .string(localTime(end, in: zone)),
                 "timeZone": .string(zone.identifier)]

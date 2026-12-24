@@ -24,12 +24,19 @@ enum CalendarToolHelpers {
 
     /// What a calendar tool answers when it isn't known whether its change was made.
     static func notKnown(tool: String, reason: String, title: String?) -> String {
-        ToolJSON.string(from: [
+        eventAnswer([
             "ok": false,
             "not_confirmed": true,
             "message": "\(reason) Tell the user exactly that: not that it was made, and not that it failed. Don't call \(tool) again for it unless the user asks.",
-            "event_title": title ?? "",
-        ] as [String: Any])
+        ], titles: title)
+    }
+
+    /// What a tool that changes an event answers when the answer names it. Others may have written the event's title, so
+    /// it stands only in `event_text`, one line for each event: the backend puts the source line on that field, and on
+    /// no other (`readableEventAnswer`). `event_id` and `new_series_event_id` are the event of the first line.
+    static func eventAnswer(_ own: [String: Any], titles: String?...) -> String {
+        let lines = titles.compactMap { $0?.split(whereSeparator: \.isNewline).joined(separator: " ") }.filter { !$0.isEmpty }
+        return ToolJSON.string(from: lines.isEmpty ? own : own.merging(["event_text": lines.joined(separator: "\n")]) { $1 })
     }
 
     // MARK: - Timezone Resolution
@@ -60,8 +67,8 @@ enum CalendarToolHelpers {
     static func resolveWriteTimeZone(_ arguments: [String: JSONValue], deviceZone: TimeZone = .current, consequence: String, remedy: String? = nil) throws -> TimeZone {
         guard let tzId = stringArgOpt(arguments, "timezone"), !tzId.isEmpty else { return deviceZone }
         guard let tz = CalendarTimeZoneResolver.zone(named: tzId, in: .none) else {
-            if let remedy { throw CalendarProviderError.unrecognizedTimeZone(tzId, consequence: consequence, remedy: remedy) }
-            throw CalendarProviderError.unrecognizedTimeZone(tzId, consequence: consequence)
+            if let remedy { throw CalendarProviderError.unrecognizedTimeZone(given: tzId, consequence: consequence, remedy: remedy) }
+            throw CalendarProviderError.unrecognizedTimeZone(given: tzId, consequence: consequence)
         }
         return tz
     }
@@ -98,7 +105,7 @@ enum CalendarToolHelpers {
     static func recurrenceIdZone(_ arguments: [String: JSONValue], editZone: TimeZone) throws -> TimeZone {
         guard let id = stringArgOpt(arguments, recurrenceIdZoneKey), !id.isEmpty else { return editZone }
         guard let zone = CalendarTimeZoneResolver.zone(named: id, in: .none) else {
-            throw CalendarProviderError.unrecognizedTimeZone(id, consequence: "it did not change the event")
+            throw CalendarProviderError.unrecognizedTimeZone(consequence: "it did not change the event")
         }
         return zone
     }

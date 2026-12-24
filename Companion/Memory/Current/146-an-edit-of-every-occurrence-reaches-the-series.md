@@ -111,7 +111,7 @@ the provider layer asks which provider it is (ADR-IOS-060).
   (#647, "An all-day occurrence is named by its date" below).
 - CalDAV: `CalDAVProvider.occurrence` through `CalDAVOccurrences.scopedEdit` (returns `(key, slot)`)
   and #613's `scopedEditSlot`. That check also refuses a series whose STORED zone TabMail does not
-  recognize ("which TabMail does not recognize"), so a CalDAV edit or split of such a series is refused
+  recognize ("a time zone TabMail does not recognize"), so a CalDAV edit or split of such a series is refused
   before the card through this one path; the check is not copied, and listings and `getEvent` do not
   refuse (#649). `originalStartTime` is filled from the occurrence's key (`originalStart(ofKey:in:)`),
   so a moved CalDAV occurrence carries its place and its current start.

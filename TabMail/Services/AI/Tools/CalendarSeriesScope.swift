@@ -455,7 +455,7 @@ enum CalendarSeriesScope {
             slot = now
         }
         let unknownZone = CalendarProviderError.notSupported(
-            "this repeating event repeats on named days (\(namedDays(series).joined(separator: ";"))), and it can't be told whether the new start (\(start)) keeps its date, as its own time zone is not known; change just that date (which_ones 'one' with recurrence_id)")
+            "this repeating event repeats on named days, and it can't be told whether the new start (\(start)) keeps its date, as its own time zone is not known; change just that date (which_ones 'one' with recurrence_id)")
         guard let now, let current = dates(of: start, and: now, series: series, zone: zone) else { throw unknownZone }
         guard current.given != current.place else { return nil }
         guard let slot, let dates = dates(of: start, and: slot, series: series, zone: zone),
@@ -702,16 +702,6 @@ enum CalendarSeriesScope {
     /// `zone`.
     private static func instant(_ value: String, zone: TimeZone) -> Date? {
         CalendarToolHelpers.toolInstant(value, timeZone: zone)
-    }
-
-    /// The parts of `series`' RRULE in `namedDayParts`, as the rule writes them (`BYDAY=MO,WE`).
-    private static func namedDays(_ series: GCalEvent) -> [String] {
-        (series.recurrence ?? []).flatMap { line -> [String] in
-            guard line.uppercased().hasPrefix("RRULE:") else { return [] }
-            return line.dropFirst("RRULE:".count).split(separator: ";").map(String.init).filter { part in
-                RecurrenceDayShift.namedDayParts.contains(part.split(separator: "=", maxSplits: 1).first.map { $0.uppercased() } ?? "")
-            }
-        }
     }
 
     /// Whether the edit gives a rule `buildGCalEventInput` writes: a `recurrence` with a `freq` it

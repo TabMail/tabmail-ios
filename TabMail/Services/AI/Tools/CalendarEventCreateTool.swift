@@ -38,11 +38,10 @@ struct CalendarEventCreateTool: AgentTool, Sendable {
         do {
             tz = try CalendarToolHelpers.resolveWriteTimeZone(arguments, deviceZone: deviceZone, consequence: "it did not create the event")
         } catch CalendarProviderError.notSupported(let reason) {
-            return ToolJSON.string(from: [
+            return CalendarToolHelpers.eventAnswer([
                 "ok": false,
                 "error": "calendar_event_create failed: \(reason) The event was NOT created. Name the zone by its IANA name (e.g. 'America/Los_Angeles') and call calendar_event_create again.",
-                "event_title": title.isEmpty ? "(No title)" : title,
-            ])
+            ], titles: title.isEmpty ? "(No title)" : title)
         }
 
         // Resolve start date
@@ -111,21 +110,19 @@ struct CalendarEventCreateTool: AgentTool, Sendable {
                 details.append("recurrence: \(desc)")
             }
         } catch CalendarProviderError.notSupported(let reason) {
-            return ToolJSON.string(from: [
+            return CalendarToolHelpers.eventAnswer([
                 "ok": false,
                 "error": "calendar_event_create failed: \(reason). The event was NOT created. Correct the arguments and call calendar_event_create again.",
-                "event_title": eventTitle,
-            ])
+            ], titles: eventTitle)
         }
         // A repeat rule the calendar can't hold is refused before the card, naming the field, so
         // the assistant can offer one it can (#513). The calendar is the one the write goes to.
         let backend = try await CalendarProviderDispatch.resolve(for: invocation, change: true)
         if let reason = try? CalendarToolHelpers.recurrenceProviderRefusal(arguments, provider: backend?.provider) {
-            return ToolJSON.string(from: [
+            return CalendarToolHelpers.eventAnswer([
                 "ok": false,
                 "error": "calendar_event_create failed: \(reason). The event was NOT created.",
-                "event_title": eventTitle,
-            ])
+            ], titles: eventTitle)
         }
 
         // ADR-IOS-024: Show confirmation card and await user response
@@ -206,7 +203,7 @@ struct CalendarEventCreateTool: AgentTool, Sendable {
         // "Missing end time") the agent gets a structured error and can retry with corrected args.
         let outcome = try await confirmed.make([(op, cardEvent)])[0]
         switch outcome {
-        case .permanentFailure(let reason):
+        case .permanentFailure(let reason, let earlierTitle):
             BackgroundSyncLogger.logDebug("[CalendarEventCreateTool] Permanent failure for op \(op.id) (reason len=\(reason.count))")
             // Flip the confirmation card to its red/⚠ failed state so the user
             // sees the failure inline.
@@ -214,11 +211,10 @@ struct CalendarEventCreateTool: AgentTool, Sendable {
             // Evict the optimistic cache so the pill popover doesn't keep showing
             // a phantom event.
             await ctx.translator.evictEventDetail(realId: CompoundEventId.make(accountId: accountId, eventId: generatedEventId))
-            return ToolJSON.string(from: [
+            return CalendarToolHelpers.eventAnswer([
                 "ok": false,
                 "error": "calendar_event_create failed: \(reason). The event was NOT created. Please correct the arguments and call calendar_event_create again — for example, ensure start_iso and end_iso are both present in 'yyyy-MM-dd'T'HH:mm:ss' form, or pass an explicit `timezone` if the user is not in their device timezone.",
-                "event_title": eventTitle,
-            ])
+            ], titles: eventTitle, earlierTitle)
         case .success:
             break
         case .declined, .asks:
@@ -278,15 +274,13 @@ struct CalendarEventCreateTool: AgentTool, Sendable {
         // but the tool's return previously hid that, and the LLM would tell
         // the user "Created for 1 hour" assuming a fictitious default.
         let echoIsoFmt = FixedDateFormat.formatter(isAllDay ? "yyyy-MM-dd" : "yyyy-MM-dd'T'HH:mm:ss", timeZone: resolvedTz)
-        let startIsoLine = "start_iso: \(echoIsoFmt.string(from: startDate))"
-        let endIsoLine = "end_iso: \(echoIsoFmt.string(from: endDate))"
-        return [
-            "Calendar event created successfully.",
-            "event_id: \(CompoundEventId.make(accountId: accountId, eventId: resolvedRealId))",
-            "event_title: \(eventTitle)",
-            startIsoLine,
-            endIsoLine,
-            "timezone: \(resolvedTz.identifier)",
-        ].joined(separator: "\n")
+        return CalendarToolHelpers.eventAnswer([
+            "ok": true,
+            "message": "Calendar event created successfully.",
+            "event_id": CompoundEventId.make(accountId: accountId, eventId: resolvedRealId),
+            "start_iso": echoIsoFmt.string(from: startDate),
+            "end_iso": echoIsoFmt.string(from: endDate),
+            "timezone": resolvedTz.identifier,
+        ], titles: eventTitle)
     }
 }

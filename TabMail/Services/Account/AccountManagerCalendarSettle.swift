@@ -69,7 +69,7 @@ extension AccountManager {
             await LateCalendarFailureStore.shared.reload()
             return .success(createdRealId: reading.createdRealId)
         } catch {
-            BackgroundSyncLogger.logDebug("[CalendarQueue] Could not read \(op.operationType) \(op.id) back: \(error)")
+            BackgroundSyncLogger.logDebug("[CalendarQueue] Could not read \(op.operationType) \(op.id) back: \(error.textFreeSummary)")
             return .unknown(reason: Self.cantTellReason)
         }
     }
@@ -87,11 +87,13 @@ extension AccountManager {
     }
 
     /// What a waiting tool hears when the queue ends an operation as `kind`.
-    static func outcome(kind: CalendarFailureKind, reason: String, createdRealId: String?) -> CalendarOpOutcome {
+    static func outcome(
+        kind: CalendarFailureKind, reason: String, createdRealId: String?, earlierTitle: String? = nil
+    ) -> CalendarOpOutcome {
         switch kind {
         case .made: return .success(createdRealId: createdRealId)
         case .notShown, .unclear: return .unknown(reason: reason)
-        default: return .permanentFailure(reason: reason)
+        default: return .permanentFailure(reason: reason, earlierTitle: earlierTitle)
         }
     }
 
@@ -118,7 +120,7 @@ extension AccountManager {
             await retireAndAnnounce(op, reason: kind.userReason, kind: kind, createdRealId: reading.createdRealId)
             return reading.isThere
         } catch {
-            BackgroundSyncLogger.logDebug("[CalendarQueue] Could not read \(op.operationType) \(op.id) back: \(error)")
+            BackgroundSyncLogger.logDebug("[CalendarQueue] Could not read \(op.operationType) \(op.id) back: \(error.textFreeSummary)")
             // The account's later changes wait for this one, so a reading that won't ever succeed ends it.
             if op.retryCount > 0, (error as? GoogleAssistantError)?.isLasting == true {
                 await retireAndAnnounce(op, reason: CalendarFailureKind.unclear.userReason, kind: .unclear)
@@ -145,12 +147,13 @@ extension AccountManager {
             && (op.operationType == CalendarOperationType.create.rawValue || op.eventId == earlier.eventId)
     }
 
-    static func earlierIsThereReason(_ earlier: PendingCalendarOperation, new: PendingCalendarOperation) -> String {
-        let title = earlier.eventTitle ?? "(No title)"
-        guard new.operationType == CalendarOperationType.create.rawValue else {
-            return "Nothing new was changed. Your earlier change to \(title) was made after all; ask the user whether they still want this one"
-        }
-        return "Nothing new was created. The event asked for earlier, \(title), is in the calendar after all; ask the user whether they still want this new one, \(new.eventTitle ?? "(No title)"), too"
+    /// Why `new` is not sent. The user reads it on the card, the assistant in its answer.
+    static func earlierIsThereReason(for new: PendingCalendarOperation) -> String {
+        let isCreate = new.operationType == CalendarOperationType.create.rawValue
+        return (isCreate
+            ? "The event you asked for earlier is in the calendar after all, so nothing new was created."
+            : "Your earlier change to this event was made after all, so nothing new was changed.")
+            + " If this one is still wanted too, please ask for it again"
     }
 
     // MARK: - What an error says

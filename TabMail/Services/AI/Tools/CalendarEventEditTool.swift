@@ -669,18 +669,17 @@ struct CalendarEventEditTool: AgentTool, Sendable {
         // permanent failure the agent gets a structured error and can retry with corrected args.
         let outcome = try await confirmed.make([(op, cardEvent)])[0]
         if outcome.isDeclined { throw ConfirmedCalendarChange.declined }
-        if case .permanentFailure(let reason) = outcome {
+        if case .permanentFailure(let reason, let earlierTitle) = outcome {
             BackgroundSyncLogger.logDebug("[CalendarEventEditTool] Permanent failure for op \(op.id) (reason len=\(reason.count))")
             // Flip the confirmation card to its red/⚠ failed state so the user
             // sees the failure inline in chat — not just in the LLM's text
             // follow-up.
             await MainActor.run { cardState.failureReason = reason }
-            return ToolJSON.string(from: [
+            return CalendarToolHelpers.eventAnswer([
                 "ok": false,
                 "error": "calendar_event_edit failed: \(reason). The event was NOT changed. Do not tell the user the edit succeeded — report the failure and, if the arguments can be corrected, call calendar_event_edit again.",
                 "event_id": compoundId,
-                "event_title": title,
-            ] as [String: Any])
+            ], titles: title, earlierTitle)
         }
 
         // Echo which occurrences changed back to the LLM so it can accurately tell
@@ -733,42 +732,34 @@ struct CalendarEventEditTool: AgentTool, Sendable {
                 )
             }
         }
-        let scopeLine: String
+        var answer: [String: Any] = ["ok": true, "event_id": compoundId]
+        let what: String
         switch resolvedScope {
         case "this_only":
-            scopeLine = "which_ones: one — only the occurrence on \(recurrenceId ?? "?") was changed; other occurrences are untouched"
+            answer["which_ones"] = "one"
+            what = "Only the occurrence on \(recurrenceId ?? "?") was changed; other occurrences are untouched."
         case "this_and_following":
-            scopeLine = "which_ones: from_a_date_on — this occurrence and all later ones (from \(recurrenceId ?? "?")) were changed; earlier occurrences are untouched"
+            answer["which_ones"] = "from_a_date_on"
+            what = "This occurrence and all later ones (from \(recurrenceId ?? "?")) were changed; earlier occurrences are untouched."
         default:
-            scopeLine = "the change applies to the whole event, every occurrence if it repeats"
+            what = "The change applies to the whole event, every occurrence if it repeats."
         }
+        answer["message"] = "Calendar event updated successfully. " + what
         // For a `this_and_following` split, the SERVER created a brand-new
         // series for the second half. The master is now truncated to before
         // `recurrence_id` — any subsequent edit/delete to occurrences on or
         // after that date must address the NEW series id, not the master's.
-        // Surface it as `new_series_event_id:` so `processToolOutputForLLM`
-        // assigns it a numeric id the LLM can route to. The trailing
-        // `event_title:` is what `extractEventTitles` keys off to cache the
-        // pill display name; without it the new-series pill resolves to the
-        // default "Event" instead of the actual title.
-        let newSeriesLine: String? = {
-            guard let nsId = newSeriesId, !nsId.isEmpty else { return nil }
-            let newCompound = CompoundEventId.make(accountId: accountId, eventId: nsId)
-            var lines = ["new_series_event_id: \(newCompound)"]
-            if !title.isEmpty { lines.append("event_title: \(title)") }
-            lines.append("note: For dates on/after \(recurrenceId ?? "?"), use new_series_event_id — the master event_id above only covers occurrences before that date.")
-            return lines.joined(separator: "\n")
-        }()
-        return [
-            "Calendar event updated successfully.",
-            "event_id: \(compoundId)",
-            title.isEmpty ? nil : "event_title: \(title)",
-            scopeLine,
-            newSeriesLine,
-            // Only surface the timezone when this edit reinterpreted any
-            // datetime — otherwise it's irrelevant noise (the event keeps its
-            // existing stored timezone).
-            touchesDateTime ? "timezone: \(resolvedTz.identifier)" : nil,
-        ].compactMap { $0 }.joined(separator: "\n")
+        // Surface it as `new_series_event_id` so `processToolOutputForLLM`
+        // assigns it a numeric id the LLM can route to; its pill gets the
+        // title from `event_text`, as the master's does.
+        if let nsId = newSeriesId, !nsId.isEmpty {
+            answer["new_series_event_id"] = CompoundEventId.make(accountId: accountId, eventId: nsId)
+            answer["note"] = "For dates on/after \(recurrenceId ?? "?"), use new_series_event_id — the master event_id only covers occurrences before that date."
+        }
+        // Only surface the timezone when this edit reinterpreted any
+        // datetime — otherwise it's irrelevant noise (the event keeps its
+        // existing stored timezone).
+        if touchesDateTime { answer["timezone"] = resolvedTz.identifier }
+        return CalendarToolHelpers.eventAnswer(answer, titles: title)
     }
 }
