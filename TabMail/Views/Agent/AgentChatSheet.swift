@@ -515,6 +515,19 @@ struct ActionConfirmationCard: View {
                     Text(resultText)
                         .font(.caption)
                         .foregroundStyle(Theme.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                if let undo = confirmation.responseState.undo {
+                    Button {
+                        Task { await undo() }
+                    } label: {
+                        Text("Undo")
+                            .font(.caption)
+                            .fontWeight(.semibold)
+                            .foregroundStyle(Theme.accent)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
                 }
             } else {
                 HStack(spacing: 12) {

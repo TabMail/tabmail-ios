@@ -74,6 +74,25 @@ struct EmailArchiveTool: AgentTool, Sendable {
             return #"{"error": "none of the specified emails could be found"}"#
         }
 
+        // Emails the assistant changes on a server of its own leave the lists here; the rest is unchanged for the
+        // others. A no to their card ends the whole request.
+        let direct = try await AssistantMailChange.take(
+            .archive, headers: &resolved, numericIds: &resolvedNumericIds, details: &emailDetails,
+            context: ctx, sink: invocation.uiSink)
+        if resolved.isEmpty {
+            let report = await direct.run()
+            var result: [String: Any] = [:]
+            report.add(to: &result, verb: "archived")
+            if !failedIds.isEmpty {
+                result["success"] = false
+                result["failed_ids"] = failedIds
+                result["warning"] = "\(failedIds.count) email(s) could not be found"
+            }
+            guard report.isCancelled else { return ToolJSON.string(from: result) }
+            result["cancelled"] = true
+            throw ToolDeclinedError(output: ToolJSON.string(from: result))
+        }
+
         // Suspend until user confirms or declines (cancellation-safe).
         let (confirmed, _) = await AgentToolRouter.ActionConfirmation.awaitConfirmation(
             action: .archive,
@@ -165,6 +184,8 @@ struct EmailArchiveTool: AgentTool, Sendable {
             result["identity_changed_message"] =
                 "\(identityChangedIds.count) email(s) were NOT archived: the message at that id is no longer the one shown on the confirmation card, so acting on it would have hit the wrong email. Use inbox_read to re-read the mailbox and confirm again with the new ids."
         }
+
+        if !direct.emails.isEmpty { await direct.run().add(to: &result, verb: "archived") }
 
         if DebugModeManager.isLoggingEnabled() {
             BackgroundSyncLogger.logDebug("[EmailArchiveTool] Admitted \(acted.count), pending \(pendingIds.count), terminal \(failedIds.count)")
