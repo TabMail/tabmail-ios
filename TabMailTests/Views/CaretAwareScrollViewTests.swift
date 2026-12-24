@@ -484,6 +484,8 @@ struct VisibleAreaAboveKeyboardTests {
         scroll.contentInsetAdjustmentBehavior = .never
         scroll.contentInset.bottom = inset
         scroll.contentSize = CGSize(width: 320, height: 2000)
+        // Already scrolled down, as at the end of a long email.
+        scroll.contentOffset.y = 1300
         CaretAwareScroll.install(on: scroll)
         CaretAwareScroll.currentKeyboardFrame = CGRect(x: 0, y: 400, width: 320, height: 400)
         defer { CaretAwareScroll.currentKeyboardFrame = .zero }

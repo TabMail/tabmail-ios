@@ -4701,9 +4701,9 @@ struct TokenField: View {
 /// `isScrollEnabled = false` (SwiftUI's `.scrollDisabled(true)`), UIKit propagates
 /// scroll-to-cursor requests to the enclosing `UIScrollView` by calling
 /// `scrollRectToVisible`. The rect it passes is the **whole text view frame** — often
-/// hundreds of points tall. `adjustedContentInset` normally includes the keyboard, but not
-/// always (#2170), so the default behavior performs large, wrong-direction scrolls that
-/// leave the cursor near/behind the keyboard.
+/// hundreds of points tall, so the default behavior performs large, wrong-direction scrolls that
+/// leave the cursor near/behind the keyboard. `adjustedContentInset` normally includes the
+/// keyboard, but not always (#2170).
 ///
 /// **Fix:**
 /// 1. Track the current keyboard frame via `UIResponder.keyboardWillChangeFrameNotification`.
