@@ -438,6 +438,8 @@ struct AssistantCalendarSwitchTests {
             $0.tool == "get_event" && $0.arguments["eventId"] == .string(Self.series) ? Google.question : nil
         }
         try await Self.with("no-question-\(tool)", answers: answers) { f in
+            // A question that comes up all the same is closed, so that the test ends and says so.
+            f.chat.onCard = { $0.stop() }
             let said = try await Self.run(tool, f, chat: f.chat, event: "\(Self.series)_0")
             #expect(said.contains("Planning (↻)\t") || said.contains("recurring: yes"), "\(said)")
             #expect(!said.contains("freq"), "\(said)")
