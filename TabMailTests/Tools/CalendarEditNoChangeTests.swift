@@ -16,12 +16,15 @@ struct CalendarEditNoChangeTests {
     typealias Switch = AssistantCalendarSwitchTests
     typealias Chat = GoogleQuestionCardTests.Chat
 
-    private static func answer(_ output: String) throws -> (ok: Bool?, error: String) {
+    /// What an assistant fills in when it has nothing for these.
+    nonisolated static let allEmpty: [String: JSONValue] = ["title": .string(""), "start_iso": .string(""), "end_iso": .string(" "), "transparency": .string("")]
+
+    static func answer(_ output: String) throws -> (ok: Bool?, error: String) {
         let json = try #require(try JSONSerialization.jsonObject(with: Data(output.utf8)) as? [String: Any], "\(output)")
         return (json["ok"] as? Bool, try #require(json["error"] as? String, "\(output)"))
     }
 
-    private static func edit(
+    static func edit(
         _ more: [String: JSONValue], account: String, event: String = "event-1", pool: DatabasePool, chat: Chat
     ) async throws -> String {
         chat.isOpen = true
@@ -44,7 +47,10 @@ struct CalendarEditNoChangeTests {
     @Test("At Google's server for assistants: nothing is asked and nothing is sent, signed in or not", arguments: [true, false])
     func google(signedIn: Bool) async throws {
         try await Switch.with("no-change", signedIn: signedIn, asks: true) { f in
-            for more in [["which_ones": .string("every_one")], [:]] as [[String: JSONValue]] {
+            for more in [
+                [:], ["which_ones": .string("every_one")], ["which_ones": .string("from_a_date_on")], ["which_ones": .string("every_one"), "start_iso": .string("")],
+                Self.allEmpty,
+            ] as [[String: JSONValue]] {
                 let (ok, error) = try Self.answer(try await Self.edit(more, account: f.id, event: Switch.series, pool: f.pool, chat: f.chat))
                 #expect(ok == false)
                 #expect(error.hasPrefix("Nothing changed: "), "\(error)")
@@ -56,9 +62,11 @@ struct CalendarEditNoChangeTests {
         }
     }
 
-    @Test("In every other calendar: nothing is read, asked or queued; the same call with a new place is asked about",
-          arguments: [AccountProvider.outlook, .icloud, .gmail])
-    func others(provider: AccountProvider) async throws {
+    /// Runs `body` with an account of `provider` whose calendar holds `event` (JSON).
+    static func with(
+        _ provider: AccountProvider, event: String,
+        _ body: (_ id: String, _ pool: DatabasePool, _ calendar: MockCalendarProvider, _ chat: Chat) async throws -> Void
+    ) async throws {
         let id = "no-change-\(UUID().uuidString.prefix(6))"
         let db = try CalendarQueueTestDatabase(accountId: id)
         defer { db.finish() }
@@ -68,27 +76,40 @@ struct CalendarEditNoChangeTests {
             try account.update(db)
         }
         let calendar = MockCalendarProvider(), manager = AccountManager.shared, chat = Chat()
-        let start = Date().addingTimeInterval(86_400)
-        await calendar.answer(writes: nil, reads: try JSONDecoder().decode(
-            GCalEvent.self, from: Data(GoogleAssistantCalendarProviderTests.event(start: start).utf8)))
+        let stored = try JSONDecoder().decode(GCalEvent.self, from: Data(event.utf8))
+        await calendar.answer(writes: nil, reads: stored)
+        await calendar.setUpdateResult(stored)
         let clientId = manager.assistantClientId, wasDemo = DemoModeStore.shared.isActive, wasConnected = NetworkMonitor.checkConnected()
         manager.assistantClientId = ""
         DemoModeStore.shared.isActive = false
         NetworkMonitor.setConnectedForTesting(true)
         await manager.registerCalendarProviderForTesting(accountId: id, provider: calendar)
 
-        let (ok, error) = try Self.answer(try await Self.edit([:], account: id, pool: db.pool, chat: chat))
-        let calls = await calendar.callLog, cards = chat.cards.count, rows = try await Self.queued(db.pool)
-        _ = try await Self.edit(["location": .string("Room 2")], account: id, pool: db.pool, chat: chat)
+        var failure: (any Error)?
+        do { try await body(id, db.pool, calendar, chat) } catch { failure = error }
 
         await manager.unregisterCalendarProviderForTesting(accountId: id)
         manager.assistantClientId = clientId
         DemoModeStore.shared.isActive = wasDemo
         NetworkMonitor.setConnectedForTesting(wasConnected)
-        #expect(ok == false && error.hasPrefix("Nothing changed: "), "\(error)")
-        #expect(calls.isEmpty && cards == 0 && rows == 0, "\(calls)")
-        #expect(chat.cards.count == 1, "control: an edit with a change is asked about")
-        #expect(chat.cards.first?.calendarEvents.first?.changes == ["location → Room 2"])
+        if let failure { throw failure }
+    }
+
+    @Test("In every other calendar: nothing is read, asked or queued; the same call with a new place is asked about",
+          arguments: [AccountProvider.outlook, .icloud, .gmail])
+    func others(provider: AccountProvider) async throws {
+        try await Self.with(provider, event: GoogleAssistantCalendarProviderTests.event(start: Date().addingTimeInterval(86_400))) { id, pool, calendar, chat in
+            for more in [[:], ["start_iso": .string("")], ["end_iso": .string(" ")], ["transparency": .string("")], ["title": .string("")], ["title": .string(" ")], Self.allEmpty] as [[String: JSONValue]] {
+                let (ok, error) = try Self.answer(try await Self.edit(more, account: id, pool: pool, chat: chat))
+                #expect(ok == false && error.hasPrefix("Nothing changed: "), "\(error)")
+            }
+            let calls = await calendar.callLog
+            #expect(calls.isEmpty && chat.cards.isEmpty, "\(calls)")
+            #expect(try await Self.queued(pool) == 0)
+            _ = try await Self.edit(["location": .string("Room 2")], account: id, pool: pool, chat: chat)
+            #expect(chat.cards.count == 1, "control: an edit with a change is asked about")
+            #expect(chat.cards.first?.calendarEvents.first?.changes == ["location → Room 2"])
+        }
     }
 
     @Test("The answer lists every field that changes something, and repeats no name or value it was given")
@@ -116,7 +137,7 @@ struct CalendarEditNoChangeTests {
     }
 
     @Test("A field without a value is no change", arguments: [
-        ("start_iso", .null), ("start_iso", .int(15)), ("all_day", .null), ("add_attendees", .array([])), ("remove_attendees", .array([])),
+        ("title", .null), ("location", .null), ("start_iso", .null), ("start_iso", .int(15)), ("all_day", .null), ("add_attendees", .array([])), ("remove_attendees", .array([])),
         ("exdates_add", .array([])), ("recurrence", .null),
     ] as [(String, JSONValue)])
     func empty(field: String, value: JSONValue) {

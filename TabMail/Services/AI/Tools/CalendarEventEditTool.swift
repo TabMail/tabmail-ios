@@ -29,7 +29,7 @@ struct CalendarEventEditTool: AgentTool, Sendable {
         let deviceZone = ctx.deviceZone
         if let offline = CalendarToolHelpers.notConnected(tool: name) { return offline }
         // `CalendarSeriesScope.route` may make an edit of every occurrence a split before the card.
-        var arguments = arguments
+        var arguments = CalendarToolHelpers.leavingOutEmpty(arguments, "title")
         guard case .string(let rawEventId) = arguments["event_id"],
               !rawEventId.trimmingCharacters(in: .whitespaces).isEmpty else {
             return #"{"error": "missing event_id — use calendar_event_read or calendar_search to look up the event first"}"#
