@@ -4626,8 +4626,10 @@ struct TokenField: View {
             } else {
                 Text(displayText)
                     .font(.subheadline)
+                    // Never a fixed width: at the accessibility text sizes even a short name can be
+                    // wider than the screen, and would push Close and Send off it (#2151). The chip's
+                    // layout priority shows one that fits whole.
                     .lineLimit(1)
-                    .fixedSize(horizontal: displayText.count <= 20, vertical: false)
             }
             Button {
                 tokens.removeAll { $0 == token }
@@ -4661,7 +4663,6 @@ struct TokenField: View {
                 .font(.subheadline)
                 .foregroundStyle(.red)
                 .lineLimit(1)
-                .fixedSize(horizontal: text.count <= 20, vertical: false)
                 .accessibilityLabel("\(text), not an email address")
                 .accessibilityHint("Double-tap to edit")
                 .accessibilityAddTraits(.isButton)

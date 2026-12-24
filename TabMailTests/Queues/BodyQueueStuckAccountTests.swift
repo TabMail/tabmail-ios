@@ -276,11 +276,23 @@ struct BodyQueueStuckAccountTests {
 
     // MARK: - The background job
 
+    /// The job also waits for these lists, which the whole test process shares. The unit-test app never loads the
+    /// embedding model, so an entry an earlier test left in one of the embedding lists is never worked on, and the
+    /// wait would not end (#2154).
+    private static func emptyTheOtherLists() async {
+        await ActiveAIQueue.shared.clearForTesting()
+        await BackfillEmbeddingQueue.shared.cancelAllInFlight()
+        await BackfillMemoryEmbeddingQueue.shared.cancelAllInFlight()
+        await BackfillAIQueue.shared.cancelAllInFlight()
+    }
+
     /// The job's wait on the app's own queues.
     @Test("With only stuck emails in both lists the job goes on, asks for no next job, and Fast Sync lets the screen sleep")
     func jobGoesOnPastStuckEmails() async throws {
         let inbox = Subject(kind: .inbox, shared: true), older = Subject(kind: .older, shared: true)
-        await ActiveAIQueue.shared.clearForTesting()
+        // What an earlier test can leave behind.
+        await BackfillMemoryEmbeddingQueue.shared.enqueue(chatHistoryId: "left-by-another-test")
+        await Self.emptyTheOtherLists()
         for subject in [inbox, older] { await subject.empty() }
         try await withOpenGate {
             for subject in [inbox, older] { await subject.enqueue("stuck1174-job", ["1"]) }
@@ -340,6 +352,7 @@ struct BodyQueueStuckAccountTests {
     @Test("The lists do not wait for the job's sync, and the job waits for an account that connects during it", arguments: Kind.allCases)
     func jobWaitsForAnAccountThatConnectsDuringItsSync(kind: Kind) async throws {
         let subject = Subject(kind: kind, shared: true)
+        await Self.emptyTheOtherLists()
         await subject.empty()
         let provider = MockEmailProvider()
         let releaseSync = OneShotGate(), releaseFetch = OneShotGate()
