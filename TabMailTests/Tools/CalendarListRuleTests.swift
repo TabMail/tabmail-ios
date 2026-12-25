@@ -73,9 +73,9 @@ struct CalendarListRuleTests {
     func sameRow(_ service: Service) async throws {
         let id = "list-rule-\(service.rawValue)", http = FakeHTTP.Scenario()
         defer { http.close() }
-        let from = GraphFixture.start.addingTimeInterval(-86_400), to = GraphFixture.occurrenceStart.addingTimeInterval(86_400)
-        func check(calendar: String, query: String) async throws {
-            let rows = try await Self.rows(from, to, query: query)
+        // `first` and `second` are the two dates of the series the lists are asked for, a day to spare on either side.
+        func check(calendar: String, query: String, first: Date = GraphFixture.start, second: Date = GraphFixture.occurrenceStart) async throws {
+            let rows = try await Self.rows(first.addingTimeInterval(-86_400), second.addingTimeInterval(86_400), query: query)
             #expect(rows.read.count == 2 && rows.read == rows.search, "\(rows)")
             #expect(rows.read.allSatisfy { $0.contains(#"(↻ {"freq":"WEEKLY""#) }, "\(rows.read)")
             let row = try #require(rows.read.first)
@@ -99,10 +99,12 @@ struct CalendarListRuleTests {
         case .iCloud:
             let harness = try await CalDAVToolWire.makeHarness(accountId: id)
             defer { CalDAVToolWire.tearDown(harness) }
+            // Its series is dated from New York's day, the other two from UTC's: the days differ for some hours of each day.
+            let first = try harness.fixture.occurrence(2), second = try harness.fixture.occurrence(3)
             // Its rows carry the rule already.
-            _ = try await Self.rows(from, to, query: "Standup")
+            _ = try await Self.rows(first, second, query: "Standup")
             #expect(!harness.http.recordedCalls().contains { $0.method == "GET" && $0.url.hasSuffix(OccurrenceWireFixture.seriesPath) })
-            try await check(calendar: OccurrenceWireFixture.calendarId, query: "Standup")
+            try await check(calendar: OccurrenceWireFixture.calendarId, query: "Standup", first: first, second: second)
         }
     }
 
