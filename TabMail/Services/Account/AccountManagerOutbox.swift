@@ -528,8 +528,6 @@ extension AccountManager {
         // `attempted` isn't in the filter: if a row was attempted and left
         // .queued (transient failure), we don't auto-retry this session — the
         // next natural drain trigger (foreground, sync, queueSend) handles it.
-        Task { await self.lookForLostAnswers() }
-
         let earliest: OutboxMessage?
         do {
             let wakeNow = Date()
@@ -548,6 +546,10 @@ extension AccountManager {
                 await self?.drainOutbox()
             }
         }
+
+        // Last: a wait that ends after the timer's read above is over for the look, and a look that queues its message
+        // finds the Outbox free. Its own task, so a cancelled round starts the looks too.
+        await Task { await self.startLooksForLostAnswers() }.value
     }
 
     /// The waiting row a wake-up timer must be armed for: the EARLIEST row whose
@@ -871,7 +873,7 @@ extension AccountManager {
             }
             NotificationCenter.default.post(name: .backgroundDataDidChange, object: nil)
         } catch {
-            BackgroundSyncLogger.logDebug("[Outbox] CRITICAL: Could not update \(current.id) status — stays as 'sending', will be re-queued on restart")
+            BackgroundSyncLogger.logDebug("[Outbox] CRITICAL: Could not update \(current.id) status — stays as 'sending'; the next reconcile looks for it in Sent")
         }
         if isFatal {
             BackgroundSyncLogger.logDebug("[Outbox] Send failed for \(current.id) (fatal, no retry — requires user action): \(error.textFreeSummary)")
@@ -891,9 +893,9 @@ extension AccountManager {
     /// error ends it as Failed (not a "try again later"), both only when it isn't in Sent.
     private func recordLostAnswer(_ current: OutboxMessage, serverError: HTTPError?) async {
         var tries = OutboxTries(retryCount: current.retryCount)
-        if let serverError {
-            if !serverError.asksToRetryLater { tries.refused += 1 }
-            BackgroundSyncLogger.logError("Send failed for \(current.id): \(serverError.textFreeSummary)", source: "outbox:\(current.accountId)")
+        if let error = serverError {
+            if !error.asksToRetryLater { tries.refused += 1 }
+            BackgroundSyncLogger.logError("Send failed for \(current.id): \(error.textFreeSummary)", source: "outbox:\(current.accountId)")
         } else {
             tries.unanswered += 1
         }
@@ -921,27 +923,40 @@ extension AccountManager {
     /// sent. Not there, and its wait was over when the look began: it goes out again, by itself, or is Failed when its
     /// tries are used up. A look that fails changes nothing; the next round looks again.
     ///
-    /// Runs after each round and beside the next ones, so a slow look holds up no send.
-    func lookForLostAnswers() async {
-        guard !isLookingForLostAnswers else {
-            looksForLostAnswersAgain = true
-            return
-        }
-        isLookingForLostAnswers = true
-        var sendsAgain = false
-        repeat {
-            looksForLostAnswersAgain = false
-            let waiting = (try? await dbPool.read { db in
-                try OutboxMessage
-                    .filter(Column("status") == OutboxStatus.lookThenSend.rawValue && Column("sentAt") == nil)
-                    .fetchAll(db)
-            }) ?? []
-            for message in waiting {
-                if await lookForLostAnswer(message) { sendsAgain = true }
+    /// Only starts the looks. They run beside the rounds, so a slow one holds up no send, and one at a time per account:
+    /// on a mail server they use the connection that sync and the user's actions share.
+    private func startLooksForLostAnswers() async {
+        for accountId in Set(await messagesToLookFor().map(\.accountId)) {
+            if lostAnswerLooks[accountId] != nil {
+                lostAnswerLooks[accountId] = true
+            } else {
+                lostAnswerLooks[accountId] = false
+                Task { await lookForLostAnswers(of: accountId) }
             }
-        } while looksForLostAnswersAgain
-        isLookingForLostAnswers = false
-        if sendsAgain { await drainOutbox() }
+        }
+    }
+
+    private func messagesToLookFor() async -> [OutboxMessage] {
+        (try? await dbPool.read { db in
+            try OutboxMessage
+                .filter(Column("status") == OutboxStatus.lookThenSend.rawValue && Column("sentAt") == nil)
+                .fetchAll(db)
+        }) ?? []
+    }
+
+    /// Every step of a look ends by itself, also on a server that stops answering: the mail library limits each
+    /// connection attempt and command, `HTTPConfig` each web request. So an account never stays in `lostAnswerLooks`.
+    private func lookForLostAnswers(of accountId: String) async {
+        repeat {
+            lostAnswerLooks[accountId] = false
+            var looked: Set<String> = []
+            // Read again before each look: the one before it can have taken long.
+            while let message = await messagesToLookFor().first(where: { $0.accountId == accountId && !looked.contains($0.id) }) {
+                looked.insert(message.id)
+                if await lookForLostAnswer(message) { Task { await drainOutbox() } }
+            }
+        } while lostAnswerLooks[accountId] == true
+        lostAnswerLooks[accountId] = nil
     }
 
     /// True when the message isn't in Sent and is queued to go out again.
@@ -2128,8 +2143,7 @@ extension AccountManager {
     /// - Messages with `sentAt != nil` AND `appendedToSent == false` were sent but the
     ///   Sent folder append didn't complete — keep them for drainPendingSentAppends.
     /// - Messages with `sentAt == nil` and status `sending` were mid-send when the app
-    ///   crashed — reset to `queued` for retry (accepts the small double-send risk for
-    ///   the case where send succeeded but sentAt write didn't).
+    ///   crashed — become `lookThenSend`: looked for in Sent, and sent again only when not there.
     /// - Cleans up orphaned attachment directories that have no matching DB row.
     ///
     /// 🚨 THE DRAIN LATCH IS ACQUIRED HERE, IN THE SAME SYNCHRONOUS RUN AS THE

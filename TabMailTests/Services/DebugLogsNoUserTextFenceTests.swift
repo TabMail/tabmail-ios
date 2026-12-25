@@ -534,7 +534,7 @@ struct DebugLogsNoUserTextFenceTests {
     func failedSendsLogTheSummary() throws {
         let files = try DiagnosticPrintGateTests.appTargetSources()
         for (path, wording, count) in [
-            ("TabMail/Services/Account/AccountManagerOutbox.swift", "Send failed for", 5),
+            ("TabMail/Services/Account/AccountManagerOutbox.swift", "Send failed for", 6),
             ("TabMail/Providers/IMAPProvider.swift", "SMTP send failed", 1),
         ] {
             let source = try #require(files.first { $0.relativePath == path }).source

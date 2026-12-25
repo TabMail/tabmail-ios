@@ -10,7 +10,7 @@ enum OutboxStatus: String, Codable, Sendable {
     case sending
     case failed
     /// The email may already be out: its server's last answer was lost or was an error of its own, or the app ended
-    /// while sending. The app looks in Sent (`AccountManager.lookForLostAnswers`) and sends it again by itself only
+    /// while sending. The app looks in Sent (`AccountManager.startLooksForLostAnswers`) and sends it again by itself only
     /// when it isn't there, not before `holdUntil`.
     case lookThenSend
 }
