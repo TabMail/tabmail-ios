@@ -3902,7 +3902,7 @@ struct GmailCatchUpTests {
     /// whose engine is made inside its world.
     final class FollowUpRunner: Sendable {
         let engine = Mutex<SyncEngine?>(nil)
-        let started = Mutex<[Task<Bool?, Error>]>([])
+        let started = Mutex<[Task<SyncEngine.ForegroundPassEnd?, Error>]>([])
 
         func ask(_ accountId: String) {
             guard let engine = engine.withLock({ $0 }) else { return }

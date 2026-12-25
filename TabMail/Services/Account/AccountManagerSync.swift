@@ -75,7 +75,7 @@ extension AccountManager {
                 BackgroundSyncLogger.logDebug("bgSync: BUSY \(account.emailAddress): another pass runs, follow-up wanted")
                 return SyncResult(hadChanges: false, failed: false, skipped: true)
             }
-            let (changed, reason, failure) = read
+            let (changed, reason, failure, readMail) = read
             let elapsed = Int((CFAbsoluteTimeGetCurrent() - t0) * 1000)
             BackgroundSyncLogger.log("bgSync: END \(account.emailAddress): \(elapsed)ms, changes=\(changed), reason=\(reason)")
             // The pass caught a failed read and returned: the account read
@@ -84,7 +84,7 @@ extension AccountManager {
             if let failure {
                 return .failure(failure, accountMarkedSignInNeeded: authFailedAccounts.contains(account.id))
             }
-            return SyncResult(hadChanges: changed, failed: false)
+            return SyncResult(hadChanges: changed, failed: false, read: readMail)
         } catch let error as TimeoutError {
             let elapsed = Int((CFAbsoluteTimeGetCurrent() - t0) * 1000)
             BackgroundSyncLogger.logDebug("[SyncScheduler:bg] Delta sync timed out for \(account.emailAddress)")
@@ -116,12 +116,20 @@ extension AccountManager {
         /// so the run is not a success for every account (it never clears the
         /// inbox banner).
         let skipped: Bool
+        /// Whether mail was really read, which is what moves "Updated". For one
+        /// account, what its pass reports (`SyncEngine.ForegroundPassEnd.readMail`,
+        /// `SyncEngine.backgroundDeltaSync`); a passing failure that read
+        /// nothing is not `failed`, but not a read either. For a run: at least one
+        /// account was read, so an account whose server is down for days does not
+        /// hold the time back for the others.
+        let read: Bool
 
-        init(hadChanges: Bool, failed: Bool, countedFailure: Bool = false, skipped: Bool = false) {
+        init(hadChanges: Bool, failed: Bool, countedFailure: Bool = false, skipped: Bool = false, read: Bool = false) {
             self.hadChanges = hadChanges
             self.failed = failed
             self.countedFailure = countedFailure
             self.skipped = skipped
+            self.read = read
         }
 
         /// A failed account's result, counted for the banner by the one rule.
@@ -162,7 +170,7 @@ extension AccountManager {
             // Foreground inbox catch-up. Its writes run at `.normal` via
             // `SyncEngine.dbPool` = `AppDatabase.syncPool` — beats deep backfill in the
             // write scheduler but yields to the merge / a live user action.
-            let ran: Bool?
+            let ran: SyncEngine.ForegroundPassEnd?
             if let mayStart {
                 // Waits for its turn and takes its change read's deadline there;
                 // nil when an earlier stage 2 served the flag, or when a stage 2
@@ -176,7 +184,7 @@ extension AccountManager {
                     try await self.syncEngine.syncOrFollowUp(account: account, deadline: deadline)
                 }
             }
-            guard let changed = ran else {
+            guard let end = ran else {
                 if mayStart != nil {
                     BackgroundSyncLogger.logDebug("[SyncFollowUp] \(account.emailAddress): no stage 2 (served, or not now)")
                 } else {
@@ -188,7 +196,10 @@ extension AccountManager {
                 }
                 return SyncResult(hadChanges: false, failed: false, skipped: true)
             }
-            return SyncResult(hadChanges: changed, failed: false)
+            if let failure = end.passingFailure {
+                BackgroundSyncLogger.logDebug("[SyncScheduler] Transient error for \(account.emailAddress) after its mail was read (not surfaced): \(failure)")
+            }
+            return SyncResult(hadChanges: end.hadChanges, failed: false, read: end.readMail)
         } catch let error as TimeoutError {
             BackgroundSyncLogger.logDebug("[SyncScheduler] Sync timed out for \(account.emailAddress) after \(SyncConfig.perAccountSyncTimeoutSeconds)s")
             return .failure(error, accountMarkedSignInNeeded: authFailedAccounts.contains(account.id))
@@ -256,7 +267,8 @@ extension AccountManager {
             // it: such a run read no mail and does not advance "Updated" (#918).
             return SyncResult(hadChanges: hadChanges, failed: accountResults.allSatisfy(\.failed),
                               countedFailure: countedFailure,
-                              skipped: accountResults.contains { $0.skipped })
+                              skipped: accountResults.contains { $0.skipped },
+                              read: accountResults.contains { $0.read })
         }
     }
 
@@ -306,7 +318,8 @@ extension AccountManager {
             }
             return SyncResult(hadChanges: hadChanges, failed: allFailed,
                               countedFailure: accountResults.contains { $0.countedFailure },
-                              skipped: accountResults.contains { $0.skipped })
+                              skipped: accountResults.contains { $0.skipped },
+                              read: accountResults.contains { $0.read })
         }
     }
 
@@ -322,7 +335,7 @@ extension AccountManager {
     /// partial one when an account was busy and skipped: its follow-up reports
     /// for it). A run with a skipped account does not advance "Updated": that
     /// account read nothing yet, and its follow-up advances it when its read
-    /// completes.
+    /// completes. Nor does a run that read no account at all (`SyncResult.read`).
     func foregroundPollRun() async -> SyncResult {
         let result = await foregroundSyncAll()
         await MainActor.run {
@@ -330,7 +343,7 @@ extension AccountManager {
             state.lastSyncFailed = result.failed
             state.finishSyncRun(coverage: result.skipped ? .partial : .full,
                                 countedFailure: result.countedFailure,
-                                completed: !result.failed && !result.skipped)
+                                completed: result.read && !result.skipped)
         }
         return result
     }
@@ -338,8 +351,9 @@ extension AccountManager {
     /// The background poll's delta sync: every active account (a full run), or the
     /// one account a push named (a partial run). A run with a busy account that
     /// was skipped is partial too, and does not advance "Updated" (as
-    /// `foregroundPollRun`); nor does a run whose every account failed, a failed
-    /// change read included (#918). It never shows a failure: it clears the
+    /// `foregroundPollRun`); nor does a run that read no account (`SyncResult.read`):
+    /// every one failed, a failed change read included (#918), or had no time left
+    /// to read (#675). It never shows a failure: it clears the
     /// subtitle's failed state, which only the foreground and a refresh set.
     func backgroundPollRun(accountEmail: String?, inboxOnly: Bool) async -> SyncResult {
         let result: SyncResult
@@ -352,7 +366,7 @@ extension AccountManager {
             let state = AccountManagerState.shared
             state.lastSyncFailed = false
             state.finishSyncRun(coverage: accountEmail == nil && !result.skipped ? .full : .partial,
-                                countedFailure: result.countedFailure, completed: !result.failed && !result.skipped)
+                                countedFailure: result.countedFailure, completed: result.read && !result.skipped)
         }
         return result
     }
@@ -370,7 +384,7 @@ extension AccountManager {
         guard !result.skipped else { return nil }
         await MainActor.run {
             AccountManagerState.shared.finishSyncRun(
-                coverage: .partial, countedFailure: result.countedFailure, completed: !result.failed)
+                coverage: .partial, countedFailure: result.countedFailure, completed: result.read)
         }
         return result
     }

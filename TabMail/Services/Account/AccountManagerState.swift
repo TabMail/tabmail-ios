@@ -134,8 +134,8 @@ final class AccountManagerState {
     /// refresh) never count, for raising or for clearing: the sign-in mark and
     /// its own "Sign in again" banner carry them. Polls, which know each failing
     /// account, also do not count any failure of an account marked
-    /// sign-in-needed; a refresh judges only the error it sees, so a marked
-    /// account's other (non-sign-in) error on a refresh still raises.
+    /// sign-in-needed; a refresh judges each account's error by its kind alone,
+    /// so a marked account's other (non-sign-in) error on a refresh still raises.
     ///
     /// A run that did not fail as a whole (every poll, and a refresh that
     /// succeeded) ends here. It never raises.
@@ -232,5 +232,12 @@ enum InboxErrorBanner {
         if SyncEngine.isTransientError(error) { return nil }
         if SyncEngine.isConnectionError(error) { return nil }
         return genericMessage
+    }
+
+    /// The one line for a refresh in which these accounts failed, or `nil` for none. The
+    /// encryption line comes first: pulling again cannot change what it is about.
+    nonisolated static func line(forRefreshFailures errors: [any Error]) -> String? {
+        let lines = errors.filter { countsAsFailure($0, accountMarkedSignInNeeded: false) }.compactMap(text(for:))
+        return lines.contains(encryptionMessage) ? encryptionMessage : lines.first
     }
 }

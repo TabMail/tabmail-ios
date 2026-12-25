@@ -763,6 +763,11 @@ whose provider throws the Gmail and Outlook HTTP error shape (`ProviderError.net
 `HTTPError.networkError(statusCode:)`). A 404 or 410 skips the folder: no error reaches the caller
 and the next folder is still synced. Any other status (500) still reaches the caller.
 
+`SyncRunBannerEntryPointTests` and `RefreshAccountIsolationTests` pin what a pull does with several accounts: every
+account's error is judged, so a passing failure or a refused sign-in never hides another account's real failure,
+whichever ends first; the encryption line comes before the generic one; and a slow or failing account never delays,
+cancels or skips another.
+
 ## Gmail label create — a name Gmail already has
 
 `UserLabelCreateExistingNameTests` creates a label through `UserLabelMenuModel.createAndApply(name:)`

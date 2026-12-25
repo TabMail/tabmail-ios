@@ -105,9 +105,11 @@ extension ExchangeProvider {
         for folder in Self.foldersToRead(request) {
             // A slice of an other-folder run reports a folder it can send nothing
             // for `.notRun`, so the run reads it in a later slice (#1110); a pass
-            // reports such a folder from its stored phase.
-            if request.scope == .otherFolders, !allowance.canSend(1) { break }
-            let read = try await readFolder(folder, request: request, allowance: &allowance)
+            // reports such a folder from its stored phase, marked as not asked.
+            let asks = allowance.canSend(1)
+            if request.scope == .otherFolders, !asks { break }
+            var read = try await readFolder(folder, request: request, allowance: &allowance)
+            read.changes.notAsked = !asks
             results[folder.id] = read.changes
             if !read.verbIds.isEmpty { verbIdsByFolder.append((folder, read.verbIds)) }
         }

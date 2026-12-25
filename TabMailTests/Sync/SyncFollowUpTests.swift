@@ -462,7 +462,7 @@ struct SyncFollowUpTests {
             // then the follow-up.
             let ahead = Task { () async throws -> Bool? in
                 switch servedBy {
-                case .anotherFollowUp: return try await engine.followUpPass(accountId: Self.accountId, mayStart: { true })
+                case .anotherFollowUp: return try await engine.followUpPass(accountId: Self.accountId, mayStart: { true })?.hadChanges
                 case .stageTwoAhead: return try await engine.sync(account: account)
                 }
             }
@@ -1065,7 +1065,7 @@ extension SyncEngine {
         arrives()
         let deadline = now().addingTimeInterval(limit)
         if stageTwo {
-            return try await syncOrFollowUp(account: account, deadline: deadline)
+            return try await syncOrFollowUp(account: account, deadline: deadline)?.hadChanges
         }
         let read = try await backgroundDeltaSync(account: account, deadline: deadline)
         return read?.changed

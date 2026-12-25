@@ -1,3 +1,7 @@
+<!-- COMPANION-CURRENT-NOTE-BEGIN -->
+**#688 is fixed (2026-12-25).** The text below says a pull to refresh sees only the first error. It now gets every
+account's error (`FolderSyncReads.failures`) and judges each by `InboxErrorBanner.countsAsFailure`.
+<!-- COMPANION-CURRENT-NOTE-END -->
 ## A bare `print` is NOT production observability on iOS, and a debug gate in a BRANCH CONDITION is not a log gate (2026-08-04)
 
 Two failure modes of global `CLAUDE.md` **rule 12** ("diagnostic logs must be a no-op in

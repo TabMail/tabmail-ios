@@ -499,7 +499,8 @@ struct FollowedFolderIMAPTests {
         func open() async throws {
             let opened = try folder(folderId)
             let account = try account()
-            try await AccountManager.shared.syncFolders([opened], connecting: [account])
+            let reads = await AccountManager.shared.syncFolders([opened], connecting: [account])
+            if let failure = reads.failures.first { throw failure }
             await settle()
         }
 
@@ -721,7 +722,7 @@ struct FollowedFolderIMAPTests {
 
             // The pull's listing of the folder is held at the server, inside its turn.
             w.server.holdNextFetchAfterSnapshot(in: Self.path)
-            pull = Task { try await AccountManager.shared.syncFolders([opened], connecting: [account]) }
+            pull = Task { await AccountManager.shared.syncFolders([opened], connecting: [account]) }
             guard await OneSyncAtATimeTests.eventually({ w.server.isHoldingFetchAfterSnapshot(in: Self.path) }) else {
                 return await stop("precondition: the pull's listing is held at the server")
             }
@@ -771,13 +772,8 @@ struct FollowedFolderIMAPTests {
             await AccountManager.shared.disconnectProviderForTesting(accountId: w.accountId)
             let opened = try w.folder(w.folderId)
             let account = try w.account()
-            var failed = false
-            do {
-                try await AccountManager.shared.syncFolders([opened], connecting: [account])
-            } catch {
-                failed = true
-            }
-            #expect(failed, "setup: the account could not connect")
+            let failures = await AccountManager.shared.syncFolders([opened], connecting: [account]).failures
+            #expect(failures.count == 1, "setup: the account could not connect")
             try w.expectFollowed([w.folderId], "open while offline")
         }
     }
