@@ -33,6 +33,10 @@ Seen on:
   receivers use the same implicit form but add `.receive(on:)`, and they type-check. The split was kept: with the
   fix, the unsplit chain still type-checks, but the file then takes about 19 s against about 5 s split (a failing
   run took about 20 s), so the split is the headroom. The method extraction stays too (house rule below).
+- `DynamicIslandChat.body`, 2026-12-25: `.onChange(of: [store.a, String(store.b[.kb] ?? 0)])` took the chain to about
+  24 s of compiler time; an update of the mail library, which this file doesn't import, then pushed it over the
+  limit. The same array as a computed property (`knowledgeBaseVersion`) takes about 5 s. So a build can fail here after
+  a change that touches no view at all.
 
 ## Find the cause with a one-file typecheck, not builds
 
