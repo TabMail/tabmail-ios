@@ -53,6 +53,8 @@ struct ForegroundStartEffectTests {
         var accounts: [Account] = []
         /// When true, this test's accounts run their real IDLE (the hook does not take it).
         let realIdle: Bool
+        /// When true, `stopPolling` really stops IDLE (the hook does not take it).
+        var realIdleStop = false
 
         init(pool: DatabasePool, dir: URL, previous: AppDatabase?, server: FakeIMAPServer, realIdle: Bool) {
             self.pool = pool
@@ -67,6 +69,7 @@ struct ForegroundStartEffectTests {
 
         func takes(_ work: String) -> Bool {
             works.append(work)
+            if work == "stop IDLE" { return !realIdleStop }
             guard realIdle else { return true }
             return !accounts.contains { work == "IDLE \($0.id)" }
         }
@@ -311,14 +314,19 @@ struct ForegroundStartEffectTests {
             try #require(held, "precondition: the operation holds its connection")
 
             try await AccountManager.shared.updatePassword(server.password, for: account)
-            let oneIdle = await eventually(seconds: 5) { idleCommands() == 2 && server.idlingSessionCount() == 1 }
+            // The DONE is the replaced IDLE's end, so the one session left is the new one.
+            let oneIdle = await eventually(seconds: 5) {
+                idleCommands() == 2 && server.recordedCommands().contains("DONE") && server.idlingSessionCount() == 1
+            }
             #expect(oneIdle, "\(server.idlingSessionCount()) IDLE sessions are open after \(idleCommands()) IDLE commands")
 
             gate.release()
             let found = await running.result
             #expect(throws: Never.self) { try found.get() }
 
+            world.realIdleStop = true
             world.scheduler.stopPolling()
+            world.realIdleStop = false
             let none = await eventually(seconds: 5) { server.idlingSessionCount() == 0 }
             #expect(none, "an IDLE session outlived leaving the app")
         }
