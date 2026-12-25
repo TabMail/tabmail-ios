@@ -468,7 +468,7 @@ struct OAuthSignInStateTests {
             let outcome = ConnectErrorClassifier.classify(error)
             let shown: Bool
             if case .showError = outcome { shown = true } else { shown = false }
-            let line = AccountReauthAlert.oauthLine(for: error)
+            let line = AccountReauthAlert.oauthLine(for: error, address: "user@example.com")
             #expect(shown, "\(error)")
             #expect(line == AccountReauthAlert.oauthLine, "\(error)")
         }

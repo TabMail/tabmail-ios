@@ -321,7 +321,7 @@ struct AccountPasswordUpdateTests {
             case .oauth:
                 do { try await manager.updatePassword(Self.newPassword, for: account) } catch { thrown = error }
             case .password:
-                do { try await manager.reauthenticateOAuth(for: account) } catch { thrown = error }
+                do { try await manager.reauthenticateOAuth(for: account) { _ in true } } catch { thrown = error }
             case nil:
                 continue
             }

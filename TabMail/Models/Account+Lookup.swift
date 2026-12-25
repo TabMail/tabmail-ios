@@ -48,17 +48,21 @@ extension Account {
         provider: AccountProvider,
         in db: Database
     ) throws -> Account? {
-        let wanted = email.folding(options: .caseInsensitive, locale: nil)
         let matches = try Account
             .filter(Column("provider") == provider.rawValue)
             .fetchAll(db)
-            .filter { $0.emailAddress.folding(options: .caseInsensitive, locale: nil) == wanted }
+            .filter { isSameAddress($0.emailAddress, email) }
         // Deterministic pick under duplicates: the full MAIL row beats a
         // calendar-only one, then the oldest row wins.
         return matches.min { a, b in
             if a.calendarOnly != b.calendarOnly { return !a.calendarOnly }
             return a.createdAt < b.createdAt
         }
+    }
+
+    /// Whether two addresses are the same one, by the comparison `existing` describes.
+    static func isSameAddress(_ a: String, _ b: String) -> Bool {
+        a.folding(options: .caseInsensitive, locale: nil) == b.folding(options: .caseInsensitive, locale: nil)
     }
 
     /// The account a new email starts from when nothing else chose one: the active primary

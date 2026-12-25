@@ -168,6 +168,12 @@ final class CalendarPickerModel {
     /// `accounts.allSatisfy { !$0.isLoading }`.
     var loaded = false
 
+    /// The account "Grant Access" is signing in again.
+    private(set) var reauthingAccountId: String?
+    /// Why the last "Grant Access" did not complete, for the alert.
+    var reauthError: String?
+    let sameAccount = SameAccountQuestion()
+
     /// Dedup guard for `startLoad()`. Lives on the model (not the view) so the
     /// invariant it protects is observable from a test.
     private(set) var loadInFlight = false
@@ -294,6 +300,28 @@ final class CalendarPickerModel {
         applyResolvedSelection()
     }
 
+    /// "Grant Access": sign in to `account` again, then load the calendars again. A sign-in the user
+    /// cancels says nothing. `signIn` is the app's own sign-in; a test passes another.
+    func grantCalendarAccess(
+        account: Account,
+        signIn: (Account, @escaping AccountManager.SameMailboxCheck) async throws -> Void
+            = { @MainActor in try await AccountManager.shared.reauthenticateOAuth(for: $0, isSameMailbox: $1) }
+    ) async {
+        reauthingAccountId = account.id
+        defer { reauthingAccountId = nil }
+        sameAccount.signInStarted()
+        do {
+            try await signIn(account) { [sameAccount] in
+                await sameAccount.ask(account: account.emailAddress, signedInAs: $0)
+            }
+            await loadData()
+        } catch {
+            BackgroundSyncLogger.logDebug("[CalendarPickerView] Re-auth failed for \(account.emailAddress): \(error)")
+            guard ConnectErrorClassifier.classify(error) != .silentRetry else { return }
+            reauthError = AccountReauthAlert.oauthLine(for: error, address: account.emailAddress)
+        }
+    }
+
     /// One account's `listCalendars()` result, in the three shapes the UI renders.
     private struct LoadOutcome: Sendable {
         var calendars: [GCalCalendar] = []
@@ -417,7 +445,6 @@ struct CalendarPickerView: View {
     /// work — so the throwaway instances `@State` builds on parent re-renders
     /// cost nothing (cf. `InboxViewModelHolder`, where they did not).
     @State private var model = CalendarPickerModel()
-    @State private var reauthingAccountId: String?
     /// Trigger re-render when a visibility toggle is flipped. The truth lives
     /// in `CalendarVisibilityStore` (UserDefaults); this counter just nudges
     /// SwiftUI to re-evaluate the per-row bindings.
@@ -574,8 +601,8 @@ struct CalendarPickerView: View {
                                 // 🚨 THE CONTROL MUST MATCH WHAT THE APP CAN ACTUALLY DO.
                                 // This section used to render "Grant Access" for EVERY
                                 // provider, but `grantCalendarAccess` only drives an OAuth
-                                // refresh — its `.imap / .icloud / .caldav` arm is a bare
-                                // `break`. For those accounts the button reloaded the same
+                                // sign-in, which the `.imap / .icloud / .caldav` accounts
+                                // don't have. For those accounts the button reloaded the same
                                 // failing state and returned, so the user was told what was
                                 // wrong, handed a control, and got nothing: a UI that lies
                                 // about its own capability. Registered as `IOS-CAL-007`.
@@ -592,16 +619,16 @@ struct CalendarPickerView: View {
                                         .font(.caption)
                                         .foregroundStyle(.secondary)
                                     Button {
-                                        Task { await grantCalendarAccess(account: entry.account) }
+                                        Task { await model.grantCalendarAccess(account: entry.account) }
                                     } label: {
-                                        if reauthingAccountId == entry.account.id {
+                                        if model.reauthingAccountId == entry.account.id {
                                             ProgressView()
                                                 .controlSize(.small)
                                         } else {
                                             Text("Grant Access")
                                         }
                                     }
-                                    .disabled(reauthingAccountId != nil)
+                                    .disabled(model.reauthingAccountId != nil)
                                 } else {
                                     Text("This account signs in with an app-specific password, which TabMail can't renew for you. Add the calendar account again with a new password to restore access.")
                                         .font(.caption)
@@ -686,6 +713,15 @@ struct CalendarPickerView: View {
                 }
             }
         }
+        .alert("Re-authentication Failed", isPresented: Binding(
+            get: { model.reauthError != nil },
+            set: { if !$0 { model.reauthError = nil } }
+        )) {
+            Button("OK") { model.reauthError = nil }
+        } message: {
+            Text(model.reauthError ?? "")
+        }
+        .asks(model.sameAccount)
         .task {
             // NOT `await model.loadData()`. See `startLoad()`: one spurious
             // disappear from the collapsed-split-view transition cancels a
@@ -710,8 +746,8 @@ struct CalendarPickerView: View {
     /// app-specific password the user holds — there is nothing this app can
     /// refresh on their behalf, so the "Grant Access" affordance MUST NOT be
     /// offered for them (`IOS-CAL-007`); the caller renders the setup-flow link
-    /// instead. Keep this predicate and `grantCalendarAccess`'s switch in step:
-    /// a provider that returns true here and hits the no-op arm there is exactly
+    /// instead. Keep this predicate and `AccountManager.reauthenticateOAuth`'s switch
+    /// in step: a provider that returns true here and is refused there is exactly
     /// the inert button this exists to prevent.
     static func canReauthInPlace(_ provider: AccountProvider) -> Bool {
         switch provider {
@@ -719,30 +755,6 @@ struct CalendarPickerView: View {
             return true
         case .imap, .icloud, .caldav:
             return false
-        }
-    }
-
-    private func grantCalendarAccess(account: Account) async {
-        reauthingAccountId = account.id
-        defer { reauthingAccountId = nil }
-        do {
-            let manager = AccountManager.shared
-            switch account.provider {
-            case .gmail:
-                try await manager.reauthenticateGmail(for: account)
-            case .outlook:
-                try await manager.reauthenticateMicrosoft(for: account)
-            case .imap, .icloud, .caldav:
-                // Unreachable from the calendar section: `canReauthInPlace`
-                // returns false for these, so the view renders the
-                // `CalendarSetupView` link instead of a button that calls this.
-                // Kept for switch exhaustiveness, and deliberately NOT a silent
-                // success — see the comment at the call site.
-                break
-            }
-            await model.loadData()
-        } catch {
-            BackgroundSyncLogger.logDebug("[CalendarPickerView] Re-auth failed for \(account.emailAddress): \(error)")
         }
     }
 }

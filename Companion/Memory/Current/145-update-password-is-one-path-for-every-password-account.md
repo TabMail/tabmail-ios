@@ -9,6 +9,10 @@ had an empty `.imap, .icloud, .caldav` arm, so the button did nothing.
   `AccountManager.reauthenticateOAuth(for:)` dispatches Gmail and Outlook. Each throws
   `ReauthenticationError.signInMethodMismatch` for the other kind; neither returns silently.
   `updateIMAPPassword` is gone.
+- **An OAuth sign-in is for the account it was started from.** `reauthenticateOAuth` asks the provider for the
+  address before it stores anything: the account's own goes on, another account's of the app is refused, any other is
+  the user's to confirm (`SameAccountQuestion`; the address in Settings can be edited, and a provider can change it).
+  The settings page and the calendar settings' Grant Access both go through it.
 - **Snapshot.** The view keeps the account as it was when the prompt opened
   (`passwordPromptAccount`). `updatePassword`'s first step reads the stored row and its
   `caldavConfig` once (`passwordUpdatePlan`); a row that is gone, or no longer `signsInLike` the

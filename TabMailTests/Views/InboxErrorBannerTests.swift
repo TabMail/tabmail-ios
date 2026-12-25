@@ -66,6 +66,7 @@ struct InboxErrorBannerTests {
             OAuthError.noAuthCode,
             OAuthError.stateMismatch,
             OAuthError.noSecureRandomBytes,
+            OAuthError.noAddress,
             IMAPTransportSecurityError.tlsFloorNotMet(host: m),
             IMAPTransportSecurityError.noEncryptedConnection(host: m, port: 143, encryptedPort: 993),
             IMAPError.connectionFailed(m),
@@ -80,6 +81,8 @@ struct InboxErrorBannerTests {
             UnknownError(),
             ReauthenticationError.accountChanged,
             ReauthenticationError.signInMethodMismatch,
+            ReauthenticationError.differentAccount,
+            ReauthenticationError.notConfirmed,
             CalDAVError.authFailed,
             CalDAVError.unencryptedServer,
             CalDAVError.discoveryFailed(m),
@@ -110,6 +113,7 @@ struct InboxErrorBannerTests {
         let allowed: Set<String> = [AccountReauthAlert.passwordLine, AccountReauthAlert.setupLine,
                                     AccountReauthAlert.oauthLine, AccountReauthAlert.tlsLine(host: Self.host),
                                     AccountReauthAlert.accountChangedLine,
+                                    AccountReauthAlert.differentAccountLine(address: "user@example.com"),
                                     CalDAVError.unencryptedServer.localizedDescription]
         for error in Self.everyError {
             // The one line that is not fixed: the no-encryption sentence. The app
@@ -121,7 +125,7 @@ struct InboxErrorBannerTests {
                 sentence = refusal.description
             }
             let lines = [AccountReauthAlert.passwordUpdateLine(for: error, host: Self.host),
-                         AccountReauthAlert.oauthLine(for: error)].compactMap { $0 }
+                         AccountReauthAlert.oauthLine(for: error, address: "user@example.com")].compactMap { $0 }
             for line in lines {
                 if let sentence, line == sentence { continue }
                 #expect(allowed.contains(line), "not a fixed line for \(error)")

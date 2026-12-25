@@ -61,19 +61,21 @@ struct CredentialInstallLifecycleTests {
         }
         let started = CredentialTestLatch(), release = CredentialTestLatch()
         let exchanges = Mutex(0), reconnects = Mutex<[String]>([])
-        let authenticate: @Sendable () async throws -> OAuthTokens = {
+        let profile = SignInAgainServer.profile(outlook: outlook, account.emailAddress)
+        let delayed = SignInAgainServer(access: "delayed-access", refresh: "delayed-grant", profile: profile, whileAway: {
             exchanges.withLock { $0 += 1 }
             await started.signal(); await release.wait()
-            return OAuthTokens(accessToken: "delayed-access", refreshToken: "delayed-grant", expiresAt: nil, idToken: nil)
-        }
+        })
+        defer { delayed.http.close() }
+        let delayedService = await delayed.service(outlook: outlook)
         let reconnect: @Sendable (Account) async throws -> Void = { account in
             reconnects.withLock { $0.append(account.id) }
         }
         let old = Task {
             if outlook {
-                try await AccountManager.shared.reauthenticateMicrosoft(for: account, authenticate: authenticate, reconnect: reconnect)
+                try await AccountManager.shared.reauthenticateMicrosoft(for: account, isSameMailbox: { _ in false }, service: delayedService, reconnect: reconnect)
             } else {
-                try await AccountManager.shared.reauthenticateGmail(for: account, authenticate: authenticate, reconnect: reconnect)
+                try await AccountManager.shared.reauthenticateGmail(for: account, isSameMailbox: { _ in false }, service: delayedService, reconnect: reconnect)
             }
         }
         await started.wait()
@@ -95,13 +97,13 @@ struct CredentialInstallLifecycleTests {
         #expect(next == "usable-next")
         #expect(store.current(accountId: account.id)?.refreshToken == "usable-next-grant")
         // A current, uncontested response must still install and request reconnection.
-        let current: @Sendable () async throws -> OAuthTokens = {
-            OAuthTokens(accessToken: "current-interactive", refreshToken: "current-grant", expiresAt: nil, idToken: nil)
-        }
+        let current = SignInAgainServer(access: "current-interactive", refresh: "current-grant", profile: profile)
+        defer { current.http.close() }
+        let currentService = await current.service(outlook: outlook)
         if outlook {
-            try await AccountManager.shared.reauthenticateMicrosoft(for: account, authenticate: current, reconnect: reconnect)
+            try await AccountManager.shared.reauthenticateMicrosoft(for: account, isSameMailbox: { _ in false }, service: currentService, reconnect: reconnect)
         } else {
-            try await AccountManager.shared.reauthenticateGmail(for: account, authenticate: current, reconnect: reconnect)
+            try await AccountManager.shared.reauthenticateGmail(for: account, isSameMailbox: { _ in false }, service: currentService, reconnect: reconnect)
         }
         #expect(reconnects.withLock { $0 } == [account.id])
         #expect(store.current(accountId: account.id)?.accessToken == "current-interactive")
@@ -137,15 +139,15 @@ struct CredentialInstallLifecycleTests {
         })
         let reconnects = Mutex(0)
         let reconnect: @Sendable (Account) async throws -> Void = { _ in reconnects.withLock { $0 += 1 } }
-        let authenticate: @Sendable () async throws -> OAuthTokens = {
-            if outlook { return try await service.authenticateMicrosoft() }
-            return try await service.authenticateGoogle()
+        for path in ["/oauth2/v2/userinfo", "/v1.0/me"] {
+            http.register(path: path, method: "GET",
+                          response: SignInAgainServer.profile(outlook: outlook, account.emailAddress))
         }
         func reauthenticate() async throws {
             if outlook {
-                try await AccountManager.shared.reauthenticateMicrosoft(for: account, authenticate: authenticate, reconnect: reconnect)
+                try await AccountManager.shared.reauthenticateMicrosoft(for: account, isSameMailbox: { _ in false }, service: service, reconnect: reconnect)
             } else {
-                try await AccountManager.shared.reauthenticateGmail(for: account, authenticate: authenticate, reconnect: reconnect)
+                try await AccountManager.shared.reauthenticateGmail(for: account, isSameMailbox: { _ in false }, service: service, reconnect: reconnect)
             }
         }
 
