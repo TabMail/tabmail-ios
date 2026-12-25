@@ -188,6 +188,12 @@ enum GraphAPI {
     /// list that never does.
     static let maxAttachmentListPages = 50
 
+    /// A look for a sent email (`ExchangeProvider.lookInSent`): copies per page, and pages read before the look fails.
+    /// Every try of an email with files can leave a draft with its Message-ID, so there can be many copies; Graph's own
+    /// page has 10.
+    static let sentLookPageSize = 100
+    static let maxSentLookPages = 50
+
     /// Whether a page link (`@odata.nextLink`) is one this client may send its
     /// token to: https on graph.microsoft.com, default port, no user info. A link
     /// that is not is refused before any request.

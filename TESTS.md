@@ -1896,7 +1896,11 @@ wording to the TLS-floor error, and `floorTokenOutsideTheHandshakeFailureIsNotRe
 host name (STARTTLS and 465), a 454 reply, or a refused greeting leaves the error unchanged. `bytesAfterSTARTTLS(count:within:)` waits, bounded, for the fake to keep each connection's bytes, which it does only when the client hangs up.
 `OutboxLostAnswerTests` covers a send whose answer was lost or that the app's end broke off: looked for in Sent, filed
 when found, sent again by itself when not, the growing gap, refusals counted apart, a hanging look, Move to Drafts;
-a send that ends while connecting or signing in goes out again without a look.
+a send that ends while connecting or signing in goes out again without a look. After a web server's own error: a look
+before every try and before Failed, three sends at most, none within ten seconds of the last. Several such messages get one
+try each per round asked for from outside the Outbox. An app closed during a second try waits ten seconds, no longer.
+`WebSendLostAnswerTests` does the same for Gmail and Outlook: a lost answer told from a broken upload over a real local
+connection, which request of a send can lose it, which server errors count as one, and each provider's look in Sent.
 
 ## Account deletion — the confirmation after sign-out
 

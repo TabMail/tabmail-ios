@@ -691,10 +691,11 @@ struct GraphThrottlingTests {
         #expect(!HTTPError.invalidURL("https://graph.microsoft.com").asksToRetryLater)
     }
 
-    @Test("A send refused with 429 or 503 stays queued without a strike; a 500 is a strike",
+    @Test("A send refused with 429, or by Outlook with 503, stays queued without a strike; after a 500, or Gmail's 503, it may be out",
           arguments: ["outlook", "gmail"])
     func throttledSendIsTransient(provider kind: String) async {
-        for (status, transient) in [(429, true), (503, true), (500, false)] {
+        for status in [429, 503, 500] {
+            let transient = status == 429 || (status == 503 && kind == "outlook")
             let http = FakeHTTP.Scenario()
             defer { http.close() }
             // Above the budget, so the HTTP layer hands the refusal straight back.
@@ -711,6 +712,7 @@ struct GraphThrottlingTests {
                 }
                 Issue.record("\(kind): HTTP \(status) must fail the send")
             } catch {
+                #expect((error is HTTPAnswerLost) == !transient, "\(kind): HTTP \(status)")
                 #expect(AccountManager.isTransientSendError(error) == transient, "\(kind): HTTP \(status)")
             }
         }

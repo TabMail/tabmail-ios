@@ -1462,6 +1462,10 @@ actor AccountManager {
     /// a round asked again meanwhile: a look may have begun before its message's wait was over.
     var lostAnswerLooks: [String: Bool] = [:]
 
+    /// When a round was last asked for from outside the Outbox: a new send or a Retry, a sync, a return to the app, the
+    /// network. Not a round the Outbox starts itself for a lost answer. See `lookForLostAnswer`.
+    var outboxAskedAt = Date.distantPast
+
     /// The app started or came back while a round held the Outbox, so `reconcileOutbox` had to skip: it runs when
     /// that round ends. A send that a freeze ended can't write its result (the database refuses writes by then),
     /// and only `reconcileOutbox` makes its message sendable again.
