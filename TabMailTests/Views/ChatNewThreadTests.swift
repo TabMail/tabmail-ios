@@ -1911,4 +1911,27 @@ extension ChatNewDraftSaveTests {
         let saved = try #require(try await row(fixture, model.draftId))
         #expect(saved.body == "Dinner on Saturday?" && saved.accountId == other.id)
     }
+
+    /// The refusal of the save itself: answered as saved, Back would close the chat and the last words with it.
+    @Test("An account without a Drafts folder picked in From: the save is refused and says so, the draft stays; with the folder it moves")
+    func pickedAccountWithoutADraftsFolder() async throws {
+        let fixture = try fixture()
+        defer { finish(fixture) }
+        let other = try FolderEpochTestFixture.makeAccount(id: "chat-new-email-other", provider: .imap, pool: fixture.pool)
+        try FolderEpochTestFixture.insertFolder(accountId: Self.accountId, path: "Drafts", role: .drafts, pool: fixture.pool)
+        let model = ChatNewThreadModel(account: fixture.account)
+        model.words = "Dinner?"
+        #expect(await model.saveIfNeeded() == .saved, "control: the first save is pushed")
+        model.setAccount(other)
+        model.words = "Dinner on Saturday?"
+        #expect(await model.saveIfNeeded() == .refused(ComposeDraftGuards.noDraftsFolderMessage))
+        #expect(model.words == "Dinner on Saturday?" && model.savesBeforeLeaving, "the words stay, and leaving tries again")
+        let kept = try #require(try await row(fixture, model.draftId))
+        #expect(kept.body == "Dinner?" && kept.accountId == Self.accountId)
+
+        try FolderEpochTestFixture.insertFolder(accountId: other.id, path: "Drafts", role: .drafts, pool: fixture.pool)
+        #expect(await model.saveIfNeeded(now: { Date().addingTimeInterval(1) }) == .saved)
+        let moved = try #require(try await row(fixture, model.draftId))
+        #expect(moved.body == "Dinner on Saturday?" && moved.accountId == other.id)
+    }
 }

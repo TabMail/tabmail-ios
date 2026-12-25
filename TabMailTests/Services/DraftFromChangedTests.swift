@@ -317,6 +317,23 @@ struct DraftFromChangedTests {
         #expect(try await queued(f, .deleteDraft).isEmpty)
     }
 
+    @Test("A copy uploaded before another Drafts folder was picked is removed from the folder that holds it")
+    func copyInTheDraftsFolderBefore() async throws {
+        let f = try await makeFixture(.imap)
+        defer { finish(f) }
+        let draftId = "draft-\(UUID().uuidString)", cursor = newCursor()
+        try await uploadedDraft(f, draftId: draftId, cursor: cursor)
+        try await f.pool.write { db in
+            var folder = Folder(name: "My drafts", path: "My drafts", role: .custom, accountId: f.first)
+            folder.lastKnownUidValidity = Self.epoch
+            try folder.insert(db)
+            try FolderRoleEdit.assign(.drafts, to: folder.id, accountId: f.first, db: db)
+        }
+        try await save(f.pool, draftId, from: f.second, body: "Second words", cursor: cursor)
+        try await expectMoved(f, draftId, body: "Second words")
+        try await expectRemoval(f, ofCopy: 1)
+    }
+
     /// The number the row holds may be another email's there now.
     @Test("A renumbered IMAP Drafts folder: nothing is removed there, and the draft still moves")
     func renumberedFolderKeepsTheCopy() async throws {
