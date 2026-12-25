@@ -1436,6 +1436,11 @@ actor AccountManager {
     /// from one an ended app left at `sending`: a round and `reconcileOutbox` never touch these.
     var liveOutboxSends: Set<String> = []
 
+    /// The app started or came back while a round held the Outbox, so `reconcileOutbox` had to skip: it runs when
+    /// that round ends. A send that a freeze ended can't write its result (the database refuses writes by then),
+    /// and only `reconcileOutbox` makes its message sendable again.
+    var outboxReconcileIsDue = false
+
     /// How long a round waits for one send before it goes on (`SyncConfig.outboxSendWaitSeconds`).
     private(set) var outboxSendWaitSeconds = SyncConfig.outboxSendWaitSeconds
 

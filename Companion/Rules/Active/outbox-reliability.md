@@ -34,7 +34,8 @@ Added after the line beginning "9. **Auto-retry then escalate** ":
    (`AccountManager.sendWithinRound`), so no send holds up the others or a sync pass. `liveOutboxSends` names the
    messages being sent: anything that resets a `sending` row or files a Sent copy skips them. When iOS is about
    to freeze the app, an SMTP send ends, while connecting too (`IMAPProvider.send`), costs no strike, and the return
-   sends the message again.
+   sends the message again. Its result can't be written then, so the return's `reconcileOutbox` does that; when a round
+   still holds the Outbox at the return, it runs as soon as the round ends (`outboxReconcileIsDue`).
 <!-- COMPANION-CURRENT-NOTE-END -->
 ## Outbox Reliability Rules
 
