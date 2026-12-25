@@ -249,15 +249,16 @@ struct OutboxLostAnswerTests {
                 try await fixture.idle()
                 #expect(try fixture.row(id)?.outboxStatus == .lookThenSend)
                 #expect(await fixture.mail.lookedForInSent.count >= sends, "the first look waits for nothing")
+                // Before the rounds below, which set the time themselves.
+                let timed = try await fixture.pool.unsafeRead { try AccountManager.earliestFutureHoldWakeTarget(now: .distantPast, db: $0) }
+                let wakesAt = try #require(timed?.holdUntil)
+                #expect(wakesAt <= Date(), "a timer would try it more often than the rounds do")
                 // Two more rounds, one second after the error: too soon for the server to have filed its copy.
                 try await fixture.waitIsOver(id)
                 try await fixture.waitIsOver(id)
                 try await fixture.idle()
                 #expect(await fixture.mail.sentDrafts.count == sends, "sent again within ten seconds")
                 #expect(try fixture.row(id)?.outboxStatus == .lookThenSend)
-                let timed = try await fixture.pool.unsafeRead { try AccountManager.earliestFutureHoldWakeTarget(now: .distantPast, db: $0) }
-                let wakesAt = try #require(timed?.holdUntil)
-                #expect(wakesAt <= Date(), "a timer would try it more often than the rounds do")
                 try fixture.change(id, "holdUntil", Date().addingTimeInterval(-10))
                 await AccountManager.shared.drainOutbox()
             }
