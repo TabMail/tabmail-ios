@@ -1442,6 +1442,11 @@ actor AccountManager {
     /// A round asked for a look during one: that look may have begun before a message's wait was over.
     var looksForLostAnswersAgain = false
 
+    /// The app started or came back while a round held the Outbox, so `reconcileOutbox` had to skip: it runs when
+    /// that round ends. A send that a freeze ended can't write its result (the database refuses writes by then),
+    /// and only `reconcileOutbox` makes its message sendable again.
+    var outboxReconcileIsDue = false
+
     /// How long a round waits for one send before it goes on (`SyncConfig.outboxSendWaitSeconds`).
     private(set) var outboxSendWaitSeconds = SyncConfig.outboxSendWaitSeconds
 

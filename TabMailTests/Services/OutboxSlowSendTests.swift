@@ -123,6 +123,38 @@ struct OutboxSlowSendTests {
         }
     }
 
+    @Test("A return during a round: the repair after it leaves a send that still runs alone and takes one that nothing runs")
+    func repairAfterTheRound() async throws {
+        try await Self.withAccounts { fixture in
+            let answer = OneShotGate(), onTheWire = OneShotGate()
+            await fixture.mail.setSendHook(Self.holdFirstCall(until: answer, reached: onTheWire))
+            defer { answer.open() }
+            let big = try fixture.queue("Big", on: fixture.first, age: 30)
+            let left = try fixture.queue("Left", on: fixture.second, age: 20)
+            try await fixture.pool.writeWithoutTransaction {
+                try $0.execute(sql: "UPDATE outboxMessage SET status = ? WHERE id = ?", arguments: [OutboxStatus.sending.rawValue, left])
+            }
+            let round = Task { await AccountManager.shared.drainOutbox() }
+            await onTheWire.wait()
+            await AccountManager.shared.reconcileOutboxOnForeground()
+            #expect(await AccountManager.shared.outboxReconcileIsDue, "precondition: the return found no round")
+            #expect(try fixture.row(left)?.outboxStatus == .sending, "the return pushed through the round")
+
+            await round.value
+            try await fixture.expectEventually("the message nothing sends stayed at Sending") {
+                try fixture.row(left)?.outboxStatus != .sending
+            }
+            try await fixture.expectEventually("not in time") { await !AccountManager.shared.isDrainingOutbox }
+            #expect(try fixture.row(big)?.outboxStatus == .sending, "a send on the wire was put back")
+            #expect(await fixture.mail.sentDrafts.count == 1, "the running send was started a second time")
+            #expect(await !AccountManager.shared.outboxReconcileIsDue, "the repair would run without an end")
+
+            answer.open()
+            try await fixture.expectEventually("the slow send was never finished") { try fixture.row(big) == nil }
+            #expect(await fixture.mail.sentDrafts.count == 1)
+        }
+    }
+
     @Test("A sent message whose Sent copy is still being filed is filed once")
     func slowSentCopyIsFiledOnce() async throws {
         try await Self.withAccounts { fixture in
@@ -203,7 +235,7 @@ struct OutboxSlowSendTests {
                 let big = try fixture.queue("Big", on: fixture.first, age: 30)
                 let round = Task { await AccountManager.shared.drainOutbox() }
                 await underWay.wait()
-                NotificationCenter.default.post(name: DatabaseSuspension.aboutToFreeze, object: nil)
+                NotificationCenter.default.post(name: Database.suspendNotification, object: nil)
                 resume()
                 await round.value
                 try await fixture.expectEventually("the send outlived its connection") {
@@ -215,6 +247,41 @@ struct OutboxSlowSendTests {
                 await AccountManager.shared.reconcileOutboxOnForeground()
                 #expect(try fixture.row(big)?.sentAt != nil, "the return did not send it again")
                 #expect(sessions.next() == 3, "one send before the freeze, one after")
+            }
+        }
+    }
+
+    @Test("A frozen send whose result could not be saved is looked for on this return, though its round is still open")
+    func freezeRefusesTheResult() async throws {
+        try await Self.withAccounts { fixture in
+            let resume = { NotificationCenter.default.post(name: Database.resumeNotification, object: nil) }
+            defer { resume() }
+            let underWay = OneShotGate(), sessions = CallCounter()
+            let provider = IMAPProvider(
+                host: "127.0.0.1", port: 1, username: "user@example.com", password: "password",
+                senderEmail: "user@example.com", smtpHost: "127.0.0.1", smtpPort: 587, useTLS: false)
+            provider.setSMTPSessionFactoryForTesting {
+                FreezeSession(waitsAt: sessions.next() == 1 ? .uploading : nil, underWay: underWay)
+            }
+            await AccountManager.shared.setOutboxSendWaitForTesting(Self.deadline)
+            try await TestProviderRegistry.withRegisteredProvider(accountId: fixture.first.id, provider: provider) {
+                let big = try fixture.queue("Big", on: fixture.first, age: 30)
+                let round = Task { await AccountManager.shared.drainOutbox() }
+                await underWay.wait()
+                NotificationCenter.default.post(name: Database.suspendNotification, object: nil)
+                try await fixture.expectEventually("the send outlived its connection") {
+                    await AccountManager.shared.liveOutboxSends.isEmpty
+                }
+                #expect(try fixture.row(big)?.outboxStatus == .sending, "precondition: the database took the result")
+                resume()
+                #expect(await AccountManager.shared.isDrainingOutbox, "precondition: the round ended before the return")
+                await AccountManager.shared.reconcileOutboxOnForeground()
+                await round.value
+                // Nothing says how far it got, so Sent is looked at before it goes out again.
+                try await fixture.expectEventually("it stays at Sending until the next return") {
+                    try fixture.row(big)?.outboxStatus == .lookThenSend
+                }
+                #expect(sessions.next() == 2, "it went out again without a look")
             }
         }
     }
@@ -236,7 +303,13 @@ struct OutboxSlowSendTests {
         }
         func authenticate(username: String, password: String) async throws {}
         func submit(_ email: Email) async throws {
-            if waitsAt == .uploading { try await wait() }
+            guard waitsAt == .uploading else { return }
+            do {
+                try await wait()
+            } catch {
+                // What SwiftMail reports for a cancelled upload.
+                throw SMTPSendError(phase: .data, acceptance: .notAccepted, reason: .cancelled)
+            }
         }
         func close() async throws {}
     }

@@ -4,6 +4,9 @@ started it, so `reconcileOutbox` and `drainPendingSentAppends` also skip `liveOu
 database read, under the held latch: a live send that ends during the read has written its own result, which a stale
 snapshot must not overwrite. No send can start meanwhile, because claims need the latch. A look in Sent needs no
 latch (`lookForLostAnswers`), so the filing pass asks the set again after its read.
+A reconciliation that finds a drain in flight no longer waits for the next return or launch ("Termination and liveness"
+below): it runs as soon as that drain ends (`outboxReconcileIsDue`). A send that iOS's freeze ended can't write its
+result, and its round may still hold the latch when the app returns.
 <!-- COMPANION-CURRENT-NOTE-END -->
 ## A latch that AUTHORISES a state transition must be HELD across the write that performs it — reading it and then `await`ing proves nothing (2026-08-04)
 
