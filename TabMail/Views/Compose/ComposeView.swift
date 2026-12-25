@@ -2291,10 +2291,13 @@ struct ComposeView: View {
     }
 
     private func handlePhotoPickerItemsChange(_ items: [PhotosPickerItem]) {
-        addPickedPhotos(
-            items,
-            load: { item in (try await item.loadTransferable(type: Data.self), item.supportedContentTypes.first) },
-            then: { photoPickerItems = [] })
+        guard !items.isEmpty else { return }
+        // Before they load: the picker hands over its whole selection each time, so a pick made
+        // meanwhile would bring these again (#2178).
+        photoPickerItems = []
+        addPickedPhotos(items, load: { item in
+            (try await item.loadTransferable(type: Data.self), item.supportedContentTypes.first)
+        })
     }
 
     /// ADR-IOS-030: Track ComposeView lifecycle so AgentToolRouter's FIFO queue
@@ -3909,8 +3912,6 @@ struct ComposeView: View {
     private func leaveOutLoadingAttachments(_ purpose: ComposeLoadingQuestion.Purpose) {
         loadingQuestion = nil
         attachmentCarryGate.leaveOutLoading()
-        // The picker's own selection, else the next pick would bring the same items again.
-        photoPickerItems = []
         if purpose == .save { Task { await saveDraftAndDismiss() } }
     }
 
@@ -4006,13 +4007,13 @@ struct ComposeView: View {
     /// Photos and videos picked, with the card's own Photos button or with the chat's paperclip
     /// before it opened: all counted into the carry gate at once, so Send waits for them, then
     /// loaded one after another through the shared loader; each one settles the gate whether it
-    /// loaded or not, and one that did not is reported. `then` runs once every item has settled.
+    /// loaded or not, and one that did not is reported. Each pick loads by itself, so a photo that
+    /// never lands holds up no other pick.
     /// Items left out meanwhile (`leaveOutLoadingAttachments`) are neither added nor reported, and
     /// those not started yet are not loaded.
     private func addPickedPhotos<Item>(
         _ items: [Item],
-        load: @escaping @MainActor (Item) async throws -> (data: Data?, type: UTType?),
-        then done: @escaping @MainActor () -> Void = {}
+        load: @escaping @MainActor (Item) async throws -> (data: Data?, type: UTType?)
     ) {
         guard !items.isEmpty else { return }
         let ids = attachmentCarryGate.begin(items.count)
@@ -4032,7 +4033,6 @@ struct ComposeView: View {
                     settledCount += 1
                     publishAttachmentPreparationFailuresIfSettled()
                 })
-            done()
         }
     }
 

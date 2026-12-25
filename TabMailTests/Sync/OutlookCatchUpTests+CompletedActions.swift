@@ -465,16 +465,15 @@ extension OutlookCatchUpTests {
         Issue.record("the action queue did not drain")
     }
 
-    /// 29: slow reads never stall a listing. The wall clock moves on by `jump`
+    /// 29: slow reads. The wall clock moves on by `jump`
     /// with every listing page, so every slice's read spans more than the 30 s
     /// protection (29a) or the completion log's retention (29b), and the user's
-    /// flag completes during the first page's read. The listing still completes
-    /// within a slice ceiling, its removal lands, and the user's flag stays.
-    /// With reads under the retention (29a) the stale flags heal and the load
-    /// lands; past it (29b) no flag update and no load applies, so they wait for
-    /// the next listing, which loads the skipped message. *Was (before loads
-    /// were shielded):* the load landed in 29b too.
-    @Test("29: with every page's read slower than the protection (31 s) or the retention (3,601 s), the listing completes and keeps the user's flag",
+    /// flag completes during the first page's read, and stays. With reads under the
+    /// retention (29a) the listing completes within a slice ceiling, its removal
+    /// and its load land and the stale flags heal. Past it (29b) a read that
+    /// carries a load writes nothing, so its ranges are read again, and the
+    /// listing completes with everything once reads are in time.
+    @Test("29: with every page's read slower than the protection (31 s) the listing completes; past the retention (3,601 s) it is read again; both keep the user's flag",
           arguments: [31.0, 3_601.0])
     func slowReadsStillComplete(jump: TimeInterval) async throws {
         let c = Clock()
@@ -515,27 +514,22 @@ extension OutlookCatchUpTests {
                 }
             }
 
-            #expect(try Self.state(w, w.archive)?.lastCompletedAt != nil, "the listing did not complete within \(ceiling) slices")
-            #expect(try w.row("gone", in: w.archive) == nil, "the removal did not land")
-            #expect((try w.row("old", in: w.archive) != nil) == !overAge,
-                    overAge ? "an over-age read inserted a load" : "the load did not land")
-            #expect(try w.row("u", in: w.archive)?.isFlagged == true, "a slow read overwrote the user's flag")
-            #expect(try w.row("s-1", in: w.archive)?.isRead == !overAge)
-            #expect(try w.row("s-2", in: w.archive)?.isFlagged == !overAge)
-
-            // A load an over-age read skipped stays retryable: the next listing,
-            // with reads that are not slow, finds it missing again and loads it.
+            // Reads past the retention, each with a load: nothing of them is
+            // written. Then reads are in time again, with no new lapse.
             if overAge {
+                #expect(try Self.state(w, w.archive)?.lastCompletedAt == nil, "an over-age read completed the listing")
+                #expect(try w.row("old", in: w.archive) == nil, "an over-age read inserted a load")
+                #expect(try w.row("u", in: w.archive)?.isFlagged == true, "a slow read overwrote the user's flag")
                 server.afterCatchUpListingPage(nil)
-                let previous = try Self.state(w, w.archive)?.lastCompletedAt
-                let folderId = w.folderId(w.archive)
-                try await w.pool.write { db in try SyncEngine.markCatchUpLapse(folderId: folderId, db: db) }
-                let relisted = try await Self.withWallClock(wall) {
-                    try await Self.untilListed(w, engine, w.archive, after: previous)
-                }
-                #expect(relisted != nil, "no new listing after the lapse")
-                #expect(try w.row("old", in: w.archive) != nil, "a load an over-age read skipped never loaded")
+                _ = try await Self.withWallClock(wall) { try await Self.untilListed(w, engine, w.archive) }
             }
+
+            #expect(try Self.state(w, w.archive)?.lastCompletedAt != nil, "the listing did not complete")
+            #expect(try w.row("gone", in: w.archive) == nil, "the removal did not land")
+            #expect(try w.row("old", in: w.archive) != nil, "the load did not land")
+            #expect(try w.row("u", in: w.archive)?.isFlagged == true, "a slow read overwrote the user's flag")
+            #expect(try w.row("s-1", in: w.archive)?.isRead == true)
+            #expect(try w.row("s-2", in: w.archive)?.isFlagged == true)
         }
     }
 

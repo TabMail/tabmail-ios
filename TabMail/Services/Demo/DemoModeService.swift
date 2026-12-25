@@ -116,8 +116,10 @@ final class DemoModeService {
         // - Tear down Device Sync. An open coexistence socket could apply an
         //   incoming disabledReminders merge into the demo map during the
         //   entry window. connect() is demo-guarded, so it stays down.
+        // - Forget what Google told the app about the real accounts for the assistant.
         ChatPillState.shared.removeAllSessions()
         DeviceSyncService.shared.disconnect()
+        await AccountManager.shared.forgetWhatGoogleSaid()
 
         BackgroundSyncLogger.logDebug("[DemoMode] start(): demo mode active")
     }

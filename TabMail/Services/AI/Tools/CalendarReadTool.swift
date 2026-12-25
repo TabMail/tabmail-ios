@@ -11,7 +11,11 @@ struct CalendarReadTool: AgentTool, Sendable {
     let name = "calendar_read"
 
     func execute(arguments: [String: JSONValue]) async throws -> String {
-        let backends = await CalendarProviderDispatch.resolveAll()
+        try await execute(arguments: arguments, invocation: .noninteractive)
+    }
+
+    func execute(arguments: [String: JSONValue], invocation: ToolInvocation) async throws -> String {
+        let backends = try await CalendarProviderDispatch.resolveAll(for: invocation)
         guard !backends.isEmpty else {
             return CalendarProviderDispatch.notAvailableMessage
         }
@@ -36,10 +40,12 @@ struct CalendarReadTool: AgentTool, Sendable {
             )
         }
 
+        let seriesById = await CalendarToolHelpers.resolveMasterRecurrence(events: result.events, backends: backends)
         let tz = CalendarToolHelpers.resolveTimeZone(arguments)
         Task { await CalendarToolHelpers.cacheEventDetailsForPills(result.events, calendarNames: result.calendarNames) }
         let output = CalendarToolHelpers.withUnreadNote(
-            CalendarToolHelpers.formatGroupedSummary(result.events, calendarNames: result.calendarNames, timeZone: tz),
+            CalendarToolHelpers.formatGroupedSummary(
+                result.events, calendarNames: result.calendarNames, timeZone: tz, seriesById: seriesById),
             unread: result.unread
         )
         BackgroundSyncLogger.logDebug("[CalendarReadTool] Returning \(result.events.count) events tz=\(tz.identifier)")

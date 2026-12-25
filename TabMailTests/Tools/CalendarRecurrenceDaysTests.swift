@@ -622,7 +622,7 @@ struct RecurrenceDaysToolTests {
             let output = try await CalendarEventEditTool(context: ToolContext(db: pool, translator: MockChatIdTranslator())).execute(
                 arguments: ["event_id": .string("evt-series"), key: .string("next Tuesday T9"), "timezone": .string("America/New_York")],
                 invocation: ToolInvocation(uiSink: sink, sessionKey: "rd-edit-time"))
-            #expect(output.contains(key) && output.contains("next Tuesday T9") && output.contains("NOT changed"), "tool said: \(output)")
+            #expect(output.contains("\(key) is not a time TabMail can read") && !output.contains("next Tuesday") && output.contains("NOT changed"), "tool said: \(output)")
             #expect(sink.calendarEvents.isEmpty, "a card was shown for a time that names no instant")
             let updated = await mock.updatedEvents
             #expect(updated.isEmpty)

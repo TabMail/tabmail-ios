@@ -165,6 +165,14 @@ protocol CalendarProvider: Sendable {
     /// The edit's confirmation card says so when it does (#423).
     func editResetsChangedOccurrences(_ event: GCalEvent, edit: GCalEventInput) -> Bool
 
+    /// The card's line for an edit of every occurrence that resets the ones changed one by one
+    /// (`editResetsChangedOccurrences`). Default: `note`.
+    func resetNote(_ note: String, calendarId: String, seriesId: String, series: GCalEvent) async -> String
+
+    /// This calendar for reads that aren't worth a question to the user: one its server wants to ask about first
+    /// fails. Default: the calendar itself, as only the assistant's Google calendar asks.
+    func withoutQuestions() -> any CalendarProvider
+
     /// The places (as `GCalEvent.originalStartTime` gives one) of the occurrences of the series
     /// `seriesId` (`series`, as `getEvent` read it on `calendarId`) deleted one by one in a way its
     /// rule lines (`recurrence`'s `EXDATE`) do not already say: Google's cancelled instances,
@@ -271,13 +279,15 @@ enum CalendarProviderError: Error {
     }
 
     /// The refusal for a write that needs a time zone `CalendarTimeZoneResolver` does not
-    /// recognize. The one wording for every such refusal; `consequence` says what TabMail
+    /// recognize. The one wording for every such refusal. `given` is the zone's name when the
+    /// assistant gave it. A name stored in an event is never passed: whoever sent the invitation may
+    /// have written it, and the assistant reads this as the app's own words. `consequence` says what TabMail
     /// therefore did not do ("it did not change the event"), and `remedy` what the user can do
     /// instead, which is to change the time unless the write was a delete.
     static func unrecognizedTimeZone(
-        _ name: String, consequence: String, remedy: String = "Change the time in your calendar app instead."
+        given name: String? = nil, consequence: String, remedy: String = "Change the time in your calendar app instead."
     ) -> CalendarProviderError {
-        .notSupported("This event uses the time zone \"\(name)\", which TabMail does not recognize, so \(consequence). \(remedy)")
+        .notSupported("This event uses \(name.map { "the time zone \"\($0)\", which" } ?? "a time zone") TabMail does not recognize, so \(consequence). \(remedy)")
     }
 }
 
@@ -286,6 +296,8 @@ enum CalendarProviderError: Error {
 // compiling while letting newly-aware providers override.
 extension CalendarProvider {
     nonisolated var calendarAppName: String { CalendarSeriesRefusal.unnamedCalendar }
+    nonisolated func withoutQuestions() -> any CalendarProvider { self }
+    func resetNote(_ note: String, calendarId: String, seriesId: String, series: GCalEvent) async -> String { note }
 
     func updateSeries(calendarId: String, eventId: String, event: GCalEventInput, sendUpdates: String, record: SeriesEditRecorder) async throws -> GCalEvent {
         try await updateEvent(calendarId: calendarId, eventId: eventId, event: event, sendUpdates: sendUpdates)
@@ -634,7 +646,7 @@ actor GoogleCalendarProvider: CalendarProvider {
         BackgroundSyncLogger.logDebug("[GoogleCalendar] Listed \(normalized.count) calendars")
         if DebugModeManager.isLoggingEnabled() {
             for cal in normalized {
-                BackgroundSyncLogger.logDebug("[GoogleCalendar]   id=\(cal.id) name len=\(cal.summary?.count ?? 0) primary=\(cal.primary == true) selected=\(cal.selected.map(String.init(describing:)) ?? "nil") accessRole=\(cal.accessRole ?? "?")")
+                BackgroundSyncLogger.logDebug("[GoogleCalendar]   name len=\(cal.summary?.count ?? 0) primary=\(cal.primary == true) selected=\(cal.selected.map(String.init(describing:)) ?? "nil") accessRole=\(cal.accessRole ?? "?")")
             }
         }
         return normalized
@@ -727,7 +739,7 @@ actor GoogleCalendarProvider: CalendarProvider {
         }
 
         let path = "/calendars/\(encodedCalId)/events?\(queryItems.joined(separator: "&"))"
-        BackgroundSyncLogger.logDebug("[GoogleCalendar] listEvents calendarId='\(calendarId)' params=\(queryItems.count) queryLen=\(query?.count ?? 0)")
+        BackgroundSyncLogger.logDebug("[GoogleCalendar] listEvents params=\(queryItems.count) queryLen=\(query?.count ?? 0)")
         let data = try await request(path: path)
         if DebugModeManager.isLoggingEnabled() {
             BackgroundSyncLogger.logDebug("[GoogleCalendar] listEvents response: \(data.count) bytes")
@@ -735,7 +747,7 @@ actor GoogleCalendarProvider: CalendarProvider {
         let response = try JSONDecoder().decode(GCalEventListResponse.self, from: data)
         let raw = response.items ?? []
         let filtered = raw.filter { $0.status != "cancelled" }
-        BackgroundSyncLogger.logDebug("[GoogleCalendar] listEvents calendarId='\(calendarId)' rawCount=\(raw.count) afterCancelFilter=\(filtered.count)")
+        BackgroundSyncLogger.logDebug("[GoogleCalendar] listEvents rawCount=\(raw.count) afterCancelFilter=\(filtered.count)")
         if DebugModeManager.isLoggingEnabled() {
             for ev in filtered {
                 let isEmpty = (ev.summary?.isEmpty ?? true)
@@ -1080,7 +1092,7 @@ actor GoogleCalendarProvider: CalendarProvider {
                 // op stays queued and the next drain re-runs the split, re-proves
                 // the duplicate and retries the read. Nothing has been capped.
                 if DebugModeManager.isLoggingEnabled() {
-                    BackgroundSyncLogger.logDebug("[GoogleCalendar] splitSeries proof-GET for \(newSeriesId) FAILED after a proven duplicate: \(error) — keeping the operation queued")
+                    BackgroundSyncLogger.logDebug("[GoogleCalendar] splitSeries proof-GET for \(newSeriesId) FAILED after a proven duplicate: \(error.textFreeSummary) — keeping the operation queued")
                 }
                 throw GoogleCalendarError.httpError(409, conflictBody)
             }

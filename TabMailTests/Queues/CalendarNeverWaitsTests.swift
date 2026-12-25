@@ -103,7 +103,7 @@ struct CalendarNeverWaitsTests {
 
     nonisolated static func reason(_ outcome: CalendarOpOutcome) -> String? {
         switch outcome {
-        case .permanentFailure(let reason), .unknown(let reason): reason
+        case .permanentFailure(let reason, _), .unknown(let reason): reason
         default: nil
         }
     }
@@ -339,7 +339,7 @@ struct CalendarNeverWaitsTests {
         }
     }
 
-    @Test("an earlier event that is there after all stops a second one, and the question names both")
+    @Test("an earlier event that is there after all stops a second one, and the assistant hears which it is")
     func earlierEventIsThere() async throws {
         let account = "never-waits-second-create"
         try await Self.with(account) { mock, pool in
@@ -349,7 +349,9 @@ struct CalendarNeverWaitsTests {
             try await pool.write { [earlier] db in try earlier.insert(db) }
             let outcome = try await Self.make([Self.op(.create, account: account, title: "Lunch")], wait: 5)[0]
             #expect(Self.isFailure(outcome), "\(outcome)")
-            #expect(Self.reason(outcome)?.contains("Planning") == true && Self.reason(outcome)?.contains("Lunch") == true)
+            guard case .permanentFailure(let reason, let title) = outcome else { return }
+            #expect(title == "Planning")
+            #expect(!reason.contains("Planning") && !reason.contains("Lunch"), "the sentence repeats an event's own text: \(reason)")
             #expect(await mock.writeCount == 0)
         }
     }

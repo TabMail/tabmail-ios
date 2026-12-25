@@ -171,7 +171,7 @@ response was lost, the series it reads is already capped.
   `splitAlreadyEnded`) and the numbered count (`numberedRange`) all read the split's day there, so a
   retry finds a cap already written and writes nothing. A timed series whose range names no zone, or one
   TabMail does not recognize (`Customized Time Zone`, #746), is refused before anything is written, with
-  the zone named (`CalendarProviderError.unrecognizedTimeZone`): its day can't be worked out, and a day
+  a refusal that leaves the zone's name out (`CalendarProviderError.unrecognizedTimeZone`): its day can't be worked out, and a day
   dated elsewhere may be off (memory 146: a timed series' day in an unknown zone is refused, never
   guessed). Before, an unknown zone's numbered range was refused as uncountable and an end-dated or
   open one was capped on the device's day. A `recurrence_id` that is a date alone (`select` Rule 2) is

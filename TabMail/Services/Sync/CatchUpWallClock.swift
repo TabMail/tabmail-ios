@@ -29,7 +29,7 @@ enum CatchUpWallClock {
 /// inside its own write, and the transaction inside its write; once any check finds
 /// the read over-age, every later check does too, so a slice suspended at any point
 /// still drops what follows and never flips back. `loadsSkipped` records that a
-/// load was dropped for it, so the transaction marks the listing unclean.
+/// load was dropped for it, so the apply writes nothing and the ranges are read again.
 final class CatchUpReadLatch: Sendable {
     let readStartedAt: Date
     private let state = Mutex<(overAge: Bool, loadsSkipped: Bool)>((false, false))

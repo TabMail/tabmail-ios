@@ -370,7 +370,7 @@ enum CalDAVOccurrences {
         }
     }
 
-    /// A series zone TabMail does not recognize is refused by name before any expansion: the
+    /// A series zone TabMail does not recognize is refused before any expansion: the
     /// expansion would read it in the device's zone and could report the occurrence not found,
     /// or pick another one. Same refusal every CalDAV write gives such a zone. Only a start the
     /// writers read as zoned (`CalDAVProvider.valueKind`) needs its zone: an all-day start is a

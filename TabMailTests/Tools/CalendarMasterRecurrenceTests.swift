@@ -4,6 +4,7 @@
 
 import Testing
 import Foundation
+import Synchronization
 @testable import TabMail
 
 // Tests for the iOS parity of TB's calendar_search RRULE surfacing.
@@ -148,6 +149,75 @@ struct CalendarMasterRecurrenceResolveTests {
         ]
         let map = await CalendarToolHelpers.resolveMasterRecurrence(events: events, backends: backends)
         #expect(map.isEmpty, "no RRULE in master.recurrence → no map entry")
+    }
+
+    @Test("A busy time shows no rule, so its series isn't read")
+    func busyTimesAreNotRead() async {
+        let provider = MockCalendarProvider()
+        await provider.setGetEventResult(makeMaster(id: "master", rrule: "RRULE:FREQ=WEEKLY"))
+        let map = await CalendarToolHelpers.resolveMasterRecurrence(
+            events: [(makeInstance(id: "evt-1", recurringEventId: "master"), "acct-1", "cal", CalendarToolHelpers.freeBusyAccessRole)],
+            backends: [(provider, makeAccount(id: "acct-1"))])
+        #expect(map.isEmpty)
+        #expect(await provider.callLog.isEmpty)
+    }
+
+    /// Counts the reads of each account that are under way together. A read stays until every account has as many as
+    /// it may; after five seconds it gives up, which `gaveUp` tells.
+    private final class Reads: Sendable {
+        let state = Mutex<(now: [String: Int], most: [String: Int])>(([:], [:]))
+        let gaveUp = Mutex(false)
+        func read(_ account: String, accounts: Int) async {
+            state.withLock { $0.now[account, default: 0] += 1; $0.most[account] = max($0.most[account] ?? 0, $0.now[account]!) }
+            func allAreThere() -> Bool {
+                state.withLock { $0.most.values.filter { $0 >= CalendarToolHelpers.seriesReadsAtOnce }.count } == accounts
+            }
+            for _ in 0..<500 where !allAreThere() { try? await Task.sleep(for: .milliseconds(10)) }
+            if !allAreThere() { gaveUp.withLock { $0 = true } }
+            // Time for a read too many to arrive.
+            try? await Task.sleep(for: .milliseconds(20))
+            state.withLock { $0.now[account]! -= 1 }
+        }
+    }
+
+    @Test("Every series is read once, at most four of an account at a time, and no account waits for another")
+    func readsAtOnce() async {
+        let reads = Reads(), accounts = ["acct-1", "acct-2"], count = 11
+        var backends: [(provider: any CalendarProvider, account: Account)] = []
+        var events: [(event: GCalEvent, accountId: String, calendarId: String, accessRole: String?)] = []
+        for account in accounts {
+            let provider = MockCalendarProvider()
+            let ids = (0..<count).map { "\(account)-series-\($0)" }
+            await provider.setEvents(ids.map { makeMaster(id: $0, rrule: "RRULE:FREQ=WEEKLY") })
+            await provider.setReadHook { await reads.read(account, accounts: accounts.count) }
+            backends.append((provider, makeAccount(id: account)))
+            events += ids.map { (makeInstance(id: "\($0)-1", recurringEventId: $0), account, "cal", "owner") }
+        }
+        let map = await CalendarToolHelpers.resolveMasterRecurrence(events: events, backends: backends)
+        #expect(Set(map.keys) == Set(events.compactMap(\.event.recurringEventId)))
+        #expect(map.allSatisfy { $0.key == $0.value.id })
+        #expect(reads.state.withLock { $0.most } == ["acct-1": 4, "acct-2": 4])
+        #expect(!reads.gaveUp.withLock { $0 }, "both accounts are read at the same time")
+        for backend in backends { #expect(await (backend.provider as? MockCalendarProvider)?.callLog.count == count) }
+    }
+
+    @Test("Stop ends the reads at once, and no other one starts")
+    func stop() async throws {
+        let provider = MockCalendarProvider(), ids = (0..<9).map { "series-\($0)" }
+        await provider.setEvents(ids.map { makeMaster(id: $0, rrule: "RRULE:FREQ=WEEKLY") })
+        await provider.setReadHook { try? await Task.sleep(for: .seconds(8)) }
+        let events = ids.map { (event: makeInstance(id: "\($0)-1", recurringEventId: $0), accountId: "acct-1", calendarId: "cal", accessRole: String?("owner")) }
+        let backends: [(provider: any CalendarProvider, account: Account)] = [(provider, makeAccount(id: "acct-1"))]
+        let list = Task { await CalendarToolHelpers.resolveMasterRecurrence(events: events, backends: backends) }
+        for _ in 0..<500 {
+            if await provider.callLog.count == CalendarToolHelpers.seriesReadsAtOnce { break }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        let stopped = ContinuousClock.now
+        list.cancel()
+        _ = await list.value
+        #expect(stopped.duration(to: .now) < .seconds(4), "the reads under way end with it")
+        #expect(await provider.callLog.count == 4)
     }
 }
 

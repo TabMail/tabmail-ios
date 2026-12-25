@@ -265,7 +265,7 @@ These tests read what each provider sent, or what the fake server ends up holdin
   on its occurrence again once (a same-name replacement and an inline logo included, the series' copies
   not doubled), after a lost answer too; a linked file or an item of its own is refused at the card and
   at the drain with nothing written, a series item is not; a file too large retires the operation with
-  its name and date and keeps its bytes; a file not read back keeps it queued, and the retry attaches
+  its date (not its name) and keeps its bytes; a file not read back keeps it queued, and the retry attaches
   it; one that never reads back is added on `putBackUnconfirmedAttempts` attempts at most, then retires
   the operation with it kept; an occurrence changed elsewhere is counted and still gets its files; a stale etag is read again,
   and `putBackConflictReads` refusals keep the operation queued; a deleted occurrence releases its
@@ -1170,7 +1170,8 @@ resource's own VTIMEZONE. Fixtures name every zone and use dates in 2099.
   `ICSBuilderTimeZoneTests` read at the zone's instant (Tokyo, Windows, X-LIC zone; every name of the old
   14-name map reads the same; an unrecognised zone is still shown). `CalDAVTimeZoneWireTests`, against the
   fake CalDAV server: a time edit, series move, override and split land at the right instants and keep the
-  stored TZID; an unrecognised zone is refused on each write, naming the zone, while a title-only edit lands.
+  stored TZID; an unrecognised zone is refused on each write, naming the zone only if
+  the assistant gave it, while a title-only edit lands.
   `CalendarTimeZoneResolverFenceTests` fails on any zone lookup outside the resolver and pins every
   context construction site (one per resource entry point).
 - Changed: `CalDAVRecurringHelpersTests` (`parseICSDateTimeUnknownTZID`, `extractMasterDurationUnknownTZID`)
@@ -1220,6 +1221,9 @@ nothing is ever decided about a UID whose numbering is unproven (ADR-IOS-107). C
   range is applied by the re-list that the moved counter triggers. It fails if the completion stamp
   is the last range's.
 - **Nothing due.** No request is sent when HIGHESTMODSEQ is unchanged and the daily check is not due.
+- **A listing in which requests failed (all three providers).** It is repeated at once, then daily, until one
+  completes with no failed request; an answer that cannot be read does not repeat it. While a repeat is owed the
+  account does not read complete (`BackfillProgress.isFullyComplete`). IMAP lists a folder once after its UID walk.
 - **Network.** The daily check waits for a non-expensive network, while a HIGHESTMODSEQ change still
   lists on an expensive one.
 - **Turnover shapes.** A turnover that reuses the same UIDs applies no flags; one that lands between
@@ -1284,6 +1288,16 @@ naming the field and the value, with nothing sent.
   recurrence with no exception reset; "second Tuesday or Thursday" shows BYSETPOS in `other`, a rule given
   for it is refused (`storedOtherRefusal`), and an edit without a rule gets its card; `other` passed as a
   field is refused by name (`InvalidRecurrenceCase`).
+
+`CalendarListRuleTests` pins that `calendar_read` and `calendar_search` show the same row with the rule for the same
+repeating event in Google, Outlook and iCloud, that an opened date gives the rule too, and that a series that can't be
+read leaves the mark alone after one try. `CalendarMasterRecurrenceTests` pins at most four reads of an account at once.
+
+`CalendarEditNoChangeTests` pins that a `calendar_event_edit` that names no change opens no card, reads and sends nothing
+in Google, Outlook and iCloud, and tells the assistant which fields change something without repeating what it was given.
+`CalendarUnreadableTimeTests` pins that a start or end `toolInstant` can't read reaches neither the card nor the
+calendar, that every form it reads is still written, timed and all-day, in the same three calendars, that an empty
+title, start, end or availability is as if left out, and that an empty place or description clears it.
 
 `TabMailTests/Tools/CalendarRecurrenceFormatTests.swift` pins #552's read format
 (`CalendarRecurrenceFormat`): each stored part in its field and order, the rest in `other` (a FREQ

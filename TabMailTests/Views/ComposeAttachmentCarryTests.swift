@@ -280,30 +280,29 @@ struct ComposeAttachmentCarryTests {
     func photoPickerPreparationCannotBeSnapshottedMidImport() throws {
         let source = try composeSource()
         // The card's Photos button: its picker's items, loaded and typed by their first content
-        // type, through the one step that adds picked photos; the selection clears afterward.
+        // type, through the one step that adds picked photos. The selection clears first: the picker
+        // hands its whole selection over each time, so a pick made while these load would bring them
+        // again (#2178).
         let picker = try functionBody(
             "private func handlePhotoPickerItemsChange(_ items: [PhotosPickerItem]) {",
             before: "private func performLifecycleAppear()",
             in: source)
-        let pickerFlat = picker.split(whereSeparator: \.isWhitespace).joined(separator: " ")
-        #expect(pickerFlat.contains("addPickedPhotos( items, load: { item in (try await item.loadTransferable(type: Data.self), item.supportedContentTypes.first) }, then: { photoPickerItems = [] })"),
-                "the picker's items load whole, typed by their first content type, and the selection clears once they settled: \(pickerFlat)")
+        let pickerFlat = String(FixedDateFormatFenceTests.codeOnly(String(picker), keepStrings: true))
+            .split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        #expect(pickerFlat.contains("guard !items.isEmpty else { return } photoPickerItems = [] addPickedPhotos(items, load: { item in (try await item.loadTransferable(type: Data.self), item.supportedContentTypes.first) }) }"),
+                "the selection clears as it is handed over, then the items load whole, typed by their first content type: \(pickerFlat)")
+        let composeFlat = source.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        #expect(composeFlat.contains(".onChange(of: photoPickerItems) { _, items in handlePhotoPickerItemsChange(items) } .photosPicker(isPresented: $showPhotoPicker, selection: $photoPickerItems,"),
+                "what the picker hands over goes to that step")
         #expect(!picker.contains("try? await item.loadTransferable"),
                 "a selected attachment that fails to load must be surfaced, not silently omitted")
-
-        let leaveOut = try functionBody(
-            "private func leaveOutLoadingAttachments(",
-            before: "private func closeLoadingQuestion()",
-            in: source)
-        #expect(leaveOut.contains("photoPickerItems = []"),
-                "the picker's selection clears too, else the next pick brings back what was left out")
 
         let body = try functionBody(
             "private func addPickedPhotos<Item>(",
             before: "// MARK: - File Import",
             in: source)
         #expect(body.contains("guard !items.isEmpty else { return }"),
-                "clearing the selection (no items) counts nothing into the gate")
+                "no items count nothing into the gate")
         let begin = try #require(body.range(of: "attachmentCarryGate.begin(items.count)"))
         let load = try #require(body.range(of: "await DraftAttachmentImport.loadPicked("))
         let complete = try #require(body.range(of: "attachmentCarryGate.complete("))
@@ -311,13 +310,9 @@ struct ComposeAttachmentCarryTests {
                 "every selected item must be counted before its async load and settled afterward")
         let publish = try #require(body.range(of: "publishAttachmentPreparationFailuresIfSettled()"))
         #expect(complete.lowerBound < publish.lowerBound, "failures are published once the item settles")
-        let done = try #require(body.range(of: "done()"))
-        #expect(publish.lowerBound < done.lowerBound, "what runs afterward (the selection clearing) runs after every item settled")
-        // Inside the same task, after the loader returns: outside it, the selection would clear
-        // while the items still load.
         let bodyFlat = body.split(whereSeparator: \.isWhitespace).joined(separator: " ")
-        #expect(bodyFlat.contains("publishAttachmentPreparationFailuresIfSettled() }) done() } }"),
-                "done() runs in the loading task, once the loader has returned: \(bodyFlat.suffix(160))")
+        #expect(bodyFlat.contains("Task { @MainActor in var settledCount = 0 await DraftAttachmentImport.loadPicked("),
+                "each pick loads by itself: a photo that never lands holds up no other pick")
         #expect(bodyFlat.contains("load: { item in guard attachmentCarryGate.isLoading(ids[settledCount]) else { throw CancellationError() } return try await load(item) },"),
                 "each item loads with its picker's own loader, unless it was left out before its turn")
         #expect(body.contains("recordAttachmentPreparationFailure"), "a failed item is surfaced as compose's preparation failure")

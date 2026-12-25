@@ -21,6 +21,9 @@ struct GoogleAssistantConnectionTests {
         let http = FakeHTTP.Scenario()
         let tokens = Mutex<[(permission: GoogleAssistantPermission, renewed: Bool)]>([])
         let requests = Mutex<[FakeHTTP.Request]>([])
+        let calls = GoogleAssistantCalls(accountId: "connection-\(UUID().uuidString)")
+
+        deinit { GoogleAssistantCalls.forget(accountId: calls.accountId) }
 
         init(_ answer: @escaping @Sendable (_ number: Int) -> FakeHTTP.CannedResponse) {
             for path in ["mcp/v1", "elsewhere"] {
@@ -39,6 +42,7 @@ struct GoogleAssistantConnectionTests {
                     tokens.withLock { $0.append((permission, renewed)) }
                     return renewed ? "assistant-2" : "assistant-1"
                 },
+                calls: calls,
                 session: GoogleAssistantConnection.makeSession(http.session.configuration))
         }
 
@@ -128,7 +132,7 @@ struct GoogleAssistantConnectionTests {
         defer { server.http.close() }
         var connection = server.connection
         connection = GoogleAssistantConnection(
-            accessToken: { _, _ in throw GoogleAssistantError.signInNeeded }, session: connection.session)
+            accessToken: { _, _ in throw GoogleAssistantError.signInNeeded }, calls: server.calls, session: connection.session)
         await #expect(throws: GoogleAssistantError.signInNeeded) { try await connection.call(.createEvent, arguments: [:]) { _ in nil } }
         #expect(server.sent.isEmpty)
         #expect(server.http.recordedCalls().isEmpty)
@@ -434,15 +438,17 @@ struct GoogleAssistantConnectionTests {
         http.register(path: "mcp/v1", method: "POST") { _ in
             .raw(statusCode: 200, headers: header.map { ["Date": $0] } ?? [:], body: Data(#"{"id":1,"result":{"structuredContent":{}}}"#.utf8))
         }
+        let calls = GoogleAssistantCalls(accountId: "server-time-\(UUID().uuidString)")
+        defer { GoogleAssistantCalls.forget(accountId: calls.accountId) }
         let connection = GoogleAssistantConnection(
-            accessToken: { _, _ in "assistant-1" }, session: GoogleAssistantConnection.makeSession(http.session.configuration))
+            accessToken: { _, _ in "assistant-1" }, calls: calls, session: GoogleAssistantConnection.makeSession(http.session.configuration))
         let time = try await connection.call(.getEvent, arguments: [:]) { _ in nil }.serverTime
         #expect(time == header.flatMap { _ in Date.fromISO8601("2026-12-23T23:59:58Z") })
     }
 
     @Test("The connection keeps no cache and no cookies")
     func keepsNothing() {
-        let session = GoogleAssistantConnection(accessToken: { _, _ in "" }).session
+        let session = GoogleAssistantConnection(accessToken: { _, _ in "" }, calls: GoogleAssistantCalls(accountId: "none")).session
         #expect(session === GoogleAssistantConnection.session)
         #expect(session.delegate is OwnServerRedirectPolicy)
         let configuration = session.configuration
