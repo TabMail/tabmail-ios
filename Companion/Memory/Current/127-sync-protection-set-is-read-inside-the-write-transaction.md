@@ -73,3 +73,7 @@ A skipped load is not a failure and marks nothing; if the server still lists it 
 listing finds it missing again. The page walk and the other callers of the insert pass no read start
 and are unchanged. Tests: `OutlookCatchUpTests.moveDuringTheLoadLeavesNoGhost`,
 `GmailCatchUpTests.moveDuringTheLoadLeavesNoGhost`, and 29 in `OutlookCatchUpTests+CompletedActions`.
+
+**Note (2026-12-25, tabmail-ios #2114):** the scroll's older-mail page (`SyncEngine.fetchOlderMessages`) is a consumer too. Before it
+stores a listed message it reads this folder's queued moves, archives and deletes and the recent completions, inside its
+write, so it no longer writes over a row the user has just moved.

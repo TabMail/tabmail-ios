@@ -297,6 +297,96 @@ struct GmailReceivedDateBoundaryTests {
                 "rows: \(rows.keys.sorted())")
     }
 
+    /// What stands on a listed older message while its page loads, and whether the page brings it.
+    enum UserAction: CaseIterable, Sendable {
+        case archiveQueued, deleteQueued, moveQueued
+        /// The email is stored, archived and queued only while the page is on its way.
+        case archiveQueuedMeanwhile
+        /// The archive went through shortly before the page is read.
+        case archivedJustBefore
+        /// The archive goes through while the page is on its way: neither it nor a queue entry is left at the write.
+        case archivedMeanwhile
+        case markReadQueued, movedOutOfAnotherFolder
+
+        var type: OperationType {
+            switch self {
+            case .deleteQueued: .delete
+            case .moveQueued, .movedOutOfAnotherFolder: .move
+            case .markReadQueued: .markRead
+            case .archiveQueued, .archiveQueuedMeanwhile, .archivedJustBefore, .archivedMeanwhile: .archive
+            }
+        }
+        var isLoaded: Bool { self == .markReadQueued || self == .movedOutOfAnotherFolder }
+    }
+
+    @Test("Loading older mail leaves an email alone that the user has just moved", arguments: UserAction.allCases)
+    func olderPageLeavesTheUsersMoveAlone(_ action: UserAction) async throws {
+        let clock = FixtureClock()
+        let (pool, dir, previous) = try FolderEpochTestFixture.makeAppDB()
+        defer { AppDatabase.shared.withLock { $0 = previous }; TestDatabaseTeardown.retire(pool: pool, directory: dir) }
+        let accountId = "gm-older-moved-\(action)"
+        let folder = try Self.makeGmailAccount(pool: pool, accountId: accountId)
+        try FolderEpochTestFixture.insertFolder(accountId: accountId, path: "ARCHIVE", role: .archive, pool: pool)
+        try Self.insertLocal(pool: pool, accountId: accountId, messageId: "anchor", date: clock.daysAgo(1), providerDate: clock.daysAgo(1))
+        let server = StatefulGmailActionServer(messages: [
+            seed("anchor", internalDate: clock.daysAgo(1), received: nil),
+            seed("moved", internalDate: clock.daysAgo(5), received: nil),
+            seed("older", internalDate: clock.daysAgo(9), received: nil),
+        ])
+        defer { server.close() }
+
+        let key = "\(accountId):INBOX:moved"
+        let storeMoved: @Sendable () throws -> Void = {
+            // Its row left the inbox at once, still under the key made from the inbox.
+            try Self.insertLocal(pool: pool, accountId: accountId, messageId: "moved", date: clock.daysAgo(5), providerDate: clock.daysAgo(5))
+            try pool.write { db in
+                try db.execute(sql: "UPDATE messageHeader SET folderId = ?, folderPath = 'ARCHIVE', isInInbox = 0 WHERE id = ?",
+                               arguments: ["\(accountId):ARCHIVE", key])
+                #expect(db.changesCount == 1, "control: the row stands under the inbox's key")
+            }
+        }
+        let queueAction: @Sendable () throws -> Void = {
+            try pool.write { db in
+                var op = PendingOperation(
+                    type: action.type, messageIds: ["moved"], accountId: accountId,
+                    folderPath: action == .movedOutOfAnotherFolder ? "ARCHIVE" : "INBOX",
+                    destinationPath: action.type == .move ? "Label_1" : nil)
+                try op.insert(db)
+            }
+        }
+        if !action.isLoaded, action != .archiveQueuedMeanwhile { try storeMoved() }
+        switch action {
+        case .archivedMeanwhile:
+            server.onGet(providerMessageId: "moved") {
+                AccountManager.shared.recordActionCompleted(accountId: accountId, messageKeys: ["moved"])
+            }
+        case .archivedJustBefore:
+            await AccountManager.shared.recordRecentlyCompleted(messageIds: ["moved"])
+        case .archiveQueuedMeanwhile:
+            server.onGet(providerMessageId: "moved") {
+                #expect(throws: Never.self) {
+                    try storeMoved()
+                    try queueAction()
+                }
+            }
+        default:
+            try queueAction()
+        }
+        let engine = await Self.registeredEngine(accountId: accountId, provider: server.provider())
+
+        let result = try await engine.fetchOlderMessages(folders: [folder])
+        await AccountManager.shared.clearRecentlyCompletedForTesting()
+
+        #expect(server.messageGets().contains("moved"), "control: the page held the email")
+        let inbox = try Self.localRows(pool: pool, accountId: accountId)
+        #expect(Set(inbox.keys) == Set(["anchor", "older"] + (action.isLoaded ? ["moved"] : [])), "the inbox holds \(inbox.keys.sorted())")
+        #expect(result.inserted == (action.isLoaded ? 2 : 1))
+        if !action.isLoaded {
+            let folderId = try await pool.read { try String.fetchOne($0, sql: "SELECT folderId FROM messageHeader WHERE id = ?", arguments: [key]) }
+            #expect(folderId == "\(accountId):ARCHIVE", "the row the user moved was written over")
+        }
+    }
+
     @Test("A scroll that loads older mail from the server takes away an earlier failed scroll's error line")
     @MainActor
     func aLoadedOlderPageClearsTheErrorLine() async throws {
