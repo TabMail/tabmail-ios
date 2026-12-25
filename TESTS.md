@@ -1241,6 +1241,11 @@ nothing is ever decided about a UID whose numbering is unproven (ADR-IOS-107). C
   is read while the walk stops; after each storage prune the walk loads at most one more range per worker, then
   nothing until the space used grows; a message whose FETCH always times out does not keep the mail behind it from a
   walk with an end time, and in one without, the rest of its range comes first.
+- **A higher storage limit brings older mail back (`StorageLimitChangeTests`).** Raised or removed (IMAP and Gmail):
+  the folders are walked again and a worker starts; lowered: only the number is stored; a failed folder reset keeps
+  the old limit; a worker started during the reset is replaced; a walk running under the old limit cannot complete
+  a folder without the removed mail; a prune running under it deletes nothing behind the new walk; emails without
+  text stay marked; the picker in Settings applies the choice this way.
 - **Network.** The daily check waits for a non-expensive network, while a HIGHESTMODSEQ change still
   lists on an expensive one.
 - **Turnover shapes.** A turnover that reuses the same UIDs applies no flags; one that lands between

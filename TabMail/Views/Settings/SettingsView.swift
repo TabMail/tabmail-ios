@@ -25,6 +25,8 @@ struct SettingsView: View {
     @AppStorage(SyncScheduler.wifiOnlyKey) private var backgroundSyncWiFiOnly = true
     @AppStorage("isLargeInbox") private var isLargeInbox = false
     @State private var storageBudgetMB: Int = StorageEstimator.budgetMB
+    /// A chosen limit is being applied; the picker takes no other choice meanwhile.
+    @State private var isChangingStorageLimit = false
     /// "Email Index Used", measured off the main thread, and the Optimize Storage row (#1448).
     @State private var optimizer = StorageOptimizer()
     @State private var attachmentsBudgetMB: Int = BodyAssetStore.attachmentsBudgetMB
@@ -247,8 +249,18 @@ struct SettingsView: View {
                     Text("5 GB").tag(5120)
                     Text("Unlimited").tag(Int.max)
                 }
+                .disabled(isChangingStorageLimit)
                 .onChange(of: storageBudgetMB) { _, newValue in
-                    StorageEstimator.budgetMB = newValue
+                    // The picker put back after a failed change is no new choice.
+                    guard newValue != StorageEstimator.budgetMB else { return }
+                    isChangingStorageLimit = true
+                    Task {
+                        if await !manager.syncEngine.changeStorageLimit(
+                            toMB: newValue, accounts: navigationStore.accounts) {
+                            storageBudgetMB = StorageEstimator.budgetMB
+                        }
+                        isChangingStorageLimit = false
+                    }
                 }
 
                 LabeledContent("Email Index Used") {
