@@ -3052,9 +3052,10 @@ by `ChatSwipeTests.bubbleSwipeWiring` and `ChatReplyFieldTests.recipientsWiring`
        replies land there, and the chat's own Back closes it. The change waits while anything is open
        over the new email (a card, a picker, "Add recipient", and since 2026-11-25 the TabMail panel,
        which the field's drag opens at will), which it would take down; it happens as the last of
-       them closes. The panel is not part of `newEmailCovered`, which also decides whether a compose
-       card may present (the panel's own cards present over it). The new
-       email and the thread share one container (a `ZStack`, never a `Group`: a Group gives its
+       them closes. It also waits while the next email is being written or its card waits for a photo
+       (`chatWorking`, 2026-12-25, #2181): only this chat's pill can take that card. The panel
+       is not part of `newEmailCovered`, which also decides whether a compose card may present (the
+       panel's own cards present over it). The new email and the thread share one container (a `ZStack`, never a `Group`: a Group gives its
        modifiers to each child, so the change would run the screen's close and open and take down
        what it presents, a reopened compose included).
      - *The thread is read before it shows (amended 2026-11-26).* The chat reads the thread first

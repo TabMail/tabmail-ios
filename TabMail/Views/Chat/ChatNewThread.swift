@@ -449,16 +449,31 @@ final class ChatNewThreadModel: Hashable {
         load: @escaping @MainActor (Item) async throws -> (data: Data?, type: UTType?)
     ) -> Task<Void, Never>? {
         guard !items.isEmpty else { return nil }
-        carryGate.begin(items.count)
+        let ids = carryGate.begin(items.count)
         return Task { @MainActor in
+            var settledCount = 0
+            // One the user took off the email as Send asked (`leaveOutLoading`) is not loaded,
+            // added or reported.
+            @MainActor func isWanted() -> Bool { self.carryGate.isLoading(ids[settledCount]) }
             await DraftAttachmentImport.loadPicked(
-                items, load: load,
+                items,
+                load: { item in
+                    guard isWanted() else { throw CancellationError() }
+                    return try await load(item)
+                },
                 existingCount: { self.attachments.count },
-                add: { if !self.leavesOutLoadingPhotos { self.addAttachment($0) } },
-                fail: { self.failedImports.append($0) },
-                settled: { self.carryGate.completeOne(succeeded: $0) })
+                add: { if isWanted(), !self.leavesOutLoadingPhotos { self.addAttachment($0) } },
+                fail: { if isWanted() { self.failedImports.append($0) } },
+                settled: { succeeded in
+                    self.carryGate.complete(ids[settledCount], succeeded: succeeded)
+                    settledCount += 1
+                })
         }
     }
+
+    /// No compose card opens yet: it takes the attachments as they are when it opens, so it would
+    /// leave out a photo still loading, and one that failed is shown first (#2181).
+    var holdsCard: Bool { carryGate.outstanding > 0 || !failedImports.isEmpty }
 
     /// Files from the Files picker (`DraftAttachmentImport.importFiles`).
     func addFiles(_ urls: [URL], read: (URL) throws -> Data = DraftAttachmentImport.readSecurityScoped) {

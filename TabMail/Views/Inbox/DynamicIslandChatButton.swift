@@ -90,6 +90,9 @@ struct DynamicIslandChat: View {
     /// The host's own sheet or cover is up over the pill: it takes no compose card until that
     /// closes, so a card never opens under it.
     let composeHostCovered: Bool
+    /// The host's email is not ready for its card (a new email's photos still load): the pill takes
+    /// none until it is. Unlike a cover, nothing hides the pill, so its dictation goes on.
+    let composeHostHoldsCard: Bool
     /// Whether the host is on screen, as the host's own navigation state says. The inbox supplies
     /// it: in the collapsed split view its page gets a disappear right after it appears while it
     /// stays visible, and no disappear when an email is pushed over it (ADR-IOS-054), so its
@@ -229,13 +232,13 @@ struct DynamicIslandChat: View {
     }
     /// What the pill takes its compose requests on: the router's offer, and the screen it stands
     /// for while it is on screen and uncovered (nil off screen, under its host's own sheet or
-    /// cover, or when its host presents none).
+    /// cover, while its host holds the card back, or when its host presents none).
     private struct ComposeTakeWatch: Equatable {
         let offer: Int
         let host: AgentToolRouter.ComposeHost?
     }
     private var composeTakeWatch: ComposeTakeWatch {
-        let host = (composeHostShown ?? composeHostAppeared) && !composeHostCovered
+        let host = (composeHostShown ?? composeHostAppeared) && !composeHostCovered && !composeHostHoldsCard
             ? composeScreen.map { AgentToolRouter.ComposeHost(screen: $0, sessionKeys: chatKeys, presenters: composeHoldPresenters) } : nil
         return ComposeTakeWatch(offer: AgentToolRouter.shared.composeOffer, host: host)
     }
@@ -385,6 +388,7 @@ struct DynamicIslandChat: View {
         composeFromAccountId: String? = nil,
         composePick: ComposeOrigin.Pick? = nil,
         composeHostCovered: Bool = false,
+        composeHostHoldsCard: Bool = false,
         composeHostShown: Bool? = nil
     ) {
         self.message = message
@@ -419,6 +423,7 @@ struct DynamicIslandChat: View {
         self.composeFromAccountId = composeFromAccountId
         self.composePick = composePick
         self.composeHostCovered = composeHostCovered
+        self.composeHostHoldsCard = composeHostHoldsCard
         self.composeHostShown = composeHostShown
     }
 

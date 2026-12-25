@@ -287,6 +287,11 @@ final class AgentToolRouter {
     var isComposeUp: Bool { presentationCount > 0 }
     /// Whether any compose request waits to be taken (read for diagnostics only).
     var hasQueuedCompose: Bool { !composeQueue.isEmpty }
+    /// Whether a request the chat `sessionKey` asked for waits to be taken. A view that reads it is
+    /// told of each new request by the offer it reads here (the queue itself is not observed).
+    func holdsCompose(askedBy sessionKey: String) -> Bool {
+        composeOffer > 0 && composeQueue.contains { $0.origin.sessionKey == sessionKey && !$0.outcomeState.resolved }
+    }
 
     /// Test-only: number of requests currently waiting in the FIFO queue.
     var composeQueueDepth: Int { composeQueue.count }

@@ -405,6 +405,24 @@ struct AgentToolRouterComposeQueueTests {
         #expect(router.composeAwaitingAppear, "its window has not appeared yet")
     }
 
+    /// A new email's chat asks about its loading photos only while its own card waits (ios#2181).
+    @Test("A chat is told of a request it asked for while it waits, never of another chat's, a stopped or a taken one")
+    func holdsComposeOnlyForTheChatThatAsked() {
+        let router = AgentToolRouter()
+        #expect(!router.holdsCompose(askedBy: Self.chatKey), "nothing waits")
+        router.enqueueCompose(makeRequest("Another screen's"))
+        #expect(!router.holdsCompose(askedBy: Self.chatKey), "another screen's request is not this chat's")
+        let stopped = makeRequest("Stopped", origin: Self.chat)
+        router.enqueueCompose(stopped)
+        #expect(router.holdsCompose(askedBy: Self.chatKey), "its own request waits")
+        #expect(stopped.outcomeState.tryResolve(.cancelled), "control: Stop ends it first")
+        #expect(!router.holdsCompose(askedBy: Self.chatKey), "a stopped one no longer counts, still in the queue or not")
+        router.enqueueCompose(makeRequest("Taken", origin: Self.chat))
+        #expect(router.holdsCompose(askedBy: Self.chatKey), "control: the next one waits")
+        #expect(router.takeCompose(for: Self.chatHost) != nil, "control: the chat takes it")
+        #expect(!router.holdsCompose(askedBy: Self.chatKey), "a taken one no longer waits")
+    }
+
     @Test("A request waits in the queue while a compose is on screen")
     func holdsWhenPresented() {
         let router = AgentToolRouter()
