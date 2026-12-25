@@ -60,19 +60,23 @@ struct WebSendLostAnswerTests {
         func stop() { close(listener) }
     }
 
-    private static func post(bytes: Int, port: UInt16, reportsLostAnswer: Bool = true) async throws {
+    private static func post(bytes: Int, port: UInt16, reportsLostAnswer: Bool = true, throughGate: Bool = false) async throws {
         let session = URLSession(configuration: .ephemeral)
         defer { session.invalidateAndCancel() }
         _ = try await performHTTPRequest(
             url: "http://127.0.0.1:\(port)/send", method: "POST", body: bytes == 0 ? nil : Data(count: bytes), token: "t",
-            session: session, reportsLostAnswer: reportsLostAnswer)
+            session: session, gate: throughGate ? HTTPConcurrencyGate(limit: 1) : nil, reportsLostAnswer: reportsLostAnswer)
     }
 
-    @Test("The whole request went out and the connection dropped: the answer is lost", arguments: [0, 2_000, 8_000_000])
-    func wholeRequest(bytes: Int) async throws {
+    // Every Outlook request goes through its mailbox's gate, a Gmail request through none.
+    @Test("The whole request went out and the connection dropped: the answer is lost",
+          arguments: [0, 2_000, 8_000_000], [false, true])
+    func wholeRequest(bytes: Int, throughGate: Bool) async throws {
         let server = try HangUpServer(takesWholeBody: true)
         defer { server.stop() }
-        let error = await #expect(throws: HTTPAnswerLost.self) { try await Self.post(bytes: bytes, port: server.port) }
+        let error = await #expect(throws: HTTPAnswerLost.self) {
+            try await Self.post(bytes: bytes, port: server.port, throughGate: throughGate)
+        }
         #expect(error?.cause is URLError)
     }
 
@@ -145,6 +149,23 @@ struct WebSendLostAnswerTests {
         // Every recipient can read it, so nothing of the account is in it.
         #expect(lines.first == "X-Outgoing-ID: lost-1")
         #expect(lines.contains("Message-ID: <\(Self.messageId)>"))
+    }
+
+    @Test("A send repeated after an old sign-in or a request to slow down reports its lost answer too", arguments: [401, 429])
+    func repeatedSend(status: Int) async throws {
+        let http = FakeHTTP.Scenario()
+        defer { http.close() }
+        let sends = Mutex(0)
+        http.register(path: "/messages/send", method: "POST") { _ in
+            sends.withLock { $0 += 1; return $0 } == 1
+                ? .raw(statusCode: status, headers: ["Retry-After": "0"]) : .transportError(.networkConnectionLost)
+        }
+        await #expect(throws: HTTPAnswerLost.self) {
+            try await AuthedHTTP.$requestWentOutForTesting.withValue(true) {
+                _ = try await Self.gmail(http).send(draft: Self.draft())
+            }
+        }
+        #expect(sends.withLock { $0 } == 2)
     }
 
     @Test("Gmail: a saved draft doesn't carry the line")

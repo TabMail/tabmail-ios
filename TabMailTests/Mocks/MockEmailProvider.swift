@@ -283,6 +283,8 @@ actor MockEmailProvider: EmailProvider {
     var inSent: (@Sendable (String) async throws -> Bool)?
     /// "<Message-ID> in <folder>" of every look.
     private(set) var lookedForInSent: [String] = []
+    /// Since when each look searches.
+    private(set) var lookedSince: [Date] = []
     /// Awaited from INSIDE `disconnect()`, after the call is logged: lets a test hold an account's
     /// teardown on the wire and observe what has already happened while it is parked.
     var disconnectHook: (@Sendable () async -> Void)?
@@ -423,7 +425,8 @@ actor MockEmailProvider: EmailProvider {
 
     func lookInSent(messageId: String, sentFolderPath: String, queuedAt: Date) async throws -> SentCopyLook {
         lookedForInSent.append("\(messageId) in \(sentFolderPath)")
-        return try await inSent?(messageId) == true ? .found(nil) : .missing
+        lookedSince.append(queuedAt)
+        return try await inSent?(messageId) == true ? .found(sendResult) : .missing
     }
 
     // MARK: - Change reading (ADR-IOS-111)
@@ -602,6 +605,7 @@ actor MockEmailProvider: EmailProvider {
         appendHook = nil
         inSent = nil
         lookedForInSent = []
+        lookedSince = []
         disconnectHook = nil
     }
 }

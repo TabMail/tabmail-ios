@@ -304,6 +304,51 @@ struct OutboxLostAnswerTests {
         }
     }
 
+    @Test("Several messages with server errors: one try each per round someone asked for, however long the rounds take")
+    func severalServerErrors() async throws {
+        try await Self.withAccount { fixture in
+            let mail = fixture.mail
+            // Two of each: 500 uses up tries, 503 none, so only the rounds limit it.
+            await mail.setSendHook {
+                let unavailable = await mail.sentDrafts.last?.subject.hasPrefix("Unavailable") == true
+                await mail.setSendThrows(Self.serverError(unavailable ? 503 : 500))
+            }
+            var ids: [String] = []
+            for subject in ["Error 1", "Unavailable 1", "Error 2", "Unavailable 2"] { ids.append(try fixture.queue(subject)) }
+            let messageIds = try ids.map { try #require(try fixture.row($0)?.sentMessageId) }
+            // With the gap between two sends a round of four lasts longer than the ten seconds after the first error.
+            #expect(Double(ids.count) * SyncConfig.outboxMinSendGapSeconds > SyncConfig.outboxFirstLookGapSeconds)
+            for asked in 1...2 {
+                await AccountManager.shared.drainOutbox()
+                try await fixture.expectEventually("a message had no try in round \(asked)") {
+                    let sent = await mail.sentDrafts.map(\.messageId)
+                    return messageIds.allSatisfy { id in sent.count { $0 == id } >= asked }
+                }
+                try await fixture.idle()
+                let sent = await mail.sentDrafts.map(\.messageId)
+                #expect(messageIds.map { id in sent.count { $0 == id } } == [asked, asked, asked, asked])
+                #expect(try ids.map { try fixture.row($0)?.retryCount } == [asked, 0, asked, 0])
+                #expect(try ids.allSatisfy { try fixture.row($0)?.outboxStatus == .lookThenSend })
+            }
+        }
+    }
+
+    @Test("The look gets the time the message was queued, and the copy it names becomes the Sent row")
+    func lookPassesOn() async throws {
+        try await Self.withAccount { fixture in
+            await fixture.mail.setInSent { _ in true }
+            await fixture.mail.setSendResult(SentCopyIdentity(providerMessageId: "gm-found", threadId: "thread-found"))
+            let id = try fixture.queue("Lost", status: .lookThenSend)
+            let queuedAt = Date().addingTimeInterval(-3600)
+            try fixture.change(id, "createdAt", queuedAt)
+            await AccountManager.shared.drainOutbox()
+            try await fixture.expectEventually("it was never filed") { try fixture.row(id) == nil }
+            let since = try #require(await fixture.mail.lookedSince.first)
+            #expect(abs(since.timeIntervalSince(queuedAt)) < 1)
+            #expect(await fixture.mail.callLog.contains(#"fetchMessageHeaders(ids:["gm-found"])"#))
+        }
+    }
+
     @Test("A look that fails changes nothing; the next round looks again")
     func failedLook() async throws {
         try await Self.withAccount { fixture in
@@ -453,6 +498,25 @@ struct OutboxLostAnswerTests {
                 try await fixture.idle()
                 #expect(await fixture.mail.sentDrafts.count == round, "more than one try for one return")
             }
+        }
+    }
+
+    @Test("The app closed during a second try: the first try's error doesn't delay the third")
+    func closedDuringTheSecondTry() async throws {
+        try await Self.withAccount { fixture in
+            let id = try fixture.queue("Again")
+            try fixture.change(id, "errorMessage", "The message couldn't be sent. Retry, or move it to Drafts.")
+            try fixture.change(id, "status", OutboxStatus.sending.rawValue)
+            let sentAt = Mutex<Date?>(nil)
+            await fixture.mail.setSendHook { sentAt.withLock { $0 = Date() } }
+            let returned = Date()
+            await AccountManager.shared.reconcileOutboxOnForeground()
+            // Nothing else starts a round: only the timer of the ten seconds.
+            try await fixture.expectEventually("it waits for another round") { sentAt.withLock { $0 } != nil }
+            let waited = try #require(sentAt.withLock { $0 }).timeIntervalSince(returned)
+            #expect(waited >= SyncConfig.outboxFirstLookGapSeconds)
+            #expect(waited < SyncConfig.outboxFirstLookGapSeconds + 5)
+            try await fixture.expectEventually("it was never filed") { try fixture.row(id) == nil }
         }
     }
 
