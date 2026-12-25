@@ -6,7 +6,7 @@
 
 ## Status
 
-📋 **ACCEPTED LIMITATION (2026-12-22, #1330, #1310, #1284, #1591, #1592).** Five rare timing
+📋 **ACCEPTED LIMITATION (2026-12-22, #1330, #1310, #1284, #1591, #1592; 2026-12-25, #2209).** Six rare timing
 glitches that only show something wrong for a while, not fixed (the standing rule for harmless
 display glitches). None of them writes, moves, sends, deletes or marks an email.
 
@@ -16,9 +16,9 @@ Inbox sync line "Checking"; `AccountManager.foregroundSyncOne`; `setSyncPhase(.c
 `clearSyncPhases`; chat arrival rise; `onScrollGeometryChange` re-pin; removed account's progress;
 `SyncEngine.updateBackfillProgressForAccount`; `clearBackfillProgress`; incomplete-results warning;
 `DynamicIslandChatButton`; "Sent" bubble beside the email; `ChatSendBubbles`; `MailPointerMove.sent`;
-#1330; #1310; #1284; #1591; #1592
+`InboxErrorBanner`; refusal for now inside a reconnect; #1330; #1310; #1284; #1591; #1592; #2209
 
-## The five cases
+## The six cases
 
 - **"Checking" in the sync line (#1330).** A sync start writes "Checking" before it is known whether
   it will run, and a poll clears the phase of every account at its end. So the line can say
@@ -34,6 +34,11 @@ Inbox sync line "Checking"; `AccountManager.foregroundSyncOne`; `setSyncPhase(.c
   the sent email when the server's copy replaces the Sent copy inside a short window: during the
   chat's own read (#1591), or before the send's filing move is posted (#1592). One email was sent.
   Closing and reopening the chat shows it once. ADR-IOS-114 describes both races.
+- **The general error banner after a refusal for now (#2209).** When a mail server refuses a sign-in
+  only for the moment, a refresh by the user shows no banner if the app's own sign-in met the
+  refusal. If the connection had dropped and SwiftMail signs in again inside a command, the plain
+  error reaches `InboxErrorBanner`, which shows its general banner. The "sign in again" warning
+  isn't raised, and the next refresh signs in afresh. Found by reading the code, not reproduced.
 
 ## Why accepted, not fixed
 

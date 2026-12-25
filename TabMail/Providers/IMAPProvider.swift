@@ -1976,15 +1976,16 @@ actor IMAPProvider: EmailProvider, MessageExistenceProbe {
     /// Reports a password the server refused while SwiftMail was signing in again
     /// by itself: a command (or IDLE) that finds its session dropped reopens the
     /// connection and repeats the sign-in, which `createServer`, the reporter of
-    /// every other sign-in, never sees. A refusal for now and a network failure
-    /// report nothing.
+    /// every other sign-in, never sees. A refusal for now, one whose code
+    /// proves nothing here (`isSignInRefusalInsideReconnect`) and a network
+    /// failure report nothing.
     ///
     /// The pool's callers call this after they released the connection: the report
     /// suspends, and nothing may suspend between their generation check and the
     /// release. A refusal from before a teardown is not reported; the connection
     /// that replaces it signs in and reports for itself.
     private func reportRefusalInsideReconnect(_ error: Error) async {
-        guard let refusal = error as? IMAPError, refusal.isSignInRefusal else { return }
+        guard let refusal = error as? IMAPError, refusal.isSignInRefusalInsideReconnect else { return }
         await signInOutcomeBox.withLock { $0 }?(.credentialsRefused)
     }
 
@@ -3769,7 +3770,8 @@ actor IMAPProvider: EmailProvider, MessageExistenceProbe {
                 // itself (`stopIdle`/`markDirty` read `idleServer` directly);
                 // if not, nothing was ever planted — no retry, the cancellation
                 // was intentional.
-            } catch let error as IMAPError where error.isSignInRefusal {
+            } catch let error as IMAPError
+                where claimed == nil ? error.isSignInRefusal : error.isSignInRefusalInsideReconnect {
                 // The server refused the password (#1349): the sign-in of
                 // `createServer`, or the sign-in SwiftMail repeats inside the
                 // INBOX SELECT or the IDLE command when it reopened a dropped
@@ -3777,7 +3779,8 @@ actor IMAPProvider: EmailProvider, MessageExistenceProbe {
                 // now is not this: `createServer` rethrows it as
                 // `ProviderTemporaryRefusal`, and the repeated sign-in throws it as
                 // a `loginFailed` that `isSignInRefusal` rules out, so both keep
-                // the retry below. A retry of a refused password would send it
+                // the retry below; an `ALERT` or `OVERQUOTA` to the repeated
+                // sign-in keeps it too, and the retry's own sign-in decides. A retry of a refused password would send it
                 // every 10 s while the app is open, so IDLE stops here: `stopIdle`
                 // clears the wish, so nothing relaunches it. A password update
                 // makes a new provider live and hands it to the scheduler, which
@@ -5521,6 +5524,12 @@ actor IMAPProvider: EmailProvider, MessageExistenceProbe {
         "UNAVAILABLE", "INUSE", "SERVERBUG", "LIMIT",
     ]
 
+    /// Codes that prove nothing about the password when they refuse a sign-in
+    /// SwiftMail repeats inside a command: `ALERT` only asks to show the server's
+    /// text, which some servers use for too many connections, and `OVERQUOTA` is
+    /// about a quota. `createServer`'s own sign-in takes both for a refusal.
+    static let inconclusiveReconnectRefusalCodes: Set<String> = ["ALERT", "OVERQUOTA"]
+
     /// Whether a refused LOGIN, as SwiftMail renders its reason, is temporary.
     static func isTemporaryLoginRefusal(reason: String) -> Bool {
         guard let code = leadingResponseCode(inRenderedReason: reason) else { return false }
@@ -5571,7 +5580,8 @@ actor IMAPProvider: EmailProvider, MessageExistenceProbe {
     /// structural contract is pinned directly by a unit test
     /// (`IMAPMoveWireContractTests.leadingResponseCodeIsReadStructurally`), and
     /// a fragile-contract pin that cannot be called is not a pin. Production
-    /// callers: `move`'s atomic route and `isTemporaryLoginRefusal(reason:)`.
+    /// callers: `move`'s atomic route, `isTemporaryLoginRefusal(reason:)` and
+    /// `isSignInRefusalInsideReconnect`.
     static func leadingResponseCode(inRenderedReason reason: String) -> String? {
         IMAPResponseText.leadingCode(inRenderedReason: reason)
     }
@@ -8480,6 +8490,15 @@ extension IMAPError: ProviderClassifiedError {
             return !IMAPProvider.isTemporaryLoginRefusal(reason: reason)
         }
         return false
+    }
+
+    /// `isSignInRefusal` for the sign-in SwiftMail repeats inside a command, where
+    /// `inconclusiveReconnectRefusalCodes` prove nothing. The connection is dropped
+    /// like after any refusal, and the next sign-in, `createServer`'s, decides.
+    var isSignInRefusalInsideReconnect: Bool {
+        guard isSignInRefusal, case .loginFailed(let reason) = self else { return false }
+        guard let code = IMAPProvider.leadingResponseCode(inRenderedReason: reason) else { return true }
+        return !IMAPProvider.inconclusiveReconnectRefusalCodes.contains(code)
     }
 }
 

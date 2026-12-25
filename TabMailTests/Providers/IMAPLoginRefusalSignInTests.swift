@@ -22,7 +22,14 @@ import Testing
 struct IMAPLoginRefusalSignInTests {
 
     private static let temporaryCodes = ["UNAVAILABLE", "INUSE", "SERVERBUG", "LIMIT"]
-    private static let credentialCodes = ["AUTHENTICATIONFAILED", "AUTHORIZATIONFAILED", "EXPIRED", "CONTACTADMIN"]
+    private static let credentialCodes = ["AUTHENTICATIONFAILED", "AUTHORIZATIONFAILED", "EXPIRED", "CONTACTADMIN", "ALERT", "OVERQUOTA"]
+    /// Answers to the sign-in repeated inside a reconnect that say nothing about the password: iCloud's while it is
+    /// busy, and `ALERT` and `OVERQUOTA`, which only the app's own sign-in takes for a refusal.
+    private static let notThePassword = [
+        "[UNAVAILABLE] Service temporarily unavailable",
+        "[OVERQUOTA] Account exceeded command or bandwidth limits",
+        "[ALERT] Too many simultaneous connections",
+    ]
 
     /// One fake server and one provider wired to the production reporter for a
     /// fresh account id; the warning for that id is cleared afterwards.
@@ -204,15 +211,15 @@ struct IMAPLoginRefusalSignInTests {
     }
 
     @Test("a sign-in refused for now while a dropped connection signs in again raises nothing, and the next use works",
-          arguments: PooledUse.allCases)
-    func temporaryRefusalInsideReconnectNeverMarks(use: PooledUse) async throws {
+          arguments: PooledUse.allCases, IMAPLoginRefusalSignInTests.notThePassword)
+    func temporaryRefusalInsideReconnectNeverMarks(use: PooledUse, answer: String) async throws {
         try await withProvider { server, provider, accountId in
             let thrown = try await reuseAfterDrop(use, server: server, provider: provider) {
-                server.failNextCommand(containing: "LOGIN", message: "[UNAVAILABLE] Try again later")
+                server.failNextCommand(containing: "LOGIN", message: answer)
             }
             #expect(thrown != nil, "the refused sign-in did not reach the caller")
             #expect(server.consumedInjectedFailureCount() == 1, "precondition: the repeated sign-in was refused")
-            #expect(await !isMarked(accountId), "a refusal for now raised the warning")
+            #expect(await !isMarked(accountId), "'\(answer)' raised the warning")
 
             let before = Self.logins(server)
             try await use.run(on: provider)

@@ -720,9 +720,11 @@ struct ForegroundStartEffectTests {
     /// The sign-in SwiftMail repeats inside a command, when it reopens a connection that
     /// dropped, can be refused for now too. That refusal arrives as a raw `loginFailed`,
     /// not as `createServer`'s `ProviderTemporaryRefusal`, and must keep IDLE's retry
-    /// like any other refusal for now.
-    @Test("IDLE whose connection drops before its INBOX select, and whose repeated sign-in is refused for now, retries and comes up")
-    func reconnectRefusedForNowKeepsRetrying() async throws {
+    /// like any other refusal for now. So must an `ALERT` or `OVERQUOTA` there: the retry's own sign-in decides.
+    @Test("IDLE whose connection drops before its INBOX select, and whose repeated sign-in is refused for now, retries and comes up",
+          arguments: ["[UNAVAILABLE] Service temporarily unavailable", "[ALERT] Too many simultaneous connections",
+                      "[OVERQUOTA] Account exceeded command or bandwidth limits"])
+    func reconnectRefusedForNowKeepsRetrying(answer: String) async throws {
         try await withWorld(realIdle: true) { world in
             let server = world.server
             let account = try await world.addAccount(connect: true)
@@ -735,7 +737,7 @@ struct ForegroundStartEffectTests {
             await provider.setIdleLaunchPlantRaceTestHookForTesting {
                 let first = launches.withLock { (n: inout Int) -> Bool in n += 1; return n == 1 }
                 guard first else { return }
-                server.failNextCommand(containing: "LOGIN", message: "[UNAVAILABLE] Try again later")
+                server.failNextCommand(containing: "LOGIN", message: answer)
                 server.dropLastLoggedInSession()
                 // Long enough for the client to see the connection closed.
                 try? await Task.sleep(for: .milliseconds(500))
