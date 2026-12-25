@@ -54,6 +54,16 @@ puts them to use in the chat. What the user does without the assistant doesn't c
 11. **For a new or changed event the app's own card comes first because it shows all that changes.** Google's text names the
    event, but may leave out new notes or guests, and the app's line on Google's card goes while that text names the event.
    So `make` runs only after a yes on the app's own card, and hands Google's card the same event that card showed.
+12. **An event's own text has a field of its own** (`CalendarToolHelpers.eventAnswer`). Others may have written a title, and
+   the answers of the tools that change an event repeat it. It stands only in `event_text`, one line for each event, and no
+   sentence of the app's repeats it. The backend puts the source line on that field alone (`readableEventAnswer`), so the
+   rest of the answer can still tell the assistant what to do next. The JSON has plain slashes: the backend looks for web
+   addresses in it. `ChatIdTranslator` turns the event IDs of these answers into numbers as in a listing. The privacy filter can take
+   such a number of four digits or more beside a word like "code" for a one-time code. It then travels under a placeholder,
+   which a tool call and the shown answer get back.
+   The name of an event's time zone and the values of its dates and rule can be somebody else's text too. A refusal quotes a
+   zone's name only if the assistant gave it (`CalendarProviderError.unrecognizedTimeZone(given:)`), and of a value that can't
+   be read or moved only the name of its property or part, at most with a number or date the app has read from it.
 
 **Consequences:** Removing the sign-in under Settings deletes it on this device only (ADR-IOS-129). The text there says so,
 and that removing TabMail's access at Google ends the mail too. `AssistantCalendarSwitchTests` runs every tool with and without the

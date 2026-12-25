@@ -213,7 +213,7 @@ that aren't included in the request body maintain their previous values".
   device's weekday, for good; `toGraphEventJSON` now passes the start as its wall time in the range
   zone, an all-day start as its date there). A stored name the resolver does not know refuses the edit by name, before the equality
   check and before any PATCH, through the resolver's write refusal
-  (`CalendarProviderError.unrecognizedTimeZone(name, consequence: "it did not change the event")`), so an
+  (`CalendarProviderError.unrecognizedTimeZone(consequence: "it did not change the event")`), so an
   equal re-sent rule is refused too: deciding equality in a guessed zone could drop a real change.
   A changed rule still resets the series' exceptions: that is Graph's behaviour whenever the pattern
   changes (measured above), and reapplying them was not built. So does a moved start or end (measured

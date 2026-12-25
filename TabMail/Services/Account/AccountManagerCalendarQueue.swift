@@ -21,8 +21,9 @@ enum CalendarOpOutcome: Sendable {
     case success(newSeriesId: String? = nil, createdRealId: String? = nil)
     /// Permanently bad request (HTTP 4xx outside auth/quota, or notFound/scope).
     /// `reason` is a short string we surface to the LLM verbatim so it can
-    /// adjust the next call (e.g. fix a missing field).
-    case permanentFailure(reason: String)
+    /// adjust the next call (e.g. fix a missing field). It holds no title: others may have written that.
+    /// - `earlierTitle`: of the earlier event or change that is there after all, when that is the reason.
+    case permanentFailure(reason: String, earlierTitle: String? = nil)
     /// A part of the change is made and the queue makes the rest later
     /// (`PendingCalendarOperation.hasBegun`); also a row an older version queued.
     case stillQueued
@@ -322,12 +323,13 @@ extension AccountManager {
         _ op: PendingCalendarOperation,
         reason: String,
         kind: CalendarFailureKind,
-        createdRealId: String? = nil
+        createdRealId: String? = nil,
+        earlierTitle: String? = nil
     ) async {
         let retired = await retireCalendarOperation(op, reason: reason, kind: kind)
         let told = signalCalendarOpOutcome(
             opId: op.id,
-            outcome: retired ? Self.outcome(kind: kind, reason: reason, createdRealId: createdRealId) : .stillQueued)
+            outcome: retired ? Self.outcome(kind: kind, reason: reason, createdRealId: createdRealId, earlierTitle: earlierTitle) : .stillQueued)
         guard retired else { return }
         if told {
             await markCalendarFailureSeen(op.id)
@@ -592,7 +594,8 @@ extension AccountManager {
                     }
                     if let earlier = foundThere.first(where: { Self.asksForTheSame(currentOp, as: $0) }) {
                         await retireAndAnnounce(
-                            currentOp, reason: Self.earlierIsThereReason(earlier, new: currentOp), kind: .notSent)
+                            currentOp, reason: Self.earlierIsThereReason(for: currentOp), kind: .notSent,
+                            earlierTitle: earlier.eventTitle)
                         executedAny = true
                         continue
                     }
@@ -823,7 +826,7 @@ extension AccountManager {
                     // `BackgroundSyncLogger`, which is what `DebugLogView` renders
                     // (R16-10 — this sentence claimed that before it was true).
                     if Self.isCalendarBadRequestError(error) {
-                        BackgroundSyncLogger.logDebug("[CalendarQueue] Bad request for \(opType) (\(error)) — retiring (will not retry)")
+                        BackgroundSyncLogger.logDebug("[CalendarQueue] Bad request for \(opType) (\(error.textFreeSummary)) — retiring (will not retry)")
                         let reason = badRequestReason(error)
                         await retireAndAnnounce(currentOp, reason: reason, kind: .refused)
                         executedAny = true
@@ -862,7 +865,7 @@ extension AccountManager {
                     // 6 since #601 removed the `inconsistentState` arm (five arms).
                     // See `retireAndAnnounce`, which is now the single terminal
                     // announcement gate, and `retireCalendarOperation` beneath it.
-                    BackgroundSyncLogger.logDebug("[CalendarQueue] Failed \(opType): \(error) (age \(String(format: "%.1f", ageHours))h) — will retry")
+                    BackgroundSyncLogger.logDebug("[CalendarQueue] Failed \(opType): \(error.textFreeSummary) (age \(String(format: "%.1f", ageHours))h) — will retry")
                     // 🚨 R17b-B2 — RECORDED, NOT SWALLOWED. This was `try? await`
                     // until R17b: the requeue is a durable bookkeeping write and a
                     // silently-dropped failure leaves the row `inFlight`, where the

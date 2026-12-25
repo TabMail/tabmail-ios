@@ -279,13 +279,15 @@ enum CalendarProviderError: Error {
     }
 
     /// The refusal for a write that needs a time zone `CalendarTimeZoneResolver` does not
-    /// recognize. The one wording for every such refusal; `consequence` says what TabMail
+    /// recognize. The one wording for every such refusal. `given` is the zone's name when the
+    /// assistant gave it. A name stored in an event is never passed: whoever sent the invitation may
+    /// have written it, and the assistant reads this as the app's own words. `consequence` says what TabMail
     /// therefore did not do ("it did not change the event"), and `remedy` what the user can do
     /// instead, which is to change the time unless the write was a delete.
     static func unrecognizedTimeZone(
-        _ name: String, consequence: String, remedy: String = "Change the time in your calendar app instead."
+        given name: String? = nil, consequence: String, remedy: String = "Change the time in your calendar app instead."
     ) -> CalendarProviderError {
-        .notSupported("This event uses the time zone \"\(name)\", which TabMail does not recognize, so \(consequence). \(remedy)")
+        .notSupported("This event uses \(name.map { "the time zone \"\($0)\", which" } ?? "a time zone") TabMail does not recognize, so \(consequence). \(remedy)")
     }
 }
 

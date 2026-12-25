@@ -279,7 +279,7 @@ extension ConfirmedCalendarChange {
             case .success:
                 state.end("Google deleted \"\(deletion.card.title)\" without asking you."
                     + (hasGuests ? " Its guests may have been emailed." : ""), isMade: true)
-            case .permanentFailure(let reason):
+            case .permanentFailure(let reason, _):
                 // A failed card shows its reason only as one that was said yes to.
                 state.accepted = true
                 state.failureReason = reason

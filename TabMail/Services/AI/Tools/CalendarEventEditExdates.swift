@@ -246,7 +246,7 @@ enum CalendarEventEditExdates {
             switch outcome {
             case .success:
                 lines.append("\(named): deleted")
-            case .permanentFailure(let reason):
+            case .permanentFailure(let reason, _):
                 lines.append("\(named): NOT deleted (\(reason))")
                 failures.append("\(entry.date): \(reason)")
             case .declined, .asks:

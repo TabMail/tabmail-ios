@@ -42,7 +42,7 @@ struct CalendarEventReadTool: AgentTool, Sendable {
         // oversight.** These tools' own failure strings interpolate the raw
         // `compoundId` into prose (`CalendarEventEditTool` / `CalendarEventDeleteTool`
         // "could not find event with id '…'"), and `processToolOutputForLLM` only
-        // rewrites ids on a `event_id: <value>` LINE — so a real compound id does
+        // rewrites ids on a `event_id: <value>` LINE or in a changed event's answer — so a real compound id does
         // reach the model untranslated, and echoing it back is a *working recovery
         // path*, not an attack. Refusing it would be the mirror image of the defect:
         // it removes a legitimate path while the hazard it is aimed at lives

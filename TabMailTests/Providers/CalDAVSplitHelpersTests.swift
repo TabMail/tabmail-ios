@@ -519,17 +519,17 @@ struct CalDAVRecurringHelpersTests {
         #expect(!CalDAVProvider.recurrenceIdsMatch("20260520", "2026-05-20T00:00:00"))
     }
 
-    @Test("parseICSDateTime refuses an unrecognized TZID by naming it, never reading it in the device zone")
+    @Test("parseICSDateTime refuses an unrecognized TZID, never reading it in the device zone")
     func parseICSDateTimeUnknownTZID() throws {
         // A TZID TabMail does not recognize must NOT be reinterpreted in the
         // device zone: that would corrupt the absolute instant (and thus
-        // extractMasterDuration) of a write. It is refused, naming the zone.
+        // extractMasterDuration) of a write. It is refused.
         let line = "DTSTART;TZID=Customized Time Zone:20990520T170000"
         #expect {
             _ = try CalDAVProvider.parseICSDateTime(line, zones: .none)
         } throws: { error in
             guard case CalendarProviderError.notSupported(let reason) = error else { return false }
-            return reason.contains("\"Customized Time Zone\"")
+            return reason.contains("This event uses a time zone TabMail does not recognize")
         }
         // A Windows zone name (common in Outlook exports) is recognized, at the
         // same instant as its CLDR zone.
@@ -544,7 +544,7 @@ struct CalDAVRecurringHelpersTests {
     @Test("extractMasterDuration refuses when one DTSTART/DTEND line has an unrecognized TZID")
     func extractMasterDurationUnknownTZID() throws {
         // If either endpoint can't be read (unrecognized TZID), the duration is
-        // unrecoverable: the split is refused, naming the zone, rather than
+        // unrecoverable: the split is refused rather than
         // producing a series with a wrong-length duration.
         let ics = """
         BEGIN:VEVENT
@@ -556,7 +556,7 @@ struct CalDAVRecurringHelpersTests {
             _ = try CalDAVProvider.extractMasterDuration(from: ics)
         } throws: { error in
             guard case CalendarProviderError.notSupported(let reason) = error else { return false }
-            return reason.contains("\"Customized Time Zone\"")
+            return reason.contains("This event uses a time zone TabMail does not recognize")
         }
     }
 
