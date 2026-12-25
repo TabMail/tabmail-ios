@@ -39,7 +39,6 @@ struct HTMLCachePairFenceTests {
         "TabMail/Providers/DemoProvider.swift\tDemoProvider.fetchTextBodies": Allowed(count: 1, reason: "demo: " + readsHTML),
         "TabMail/Providers/DemoProvider.swift\tDemoProvider.saveDraft": Allowed(count: 1, reason: "demo: " + writesHTML),
         "TabMail/Services/Account/AccountManagerActions.swift\tAccountManager.admitDraftToDrafts": Allowed(count: 1, reason: writesHTML),
-        "TabMail/Services/Account/AccountManagerActions.swift\tAccountManager.admitDraftDelete": Allowed(count: 1, reason: deletesHTML),
         "TabMail/Services/Account/AccountManagerAI.swift\tOpenedAIProcessingSnapshot.capture": Allowed(count: 1, reason: readsHTML),
         "TabMail/Services/Account/AccountManagerOutbox.swift\tAccountManager.insertOptimisticSentHeader": Allowed(count: 2, reason: writesHTML),
         "TabMail/Services/Account/AccountManagerSetup.swift\tAccountManager.removeAccountRowsTxn":

@@ -2432,6 +2432,9 @@ final class InboxViewModel {
         return messageIds.filter { !recorded.contains($0) }
     }
 
+    /// Drafts entries whose last deletion was refused because the Outbox still holds the draft (#1696).
+    @ObservationIgnored private(set) var outboxHeldDrafts: Set<String> = []
+
     /// Delete a draft message from the Drafts folder using the draft-specific deletion path.
     /// Provider-native identities only. A synced IMAP header is addressable only
     /// when it carries the source-bound UIDVALIDITY observed with its numeric UID;
@@ -2442,12 +2445,19 @@ final class InboxViewModel {
     /// stays visible while the server copy is untouched.
     @discardableResult
     private func deleteDraftMessage(_ message: MessageHeader) async -> Bool {
+        outboxHeldDrafts.remove(message.id)
         let drafts: [Draft]
         do {
-            drafts = try await dbPool.read { db in
-                try Draft
+            let held: Bool
+            (drafts, held) = try await dbPool.read { db in
+                let drafts = try Draft
                     .filter(Column("accountId") == message.accountId)
                     .fetchAll(db)
+                return (drafts, try DraftStore.outboxHoldsDraft(of: message, among: drafts, db: db))
+            }
+            if held {
+                outboxHeldDrafts.insert(message.id)
+                return false
             }
         } catch {
             return false
@@ -2509,6 +2519,7 @@ final class InboxViewModel {
             }
             return await manager.queueDraftDelete(
                 identity: identity,
+                gmailEntryId: owned.serverDraftMessageId,
                 accountId: owned.accountId,
                 folderPath: owned.serverDraftFolderPath,
                 draftId: owned.id,

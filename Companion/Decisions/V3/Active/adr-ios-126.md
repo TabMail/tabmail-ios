@@ -25,7 +25,8 @@ save on the phone has to stay immediate, so that the edit survives an app that e
    its copy goes right after that write, since a sync clears search only for entries it removes itself. The Drafts list
    deletes the entry the user picked itself, so it clears that entry's search copy itself. Without an upload no server copy replaces the
    entry, and no sync is sure to remove it: a partial IMAP listing judges no entry without a UID. The key is built from the
-   row just read, so a newer draft under the same id keeps its entry; an uploaded copy's entry is left to the server delete.
+   row just read, so a newer draft under the same id keeps its entry. An uploaded copy's entry goes the same way, with the write that
+   queues the copy's removal (`admitDraftDelete`, ADR-IOS-091).
 6. **A saved draft follows its From (2026-12-24, ios#2134).** A save under another account than the row's moves the
    draft there in the save's own write (`DraftStore.admitSave`, `moveBetweenDrafts`): the row takes the new account and
    loses its server address; its entry leaves the first account's Drafts and enters the new account's, with its upload

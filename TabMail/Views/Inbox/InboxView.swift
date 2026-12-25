@@ -55,15 +55,17 @@ struct RestrictedMailActionButton<Label: View>: View {
 enum DraftDeleteRefusalNotice {
     /// Plain-language, no identifiers: the draft is still where it was.
     static let message = "Draft wasn't deleted. It's still in Drafts."
+    /// A send of it still waits (`InboxViewModel.outboxHeldDrafts`).
+    static let inOutboxMessage = "This draft is in the Outbox. Cancel it there to delete it."
     /// Brief and self-dismissing; shorter than the agent toast because there is
     /// nothing to tap through to, but long enough that a retry while the notice
     /// is up (a second refusal replacing the first) is observable in the UI
     /// tests, whose gestures and queries each cost about a second.
     static let displayDuration: Duration = .seconds(6)
 
-    static func text(refusedCount: Int, isDraftsContext: Bool) -> String? {
-        guard isDraftsContext, refusedCount > 0 else { return nil }
-        return message
+    static func text(refused: [String], outboxHeld: Set<String>, isDraftsContext: Bool) -> String? {
+        guard isDraftsContext, !refused.isEmpty else { return nil }
+        return refused.contains(where: outboxHeld.contains) ? inOutboxMessage : message
     }
 }
 
@@ -1236,9 +1238,9 @@ struct InboxView: View {
     /// One call per refused GESTURE — callers pass the whole refused set, and
     /// `DraftDeleteRefusalNotice.text` collapses it to a single notice. Re-showing
     /// on a second refusal restarts the auto-dismiss timer.
-    private func showDraftRefusalNoticeIfNeeded(refusedCount: Int) {
+    private func showDraftRefusalNoticeIfNeeded(refused: [String]) {
         guard let text = DraftDeleteRefusalNotice.text(
-            refusedCount: refusedCount, isDraftsContext: isDraftsContext) else { return }
+            refused: refused, outboxHeld: viewModel.outboxHeldDrafts, isDraftsContext: isDraftsContext) else { return }
         draftRefusalNoticeDismiss?.cancel()
         withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) {
             draftRefusalNotice = text
@@ -1891,7 +1893,7 @@ struct InboxView: View {
                 BackgroundSyncLogger.logInbox(
                     "[RoleActionTrace] view action=delete surface=tap phase=unhidden "
                         + "id=\(snapshot.id) reason=admissionRefused")
-                showDraftRefusalNoticeIfNeeded(refusedCount: 1)
+                showDraftRefusalNoticeIfNeeded(refused: [snapshot.id])
             }
         }
     }
@@ -2043,7 +2045,7 @@ struct InboxView: View {
                 withAnimation(.easeOut(duration: 0.35)) {
                     dismissedMessages.subtract(skipped)
                 }
-                showDraftRefusalNoticeIfNeeded(refusedCount: skipped.count)
+                showDraftRefusalNoticeIfNeeded(refused: skipped)
             }
         }
     }
@@ -2107,7 +2109,7 @@ struct InboxView: View {
                     dismissedMessages.subtract(skipped)
                     swipeFadingMessages.subtract(skipped)
                 }
-                showDraftRefusalNoticeIfNeeded(refusedCount: skipped.count)
+                showDraftRefusalNoticeIfNeeded(refused: skipped)
             }
             viewModel.endInteraction()
         }
@@ -2189,7 +2191,7 @@ struct InboxView: View {
                 BackgroundSyncLogger.logInbox(
                     "[RoleActionTrace] view action=delete surface=swipe phase=unhidden "
                         + "id=\(snapshot.id) reason=admissionRefused")
-                showDraftRefusalNoticeIfNeeded(refusedCount: 1)
+                showDraftRefusalNoticeIfNeeded(refused: [snapshot.id])
             }
             viewModel.endInteraction()
         }

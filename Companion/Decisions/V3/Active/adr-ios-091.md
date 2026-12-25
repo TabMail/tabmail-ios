@@ -958,3 +958,19 @@ Opening a draft read its files on the main thread, so large ones froze the scree
 
 A draft without files reads none and is not locked for them. In compose, files that cannot be read block Send and
 Save, as before.
+
+### Deleting a draft and its entry in the Drafts list (#2007, #1696, 2026-12-25)
+
+- **A Gmail draft's entry goes with the write that queues the removal** (`queueDraftDelete(gmailEntryId:)`), as on the
+  other providers: Discard in compose, Delete on a chat's "Not sent" bubble, a sent email's clean-up, and the row a
+  save on this phone made. Gmail lists a draft under the message in it (`serverDraftMessageId`), not under the
+  draft's own id, so the entry used to stay until the next sync. The message id picks only the entry; what Gmail is
+  asked to delete is unchanged. The entry's text leaves search right after that write (`DraftStore.removeDraftsEntry`),
+  for every provider: the next sync finds no entry to remove, so it wouldn't clear it. An unknown or outdated id leaves the entry to the next sync, as before.
+- **If Gmail refuses,** the removal stays queued and is tried again, and the next full reading of Drafts lists the
+  draft again. Nothing hides it meanwhile.
+- **The draft of an email that waits in the Outbox isn't deleted from the Drafts list** (`DraftStore.outboxHoldsDraft`):
+  Undo Send and Move to Drafts bring it back from there. The row stays, with "This draft is in the Outbox. Cancel it
+  there to delete it." A failed read refuses too. This closes the way through an uploaded copy named under #1689.
+
+**Tests:** `DraftEntryDeletionTests`, `DraftDeleteRefusalNoticeTests`, `DraftsAdmissionAndOutboxCancelBehaviorTests`.

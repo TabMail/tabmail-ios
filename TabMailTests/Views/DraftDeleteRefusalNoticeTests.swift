@@ -17,27 +17,38 @@ struct DraftDeleteRefusalNoticeTests {
 
     @Test("a refused single-row deletion in the Drafts list produces the notice")
     func singleRefusalIsExplained() {
-        #expect(DraftDeleteRefusalNotice.text(refusedCount: 1, isDraftsContext: true)
+        #expect(DraftDeleteRefusalNotice.text(refused: ["d1"], outboxHeld: [], isDraftsContext: true)
             == DraftDeleteRefusalNotice.message)
     }
 
     @Test("a thread gesture with several refused members produces ONE notice, identical to the single-row one — no per-member duplicates")
     func threadRefusalCollapsesToOneNotice() {
-        let single = DraftDeleteRefusalNotice.text(refusedCount: 1, isDraftsContext: true)
-        let many = DraftDeleteRefusalNotice.text(refusedCount: 5, isDraftsContext: true)
+        let single = DraftDeleteRefusalNotice.text(refused: ["d1"], outboxHeld: [], isDraftsContext: true)
+        let many = DraftDeleteRefusalNotice.text(refused: ["d1", "d2", "d3", "d4", "d5"], outboxHeld: [], isDraftsContext: true)
         #expect(many != nil)
         #expect(many == single)
     }
 
+    @Test("a refused draft that waits in the Outbox is named as such, also as one of several; another's doesn't count")
+    func outboxHeldDraftIsNamed() {
+        func text(_ refused: [String]) -> String? {
+            DraftDeleteRefusalNotice.text(refused: refused, outboxHeld: ["d2"], isDraftsContext: true)
+        }
+        #expect(text(["d2"]) == DraftDeleteRefusalNotice.inOutboxMessage)
+        #expect(text(["d1", "d2"]) == DraftDeleteRefusalNotice.inOutboxMessage)
+        #expect(text(["d1"]) == DraftDeleteRefusalNotice.message)
+        #expect(text([]) == nil)
+    }
+
     @Test("a successful deletion (nothing refused) produces no notice")
     func successProducesNoNotice() {
-        #expect(DraftDeleteRefusalNotice.text(refusedCount: 0, isDraftsContext: true) == nil)
+        #expect(DraftDeleteRefusalNotice.text(refused: [], outboxHeld: [], isDraftsContext: true) == nil)
     }
 
     @Test("a refused deletion outside the Drafts list keeps its existing silent un-hide")
     func nonDraftsRefusalIsSilent() {
-        #expect(DraftDeleteRefusalNotice.text(refusedCount: 1, isDraftsContext: false) == nil)
-        #expect(DraftDeleteRefusalNotice.text(refusedCount: 3, isDraftsContext: false) == nil)
+        #expect(DraftDeleteRefusalNotice.text(refused: ["d1"], outboxHeld: [], isDraftsContext: false) == nil)
+        #expect(DraftDeleteRefusalNotice.text(refused: ["d1", "d2", "d3"], outboxHeld: [], isDraftsContext: false) == nil)
     }
 
     @Test("the copy names no identifiers and says the draft is still available")

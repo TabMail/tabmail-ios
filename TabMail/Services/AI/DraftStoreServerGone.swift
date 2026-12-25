@@ -40,6 +40,17 @@ extension DraftStore {
         return entry.messageId == draft.serverDraftMessageId ?? serverId
     }
 
+    /// Whether the Outbox still holds the draft behind `entry`, a row of the Drafts list: Undo Send and Move to
+    /// Drafts bring it back from there, so it isn't deleted meanwhile (#1696).
+    static func outboxHoldsDraft(of entry: MessageHeader, among drafts: [Draft], db: Database) throws -> Bool {
+        try drafts.contains { draft in
+            let isPlaceholder = PendingOperation.draftPlaceholderMessageId(
+                draftId: draft.id, instanceEpoch: draft.instanceEpoch) == entry.messageId
+            guard isPlaceholder || isServerCopy(entry, of: draft) else { return false }
+            return try AccountManager.draftHeldByOutbox(draftId: draft.id, db: db)
+        }
+    }
+
     /// After a sync removed `entries` from the Drafts list because the server no longer lists them: asks the server
     /// about each draft behind them, and removes those that are gone. Runs outside the sync's own turn. Whatever
     /// fails here leaves the draft, and its next opening asks again (`ExternalDraftAdoption.refreshBeforeOpen`).
