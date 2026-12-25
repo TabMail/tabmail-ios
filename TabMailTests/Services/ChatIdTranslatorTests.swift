@@ -123,10 +123,10 @@ struct CoreTranslationTests {
         dayFmt.timeZone = TimeZone(identifier: "UTC")
         dayFmt.dateFormat = "yyyy-MM-dd"
         let d = dayFmt.string(from: day)
-        func mk(_ id: String, _ title: String, start: String?, end: String?, date: String? = nil, recurrence: [String]? = nil, transparency: String? = nil) -> GCalEvent {
+        func mk(_ id: String, _ title: String, start: String?, end: String?, date: String? = nil, endDate: String? = nil, recurrence: [String]? = nil, transparency: String? = nil) -> GCalEvent {
             GCalEvent(id: id, summary: title, location: nil, description: nil,
                       start: GCalDateTime(dateTime: start, date: date, timeZone: nil),
-                      end: GCalDateTime(dateTime: end, date: date, timeZone: nil),
+                      end: GCalDateTime(dateTime: end, date: endDate ?? date, timeZone: nil),
                       attendees: nil, organizer: nil, recurrence: recurrence, transparency: transparency,
                       status: nil, htmlLink: nil, created: nil, updated: nil)
         }
@@ -134,16 +134,25 @@ struct CoreTranslationTests {
         let recurId = "evt-recur-\(UUID().uuidString)"
         let freeId = "evt-free-\(UUID().uuidString)"
         let allDayId = "evt-allday-\(UUID().uuidString)"
+        // Rows that name their days (#2196): the title still starts at the first ": ".
+        let tripId = "evt-trip-\(UUID().uuidString)"
+        let campId = "evt-camp-\(UUID().uuidString)"
+        let after = dayFmt.string(from: day.addingTimeInterval(3 * 86400))
         let events: [(event: GCalEvent, accountId: String, calendarId: String, accessRole: String?)] = [
             (mk(timedId, "Early run", start: "\(d)T05:03:00Z", end: "\(d)T06:00:00Z"), "acct-a", "cal-a", nil),
             (mk(recurId, "Weekly: planning", start: "\(d)T17:00:00Z", end: "\(d)T18:00:00Z", recurrence: ["RRULE:FREQ=MONTHLY;BYDAY=TU,TH;BYSETPOS=2"]), "acct-a", "cal-a", nil),
             (mk(freeId, "Focus", start: "\(d)T14:00:00Z", end: "\(d)T16:00:00Z", transparency: "transparent"), "acct-a", "cal-a", nil),
             (mk(allDayId, "Holiday", start: nil, end: nil, date: d), "acct-a", "cal-a", nil),
+            (mk(tripId, "Trip: Rome", start: nil, end: nil, date: d, endDate: after), "acct-a", "cal-a", nil),
+            (mk(campId, "Camp", start: "\(d)T10:00:00Z", end: "\(after)T17:00:00Z"), "acct-a", "cal-a", nil),
         ]
         let output = CalendarToolHelpers.formatGroupedSummary(events, timeZone: TimeZone(identifier: "UTC"))
         #expect(output.contains("05:03 (5:03 a.m.) - 06:00 (6 a.m.): Early run"))
         // The rule in the tools' fields (#552): quotes, colons and an `other` part in the marker.
         #expect(output.contains("Weekly: planning (↻ {\"freq\":\"MONTHLY\",\"byDay\":[\"TU\",\"TH\"],\"other\":\"BYSETPOS=2\"})"))
+
+        #expect(output.contains("\(d) 10:00 (10 a.m.) - \(after) 17:00 (5 p.m.): Camp"))
+        #expect(output.contains("All day, \(d) to "))
 
         let translator = ChatIdTranslator.createIsolated()
         let translated = await translator.processToolOutputForLLM(output)
@@ -154,6 +163,8 @@ struct CoreTranslationTests {
             (CompoundEventId.make(accountId: "acct-a", eventId: recurId), "Weekly: planning"),
             (CompoundEventId.make(accountId: "acct-a", eventId: freeId), "Focus"),
             (CompoundEventId.make(accountId: "acct-a", eventId: allDayId), "Holiday"),
+            (CompoundEventId.make(accountId: "acct-a", eventId: tripId), "Trip: Rome"),
+            (CompoundEventId.make(accountId: "acct-a", eventId: campId), "Camp"),
         ] {
             let numericId = await translator.toNumericId(realId)
             let rendered = await translator.processResponseForDisplay("[Event](\(numericId))")

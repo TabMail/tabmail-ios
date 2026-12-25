@@ -99,12 +99,18 @@ struct CalendarEventReadTool: AgentTool, Sendable {
             backends: backends,
             timeMin: windowStart,
             timeMax: windowEnd,
+            timeZone: tz,
             query: nil,
-            maxResults: 250
+            maxResults: 2500
         )
 
         let matches = result.events.filter { entry in
-            guard let start = entry.event.startDate else { return false }
+            // An all-day event starts with its own date in the zone `start_iso` was read in, as the
+            // listing shows it, not with that date on the device.
+            let start = entry.event.isAllDay
+                ? entry.event.start?.date.flatMap { CalendarToolHelpers.allDayAnchor(String($0.prefix(10)), timeZone: tz) }
+                : entry.event.startDate
+            guard let start else { return false }
             let diff = abs(start.timeIntervalSince(targetDate))
             guard diff <= toleranceSeconds else { return false }
             if !titleFilter.isEmpty && (entry.event.summary ?? "") != titleFilter { return false }

@@ -162,7 +162,11 @@ enum ICSParser {
         }
 
         let start = makeGCalDateTime(date: startDate, raw: dtstart, params: dtstartParams, isAllDay: isAllDay)
-        let end = makeGCalDateTime(date: endDate, raw: dtend ?? dtstart, params: dtendParams ?? dtstartParams, isAllDay: isAllDay)
+        var end = makeGCalDateTime(date: endDate, raw: dtend ?? dtstart, params: dtendParams ?? dtstartParams, isAllDay: isAllDay)
+        // An all-day event given by its length ends on the day after its last, as a DTEND says it.
+        if isAllDay, dtend == nil, let firstDay = dtstart.flatMap(RecurrenceTail.Day.init(ical:)), let days = duration.flatMap(durationDays) {
+            end = GCalDateTime(dateTime: nil, date: firstDay.adding(days: days).description, timeZone: nil)
+        }
 
         // Parse organizer
         let organizer: GCalOrganizer? = organizerLine.flatMap { line in
@@ -425,6 +429,14 @@ enum ICSParser {
         }
 
         return date.addingTimeInterval(TimeInterval(totalSeconds))
+    }
+
+    /// The whole days a DURATION gives an all-day event (`P3D`, `P1W`); nil when it gives none.
+    static func durationDays(_ duration: String) -> Int? {
+        let reference = Date(timeIntervalSince1970: 0)
+        guard let end = addDuration(duration.trimmingCharacters(in: .whitespaces), to: reference) else { return nil }
+        let days = Int((end.timeIntervalSince(reference) / CalDAVOccurrences.Config.secondsPerDay).rounded(.down))
+        return days >= 1 ? days : nil
     }
 
     private static func parseParticipant(_ line: String) -> (name: String, email: String)? {

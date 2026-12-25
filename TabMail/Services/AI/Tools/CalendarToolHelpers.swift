@@ -126,7 +126,7 @@ enum CalendarToolHelpers {
     /// **Date-only `to_date` is inclusive.** If the LLM passes
     /// `to_date=2026-04-30` (no time component), the user means "include
     /// events on April 30", so we bump the upper bound to start-of-next-day
-    /// (May 1 00:00 in the resolved tz) — Google's `events.list` returns
+    /// (May 1 00:00 in the resolved tz, also when the clocks change on April 30) — Google's `events.list` returns
     /// events with `start < timeMax`, so this makes April 30 events visible.
     /// A full datetime `to_date=2026-04-30T15:00:00` is used verbatim.
     /// Mirrors `EmailSearchTool`'s date-only handling.
@@ -145,14 +145,20 @@ enum CalendarToolHelpers {
         // entries.
         let queryArg = stringArg(arguments, "query")
         let hasQuery = !queryArg.isEmpty
+        var cal = Calendar.current
+        cal.timeZone = tz
+        let today = cal.startOfDay(for: Date())
+        // A day on, not 24 hours: the day the clocks change is an hour shorter or longer. A whole day ends at the
+        // next one's first moment: where the clocks go forward at midnight it begins at 01:00.
+        func nextDay(_ date: Date) -> Date {
+            let next = cal.date(byAdding: .day, value: 1, to: date) ?? date
+            return cal.startOfDay(for: date) == date ? cal.startOfDay(for: next) : next
+        }
 
         let startDate: Date
         if !fromArg.isEmpty, let parsed = EKEventStoreHelper.parseNaiveISO(fromArg, timeZone: tz) {
             startDate = parsed
         } else {
-            var cal = Calendar.current
-            cal.timeZone = tz
-            let today = cal.startOfDay(for: Date())
             startDate = hasQuery ? today.addingTimeInterval(-30 * 86400) : today
         }
 
@@ -160,17 +166,14 @@ enum CalendarToolHelpers {
         if !toArg.isEmpty, let parsed = EKEventStoreHelper.parseNaiveISO(toArg, timeZone: tz) {
             // Date-only "YYYY-MM-DD" → inclusive end-of-day (+1 day).
             let isDateOnly = (toArg.count == 10 && !toArg.contains("T"))
-            endDate = isDateOnly ? parsed.addingTimeInterval(86400) : parsed
+            endDate = isDateOnly ? nextDay(parsed) : parsed
         } else if hasQuery {
             // Name search default: 1 year forward from today (not from
             // startDate, which may be 30d in the past). Anchor on today so
             // back/forward windows are symmetric around "now".
-            var cal = Calendar.current
-            cal.timeZone = tz
-            let today = cal.startOfDay(for: Date())
             endDate = today.addingTimeInterval(365 * 86400)
         } else {
-            endDate = startDate.addingTimeInterval(86400)
+            endDate = nextDay(startDate)
         }
 
         return (startDate, endDate)
@@ -206,11 +209,15 @@ enum CalendarToolHelpers {
     /// `unread` (`unreadAccountLabel` / `unreadCalendarLabel`, sorted), so the
     /// tools report it as not read instead of as a calendar with no events
     /// (#1293). Nothing is retried. `maxResults` is per-calendar
-    /// (CalendarSearchTool=250, CalendarReadTool=2500).
+    /// (CalendarSearchTool=250, the other two=2500).
+    /// The one place that decides which events are in `timeMin` to `timeMax`: each calendar is asked
+    /// once, for `allDayMargin` more, and `isInRange` keeps the events of the range (#2200).
+    /// `timeZone` is the zone the range was given in; its days place the all-day events.
     static func fetchEventsFromAllCalendars(
         backends: [(provider: any CalendarProvider, account: Account)],
-        timeMin: Date?,
-        timeMax: Date?,
+        timeMin: Date,
+        timeMax: Date,
+        timeZone: TimeZone,
         query: String?,
         singleEvents: Bool = true,
         maxResults: Int = 250,
@@ -261,13 +268,13 @@ enum CalendarToolHelpers {
                             do {
                                 let calEvents = try await provider.listEvents(
                                     calendarId: calendar.id,
-                                    timeMin: timeMin,
-                                    timeMax: timeMax,
+                                    timeMin: timeMin.addingTimeInterval(-Self.allDayMargin),
+                                    timeMax: timeMax.addingTimeInterval(Self.allDayMargin),
                                     query: query,
                                     singleEvents: singleEvents,
                                     maxResults: maxResults,
                                     orderBy: orderBy
-                                )
+                                ).filter { Self.isInRange($0, from: timeMin, to: timeMax, timeZone: timeZone) }
                                 if DebugModeManager.isLoggingEnabled() {
                                     let emptyCount = calEvents.filter { ($0.summary?.isEmpty ?? true) }.count
                                     BackgroundSyncLogger.logDebug("[CalendarToolHelpers] account=\(accountId) calendar main=\(calendar.primary == true) (name len=\(calendar.summary?.count ?? 0)) → \(calEvents.count) events (\(emptyCount) empty-title)")
@@ -443,16 +450,18 @@ enum CalendarToolHelpers {
         _ events: [(event: GCalEvent, accountId: String, calendarId: String, accessRole: String?)],
         calendarNames: [String: String] = [:],
         timeZone: TimeZone? = nil,
-        seriesById: [String: GCalEvent] = [:]
+        seriesById: [String: GCalEvent] = [:],
+        from rangeStart: Date? = nil
     ) -> String {
         struct DayEntry {
-            let dayKey: String
             let prettyDate: String
             let line: String
+            let isAllDay: Bool
             let sortDate: Date
         }
 
         let tz = timeZone ?? .current
+        let firstDay = rangeStart.map { EKEventStoreHelper.dayKey($0, timeZone: tz) }
         var dayGroups: [String: [DayEntry]] = [:]
         var dayOrder: [String] = []
         var seenDays = Set<String>()
@@ -483,7 +492,16 @@ enum CalendarToolHelpers {
             // all-day date in the display zone, so it goes through the same
             // formatter as timed rows (raw provider digits would not match a
             // locale that formats with non-ASCII numerals).
-            let dk = EKEventStoreHelper.dayKey(headerAnchor, timeZone: tz)
+            let startDay = EKEventStoreHelper.dayKey(headerAnchor, timeZone: tz)
+            let lastDay = Self.lastDay(of: entry.event, startingOn: startDay, timeZone: tz)
+            // An event already under way stands on the first requested day (#2196). A series listed
+            // once because its occurrences are not known keeps its own first date.
+            var dk = startDay
+            var headerDate = headerAnchor
+            if let rangeStart, let firstDay, startDay < firstDay, entry.event.occurrencesNotListed != true {
+                dk = firstDay
+                headerDate = rangeStart
+            }
 
             let isFreeBusy = (entry.accessRole == Self.freeBusyAccessRole)
             // Suppress recur/free marks on freeBusy rows: the title is already
@@ -526,9 +544,14 @@ enum CalendarToolHelpers {
             }()
             let busyMark = (!isFreeBusy && entry.event.transparency == "transparent") ? " [free]" : ""
 
+            // An event over several days names the days it begins and ends, in the Thunderbird
+            // add-on's words (`calendar_search.js`), so its row is never read as one day's.
             let timeRange: String
             if entry.event.isAllDay {
-                timeRange = "All day"
+                timeRange = lastDay == startDay ? "All day" : "All day, \(startDay) to \(lastDay)"
+            } else if let endDate = entry.event.endDate, lastDay != startDay {
+                let endDay = EKEventStoreHelper.dayKey(endDate, timeZone: tz)
+                timeRange = "\(startDay) \(Self.formatHourWithCue(headerAnchor, timeZone: tz)) - \(endDay) \(Self.formatHourWithCue(endDate, timeZone: tz))"
             } else if let endDate = entry.event.endDate {
                 timeRange = "\(Self.formatHourWithCue(headerAnchor, timeZone: tz)) - \(Self.formatHourWithCue(endDate, timeZone: tz))"
             } else {
@@ -548,9 +571,9 @@ enum CalendarToolHelpers {
             let line = "\(timeRange): \(title)\(recurMark)\(busyMark)\tevent_id: \(eventIdOutput)"
 
             let dayEntry = DayEntry(
-                dayKey: dk,
-                prettyDate: EKEventStoreHelper.prettyDate(headerAnchor, timeZone: tz),
+                prettyDate: EKEventStoreHelper.prettyDate(headerDate, timeZone: tz),
                 line: line,
+                isAllDay: entry.event.isAllDay,
                 sortDate: headerAnchor
             )
             dayGroups[dk, default: []].append(dayEntry)
@@ -566,7 +589,8 @@ enum CalendarToolHelpers {
         var output: [String] = []
         for dk in dayOrder {
             guard var entries = dayGroups[dk], !entries.isEmpty else { continue }
-            entries.sort { $0.sortDate < $1.sortDate }
+            // All-day rows lead the day; an event under way sorts by the time it began.
+            entries.sort { $0.isAllDay == $1.isAllDay ? $0.sortDate < $1.sortDate : $0.isAllDay }
             var lines: [String] = []
             lines.append("date: \(entries[0].prettyDate)")
             lines.append("timezone: \(tz.identifier)")
@@ -577,6 +601,41 @@ enum CalendarToolHelpers {
         }
 
         return output.joined(separator: "\n\n")
+    }
+
+    /// The last day `event`, which begins on `startDay`, covers in `timeZone`, as a `dayKey`: the day
+    /// before an all-day event's exclusive end date, or the day of a timed event's last second, so
+    /// one that ends at midnight does not reach into the next day.
+    private static func lastDay(of event: GCalEvent, startingOn startDay: String, timeZone: TimeZone) -> String {
+        let last: String
+        if event.isAllDay {
+            guard let end = event.end?.date, let endDay = allDayAnchor(String(end.prefix(10)), timeZone: .gmt) else { return startDay }
+            last = EKEventStoreHelper.dayKey(endDay.addingTimeInterval(-1), timeZone: .gmt)
+        } else {
+            guard let end = event.endDate else { return startDay }
+            last = EKEventStoreHelper.dayKey(end.addingTimeInterval(-1), timeZone: timeZone)
+        }
+        return max(startDay, last)
+    }
+
+    /// How much more than the asked range each calendar is asked for, on either side. A calendar
+    /// places an all-day event's dates in a zone of its own (Outlook and CalDAV: UTC), as much as a
+    /// day from the listing's, and one stored without a length only at the first moment of its date.
+    private static let allDayMargin: TimeInterval = 2 * 24 * 60 * 60
+
+    /// Whether `event` is in the range asked for: a timed one by its instants (one without a length
+    /// at its start), an all-day one by its own dates against the days of `timeZone` the range is on.
+    /// A series listed once because its occurrences are not known is, and so is an event whose start
+    /// can't be read.
+    private static func isInRange(_ event: GCalEvent, from: Date, to: Date, timeZone: TimeZone) -> Bool {
+        if event.occurrencesNotListed == true { return true }
+        guard event.isAllDay else {
+            guard let start = event.startDate else { return true }
+            return start < to && (start >= from || (event.endDate ?? start) > from)
+        }
+        guard let startDay = event.start?.date.map({ String($0.prefix(10)) }) else { return true }
+        return startDay <= EKEventStoreHelper.dayKey(to.addingTimeInterval(-1), timeZone: timeZone)
+            && lastDay(of: event, startingOn: startDay, timeZone: timeZone) >= EKEventStoreHelper.dayKey(from, timeZone: timeZone)
     }
 
     /// Explicit 12-hour cue for a timed grouped-summary entry — `"5 a.m."`,

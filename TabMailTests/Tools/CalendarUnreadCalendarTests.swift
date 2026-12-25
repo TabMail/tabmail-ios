@@ -29,7 +29,7 @@ private let unreadPhrase = "could not be read"
 @Suite("Calendar read tools report a calendar they could not read", .serialized, .processGlobalState)
 struct CalendarUnreadCalendarTests {
 
-    private struct Fixture {
+    struct Fixture {
         let ids: [String]
         let mocks: [MockCalendarProvider]
         var accountA: String { ids[0] }
@@ -45,7 +45,7 @@ struct CalendarUnreadCalendarTests {
     /// Installs a fresh shared database holding `count` active accounts, each with one
     /// primary calendar ("Home" on A, "Work" on every other) and no events, runs `body`,
     /// then restores every global it touched.
-    private func withCalendars(accounts count: Int = 2, _ body: (Fixture) async throws -> Void) async throws {
+    func withCalendars(accounts count: Int = 2, _ body: (Fixture) async throws -> Void) async throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         var config = Configuration()
@@ -113,8 +113,9 @@ struct CalendarUnreadCalendarTests {
         )
     }
 
-    /// A timed event an hour long, `hoursFromNow` hours from now.
-    private static func event(id: String, summary: String, hoursFromNow: Double = 1) -> GCalEvent {
+    /// A timed event an hour long, `hoursFromNow` hours from now. Under way now by default, so it is one of
+    /// today's in every zone and at every hour.
+    private static func event(id: String, summary: String, hoursFromNow: Double = -0.5) -> GCalEvent {
         event(id: id, summary: summary, start: Date().addingTimeInterval(hoursFromNow * 3600))
     }
 
@@ -385,7 +386,8 @@ struct CalendarUnreadCalendarTests {
           arguments: ["calendar_read", "calendar_search", "calendar_event_read"])
     func unknownTimeZoneIsRefused(tool: String) async throws {
         try await withCalendars { f in
-            let start = Self.wholeSeconds(hoursFromNow: 3)
+            // Under way now, so it is one of today's at every hour.
+            let start = Self.wholeSeconds(hoursFromNow: -0.5)
             await f.mockA.setListEventsResult([Self.event(id: "evt-home", summary: "Dentist", start: start)])
             func call(_ zone: String) async throws -> String {
                 switch tool {

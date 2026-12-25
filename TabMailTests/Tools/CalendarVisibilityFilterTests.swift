@@ -50,7 +50,7 @@ struct CalendarVisibilityFilterTests {
         let account = makeAccount(id: "acct-1")
         let result = await CalendarToolHelpers.fetchEventsFromAllCalendars(
             backends: [(provider: provider, account: account)],
-            timeMin: nil, timeMax: nil, query: nil
+            timeMin: .distantPast, timeMax: .distantFuture, timeZone: .gmt, query: nil
         )
 
         #expect(result.events.count == 1) // primary only
@@ -78,7 +78,7 @@ struct CalendarVisibilityFilterTests {
         let account = makeAccount(id: "acct-1")
         let result = await CalendarToolHelpers.fetchEventsFromAllCalendars(
             backends: [(provider: provider, account: account)],
-            timeMin: nil, timeMax: nil, query: nil
+            timeMin: .distantPast, timeMax: .distantFuture, timeZone: .gmt, query: nil
         )
 
         #expect(result.events.count == 2) // primary + opted-in shared
@@ -104,7 +104,7 @@ struct CalendarVisibilityFilterTests {
         let account = makeAccount(id: "acct-1")
         let result = await CalendarToolHelpers.fetchEventsFromAllCalendars(
             backends: [(provider: provider, account: account)],
-            timeMin: nil, timeMax: nil, query: nil
+            timeMin: .distantPast, timeMax: .distantFuture, timeZone: .gmt, query: nil
         )
 
         #expect(result.events.count == 1)
@@ -128,7 +128,7 @@ struct CalendarVisibilityFilterTests {
         let account = makeAccount(id: "acct-1")
         let result = await CalendarToolHelpers.fetchEventsFromAllCalendars(
             backends: [(provider: provider, account: account)],
-            timeMin: nil, timeMax: nil, query: nil
+            timeMin: .distantPast, timeMax: .distantFuture, timeZone: .gmt, query: nil
         )
 
         #expect(result.events.count == 2)

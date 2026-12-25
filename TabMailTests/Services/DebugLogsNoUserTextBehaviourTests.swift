@@ -257,7 +257,7 @@ struct DebugLogsNoUserTextBehaviourTests {
 
         let log = await withDebugLog {
             _ = await CalendarToolHelpers.fetchEventsFromAllCalendars(
-                backends: [(provider: provider, account: account)], timeMin: nil, timeMax: nil, query: marker)
+                backends: [(provider: provider, account: account)], timeMin: .distantPast, timeMax: .distantFuture, timeZone: .gmt, query: marker)
         }
         #expect(http.recordedCalls().contains { $0.url.contains(marker) }, "the search never went out")
         #expect(log.contains("listEvents FAILED for calendar main=true "), "the failure's own line was not written: \(log)")

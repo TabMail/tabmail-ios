@@ -1011,12 +1011,48 @@ struct CalendarToolHelpersDateRangeTests {
         #expect(interval == 86400)
     }
 
+    @Test("A day ends at the next midnight, also on the days the clocks change",
+          arguments: ["America/Los_Angeles", "America/St_Johns", "Pacific/Auckland", "America/Santiago", "Africa/Cairo"])
+    func clockChangeDays(zone id: String) throws {
+        let zone = try #require(TimeZone(identifier: id))
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = zone
+        var change = Date()
+        var lengths: Set<TimeInterval> = []
+        for _ in 0..<2 {
+            change = try #require(zone.nextDaylightSavingTimeTransition(after: change))
+            let midnight = calendar.startOfDay(for: change)
+            // In Santiago and Cairo the clocks go forward at midnight: that day begins at 01:00, the next at 00:00.
+            let next = calendar.startOfDay(for: try #require(calendar.date(byAdding: .hour, value: 36, to: midnight)))
+            let parts = calendar.dateComponents([.year, .month, .day], from: midnight)
+            let day = String(format: "%04d-%02d-%02d", try #require(parts.year), try #require(parts.month), try #require(parts.day))
+            let both = CalendarToolHelpers.resolveDateRange(["from_date": .string(day), "to_date": .string(day)], in: zone)
+            let fromOnly = CalendarToolHelpers.resolveDateRange(["from_date": .string(day)], in: zone)
+            #expect(both.0 == midnight)
+            #expect(EKEventStoreHelper.parseNaiveISO("\(day)T00:00:00", timeZone: zone) == midnight)
+            #expect(both.1 == next)
+            #expect(fromOnly.1 == next)
+            lengths.insert(next.timeIntervalSince(midnight) / 3600)
+        }
+        #expect(lengths == [23, 25], "both changes were tried")
+    }
+
+    @Test("A start at a time with no end that can be read covers a day from that time, not only until midnight", arguments: [nil, "tomorrow"])
+    func startAtATimeAlone(to: String?) throws {
+        let zone = try #require(TimeZone(identifier: "Asia/Tokyo"))
+        var arguments: [String: JSONValue] = ["from_date": .string("\(CalendarToolHelpersAllDayDayKeyTests.dayDigits(offset: 1))T22:00:00")]
+        arguments["to_date"] = to.map { .string($0) }
+        let range = CalendarToolHelpers.resolveDateRange(arguments, in: zone)
+        #expect(range.0 == EKEventStoreHelper.parseNaiveISO("\(CalendarToolHelpersAllDayDayKeyTests.dayDigits(offset: 1))T22:00:00", timeZone: zone))
+        #expect(range.1.timeIntervalSince(range.0) == 86_400)
+    }
+
     @Test("No arguments defaults to today start and +1 day")
     func noArguments() throws {
         let args: [String: JSONValue] = [:]
         let (start, end) = try CalendarToolHelpers.resolveDateRange(args, in: CalendarToolHelpers.resolveTimeZone(args))
         let expectedStart = Calendar.current.startOfDay(for: Date())
-        let expectedEnd = expectedStart.addingTimeInterval(86400)
+        let expectedEnd = try #require(Calendar.current.date(byAdding: .day, value: 1, to: expectedStart))
         #expect(abs(start.timeIntervalSince(expectedStart)) < 1)
         #expect(abs(end.timeIntervalSince(expectedEnd)) < 1)
     }

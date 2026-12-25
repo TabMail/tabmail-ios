@@ -116,7 +116,7 @@ actor MockCalendarProvider: CalendarProvider {
     func listEvents(calendarId: String, timeMin: Date?, timeMax: Date?, query: String?, singleEvents: Bool, maxResults: Int, orderBy: String) async throws -> [GCalEvent] {
         callLog.append("listEvents(calendarId:\(calendarId))")
         if let error = listEventsThrows { throw error }
-        return listEventsResult
+        return Array(listEventsResult.prefix(maxResults))
     }
 
     func getEvent(calendarId: String, eventId: String) async throws -> GCalEvent {
