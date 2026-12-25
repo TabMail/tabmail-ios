@@ -334,12 +334,17 @@ struct PrivacyRoundTripCallerTests {
         defer { UserDefaults.standard.set(savedSync, forKey: key) }
         let store = PromptStore.shared
         let tag = Caller.tag()
+        let before = store.shown(.deleteRules).map(\.text)
         #expect(await store.edit("seed rule") { try $0.addBullet("\(tag) \(kind.text)", to: .deleteRules) } == .saved)
         let http = Caller.echoing { p in ["assistant": #"{"patch": "ADD\ndelete\n\#(tag) merged \#(p)", "reason": "merged"}"#] }
         defer { http.close() }
         let result = await withAIOn { await Caller.service(http).compactActionRulesNow() }
         let rules = PromptStore.storedSnapshot(.action)
-        await PromptStoreTestCleanup.remove(tag: tag, from: store)
+        // By what was there before, not by the tag: a text of several lines comes back as a rule per line, the tag in one of them.
+        for shown in store.shown(.deleteRules) where !before.contains(shown.text) {
+            _ = await store.edit("test cleanup") { try $0.deleteShown(shown, from: .deleteRules) }
+        }
+        #expect(store.shown(.deleteRules).map(\.text) == before, "no rule is left for the next test")
         guard case .applied = result else {
             Issue.record("not applied: \(result)")
             return
