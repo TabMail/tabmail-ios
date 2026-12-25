@@ -778,6 +778,62 @@ struct AccountDetailFieldPersistenceTests {
         let shown = fields(in: window)
         #expect(shown.contains("Original"), "control: the row above it is on the screen as a field")
         #expect(!shown.contains(account.emailAddress))
+        // Corrected at a connect while the page is open (`AccountManager.storeOwnAddress`).
+        try await HostedAccessibility.withAutomation {
+            @MainActor func reads(_ address: String) -> Bool {
+                HostedAccessibility.elements(under: window).contains {
+                    ($0.accessibilityLabel ?? "").contains(address) || ($0.accessibilityValue ?? "").contains(address)
+                }
+            }
+            for _ in 0..<50 where !reads(account.emailAddress) { try await Task.sleep(for: .milliseconds(100)) }
+            #expect(reads(account.emailAddress), "the address is on the screen as text")
+            try await environment.pool.write { db in
+                try db.execute(sql: "UPDATE account SET emailAddress = 'own@example.com' WHERE id = ?", arguments: [environment.accountId])
+            }
+            NotificationCenter.default.post(name: .backgroundDataDidChange, object: nil)
+            for _ in 0..<50 where !reads("own@example.com") { try await Task.sleep(for: .milliseconds(100)) }
+            #expect(reads("own@example.com"), "the open page shows the corrected address")
+        }
+    }
+
+    @Test("An address being typed for a mail server account stays when the page reads the account again before it is stored")
+    func typedAddressSurvivesAReload() async throws {
+        let environment = try makeEnvironment(provider: .imap)
+        defer { finish(environment) }
+        let row = try await environment.pool.read { db in try Account.fetchOne(db, key: environment.accountId) }
+        let account = try #require(row, "control: the account is stored")
+        let store = NavigationStore(accountFieldPersistence: AccountFieldPersistenceStore())
+        store.accounts = [account]
+        let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(x: 0, y: 0, width: 390, height: 800)
+        window.rootViewController = UIHostingController(
+            rootView: NavigationStack { AccountDetailView(account: account) }.environment(store))
+        window.makeKeyAndVisible()
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+        }
+        func field(reading text: String, in view: UIView) -> UITextField? {
+            if let field = view as? UITextField, field.text == text { return field }
+            return view.subviews.lazy.compactMap { field(reading: text, in: $0) }.first
+        }
+        for _ in 0..<50 where field(reading: account.emailAddress, in: window) == nil { try await Task.sleep(for: .milliseconds(100)) }
+        let email = try #require(field(reading: account.emailAddress, in: window), "control: the address is a field")
+
+        // The write waits, so the database still has the old address when the page reads it.
+        let release = DispatchSemaphore(value: 0)
+        defer { release.signal() }
+        await holdWriter(environment.pool, until: release)
+        email.text = "typed@example.com"
+        email.sendActions(for: .editingChanged)
+        NotificationCenter.default.post(name: .backgroundDataDidChange, object: nil)
+        // Longer than the page waits before it reads again.
+        try await Task.sleep(for: .seconds(2))
+        let stored = try await environment.pool.read { db in try Account.fetchOne(db, key: environment.accountId)?.emailAddress }
+        #expect(stored == account.emailAddress, "control: the typed address is not stored yet")
+        #expect(field(reading: "typed@example.com", in: window) != nil, "the field keeps what was typed")
+        #expect(store.accounts.map(\.emailAddress) == ["typed@example.com"])
     }
 
     @Test("An address pasted with spaces and a line break around it is stored without them, and nothing stays unsaved (#1245)")

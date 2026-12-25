@@ -47,11 +47,13 @@ struct OwnAddressRepairTests {
     }
 
     /// Connects an account stored under `address` and puts its own address back. `meanwhile` runs while the
-    /// provider is asked for the address.
+    /// provider is asked for the address, `between` before each connect but the first. `firstAskFails`: the
+    /// provider refuses the first question.
     private func connect(
         outlook: Bool, address: String = typed, answers: Answers = .address(own), others: [Account] = [],
-        connects: Bool = true, times: Int = 1, signedIn: Bool = true,
-        meanwhile: @escaping @Sendable (Account, DatabasePool) async -> Void = { _, _ in }
+        connects: Bool = true, times: Int = 1, signedIn: Bool = true, firstAskFails: Bool = false,
+        meanwhile: @escaping @Sendable (Account, DatabasePool) async -> Void = { _, _ in },
+        between: @escaping @Sendable (Account, FakeHTTP.Scenario) async throws -> Void = { _, _ in }
     ) async throws -> Outcome {
         let account = Account(emailAddress: address, displayName: "Sam", provider: outlook ? .outlook : .gmail)
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("own-address-" + UUID().uuidString)
@@ -109,7 +111,8 @@ struct OwnAddressRepairTests {
             http.register(path: path, method: "GET") { request in
                 // The provider's own connect sends "connect-access"; the sign-in function the refreshed token.
                 guard request.header("Authorization") == "Bearer new-access" else { return .json(raw: answers.microsoft) }
-                asked.withLock { $0 += 1 }
+                let count = asked.withLock { $0 += 1; return $0 }
+                if firstAskFails, count == 1 { return .json(raw: "{}", statusCode: 503) }
                 return .parked {
                     let done = DispatchSemaphore(value: 0)
                     Task { await meanwhile(account, pool); done.signal() }
@@ -125,7 +128,8 @@ struct OwnAddressRepairTests {
         let run: @MainActor @Sendable () async throws -> Void = {
             if signedIn { try SignedInUserForTesting.signIn("own-address-user", token: "session") }
             await AccountManager.shared.setOAuthServiceForTesting(OAuthService(tokenSession: http.session))
-            for _ in 0..<times {
+            for time in 0..<times {
+                if time > 0 { try await between(account, http) }
                 if connects { try await provider.connect() }
                 await AccountManager.shared.storeOwnAddress(of: account, connected: provider) { stored in
                     let json = SharedNSEData.suite.string(forKey: SharedNSEData.accountMapKey) ?? "{}"
@@ -170,6 +174,17 @@ struct OwnAddressRepairTests {
         let call = try #require(caller.range(of: "Task { await storeOwnAddress(of: account, connected: provider) }"))
         #expect(caller[..<call.lowerBound].reversed().drop { $0.isWhitespace }
             .starts(with: "liveProviderConnected(account)".reversed()))
+    }
+
+    /// The other tests note the registration instead of sending it.
+    @Test("In the app, push is registered under the stored address by the app's own registration")
+    func registersPushItself() throws {
+        let code = try DiagnosticPrintGateTests.appTargetSources().map { DiagnosticPrintGateTests.codeOnly($0.source) }
+        let file = try #require(code.first { $0.contains("func storeOwnAddress(") })
+        let words = file.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        #expect(words.contains(
+            "register: @Sendable (Account) async -> Void = { await PushNotificationService.shared.subscribeAccount($0) }"))
+        #expect(words.contains("await register(stored)"))
     }
 
     @Test("An address that differs only in letter case, or not at all, costs no request and no write",
@@ -217,6 +232,32 @@ struct OwnAddressRepairTests {
         answers.google.profile = #"{"emailAddress":"sam@mail.example.com","historyId":"1"}"#
         let outcome = try await connect(outlook: false, address: Self.own, answers: answers, times: 3)
         #expect(outcome.asked == 1)
+        #expect(outcome.stored == Self.own)
+    }
+
+    @Test("After a question that failed, the same difference is asked about again only once the account is signed in again",
+          arguments: [false, true], [false, true])
+    func asksAgainAfterANewSignIn(outlook: Bool, signsInAgain: Bool) async throws {
+        let outcome = try await connect(outlook: outlook, times: 2, firstAskFails: true, between: { account, _ in
+            guard signsInAgain else { return }
+            try await AccountManager.shared.installOAuthCredentials(accountId: account.id, tokens: OAuthTokens(
+                accessToken: "second-access", refreshToken: "second-refresh", expiresAt: nil, idToken: nil))
+        })
+        #expect(outcome.asked == (signsInAgain ? 2 : 1))
+        #expect(outcome.stored == (signsInAgain ? Self.own : Self.typed))
+        #expect(outcome.registered == (signsInAgain ? [Self.own] : []))
+    }
+
+    @Test("Another difference is asked about again")
+    func anotherDifferenceIsAskedAbout() async throws {
+        var answers = Answers.address(Self.own)
+        answers.google.profile = #"{"emailAddress":"sam@mail.example.com","historyId":"1"}"#
+        let outcome = try await connect(outlook: false, address: Self.own, answers: answers, times: 2, between: { _, http in
+            // The longer path wins over the first answer's.
+            http.register(path: "googleapis.com/gmail/v1/users/me/profile", method: "GET",
+                          response: .json(raw: #"{"emailAddress":"sam@post.example.com","historyId":"1"}"#))
+        })
+        #expect(outcome.asked == 2)
         #expect(outcome.stored == Self.own)
     }
 
