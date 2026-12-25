@@ -159,6 +159,10 @@ struct ChangePassOutcome: Sendable {
     var succeeded = false
     /// The turn started with no read budget left: nothing was read.
     var outOfTime = false
+    /// The read's time ended before any folder was read, and at least one was
+    /// never asked (`FolderChanges.notAsked`): no mail was read, so the pass did
+    /// not succeed (#2205).
+    var readNoFolder = false
     /// Rows were written.
     var hadChanges = false
     /// A candidate bookmark, stored after the foreground pass's listings.
@@ -474,6 +478,7 @@ extension SyncEngine {
         var discoveredParents: [String] = []
         var failures: [any Error] = []
         var readFolders = 0
+        var leftUnasked = false
         var wroteRows = false
         let issuedWith = Dictionary(request.folders.map { ($0.id, $0.cursor) }, uniquingKeysWith: { first, _ in first })
         for var changes in changeSet.folders {
@@ -485,7 +490,11 @@ extension SyncEngine {
             case .refused, .baselineReady: outcome.needsListing = true
             case .tracked, .baselining, .notRun, .untracked: break
             }
-            if case .notRun = changes.status {} else { readFolders += 1 }
+            if changes.notAsked {
+                leftUnasked = true
+            } else if case .notRun = changes.status {} else {
+                readFolders += 1
+            }
             // A folder with only a message to read later still writes: its re-read
             // list is the only place that message's change survives the bookmark
             // move. So does a folder whose own bookmark or coverage changed.
@@ -553,20 +562,22 @@ extension SyncEngine {
         // The rows the read did get are applied and every bookmark that moved is
         // stored with them. The pass fails only when every folder it read failed
         // (a reader whose read is one call for the whole account fails them all
-        // alike); one folder's failure never holds back the others. Re-reads never
+        // alike), whatever folders its time left unasked; one folder's failure never
+        // holds back the others. Re-reads never
         // fail here: a folder they did read answers `.notRun`, so it is not counted.
         if request.scope != .rereads, let failure = failures.first, failures.count == readFolders { throw failure }
 
         outcome.hadChanges = wroteRows
+        outcome.readNoFolder = leftUnasked && readFolders == 0
         switch changeSet.account {
         case .set(let cursor):
             try await dbPool.write { db in
                 _ = try Account.filter(Column("id") == accountId)
                     .updateAll(db, Column("lastHistoryId").set(to: cursor))
             }
-            outcome.succeeded = true
+            outcome.succeeded = !outcome.readNoFolder
         case .unchanged:
-            outcome.succeeded = true
+            outcome.succeeded = !outcome.readNoFolder
         case .clear:
             // Only a second read can say this: the refusal is already applied.
             outcome.needsListing = true

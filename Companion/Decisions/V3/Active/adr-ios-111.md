@@ -2068,3 +2068,28 @@ from the full form.
 Keywords: ProviderStructureUnreadable, headerReadForms, bodyReadForms, readingUnusualStructures, messageInfos,
 refusedAnswers, IMAPDecoderError, PayloadTooLargeError, ENVELOPE, BODYSTRUCTURE, smaller form, unusual structure,
 #1008.
+
+## Amendment 2026-12-25: an Outlook folder the pass never asked is not a read (#2205)
+
+**Problem.** An Outlook pass whose time ended before it had asked every folder counted the unasked ones as read. With
+every asked folder failed, the pass was a success: the failure was lost, the account's sync time moved, and the one read
+more that follows a lost connection did not run, so new mail waited for the next sync.
+
+**Rule.**
+
+1. Outlook's reader marks a folder no request could be sent for (`FolderChanges.notAsked`). Its status stays what it was,
+   so its bookmark, its tracking and its marks do not move, and the next sync reads it.
+2. The apply does not count a marked folder as read. A pass whose every asked folder failed fails, whatever was left
+   unasked.
+3. A pass that asked no folder did not succeed (`ChangePassOutcome.readNoFolder`). It is not read again at once: a read
+   whose time ran out waits for the next sync, an accepted limit of the sync promises.
+4. With one folder read the pass succeeds, as before.
+
+IMAP is unchanged: there an unasked folder comes back `.notRun`, which never counted as read, and a pass that asked none
+falls under the same accepted limit. Gmail reads one history for the whole account and has no such folder.
+
+- **Rejected:** reporting the folder `.notRun` on Outlook (`commitChangeBaseline` would not start tracking it); reusing
+  `readCut`, which says the opposite: asked, and cut.
+- **Tests:** `UnaskedFolderReadTests`.
+
+Keywords: notAsked, readNoFolder, unasked folder, every folder failed, noTime, read budget, retry at once, #2205.

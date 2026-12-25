@@ -734,7 +734,7 @@ actor SyncEngine {
             let result = try await queue.execute(priority: .headerFetch) {
                 try await self.performChangePass(account: account, provider: provider, inboxOnly: inboxOnly, deadline: deadline)
             }
-            if result.outOfTime {
+            if result.outOfTime || result.readNoFolder {
                 BackgroundSyncLogger.log("bgDelta: \(account.emailAddress) noTime")
                 return (false, "noTime", nil, false)
             }

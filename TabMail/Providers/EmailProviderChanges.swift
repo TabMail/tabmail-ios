@@ -390,6 +390,11 @@ struct FolderChanges: Sendable {
     /// for, and from a baseline that moved, so the run can count the folder as
     /// tried and go on to the next one (#1358). Never set on a pass.
     var readCut = false
+    /// A pass (`ChangeScope.all`, `.inboxOnly`) had this folder to read, but its
+    /// time ended before a request for it (set by Outlook's reader). Not a read: it never makes a pass whose
+    /// every asked folder failed a success (`SyncEngine.applyChangeSet`, #2205).
+    /// The status stays what it is without this mark.
+    var notAsked = false
     /// The folder's rows with numeric ids in `lowerId...upperId` the read
     /// checked: exactly `checkedIds` (bounded by the check's window). The apply
     /// reads the folder's held ids in that range again in its transaction; a
