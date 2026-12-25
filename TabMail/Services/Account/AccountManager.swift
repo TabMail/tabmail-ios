@@ -1437,10 +1437,9 @@ actor AccountManager {
     var liveOutboxSends: Set<String> = []
     /// The timer for the earliest waiting Outbox message (`drainOutbox`).
     var outboxWakeUp: Task<Void, Never>?
-    /// One pass of looks in Sent at a time (`lookForLostAnswers`).
-    var isLookingForLostAnswers = false
-    /// A round asked for a look during one: that look may have begun before a message's wait was over.
-    var looksForLostAnswersAgain = false
+    /// The Outbox messages being looked for in Sent right now (`startLooksForLostAnswers`). True once a round asked
+    /// for another look meanwhile: the running one may have begun before the message's wait was over.
+    var lostAnswerLooks: [String: Bool] = [:]
 
     /// The app started or came back while a round held the Outbox, so `reconcileOutbox` had to skip: it runs when
     /// that round ends. A send that a freeze ended can't write its result (the database refuses writes by then),
@@ -1452,7 +1451,7 @@ actor AccountManager {
 
     #if DEBUG
     func setOutboxSendWaitForTesting(_ seconds: TimeInterval) { outboxSendWaitSeconds = seconds }
-    var outboxIsIdleForTesting: Bool { !isDrainingOutbox && !isLookingForLostAnswers && liveOutboxSends.isEmpty }
+    var outboxIsIdleForTesting: Bool { !isDrainingOutbox && lostAnswerLooks.isEmpty && liveOutboxSends.isEmpty }
     #endif
 
     /// Guard for calendar operation queue drain (used by AccountManagerCalendarQueue).
