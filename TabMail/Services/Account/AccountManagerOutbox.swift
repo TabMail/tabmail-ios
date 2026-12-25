@@ -958,14 +958,7 @@ extension AccountManager {
     }
 
     private func isInSent(_ messageId: String, accountId: String, queue: ProviderWorkQueue) async throws -> Bool {
-        let sentPath = try await dbPool.read { db in
-            try Folder
-                .filter(Column("accountId") == accountId)
-                .filter(Column("role") == FolderRole.sent.rawValue)
-                .fetchOne(db)?
-                .path
-        }
-        guard let sentPath else { return false }
+        guard let sentPath = try await sentFolderPath(accountId: accountId) else { return false }
         return try await queue.execute(priority: .userAction) {
             try await queue.provider.isInSentFolder(messageId: messageId, sentFolderPath: sentPath)
         }
@@ -1439,6 +1432,16 @@ extension AccountManager {
 
     // MARK: - Sent Folder Append
 
+    private func sentFolderPath(accountId: String) async throws -> String? {
+        try await dbPool.read { db in
+            try Folder
+                .filter(Column("accountId") == accountId)
+                .filter(Column("role") == FolderRole.sent.rawValue)
+                .fetchOne(db)?
+                .path
+        }
+    }
+
     /// Attempt to append a sent message to the Sent folder. Returns true if successful.
     private func attemptSentAppend(
         provider: any EmailProvider,
@@ -1450,13 +1453,7 @@ extension AccountManager {
         // Look up Sent folder path for this account
         let sentPath: String?
         do {
-            sentPath = try await dbPool.read { db in
-                try Folder
-                    .filter(Column("accountId") == accountId)
-                    .filter(Column("role") == FolderRole.sent.rawValue)
-                    .fetchOne(db)?
-                    .path
-            }
+            sentPath = try await sentFolderPath(accountId: accountId)
         } catch {
             BackgroundSyncLogger.logDebug("[Outbox] WARNING: Could not look up Sent folder for \(accountId): \(error)")
             return false
