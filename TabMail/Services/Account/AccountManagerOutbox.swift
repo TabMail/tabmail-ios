@@ -2567,6 +2567,59 @@ extension AccountManager {
         Task { await self.drainOutbox() }
     }
 
+    /// Delete on a chat's "Not sent" bubble: the user throws the email away, so its draft goes with it. Only this
+    /// Delete does that; Undo Send and the Outbox's swipe keep the draft. A copy on the server goes as with compose's
+    /// Discard: on Gmail and IMAP it can't be brought back.
+    ///
+    /// Not synchronous like the cancellations around it: the row's send has ended, so no hold runs out meanwhile, and
+    /// a Retry that comes first wins.
+    func deleteUnsentMessage(_ messageId: String) async {
+        let draftKinds = providers.mapValues(Self.draftRuntimeIdentityKind(for:))
+        do {
+            let deletion = try await dbPool.write { db in
+                try Self.deleteHeldOutboxRowAndDraft(db: db, messageId: messageId, draftKinds: draftKinds)
+            }
+            guard deletion.cancel.deleted else { return }
+            if let dir = deletion.draftDir { DraftAttachmentStorage.deleteAttachments(dirName: dir) }
+            finishOutboxCancellation(deletion.cancel)
+            // The Drafts list on screen reads again. An uploaded Gmail draft's entry goes with the next sync.
+            NotificationCenter.default.post(name: .inboxDataDidChange, object: nil)
+            Task { await drainPendingQueue() }
+        } catch {
+            BackgroundSyncLogger.logDebug("[Outbox] ERROR: Failed to delete \(messageId): \(error)")
+        }
+    }
+
+    /// The email was sent on its way again before its Delete: thrown inside the write, so nothing changes.
+    struct RetriedBeforeDelete: Error {}
+
+    /// The one write of `deleteUnsentMessage`. The draft stays when it changed hands since the Send (another
+    /// generation), and when it is on the server at an address that can't be proved: without its server copy it
+    /// would come back with the next sync.
+    static func deleteHeldOutboxRowAndDraft(
+        db: Database, messageId: String, draftKinds: [String: DraftRuntimeIdentityKind]
+    ) throws -> (cancel: HeldOutboxCancellation, draftDir: String?) {
+        let cancel = try cancelHeldOutboxRow(db: db, messageId: messageId)
+        guard cancel.deleted else { return (cancel, nil) }
+        guard cancel.status == .failed else { throw RetriedBeforeDelete() }
+        guard let kept = cancel.keptDraft,
+              let draft = try Draft.fetchOne(db, key: kept.draftId), kept.matches(draft) else { return (cancel, nil) }
+        guard draft.serverDraftId?.isEmpty == false else {
+            try DraftStore.applyDelete(id: draft.id, expectedInstanceEpoch: kept.instanceEpoch, db: db)
+            return (cancel, draft.attachmentsDirName)
+        }
+        guard let identity = DraftStore.priorIdentity(for: draft, runtimeKind: draftKinds[draft.accountId] ?? .unknown),
+              let folderPath = try draft.serverDraftFolderPath
+                ?? draftsFolderPath(db: db, accountId: draft.accountId) else { return (cancel, nil) }
+        do {
+            return (cancel, try admitDraftDelete(
+                identity: identity, accountId: draft.accountId, folderPath: folderPath, draftId: draft.id,
+                instanceEpoch: kept.instanceEpoch, deleteOwnedLocalDraft: true, db: db))
+        } catch ProviderError.actionIdentityResolutionFailed {
+            return (cancel, nil)
+        }
+    }
+
     /// Undo Send's confirmed cancellation, with the kept draft returned to Drafts
     /// in the SAME write, so no committed state has the Outbox row gone and the
     /// message in neither the Outbox nor Drafts (ADR-IOS-065, as superseded on v3).

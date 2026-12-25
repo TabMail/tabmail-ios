@@ -1413,9 +1413,17 @@ struct ChatSendingBubbleTests {
         try await fail(row.id)
         try await waitFor { hasMark() }
         #expect(hasMark(), "control: failed again")
+        // The bubble leaves only once the Delete is written: while the write can't land, it stays and can be tried again.
+        try await pool.write { try $0.execute(sql: "CREATE TRIGGER keepDrafts BEFORE DELETE ON draft BEGIN SELECT RAISE(ABORT, 'kept'); END") }
         #expect(HostedAccessibility.perform("Delete", on: mark, in: controller.view), "the mark offers Delete")
-        #expect(try await rows().isEmpty, "Delete removes the queued email")
+        try await Task.sleep(for: .seconds(1))
+        #expect(hasMark() && count("Not sent") >= 1, "a Delete that wasn't written leaves the bubble")
+        try await pool.write { try $0.execute(sql: "DROP TRIGGER keepDrafts") }
+        #expect(HostedAccessibility.perform("Delete", on: mark, in: controller.view), "the mark still offers Delete")
         try await waitFor { !hasMark() && count("Not sent") == 0 }
+        #expect(try await rows().isEmpty, "Delete removes the queued email")
+        let drafts = try await pool.read { try Draft.fetchCount($0) }
+        #expect(drafts == 0, "and its draft, which would come back in Drafts")
         #expect(!hasMark() && count("Not sent") == 0 && count("You said: summarizing") == 0, "nothing of it is left on screen")
     }
 }

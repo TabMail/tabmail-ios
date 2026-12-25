@@ -3026,43 +3026,10 @@ extension AccountManager {
             } else {
                 folderPath = try await draftsFolderPath(accountId: accountId)
             }
-            let deletedAttachmentDir = try await dbPool.write { db -> String? in
-                let address = try Self.validatedDraftAddress(
-                    identity, accountId: accountId, folderPath: folderPath, db: db)
-
-                // Display removal follows only an exact provider-native header id.
-                let exactHeaderId = "\(accountId):\(folderPath):\(address.encodedId)"
-                if try MessageHeader.deleteOne(db, key: exactHeaderId) {
-                    _ = try MessageBody.deleteOne(
-                        db, key: ContentKey(rawValue: exactHeaderId))
-                }
-
-                try Self.admitServerDraftRemoval(
-                    db: db, address: address, accountId: accountId, folderPath: folderPath,
-                    draftId: draftId, instanceEpoch: instanceEpoch)
-                if deleteOwnedLocalDraft {
-                    guard let draftId,
-                          let instanceEpoch,
-                          let owned = try Draft.fetchOne(db, key: draftId),
-                          owned.accountId == accountId,
-                          owned.instanceEpoch == instanceEpoch else {
-                        throw DraftStore.DraftEpochAdmissionError.staleOrReserved
-                    }
-                    let dir = owned.attachmentsDirName
-                    if case .imap(let addressFolder, let uidValidity, let uid) = identity {
-                        guard owned.serverDraftId == String(uid),
-                              owned.serverDraftFolderPath == addressFolder,
-                              owned.serverDraftUidValidity == uidValidity else {
-                            throw DraftStore.DraftEpochAdmissionError.staleOrReserved
-                        }
-                    }
-                    try DraftStore.applyDelete(
-                        id: draftId,
-                        expectedInstanceEpoch: instanceEpoch,
-                        db: db)
-                    return dir
-                }
-                return nil
+            let deletedAttachmentDir = try await dbPool.write { db in
+                try Self.admitDraftDelete(
+                    identity: identity, accountId: accountId, folderPath: folderPath, draftId: draftId,
+                    instanceEpoch: instanceEpoch, deleteOwnedLocalDraft: deleteOwnedLocalDraft, db: db)
             }
             if let deletedAttachmentDir {
                 DraftAttachmentStorage.deleteAttachments(dirName: deletedAttachmentDir)
@@ -3074,5 +3041,50 @@ extension AccountManager {
             BackgroundSyncLogger.logDebug("[Queue] ERROR: queueDraftDelete failed: \(error)")
             return false
         }
+    }
+
+    /// The database half of `queueDraftDelete`, so it can join a larger write: the server copy's entry, the
+    /// `.deleteDraft` operation that removes it for good and, with `deleteOwnedLocalDraft`, the draft row, whose
+    /// attachment directory it returns. Throws before it writes anything when the address can't be proved.
+    static func admitDraftDelete(
+        identity: DraftDeleteIdentity, accountId: String, folderPath: String, draftId: String?,
+        instanceEpoch: String?, deleteOwnedLocalDraft: Bool, db: Database
+    ) throws -> String? {
+        let address = try Self.validatedDraftAddress(
+            identity, accountId: accountId, folderPath: folderPath, db: db)
+
+        // Display removal follows only an exact provider-native header id.
+        let exactHeaderId = "\(accountId):\(folderPath):\(address.encodedId)"
+        if try MessageHeader.deleteOne(db, key: exactHeaderId) {
+            _ = try MessageBody.deleteOne(
+                db, key: ContentKey(rawValue: exactHeaderId))
+        }
+
+        try Self.admitServerDraftRemoval(
+            db: db, address: address, accountId: accountId, folderPath: folderPath,
+            draftId: draftId, instanceEpoch: instanceEpoch)
+        if deleteOwnedLocalDraft {
+            guard let draftId,
+                  let instanceEpoch,
+                  let owned = try Draft.fetchOne(db, key: draftId),
+                  owned.accountId == accountId,
+                  owned.instanceEpoch == instanceEpoch else {
+                throw DraftStore.DraftEpochAdmissionError.staleOrReserved
+            }
+            let dir = owned.attachmentsDirName
+            if case .imap(let addressFolder, let uidValidity, let uid) = identity {
+                guard owned.serverDraftId == String(uid),
+                      owned.serverDraftFolderPath == addressFolder,
+                      owned.serverDraftUidValidity == uidValidity else {
+                    throw DraftStore.DraftEpochAdmissionError.staleOrReserved
+                }
+            }
+            try DraftStore.applyDelete(
+                id: draftId,
+                expectedInstanceEpoch: instanceEpoch,
+                db: db)
+            return dir
+        }
+        return nil
     }
 }

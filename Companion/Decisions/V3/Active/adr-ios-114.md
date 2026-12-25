@@ -945,8 +945,8 @@ same AI result, kept as long as the email itself is shown.
    not one of the chat's emails yet, shows as
    the user's bubble at the bottom (`ChatUnsentReply.fetch`, one `ValueObservation` per open chat
    keyed by the chat's Message-ID set, `ChatUnsentReply.changes`): "Not sent" with the red mark,
-   Retry and Delete when the row has failed (the Outbox's own `retryOutboxMessage` and
-   `discardOutboxMessageConfirmed`), "Sending" otherwise. Its text is the summary made at Send (the
+   Retry and Delete when the row has failed (`retryOutboxMessage` and
+   `deleteUnsentMessage`), "Sending" otherwise. Its text is the summary made at Send (the
    AI cache under the row's `sentMessageId` in its Sent folder), "Summarizing" until then. Once the
    provider takes the email the send stamps `sentAt`, then writes the optimistic Sent copy
    (`insertOptimisticSentHeader`) under the row's Message-ID, then may delete the row once the
@@ -1204,10 +1204,13 @@ same AI result, kept as long as the email itself is shown.
    source. Outlook does not keep our Message-ID, so its server copy is summarized as it arrives;
    offline the bubble stays "Sending". **A send that failed for good (decided 2026-11-07):** it reads
    "Not sent", with a red exclamation mark beside the bubble as in Messages; touch and hold offers
-   Retry and Delete (`ChatSentReplies.retry` / `delete`), which are the Outbox's own Retry and Discard
-   (`AccountManager.retryOutboxMessage`, `discardOutboxMessageConfirmed`) for the same outbox row, so
-   no new state: Retry queues that row again and the bubble follows it back to "Sending", and Delete
-   removes the row and the bubble with it. VoiceOver reaches both as the mark's named actions. The
+   Retry and Delete (`ChatUnsentReply.retry` / `delete`) for the same outbox row, so no new state: Retry
+   is the Outbox's own (`AccountManager.retryOutboxMessage`), queues that row again and the bubble follows
+   it back to "Sending". Delete (`AccountManager.deleteUnsentMessage`, amended 2026-12-25) removes the row,
+   the bubble with it, and in the same write the draft the send kept, which otherwise came back in Drafts;
+   an uploaded draft's server copy goes through the queued draft removal, as with compose's Discard: final on
+   Gmail and IMAP, recoverable for a while in Outlook. Only this Delete does that: Undo Send and the Outbox's swipe keep the draft. A draft edited since the Send stays, and so does
+   an uploaded one whose address can't be proved. VoiceOver reaches both as the mark's named actions. The
    words are kept nowhere; nothing new is persisted (ADR-004).
    Tests: `ChatSendingBubbleTests` (`failedSendRetryAndDelete` drives the hosted chat's own actions;
    `bubbleEndsWhateverIdTheProviderFilesUnder` sends through a provider that files its own

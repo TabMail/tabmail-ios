@@ -87,7 +87,7 @@ struct AIRequestsNeedASignInTests {
     @Test("Signed in, every AI request is sent with the session's token", arguments: Send.allCases)
     func signedInSends(kind: Send) async throws {
         try await SignedInUserForTesting.withNobody {
-            try await SignedInUserForTesting.signIn("user-a", token: "needs-sign-in-access")
+            try SignedInUserForTesting.signIn("user-a", token: "needs-sign-in-access")
             #expect(TabMailAuthService.signedInUser() == .user("user-a"))
             let tokens = Tokens()
             let http = backend(tokens)

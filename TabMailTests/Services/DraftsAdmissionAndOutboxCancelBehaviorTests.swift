@@ -4,6 +4,7 @@
 
 import Foundation
 import GRDB
+import os
 import Testing
 @testable import TabMail
 
@@ -174,5 +175,290 @@ struct DraftsAdmissionAndOutboxCancelBehaviorTests {
         #expect(!AccountManager.shared.discardOutboxMessageConfirmed("outbox-absent"))
         let remaining = try fixture.pool.read { db in try OutboxMessage.fetchAll(db).map(\.id) }
         #expect(Set(remaining) == [sending.id, sent.id])
+    }
+
+    // MARK: - Delete on a chat's "Not sent" bubble
+
+    /// A send that failed for good, with the draft it kept.
+    private struct Unsent {
+        let draft: Draft
+        let outboxId: String
+    }
+
+    /// Where the kept draft's server copy is.
+    enum Copy: CaseIterable {
+        case imap, gmail, outlook
+
+        var kind: DraftRuntimeIdentityKind {
+            switch self {
+            case .imap: .imap
+            case .gmail: .gmail
+            case .outlook: .outlook
+            }
+        }
+        var serverId: String { self == .imap ? "7" : "server-copy" }
+        /// The id its entry in the Drafts list carries: in Gmail that of the message in the draft, not the draft's own.
+        var listedId: String { self == .gmail ? "message-in-the-draft" : serverId }
+    }
+
+    private func insertUnsent(
+        _ fixture: Fixture, copy: Copy? = nil, status: OutboxStatus = .failed, sentAt: Date? = nil,
+        attachmentsDirName: String? = nil, change: (inout Draft) -> Void = { _ in }
+    ) throws -> Unsent {
+        let epoch = UUID().uuidString
+        var draft = try insertDraft(fixture, epoch: epoch)
+        draft.attachmentsDirName = attachmentsDirName
+        if let copy {
+            draft.serverDraftId = copy.serverId
+            if copy == .gmail { draft.serverDraftMessageId = copy.listedId }
+            if copy == .imap {
+                draft.serverDraftFolderPath = "Drafts"
+                draft.serverDraftUidValidity = 1
+            }
+        }
+        change(&draft)
+        var outbox = try insertOutbox(fixture, status: status, sentAt: sentAt)
+        outbox.draftId = draft.id
+        outbox.instanceEpoch = epoch
+        let (kept, row) = (draft, outbox)
+        try fixture.pool.write { db in
+            try kept.update(db)
+            try row.update(db)
+            try ChatTurn(
+                id: "turn-1", timestamp: 1000, role: "user", content: "chat_converse", userMessage: "Shorter, please",
+                type: "normal", chars: 15, renderedContent: nil, sessionId: "compose:\(kept.id)", remindersSnapshot: nil,
+                emailContextJSON: nil, thinkingContent: nil).insert(db)
+            guard let copy else { return }
+            try MessageHeader(
+                messageId: copy.listedId, subject: kept.subject, from: "Sender", fromAddress: "sender@example.com",
+                to: "recipient@example.com", date: Date(), snippet: "", folderId: "\(fixture.accountId):Drafts",
+                accountId: fixture.accountId, folderPath: "Drafts", isInInbox: false).insert(db)
+        }
+        return Unsent(draft: draft, outboxId: outbox.id)
+    }
+
+    private struct Left {
+        let draft: Draft?
+        let outbox: OutboxMessage?
+        let turns: Int
+        let headers: [String]
+        let removals: [PendingOperation]
+    }
+
+    private func left(_ fixture: Fixture, _ unsent: Unsent) throws -> Left {
+        try fixture.pool.read { db in
+            Left(draft: try Draft.fetchOne(db, key: unsent.draft.id),
+                 outbox: try OutboxMessage.fetchOne(db, key: unsent.outboxId),
+                 turns: try ChatTurn.fetchCount(db),
+                 headers: try MessageHeader.fetchAll(db).map(\.messageId),
+                 removals: try PendingOperation.fetchAll(db).filter { $0.type == .deleteDraft })
+        }
+    }
+
+    private func delete(_ fixture: Fixture, _ unsent: Unsent, kind: DraftRuntimeIdentityKind?) throws -> String? {
+        try fixture.pool.write { db in
+            try AccountManager.deleteHeldOutboxRowAndDraft(
+                db: db, messageId: unsent.outboxId, draftKinds: kind.map { [fixture.accountId: $0] } ?? [:])
+        }.draftDir
+    }
+
+    @Test("Delete on a failed send removes the Outbox row and its draft with its attachments, so nothing comes back in Drafts")
+    func deleteRemovesTheDraftOnlyOnThePhone() async throws {
+        let fixture = try makeFixture()
+        defer { finish(fixture) }
+        let dir = "unsent-delete-\(UUID().uuidString)"
+        defer { DraftAttachmentStorage.deleteAttachments(dirName: dir) }
+        try DraftAttachmentStorage.saveAttachments(
+            [DraftAttachment(filename: "plan.txt", mimeType: "text/plain", data: Data("The plan.".utf8))], dirName: dir)
+        let unsent = try insertUnsent(fixture, attachmentsDirName: dir)
+        // The Outbox row's own files.
+        let sendFiles = OutboxMessage.attachmentsBaseDir.appendingPathComponent(dir, isDirectory: true)
+        try FileManager.default.createDirectory(at: sendFiles, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: sendFiles) }
+        try await fixture.pool.write { db in
+            _ = try OutboxMessage.filter(key: unsent.outboxId).updateAll(db, Column("attachmentsDirName").set(to: dir))
+        }
+        #expect(try left(fixture, unsent).draft != nil, "control")
+        #expect(try !DraftAttachmentStorage.loadAttachments(dirName: dir).isEmpty, "control")
+        let refreshes = OSAllocatedUnfairLock(initialState: 0)
+        let observer = NotificationCenter.default.addObserver(
+            forName: .inboxDataDidChange, object: nil, queue: nil) { _ in refreshes.withLock { $0 += 1 } }
+        defer { NotificationCenter.default.removeObserver(observer) }
+
+        await AccountManager.shared.deleteUnsentMessage(unsent.outboxId)
+
+        #expect(refreshes.withLock { $0 } > 0, "the Drafts list on screen reads again")
+        #expect(!FileManager.default.fileExists(atPath: sendFiles.path))
+
+        let after = try left(fixture, unsent)
+        #expect(after.outbox == nil)
+        #expect(after.draft == nil)
+        #expect(after.turns == 0)
+        #expect(after.removals.isEmpty, "no server copy, nothing to remove there")
+        #expect((try? DraftAttachmentStorage.loadAttachments(dirName: dir))?.isEmpty ?? true)
+    }
+
+    @Test("Delete on a failed send whose draft is on the server queues the copy's final removal in the same write",
+          arguments: Copy.allCases)
+    func deleteRemovesTheServerCopy(copy: Copy) throws {
+        let fixture = try makeFixture()
+        defer { finish(fixture) }
+        let unsent = try insertUnsent(fixture, copy: copy, attachmentsDirName: "kept-files")
+
+        #expect(try delete(fixture, unsent, kind: copy.kind) == "kept-files", "the files to remove after the write")
+
+        let after = try left(fixture, unsent)
+        #expect(after.outbox == nil && after.draft == nil && after.turns == 0)
+        #expect(after.headers == (copy == .gmail ? [copy.listedId] : []),
+                "its entry in the Drafts list goes too, in Gmail with the next sync")
+        #expect(after.removals.map(\.messageIds) == [[copy.serverId]])
+        #expect(after.removals.map(\.folderPath) == ["Drafts"])
+        #expect(after.removals.map(\.draftServerUidValidity) == [copy == .imap ? 1 : nil])
+    }
+
+    /// Why a server copy's address can't be proved.
+    enum Unproved: CaseIterable { case notConnected, renumbered, noDraftsFolder }
+
+    @Test("A server copy whose address can't be proved keeps its draft: the Outbox row goes, and nothing is removed on the server",
+          arguments: Unproved.allCases)
+    func deleteKeepsADraftItCannotAddress(why: Unproved) throws {
+        let fixture = try makeFixture()
+        defer { finish(fixture) }
+        let copy: Copy = why == .noDraftsFolder ? .gmail : .imap
+        let unsent = try insertUnsent(fixture, copy: copy) { if why == .renumbered { $0.serverDraftUidValidity = 2 } }
+        if why == .noDraftsFolder {
+            try fixture.pool.write { db in
+                _ = try Folder.filter(Column("role") == FolderRole.drafts.rawValue)
+                    .updateAll(db, Column("role").set(to: FolderRole.custom.rawValue))
+            }
+        }
+
+        #expect(try delete(fixture, unsent, kind: why == .notConnected ? nil : copy.kind) == nil)
+
+        let after = try left(fixture, unsent)
+        #expect(after.outbox == nil)
+        #expect(after.draft?.body == unsent.draft.body)
+        #expect(after.turns == 1)
+        #expect(after.headers == [copy.listedId])
+        #expect(after.removals.isEmpty)
+    }
+
+    @Test("A draft that changed hands since the Send stays", arguments: [nil, Copy.imap], [false, true])
+    func deleteKeepsADraftOfAnotherGeneration(copy: Copy?, otherAccount: Bool) throws {
+        let fixture = try makeFixture()
+        defer { finish(fixture) }
+        let unsent = try insertUnsent(fixture, copy: copy) {
+            if !otherAccount { $0.instanceEpoch = UUID().uuidString }
+        }
+        if otherAccount {
+            try fixture.pool.write { db in
+                var other = Account(emailAddress: "other@example.com", displayName: "Other", provider: .imap)
+                other.id = "other-account"
+                try other.insert(db)
+                try Draft.filter(key: unsent.draft.id).updateAll(db, Column("accountId").set(to: other.id))
+            }
+        }
+
+        #expect(try delete(fixture, unsent, kind: .imap) == nil)
+
+        let after = try left(fixture, unsent)
+        #expect(after.outbox == nil)
+        #expect(after.draft != nil && after.turns == 1)
+        #expect(after.removals.isEmpty)
+    }
+
+    @Test("An email that is being sent or has gone out keeps its row and its draft", arguments: [false, true])
+    func deleteRefusesASendUnderWay(sent: Bool) throws {
+        let fixture = try makeFixture()
+        defer { finish(fixture) }
+        let unsent = try insertUnsent(
+            fixture, copy: .imap, status: sent ? .queued : .sending, sentAt: sent ? Date().addingTimeInterval(-60) : nil)
+
+        #expect(try delete(fixture, unsent, kind: .imap) == nil)
+
+        let after = try left(fixture, unsent)
+        #expect(after.outbox != nil && after.draft != nil && after.removals.isEmpty)
+    }
+
+    @Test("A Retry before the Delete wins: the email is sent again with its draft kept")
+    func retryBeforeDeleteWins() async throws {
+        let fixture = try makeFixture()
+        defer { finish(fixture) }
+        let unsent = try insertUnsent(fixture)
+        #expect(AccountManager.shared.retryOutboxMessage(unsent.outboxId))
+
+        await AccountManager.shared.deleteUnsentMessage(unsent.outboxId)
+
+        let after = try left(fixture, unsent)
+        #expect(after.outbox != nil && after.draft != nil && after.turns == 1)
+    }
+
+    @Test("A Retry whose answer was lost keeps the email too: it may be out already")
+    func deleteKeepsASendWithoutAnswer() async throws {
+        let fixture = try makeFixture()
+        defer { finish(fixture) }
+        let unsent = try insertUnsent(fixture, status: .lookThenSend)
+
+        await AccountManager.shared.deleteUnsentMessage(unsent.outboxId)
+
+        let after = try left(fixture, unsent)
+        #expect(after.outbox?.outboxStatus == .lookThenSend)
+        #expect(after.draft != nil && after.turns == 1)
+    }
+
+    @Test("A second Delete does nothing, also to a new draft under the same id")
+    func secondDeleteDoesNothing() async throws {
+        let fixture = try makeFixture()
+        defer { finish(fixture) }
+        let unsent = try insertUnsent(fixture)
+        await AccountManager.shared.deleteUnsentMessage(unsent.outboxId)
+        try await fixture.pool.write { db in try unsent.draft.insert(db) }
+
+        await AccountManager.shared.deleteUnsentMessage(unsent.outboxId)
+
+        #expect(try left(fixture, unsent).draft != nil)
+    }
+
+    @Test("The row and the draft go in one write: when the draft can't be removed, the row stays too")
+    func deleteIsOneWrite() async throws {
+        let fixture = try makeFixture()
+        defer { finish(fixture) }
+        let unsent = try insertUnsent(fixture)
+        try await fixture.pool.write { db in
+            try db.execute(sql: "CREATE TRIGGER keepDrafts BEFORE DELETE ON draft BEGIN SELECT RAISE(ABORT, 'kept'); END")
+        }
+
+        await AccountManager.shared.deleteUnsentMessage(unsent.outboxId)
+
+        let after = try left(fixture, unsent)
+        #expect(after.outbox != nil && after.draft != nil)
+    }
+
+    /// The ways an unsent email leaves the Outbox without being thrown away.
+    enum Return: CaseIterable { case undo, undoWithoutReopen, moveToDrafts }
+
+    @Test("Undo Send and Move to Drafts keep the draft and its server copy", arguments: Return.allCases, [nil, Copy.imap])
+    func otherWaysKeepTheDraft(way: Return, copy: Copy?) throws {
+        let fixture = try makeFixture()
+        defer { finish(fixture) }
+        let unsent = try insertUnsent(fixture, copy: copy, status: .queued)
+        let manager = AccountManager.shared
+        switch way {
+        case .undo:
+            let authority = PendingSendService.RetainedDraftAuthority(
+                draftId: unsent.draft.id, accountId: fixture.accountId,
+                instanceEpoch: try #require(unsent.draft.instanceEpoch))
+            let outcome = manager.discardOutboxMessageReturningDraftConfirmed(unsent.outboxId, authority: authority)
+            #expect(outcome.cancelled && outcome.returnedToDrafts)
+        case .undoWithoutReopen:
+            #expect(manager.discardOutboxMessageConfirmed(unsent.outboxId))
+        case .moveToDrafts:
+            #expect(manager.cancelOutboxMessageReturningDraftConfirmed(unsent.outboxId) == .moved)
+        }
+        let after = try left(fixture, unsent)
+        #expect(after.outbox == nil)
+        #expect(after.draft?.body == unsent.draft.body)
+        #expect(after.turns == 1)
+        #expect(after.removals.isEmpty)
     }
 }
