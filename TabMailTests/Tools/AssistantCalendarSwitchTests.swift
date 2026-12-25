@@ -611,6 +611,25 @@ struct AssistantCalendarSwitchTests {
         }
     }
 
+    @Test("A series is not put in a time zone where it is on another date, and the answer says how to give it that time")
+    func seriesOnAnotherDateInTheZoneNamed() async throws {
+        let kiritimati = try #require(TimeZone(identifier: "Pacific/Kiritimati")), moved = Google.start.addingTimeInterval(3_600)
+        let weekday = ["SU", "MO", "TU", "WE", "TH", "FR", "SA"][Calendar(identifier: .gregorian).dateComponents(in: Google.zone, from: Google.start).weekday! - 1]
+        try await Self.with("other-date", answers: { call in
+            guard call.tool == "get_event", call.arguments["eventId"] == .string(Self.series) else { return nil }
+            return Google.content(Google.event(Self.series, more: #","recurrence":["RRULE:FREQ=WEEKLY;BYDAY=\#(weekday)"]"#))
+        }) { f in
+            Self.confirm(f.chat)
+            let start = EKEventStoreHelper.toNaiveISO(moved, timeZone: kiritimati)
+            #expect(start.prefix(10) != EKEventStoreHelper.toNaiveISO(moved, timeZone: Google.zone).prefix(10))
+            let said = try await Self.run(.edit, f, chat: f.chat, event: Self.series, edit: [
+                "start_iso": .string(start), "timezone": .string(kiritimati.identifier), "which_ones": .string("every_one"),
+            ])
+            #expect(said.contains(CalendarSeriesScope.otherDateInNamedZone(kiritimati, own: Google.zone)), "\(said)")
+            #expect(!f.server.sent.contains { $0.tool == "update_event" }, "\(f.server.sent)")
+        }
+    }
+
     @Test("\"Don't allow\" changes nothing, and Google hears it once", arguments: Tool.changes)
     func refused(_ tool: Tool) async throws {
         try await Self.with("deny-\(tool)", asks: true) { f in

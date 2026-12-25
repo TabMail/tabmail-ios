@@ -47,6 +47,10 @@ add-on's `routeSeriesTimeChange`, done in `CalendarSeriesScope.route`:
   (`movedToFirst`), and the edit is written as "all" with the series' id and no `recurrence_id`.
   The card shows that occurrence, at the time it has now, and the new time on its date (#2195); it used to
   show the series' first one. The zone the days are counted in: memory 147, "The event's own time zone".
+  An occurrence moved on its own can't be named for this (`refuseMovedOccurrence`, before the card): it would not
+  get the time the card shows on its date (CalDAV leaves it, Google and Outlook put it back at its place). The answer
+  gives the series' own place for it and says to name another, or to tell the user when none can be listed. A new
+  end alone is still taken from one: it keeps its start and gets the new length. A row queued earlier is written as before.
 - Named from a later occurrence, a new date changes that occurrence and the ones after it
   (`this_and_following` at its current start, through the existing split). The earlier ones stay.
 - With no occurrence named and the new start (or, for an end-only edit, the new end) on another date

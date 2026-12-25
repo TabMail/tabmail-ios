@@ -84,17 +84,6 @@ struct RecurrenceDayShiftTests {
                 == "RRULE:FREQ=YEARLY;BYMONTH=\(month % 12 + 1);BYMONTHDAY=\(across.to.day)")
     }
 
-    @Test("only a rule that counts days or weeks, naming no days but weekdays, goes to another date with every meeting")
-    func rulesThatTurnWithTheirDate() {
-        for rule in ["RRULE:FREQ=DAILY", "FREQ=WEEKLY", "RRULE:FREQ=WEEKLY;INTERVAL=2;BYDAY=MO,WE;WKST=MO", "rrule:freq=weekly;byday=fr;count=5"] {
-            #expect(RecurrenceDayShift.turnsWithItsDate(rule), "\(rule)")
-        }
-        for rule in ["RRULE:FREQ=MONTHLY", "FREQ=YEARLY", "RRULE:FREQ=MONTHLY;BYDAY=1MO", "RRULE:FREQ=MONTHLY;BYMONTHDAY=30",
-                     "RRULE:FREQ=DAILY;BYMONTH=7", "RRULE:FREQ=WEEKLY;BYDAY=MO,TU;BYSETPOS=1"] {
-            #expect(!RecurrenceDayShift.turnsWithItsDate(rule), "\(rule)")
-        }
-    }
-
     @Test("a day named by its position keeps the whole rule: the moved start is one extra occurrence")
     func positionalRuleIsKept() throws {
         for rule in ["RRULE:FREQ=MONTHLY;BYDAY=2TU", "RRULE:FREQ=MONTHLY;BYDAY=-1FR", "RRULE:FREQ=MONTHLY;BYDAY=MO,TU;BYSETPOS=1",

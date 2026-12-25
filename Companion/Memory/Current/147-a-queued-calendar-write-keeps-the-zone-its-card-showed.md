@@ -76,15 +76,19 @@ of a series shifted for everybody else when clocks changed.
   stamp (`keepsOwnZone` nil).
 - Outlook's own zone of one event or one occurrence is `originalStartTimeZone` / `originalEndTimeZone`, "the time zone
   that was set when the event was created" (Graph's event resource, no exception given for an occurrence; not measured
-  on one). Missing, or `tzone://Microsoft/Custom`: written as before.
+  on one, and neither is whether it follows a later change of the zone). Missing, or `tzone://Microsoft/Custom`:
+  written as before.
+- Google's assistant connection takes one time zone for an edit, so an end stored in a zone of its own takes the start's.
 - A whole series: the time asked stands on the date of the meeting named. `movedToFirst` counts the calendar
   days back in the zone the series will be stored in, so the first meeting's moment can differ from the asked
-  time by an hour when clocks changed in between. `dayMove` reads the new start's date there too: a series put
-  in a zone where it falls on another day has its weekday turned, one that keeps its zone does not. A time near
-  midnight can then land on another date than the first meeting's in the series' own zone, which the queue refuses:
-  `routeEvery` refuses it before the card (`otherDateInNamedZone`), and it works with no zone named. `dayMove` refuses
-  the same way a series that does not count days or weeks (`RecurrenceDayShift.turnsWithItsDate`) and is on another
-  date in the zone named: "the first Monday" or "the 30th" there are other days than its meetings'.
+  time by an hour when clocks changed in between.
+- A series is never put in a zone where it is on another date, whatever its rule: `dayMove` refuses it before the
+  card (`otherDateInNamedZone`; also a time near midnight that a clock change puts on another date in the series'
+  own zone). Turning the weekdays with the zone was tried and dropped: "the first Monday" and "the 30th" are other
+  days there, a rule ending at its last meeting's start (`UNTIL`) lost that meeting, and Google's assistant connection
+  can't write a rule. The answer says to leave `timezone` out, which gives the same time in the series' own zone, and
+  to tell the user that the series stays in that zone, so its time in the other one shifts when only one of them
+  changes its clocks.
 - The card's note about resetting changed meetings is judged on the edit as written (`writeInput`), never on the
   times in the phone's zone: on Google another zone is a new start.
 

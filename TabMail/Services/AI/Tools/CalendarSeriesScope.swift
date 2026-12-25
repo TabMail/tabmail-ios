@@ -298,13 +298,6 @@ enum CalendarSeriesScope {
             guard let moved = movedToFirst(args, from: now, to: first, series: series, zone: zone) else {
                 return fromHere()
             }
-            // Put in another zone, a time near midnight can land on another date than the first
-            // occurrence's when the clocks change in between. The queue's pass refuses that, so it is
-            // refused here, before the card.
-            if let start = CalendarToolHelpers.stringArgOpt(moved, "start_iso"), let own = series.seriesZone,
-               !sameDate(start, as: first, series: series, zone: zone) {
-                throw CalendarProviderError.notSupported(otherDateInNamedZone(own: own))
-            }
             written = moved
         }
         written["edit_scope"] = .string("all")
@@ -402,10 +395,26 @@ enum CalendarSeriesScope {
     static let unreadableSeriesZone =
         "This series' time zone isn't one TabMail can read, so its time can't be changed for the whole series."
 
-    /// Why a new time in a named zone is refused when the series can't be put in that zone on its own
-    /// dates (`routeEvery`, `dayMove`). Left in its own zone it can have the same time.
-    static func otherDateInNamedZone(own: TimeZone) -> String {
-        "put in the time zone named, this repeating event would be on other dates; to give it this time in its own time zone (\(own.identifier)), leave out timezone and pass start_iso and end_iso in the user's own time zone"
+    /// Why a new time in a zone named is refused when the series would be on other dates there
+    /// (`dayMove`). Left in its own zone it can have the same time.
+    static func otherDateInNamedZone(_ named: TimeZone, own: TimeZone) -> String {
+        "put in the time zone \(named.identifier), this repeating event would be on other dates; to give it this time in its own time zone, leave out timezone and pass start_iso and end_iso in the user's own time zone, and tell the user that the series stays in \(own.identifier) time, so its time in \(named.identifier) shifts whenever the clocks change in only one of the two"
+    }
+
+    /// Why a new start for every occurrence is refused when it names one that was moved on its own
+    /// (`refuseMovedOccurrence`). `place` is where the series puts that one, as the listing shows a start.
+    static func namesMovedOccurrence(place: String) -> String {
+        "the occurrence named was moved on its own before (the series has it at \(place)), so a new time for every occurrence can't be named from it; name one that is at the series' usual time: its event_id, its start_iso as recurrence_id, and start_iso and end_iso on its own date. If none you can list is, don't try the others: tell the user that every meeting you can see was moved on its own, so the time of the series can't be changed here. For a new length only, leave out start_iso"
+    }
+
+    /// Refuses, before the card, a new start for every occurrence named at one that was moved on its
+    /// own: the card would show that one at a time it does not get. CalDAV leaves it where it is, and
+    /// Google and Outlook put it back at its place in the series. A new end alone is a length from
+    /// where it starts, which it gets as the others do (#718).
+    static func refuseMovedOccurrence(_ args: [String: JSONValue], scope: String, named: Named, zone: TimeZone) throws {
+        guard scope == "all", CalendarToolHelpers.stringArgOpt(args, "start_iso") != nil,
+              let occurrence = named.occurrence, RecurrenceOccurrenceResolver.wasMoved(occurrence) else { return }
+        throw CalendarProviderError.notSupported(namesMovedOccurrence(place: shown(try slotPlace(occurrence), zone: zone)))
     }
 
     /// What the assistant is told when an edit of every occurrence gives a new date but names no
@@ -438,11 +447,8 @@ enum CalendarSeriesScope {
     ///
     /// Throws `notSupported`, with nothing written: when the dates can't be told (a timed series
     /// whose zone is not known), when the rule names its days in a way a move can't carry
-    /// (`RecurrenceDayShift.shifted`), and when the edit puts the series in a zone where its rule
-    /// would name other days (`RecurrenceDayShift.turnsWithItsDate`).
-    ///
-    /// The new start's date is read in the zone it is stored in (`dates`), where the turned rule
-    /// repeats: a series put in another zone can start on another day there with its time unchanged.
+    /// (`RecurrenceDayShift.shifted`), and when the edit puts the series in a zone where it would be
+    /// on other dates, whatever its rule (`otherDateInNamedZone`).
     ///
     /// Called before the confirmation card (`CalendarEventEditTool`) and again before the write
     /// (`AccountManagerCalendarQueue`), on every provider, with what `read` returns and the edit as
@@ -455,15 +461,15 @@ enum CalendarSeriesScope {
               !givesRule(args) else { return nil }
         // Both scopes read the series (`usesSeries`); one not read is refused, never passed.
         let series = try named.readSeries()
-        let rules = (series.recurrence ?? []).filter { $0.uppercased().hasPrefix("RRULE:") }
-        let stored = CalendarToolHelpers.keepsOwnZone(args) == false ? zone : nil
-        // Put in a zone where it is on another date, only a series that counts days or weeks goes on
-        // there on its own meetings; "the first Monday" or "the 30th" there are other days.
-        if scope == "all", stored != nil, let own = series.seriesZone, let first = place(series.start),
-           let dates = dates(of: start, and: first, series: series, zone: zone, storedIn: stored), dates.given != dates.place,
-           !rules.allSatisfy(RecurrenceDayShift.turnsWithItsDate) {
-            throw CalendarProviderError.notSupported(otherDateInNamedZone(own: own))
+        // A series put in the zone named has to be on its own dates there. Its own zone is looked at
+        // too: with a clock change since the first occurrence, a time near midnight can leave the
+        // first one's date there, which the queue's pass refuses (`route`).
+        if CalendarToolHelpers.keepsOwnZone(args) == false, let own = series.seriesZone,
+           case .instant(let first)? = place(series.start), let new = instant(start, zone: zone),
+           [zone, own].contains(where: { EKEventStoreHelper.dayKey(new, timeZone: $0) != EKEventStoreHelper.dayKey(first, timeZone: own) }) {
+            throw CalendarProviderError.notSupported(otherDateInNamedZone(zone, own: own))
         }
+        let rules = (series.recurrence ?? []).filter { $0.uppercased().hasPrefix("RRULE:") }
         guard rules.contains(where: RecurrenceDayShift.namesDays) else { return nil }
         // Whether the date changes is judged on where the occurrence is now; how far the days turn,
         // from its place in the series (its scheduled slot), the frame the new part's rule repeats
@@ -481,9 +487,9 @@ enum CalendarSeriesScope {
         }
         let unknownZone = CalendarProviderError.notSupported(
             "this repeating event repeats on named days, and it can't be told whether the new start (\(start)) keeps its date, as its own time zone is not known; change just that date (which_ones 'one' with recurrence_id)")
-        guard let now, let current = dates(of: start, and: now, series: series, zone: zone, storedIn: stored) else { throw unknownZone }
+        guard let now, let current = dates(of: start, and: now, series: series, zone: zone) else { throw unknownZone }
         guard current.given != current.place else { return nil }
-        guard let slot, let dates = dates(of: start, and: slot, series: series, zone: zone, storedIn: stored),
+        guard let slot, let dates = dates(of: start, and: slot, series: series, zone: zone),
               let fromDay = RecurrenceTail.Day(iso: dates.place),
               let toDay = RecurrenceTail.Day(iso: dates.given) else { throw unknownZone }
         let move = RecurrenceDayShift.Move(from: fromDay, to: toDay)
@@ -634,17 +640,16 @@ enum CalendarSeriesScope {
         return EKEventStoreHelper.toNaiveISO(instant, timeZone: zone)
     }
 
-    /// The date of `place` and of `given` (a naive start, read in `zone`) in the series' own zone,
-    /// `given`'s in `storedIn` when the edit puts the series in that one.
+    /// The date of `place` and of `given` (a naive start, read in `zone`) in the series' own zone.
     /// Nil when they can't be told: a timed series whose zone is not known, or a start that can't be
     /// read.
-    private static func dates(of given: String, and place: Place, series: GCalEvent, zone: TimeZone, storedIn: TimeZone? = nil)
+    private static func dates(of given: String, and place: Place, series: GCalEvent, zone: TimeZone)
         -> (place: String, given: String)? {
         switch place {
         case .date(let date): return (date, String(given.prefix(10)))
         case .instant(let at):
             guard let own = series.seriesZone, let new = instant(given, zone: zone) else { return nil }
-            return (EKEventStoreHelper.dayKey(at, timeZone: own), EKEventStoreHelper.dayKey(new, timeZone: storedIn ?? own))
+            return (EKEventStoreHelper.dayKey(at, timeZone: own), EKEventStoreHelper.dayKey(new, timeZone: own))
         }
     }
 

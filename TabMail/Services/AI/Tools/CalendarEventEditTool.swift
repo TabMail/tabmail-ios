@@ -319,6 +319,7 @@ struct CalendarEventEditTool: AgentTool, Sendable {
                 return await CalendarSeriesRefusal.repeatPattern.refuse(
                     tool: name, eventId: compoundId, provider: provider, invocation: invocation)
             }
+            try CalendarSeriesScope.refuseMovedOccurrence(arguments, scope: resolvedScope, named: named, zone: ridZone)
             let routed = try CalendarSeriesScope.route(arguments, scope: resolvedScope, named: named, zone: tz, recurrenceIdZone: ridZone)
             // No answer to `which_ones` that gets here means from one date on. `route` still falls
             // back to it when it can't carry the new time over to the series' first occurrence, an
@@ -622,7 +623,7 @@ struct CalendarEventEditTool: AgentTool, Sendable {
             title: currentTitle,
             startDate: cardStart ?? Date(),
             endDate: cardEnd ?? Date(),
-            isAllDay: (namedByMove ?? shown).isAllDay,
+            isAllDay: shown.isAllDay,
             changes: changes,
             attendees: [],
             timeZoneId: tz.identifier,
