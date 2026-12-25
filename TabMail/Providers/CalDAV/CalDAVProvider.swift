@@ -271,7 +271,7 @@ actor CalDAVProvider: CalendarProvider {
             events = Array(events.prefix(maxResults))
         }
 
-        BackgroundSyncLogger.logDebug("[CalDAV] listEvents: \(events.count) events from \(calendarId)")
+        BackgroundSyncLogger.logDebug("[CalDAV] listEvents: \(events.count) events")
         return events
     }
 
@@ -1429,7 +1429,7 @@ actor CalDAVProvider: CalendarProvider {
     /// RECURRENCE-ID and holds no dates or rule, so it has nothing to move.
     ///
     /// `zones` is the zone context of the stored resource the write started from. Throws the
-    /// zone-naming refusal when a start or end has to be worked out in a zone TabMail does not
+    /// zone refusal when a start or end has to be worked out in a zone TabMail does not
     /// recognize.
     ///
     /// A patch whose start or end is of the other kind than the stored event's
@@ -1748,7 +1748,7 @@ actor CalDAVProvider: CalendarProvider {
         guard let zone = CalendarTimeZoneResolver.zone(named: tzid, in: .none),
               let block = VTimeZoneBuilder.vtimezone(for: zone) else {
             throw CalendarProviderError.notSupported(
-                "The time zone \(tzid) can't be written to this calendar. Nothing was changed.")
+                "The event's time zone can't be written to this calendar. Nothing was changed.")
         }
         let physical = physicalICSLines(ics)
         guard let at = physical.firstIndex(where: { isMarker($0, "BEGIN:VEVENT") }) else { return ics }
@@ -1884,7 +1884,7 @@ actor CalDAVProvider: CalendarProvider {
 
     /// Build a DTSTART / DTEND line for the merge path, re-using the master's
     /// existing value type so the line we substitute in keeps the same form
-    /// (all-day / zoned / utc / floating). Throws the zone-naming refusal when the zone the line is
+    /// (all-day / zoned / utc / floating). Throws the zone refusal when the zone the line is
     /// written in is one TabMail does not recognize: its wall clock could not be worked out.
     private static func formatDTLine(
         name: String, patch: GCalEventInput, isStart: Bool, kind: MasterDTStartKind, zones: CalendarTimeZoneContext
@@ -1969,7 +1969,7 @@ actor CalDAVProvider: CalendarProvider {
     ///
     /// Returns nil when the value cannot be re-expressed; callers MUST fail closed
     /// rather than fall back to the raw digits, which is the pre-fix behaviour and
-    /// the defect itself. Throws the zone-naming refusal (`zoneRefusal`) when the master's TZID
+    /// the defect itself. Throws the zone refusal (`zoneRefusal`) when the master's TZID
     /// is a zone TabMail does not recognize; `zones` is the master resource's zone context.
     static func recurrenceIdInMasterFrame(
         _ recurrenceId: String,
@@ -2092,7 +2092,7 @@ actor CalDAVProvider: CalendarProvider {
     /// `ICSParser.addDuration`, the tree's existing ISO-8601 duration parser,
     /// rather than adding a second grammar.
     ///
-    /// `zones` is the resource's zone context. Throws the zone-naming refusal when a
+    /// `zones` is the resource's zone context. Throws the zone refusal when a
     /// start or end is in a zone TabMail does not recognize.
     static func extractMasterDuration(from ics: String, zones: CalendarTimeZoneContext) throws -> TimeInterval? {
         var startDate: Date?
@@ -2138,7 +2138,7 @@ actor CalDAVProvider: CalendarProvider {
     /// all-day (`DTSTART;VALUE=DATE:20260520` or `DTSTART:20260520`).
     /// Returns nil on any parse failure so callers can decide how to handle it.
     /// `zones` is the zone context of the resource the line is in (`.none` for a
-    /// line from no resource). Throws the zone-naming refusal for a TZID TabMail
+    /// line from no resource). Throws the zone refusal for a TZID TabMail
     /// does not recognize.
     static func parseICSDateTime(_ line: String, zones: CalendarTimeZoneContext) throws -> Date? {
         guard let colonIdx = line.firstIndex(of: ":") else { return nil }
@@ -2198,12 +2198,12 @@ actor CalDAVProvider: CalendarProvider {
     /// The zone a TZID names in a CalDAV resource whose zone context is `zones`,
     /// through `CalendarTimeZoneResolver`. Every CalDAV write that needs a stored
     /// zone reads it here, so a zone TabMail does not recognize is refused the same
-    /// way on each: nothing is written, and the message names the zone and says what
-    /// was not done (`refusal`).
+    /// way on each: nothing is written, and the message says what was not done
+    /// (`refusal`).
     static func zone(forTZID tzid: String, zones: CalendarTimeZoneContext, refusal: ZoneRefusal = .change) throws -> TimeZone {
         guard let zone = CalendarTimeZoneResolver.zone(named: tzid, in: zones) else {
-            BackgroundSyncLogger.logDebug("[CalDAV] unrecognized TZID '\(tzid)' — refusing to guess")
-            throw CalendarProviderError.unrecognizedTimeZone(tzid, consequence: refusal.consequence, remedy: refusal.remedy)
+            BackgroundSyncLogger.logDebug("[CalDAV] unrecognized TZID — refusing to guess")
+            throw CalendarProviderError.unrecognizedTimeZone(consequence: refusal.consequence, remedy: refusal.remedy)
         }
         return zone
     }

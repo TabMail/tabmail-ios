@@ -118,9 +118,9 @@ extension IMAPMissingByUIDTests {
         }
     }
 
-    @Test("An owed listing whose loads the apply skips as an over-age read completes unclean: the mark stays")
+    @Test("An owed listing whose loads the apply skips as an over-age read writes nothing: the next slice reads the same ranges and settles the mark")
     @MainActor
-    func overAgeSkippedLoadsDoNotSettle() async throws {
+    func overAgeSkippedLoadsAreReadAgain() async throws {
         let server = Array(1...20) + Array(1001...1060)
         try await Self.withWorld("owed-over-age", server: server, local: server) { w in
             try await w.dropLocal([12])
@@ -130,23 +130,16 @@ extension IMAPMissingByUIDTests {
             let result = try #require(read.results.first)
             #expect(result.completedListing?.clean == true && result.loaded.contains { $0.id == "12" },
                     "setup: a clean completed listing that loaded the missing message")
+            let stateBefore = try w.folder().catchUpState
             let overAge = CatchUpWallClock.now().addingTimeInterval(-SyncConfig.catchUpCompletionLogRetentionSeconds - 60)
             _ = await w.engine.applyCatchUpResult(
                 result, windowMode: .uid, readStartedAt: overAge, selfHealOwedAtRead: read.owedAtRead)
             #expect(!(try w.held()).contains(12), "setup: the over-age read's load was skipped")
             #expect((try w.changeState()).selfHealDue, "#1062: a listing whose loads were skipped does not settle the mark")
-            let state = try #require(try w.catchUpState(), "#1062: the stored catch-up state still decodes")
-            #expect(state.listing == nil && state.completionStamp != nil, "#1062: the completion is kept, not replaced")
-            // The completion already made this listing unclean: no record of
-            // the skipped loads is left for the next listing, which would then
-            // complete unclean too and never settle the mark.
-            #expect(state.skippedLoads == nil, "#1062: a completed listing leaves no skipped-loads record for the next listing")
-            let clock = CatchUpTestClock()
-            clock.advance(by: Self.pastTheHold)
-            let start = w.server.recordedCommands().count
-            await w.slice(clock: clock)
-            #expect(Self.listingRanges(w.server.recordedCommands().dropFirst(start)).isEmpty,
-                    "#1062: no relisting from scratch before the daily check")
+            #expect(try w.folder().catchUpState == stateBefore, "nothing is written: the listing stays where it was")
+            await w.slice(clock: CatchUpTestClock())
+            #expect((try w.held()).contains(12), "the next slice loads it")
+            #expect(!(try w.changeState()).selfHealDue, "a clean listing settles the mark")
         }
     }
 
@@ -162,7 +155,6 @@ extension IMAPMissingByUIDTests {
             let overAge = CatchUpWallClock.now().addingTimeInterval(-SyncConfig.catchUpCompletionLogRetentionSeconds - 60)
             _ = await w.engine.applyCatchUpResult(
                 result, windowMode: .uid, readStartedAt: overAge, selfHealOwedAtRead: read.owedAtRead)
-            #expect(try w.catchUpState()?.skippedLoads == nil, "#1062: nothing was dropped, nothing is marked")
             let clock = CatchUpTestClock()
             for _ in 0..<10 where try w.catchUpState()?.listing != nil { await w.slice(clock: clock) }
             #expect(try w.catchUpState()?.listing == nil, "setup: a later slice completed the listing")
@@ -170,7 +162,7 @@ extension IMAPMissingByUIDTests {
         }
     }
 
-    @Test("The over-age latch flips during the insert: the loads still to come are dropped and the listing is unclean")
+    @Test("The over-age latch flips during the insert: the loads still to come are dropped and the mark stays")
     @MainActor
     func overAgeLatchFlipsMidInsert() async throws {
         let server = Array(1...20) + Array(1001...1060)
@@ -194,11 +186,11 @@ extension IMAPMissingByUIDTests {
             _ = await w.engine.applyCatchUpResult(
                 result, windowMode: .uid, readStartedAt: readStartedAt, selfHealOwedAtRead: read.owedAtRead)
             #expect(!(try w.held()).contains(12), "#1062: the latch set in the insert chunk drops the load")
-            #expect((try w.changeState()).selfHealDue, "#1062: the dropped load makes the listing unclean")
+            #expect((try w.changeState()).selfHealDue, "#1062: a dropped load never settles the mark")
         }
     }
 
-    @Test("The over-age latch never flips back: a wall clock that is past the retention at the insert and then in time again (set back) still withholds the transaction's flag update")
+    @Test("The over-age latch never flips back: a wall clock that is past the retention at the insert and then in time again (set back) still writes nothing of the read")
     @MainActor
     func overAgeLatchNeverFlipsBack() async throws {
         let server = Array(1...20) + Array(1001...1060)
@@ -231,8 +223,8 @@ extension IMAPMissingByUIDTests {
             let held = try w.held()
             let owed = try w.changeState().selfHealDue
             #expect(!held.contains(12), "#1062: the insert chunk past the retention drops the load")
-            #expect(isRead == false, "#1062: once past the retention the read stays past it: the transaction withholds the flag update")
-            #expect(owed, "#1062: the dropped load keeps the listing unclean")
+            #expect(isRead == false, "#1062: once past the retention the read stays past it: the flag update is not written")
+            #expect(owed, "#1062: a dropped load never settles the mark")
         }
     }
 
@@ -278,7 +270,7 @@ extension IMAPMissingByUIDTests {
         }
     }
 
-    @Test("The latch sets between insert chunks: the first chunk lands, later ones are dropped, the listing is unclean")
+    @Test("The latch sets between insert chunks: the first chunk lands, later ones are dropped, and the next slice loads the rest")
     @MainActor
     func overAgeLatchFlipsBetweenChunks() async throws {
         let server = Array(1...260)
@@ -298,7 +290,10 @@ extension IMAPMissingByUIDTests {
             }
             let landed = Set(try w.held()).intersection(missing)
             #expect(landed.count == SyncConfig.backfillInsertChunkSize, "#1062: exactly the first chunk landed (\(landed.count))")
-            #expect((try w.changeState()).selfHealDue, "#1062: the dropped later chunk makes the listing unclean")
+            #expect((try w.changeState()).selfHealDue, "#1062: a dropped later chunk never settles the mark")
+            await w.slice(clock: CatchUpTestClock())
+            #expect(Set(try w.held()).isSuperset(of: missing), "the next slice loads the rest")
+            #expect(!(try w.changeState()).selfHealDue, "a clean listing settles the mark")
         }
     }
 
@@ -505,9 +500,9 @@ extension IMAPMissingByUIDTests {
         }
     }
 
-    @Test("A multi-slice owed listing: an earlier slice applied over-age, a later slice in time; the mark stays and the message loads at the daily check")
+    @Test("A multi-slice owed listing: a slice applied over-age writes nothing, and the next slice, in time, loads the message and settles the mark")
     @MainActor
-    func overAgeEarlierSliceKeepsTheListingUnclean() async throws {
+    func overAgeSliceIsReadAgain() async throws {
         let server = Array(1...20) + Array(1001...1060)
         try await Self.withWorld("owed-over-age-slice", server: server, local: server) { w in
             try await w.dropLocal([12])
@@ -517,25 +512,16 @@ extension IMAPMissingByUIDTests {
             let result = try #require(read.results.first)
             #expect(result.completedListing == nil && result.loaded.contains { $0.id == "12" },
                     "setup: a slice that loads the missing message and does not complete the listing")
+            let stateBefore = try w.folder().catchUpState
             let overAge = CatchUpWallClock.now().addingTimeInterval(-SyncConfig.catchUpCompletionLogRetentionSeconds - 60)
             _ = await w.engine.applyCatchUpResult(
                 result, windowMode: .uid, readStartedAt: overAge, selfHealOwedAtRead: read.owedAtRead)
             #expect(!(try w.held()).contains(12), "setup: the over-age apply skipped the load")
-            #expect(try w.catchUpState()?.skippedLoads == true, "#1062: the dropped load is recorded on the listing in progress")
-            let clock = CatchUpTestClock()
-            for _ in 0..<10 where try w.catchUpState()?.listing != nil { await w.slice(clock: clock) }
-            #expect(try w.catchUpState()?.listing == nil, "setup: a later in-time slice completed the listing")
-            #expect((try w.changeState()).selfHealDue, "#1062: skipped loads in an earlier slice keep the listing unclean")
-            #expect(try w.catchUpState()?.skippedLoads == nil, "#1062: completion clears the record for the next listing")
-            clock.advance(by: Self.pastTheNextCheck)
-            for _ in 0..<10 {
-                let loaded = try w.held().contains(12)
-                let listing = try w.catchUpState()?.listing
-                if loaded && listing == nil { break }
-                await w.slice(clock: clock)
-            }
-            #expect((try w.held()).contains(12), "#1062: the daily check lists and loads the message")
-            #expect(!(try w.changeState()).selfHealDue, "#1062: the next clean listing settles the mark")
+            #expect(try w.folder().catchUpState == stateBefore, "nothing is written: the listing stays where it was")
+            await w.slice(clock: CatchUpTestClock())
+            #expect(try w.catchUpState()?.listing == nil, "the next slice completes the listing")
+            #expect((try w.held()).contains(12), "the next slice loads the message")
+            #expect(!(try w.changeState()).selfHealDue, "a clean listing settles the mark")
         }
     }
 

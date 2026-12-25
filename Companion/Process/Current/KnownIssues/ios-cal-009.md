@@ -24,7 +24,8 @@
 > Clause (c)'s "an unrecognised TZID returns nil and the edit fails closed" is superseded in its
 > mechanism, not its outcome: `recurrenceIdInMasterFrame` now throws, and every write that needs
 > the instant of an unrecognised TZID (time edit, override, split, series start move, and the
-> assistant's `timezone` argument on create or edit) refuses with a message naming the zone. A
+> assistant's `timezone` argument on create or edit) refuses with a message naming the zone. (Since 2026-12-24 only the
+> zone the assistant gave is named, not one stored in the event: ADR-IOS-132, point 12.) A
 > write is never re-read in the device zone. Reads never refuse, unchanged. A title-only edit of
 > such an event still lands. Pinned by `CalDAVTimeZoneWireTests.unrecognizedZoneIsRefused`,
 > `CalDAVOccurrenceFrameTests.unknownMasterZoneFailsClosed` and `windowsMasterZoneIsRecognized`,

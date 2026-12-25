@@ -846,11 +846,12 @@ actor ExchangeCalendarProvider: CalendarProvider {
             .compactMap { $0 }.joined(separator: " ")
     }
 
-    /// What the user is told when Outlook refuses to attach the file `name` again to the
+    /// What the user is told when Outlook refuses to attach a file again to the
     /// occurrence on `date` because the event would be over the mailbox's size limit
-    /// (`ErrorMessageSizeExceeded`): every retry would be refused the same way.
-    nonisolated static func putBackTooLarge(_ name: String, on date: String) -> String {
-        "\(name) could not be put back on \(date): too large for Outlook."
+    /// (`ErrorMessageSizeExceeded`): every retry would be refused the same way. Without the file's
+    /// name: the assistant can get this sentence, and somebody else may have named the file.
+    nonisolated static func putBackTooLarge(on date: String) -> String {
+        "A file could not be put back on \(date): too large for Outlook."
     }
 
     /// Whether a put-back write's error fails for good, so a retry can't put the rest back: a
@@ -2219,7 +2220,7 @@ actor ExchangeCalendarProvider: CalendarProvider {
                 if DebugModeManager.isLoggingEnabled() {
                     BackgroundSyncLogger.logDebug("[ExchangeCalendar] put-back file refused as too large (\(status)) on \(targetId)")
                 }
-                outcome.tooLarge.append(Self.putBackTooLarge(entry.name, on: date))
+                outcome.tooLarge.append(Self.putBackTooLarge(on: date))
             }
         }
         if !lostEntries.isEmpty {
@@ -2791,7 +2792,7 @@ actor ExchangeCalendarProvider: CalendarProvider {
             throw CalendarProviderError.notSupported(refusal.noZone)
         }
         guard let zone = CalendarTimeZoneResolver.zone(named: zoneName, in: .none) else {
-            throw CalendarProviderError.unrecognizedTimeZone(zoneName, consequence: refusal.consequence, remedy: refusal.remedy)
+            throw CalendarProviderError.unrecognizedTimeZone(consequence: refusal.consequence, remedy: refusal.remedy)
         }
         return zone
     }
@@ -3179,7 +3180,7 @@ actor ExchangeCalendarProvider: CalendarProvider {
         var rangeZone: TimeZone?
         if allowRecurrence, patch.recurrence != nil, let storedZoneName {
             guard let zone = CalendarTimeZoneResolver.zone(named: storedZoneName, in: .none) else {
-                throw CalendarProviderError.unrecognizedTimeZone(storedZoneName, consequence: "it did not change the event")
+                throw CalendarProviderError.unrecognizedTimeZone(consequence: "it did not change the event")
             }
             rangeZone = zone
         }
@@ -3646,7 +3647,7 @@ actor ExchangeCalendarProvider: CalendarProvider {
             }
             guard let startZone = CalendarTimeZoneResolver.zone(named: start.timeZone ?? "UTC", in: .none) else {
                 throw CalendarProviderError.notSupported(
-                    "Microsoft Graph returned an occurrence of \(masterId) in an unrecognized timezone ('\(start.timeZone ?? "")') — refusing to edit an occurrence that may not be the one you named."
+                    "Microsoft Graph returned an occurrence of \(masterId) in an unrecognized timezone — refusing to edit an occurrence that may not be the one you named."
                 )
             }
             let fmt = FixedDateFormat.formatter("yyyy-MM-dd'T'HH:mm:ss", timeZone: startZone)

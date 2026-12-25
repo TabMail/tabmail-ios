@@ -440,7 +440,8 @@ extension SyncEngine {
                 headersDone: headersDone, isPaused: false,
                 totalEmails: totalEmails, ftsIndexed: ftsIndexed,
                 uidTotal: uidTotal, uidWalked: uidWalked,
-                pendingBodyCount: pendingBody
+                pendingBodyCount: pendingBody,
+                olderMailRepeatOwed: (folders ?? []).contains { CatchUpSchedule.repeatOwed(in: $0.catchUpState) }
             )
     }
 

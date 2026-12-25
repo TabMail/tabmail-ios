@@ -21,8 +21,9 @@ enum CalendarOpOutcome: Sendable {
     case success(newSeriesId: String? = nil, createdRealId: String? = nil)
     /// Permanently bad request (HTTP 4xx outside auth/quota, or notFound/scope).
     /// `reason` is a short string we surface to the LLM verbatim so it can
-    /// adjust the next call (e.g. fix a missing field).
-    case permanentFailure(reason: String)
+    /// adjust the next call (e.g. fix a missing field). It holds no title: others may have written that.
+    /// - `earlierTitle`: of the earlier event or change that is there after all, when that is the reason.
+    case permanentFailure(reason: String, earlierTitle: String? = nil)
     /// A part of the change is made and the queue makes the rest later
     /// (`PendingCalendarOperation.hasBegun`); also a row an older version queued.
     case stillQueued
@@ -31,6 +32,11 @@ enum CalendarOpOutcome: Sendable {
     case unknown(reason: String)
     /// We waited but the drain didn't reach this op in time.
     case timedOut
+    /// Nothing is changed yet: Google wants the user to confirm it first. The change goes on only as a new row,
+    /// with the answer (`CalendarSend.answer`).
+    case asks(GoogleAssistantConnection.OpenQuestion)
+    /// Nothing was changed: the user said no to Google's question, or gave no answer.
+    case declined
 }
 
 extension AccountManager {
@@ -317,12 +323,13 @@ extension AccountManager {
         _ op: PendingCalendarOperation,
         reason: String,
         kind: CalendarFailureKind,
-        createdRealId: String? = nil
+        createdRealId: String? = nil,
+        earlierTitle: String? = nil
     ) async {
         let retired = await retireCalendarOperation(op, reason: reason, kind: kind)
         let told = signalCalendarOpOutcome(
             opId: op.id,
-            outcome: retired ? Self.outcome(kind: kind, reason: reason, createdRealId: createdRealId) : .stillQueued)
+            outcome: retired ? Self.outcome(kind: kind, reason: reason, createdRealId: createdRealId, earlierTitle: earlierTitle) : .stillQueued)
         guard retired else { return }
         if told {
             await markCalendarFailureSeen(op.id)
@@ -448,19 +455,20 @@ extension AccountManager {
     /// `SplitRecord.argumentKey`, `SplitRecord.partNotFoundSinceKey` and
     /// `SeriesEditRecord.argumentKey` are the queue's own (`recordSplit`, `noteSplitPartNotFound`,
     /// `recordSeriesEdit`): a tool call that carries them has them removed here.
-    func queueCalendarOperations(_ ops: [PendingCalendarOperation]) async throws {
+    func queueCalendarOperations(_ ops: [PendingCalendarOperation], send: CalendarSend = .first) async throws {
+        let isUnasked = if case .unasked = send { true } else { false }
         let ops = ops.map { op in
             var op = op
-            op.markAsNew()
+            op.markAsNew(isUnasked: isUnasked)
             return op
         }
-        calendarOpsToSend.formUnion(ops.map(\.id))
+        for op in ops { calendarOpsToSend[op.id] = send }
         do {
             try await dbPool.write { db in
                 for op in ops { try PendingCalendarOperationQueries.addRow(db, op) }
             }
         } catch {
-            calendarOpsToSend.subtract(ops.map(\.id))
+            for op in ops { calendarOpsToSend[op.id] = nil }
             throw error
         }
         for op in ops {
@@ -545,14 +553,16 @@ extension AccountManager {
                 }
                 if failedAccounts.contains(currentOp.accountId) {
                     // A new change is not sent past one of its account that didn't go through.
-                    if calendarOpsToSend.remove(currentOp.id) != nil {
+                    if calendarOpsToSend.removeValue(forKey: currentOp.id) != nil {
                         await retireAndAnnounce(currentOp, reason: Self.earlierNotSettledReason, kind: .notSent)
                     }
                     continue
                 }
                 if currentOp.status == PendingStatus.inFlight.rawValue { continue }
 
-                guard let calProvider = calendarProviders[currentOp.accountId] else {
+                guard let calProvider = calendar(
+                    ofChangeTo: currentOp.accountId, neverWaits: currentOp.neverWaits, send: calendarOpsToSend[currentOp.id]
+                ) else {
                     BackgroundSyncLogger.logDebug("[CalendarQueue] No calendar provider for \(currentOp.accountId) — skipping")
                     continue
                 }
@@ -570,7 +580,7 @@ extension AccountManager {
                 }
 
                 let opType = currentOp.operationType
-                let sendsNow = calendarOpsToSend.remove(currentOp.id) != nil
+                let sendsNow = calendarOpsToSend.removeValue(forKey: currentOp.id) != nil
                 if currentOp.neverWaits, !currentOp.hasBegun, !currentOp.seriesWriteIsOpen {
                     if !sendsNow {
                         // An earlier attempt left open whether it was made, or the app was closed on it.
@@ -584,7 +594,8 @@ extension AccountManager {
                     }
                     if let earlier = foundThere.first(where: { Self.asksForTheSame(currentOp, as: $0) }) {
                         await retireAndAnnounce(
-                            currentOp, reason: Self.earlierIsThereReason(earlier, new: currentOp), kind: .notSent)
+                            currentOp, reason: Self.earlierIsThereReason(for: currentOp), kind: .notSent,
+                            earlierTitle: earlier.eventTitle)
                         executedAny = true
                         continue
                     }
@@ -593,6 +604,7 @@ extension AccountManager {
 
                 do {
                     let ids = try await executeCalendarOperation(currentOp, provider: calProvider)
+                    noteIfUnasked(currentOp)
                     if currentOp.waitReason != nil { waitReasonsChanged = true }
                     // Its tool has stopped waiting and said that it isn't known yet: the inbox says it was made.
                     if currentOp.neverWaits, calendarOpAwaiters[currentOp.id] == nil {
@@ -660,6 +672,14 @@ extension AccountManager {
                         opId: currentOp.id,
                         outcome: .success(newSeriesId: ids.newSeriesId, createdRealId: ids.createdRealId)
                     )
+                } catch let asks as GoogleAssistantCalendarProvider.GoogleAsks {
+                    executedAny = true
+                    if signalCalendarOpOutcome(opId: currentOp.id, outcome: .asks(asks.open)) {
+                        await deleteCalendarOp(currentOp.id)
+                    } else {
+                        // Its tool has stopped waiting and said that it isn't known yet, so nobody can ask the user.
+                        await retireAndAnnounce(currentOp, reason: CalendarFailureKind.notShown.userReason, kind: .notShown)
+                    }
                 } catch is SeriesEditRecord.NotShown {
                     await retireAndAnnounce(currentOp, reason: CalendarFailureKind.notShown.userReason, kind: .notShown)
                     executedAny = true
@@ -806,8 +826,8 @@ extension AccountManager {
                     // `BackgroundSyncLogger`, which is what `DebugLogView` renders
                     // (R16-10 — this sentence claimed that before it was true).
                     if Self.isCalendarBadRequestError(error) {
-                        BackgroundSyncLogger.logDebug("[CalendarQueue] Bad request for \(opType) (\(error)) — retiring (will not retry)")
-                        let reason = badRequestReason(error)
+                        BackgroundSyncLogger.logDebug("[CalendarQueue] Bad request for \(opType) (\(error.textFreeSummary)) — retiring (will not retry)")
+                        let reason = Self.badRequestReason(error)
                         await retireAndAnnounce(currentOp, reason: reason, kind: .refused)
                         executedAny = true
                         continue
@@ -845,7 +865,7 @@ extension AccountManager {
                     // 6 since #601 removed the `inconsistentState` arm (five arms).
                     // See `retireAndAnnounce`, which is now the single terminal
                     // announcement gate, and `retireCalendarOperation` beneath it.
-                    BackgroundSyncLogger.logDebug("[CalendarQueue] Failed \(opType): \(error) (age \(String(format: "%.1f", ageHours))h) — will retry")
+                    BackgroundSyncLogger.logDebug("[CalendarQueue] Failed \(opType): \(error.textFreeSummary) (age \(String(format: "%.1f", ageHours))h) — will retry")
                     // 🚨 R17b-B2 — RECORDED, NOT SWALLOWED. This was `try? await`
                     // until R17b: the requeue is a durable bookkeeping write and a
                     // silently-dropped failure leaves the row `inFlight`, where the
@@ -1767,10 +1787,10 @@ extension AccountManager {
         return false
     }
 
-    /// Best-effort extract of the server's reason string from a 4xx so the LLM
-    /// has something concrete to react to (e.g. "Missing end time"). Falls back
-    /// to a code-only summary when the body is empty or unparseable.
-    private func badRequestReason(_ error: Error) -> String {
+    /// Why a server refused a change for good, for the assistant and the card in the chat: the status, and Google's or
+    /// Microsoft's own word for it. Never the server's message: it can repeat parts of the event, which somebody
+    /// else may have written.
+    static func badRequestReason(_ error: Error) -> String {
         if case ExchangeCalendarError.invalidPathSegment(let context) = error {
             return "the stored \(context) cannot be expressed as a URL path segment, so this request can never be sent — the event id needs to be re-read from the server"
         }
@@ -1783,12 +1803,8 @@ extension AccountManager {
         if case ExchangeCalendarError.httpError(let code, let body) = error {
             return parseHttpReason(code: code, body: body, source: "Exchange Calendar")
         }
-        if case CalDAVError.httpError(let code, let body) = error {
-            let bodyStr = body.flatMap { String(data: $0, encoding: .utf8) }?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            if !bodyStr.isEmpty {
-                return "CalDAV HTTP \(code): \(bodyStr.prefix(300))"
-            }
-            // iCloud frequently returns 403 with an empty body. Surface a
+        if case CalDAVError.httpError(let code, _) = error {
+            // iCloud frequently refuses with a bare 403. Surface a
             // pointer at the common causes so the agent can suggest the right
             // remedy to the user instead of just "it failed."
             if code == 403 {
@@ -1799,22 +1815,14 @@ extension AccountManager {
         return "calendar API rejected the request: \(error)"
     }
 
-    private func parseHttpReason(code: Int, body: Data?, source: String) -> String {
-        guard let body, !body.isEmpty,
-              let json = try? JSONSerialization.jsonObject(with: body) as? [String: Any] else {
-            return "\(source) HTTP \(code)"
-        }
-        // Google: { "error": { "message": "...", "errors": [{ "message": "..." }] } }
-        if let err = json["error"] as? [String: Any] {
-            if let msg = err["message"] as? String, !msg.isEmpty {
-                return "\(source) HTTP \(code): \(msg)"
-            }
-            if let arr = err["errors"] as? [[String: Any]],
-               let first = arr.first?["message"] as? String, !first.isEmpty {
-                return "\(source) HTTP \(code): \(first)"
-            }
-        }
-        return "\(source) HTTP \(code)"
+    /// The status and the one word the server gives with it: Google's `reason` ("timeRangeEmpty"), Microsoft's
+    /// `code` ("ErrorInvalidRequest"). Anything but a single word of letters is left out.
+    private static func parseHttpReason(code: Int, body: Data?, source: String) -> String {
+        let json = body.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
+        let error = json?["error"] as? [String: Any]
+        let word = (error?["errors"] as? [[String: Any]])?.first?["reason"] as? String ?? error?["code"] as? String
+        guard let word, word.wholeMatch(of: /[A-Za-z]+/) != nil else { return "\(source) HTTP \(code)" }
+        return "\(source) HTTP \(code) (\(word))"
     }
 
 }

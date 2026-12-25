@@ -71,16 +71,16 @@ enum RecurrenceDayShift {
                 out.append("BYDAY=" + (try list.map { try weekday($0, by: move.days) }).joined(separator: ","))
             case "BYMONTHDAY":
                 out.append("BYMONTHDAY=" + (try list.map { day -> String in
-                    guard let day = Int(day) else { throw unmovable(part) }
+                    guard let day = Int(day) else { throw unmovable(key) }
                     return String(try monthDay(day, by: move.monthDays))
                 }).joined(separator: ","))
             case "BYMONTH":
                 out.append("BYMONTH=" + (try list.map { month -> String in
-                    guard let month = Int(month), (1...12).contains(month) else { throw unmovable(part) }
+                    guard let month = Int(month), (1...12).contains(month) else { throw unmovable(key) }
                     return String(self.month(month, by: move.months))
                 }).joined(separator: ","))
             case "BYYEARDAY", "BYWEEKNO":
-                throw unmovable(part)
+                throw unmovable(key)
             case "WKST" where turnsWeekStart:
                 continue
             default:
@@ -95,7 +95,7 @@ enum RecurrenceDayShift {
 
     /// A weekday code (`MO` … `SU`) turned by `days`.
     static func weekday(_ code: String, by days: Int) throws -> String {
-        guard let index = weekdayCodes.firstIndex(of: code.uppercased()) else { throw unmovable("BYDAY=\(code)") }
+        guard let index = weekdayCodes.firstIndex(of: code.uppercased()) else { throw unmovable("BYDAY") }
         let count = weekdayCodes.count
         return weekdayCodes[((index + days) % count + count) % count]
     }
@@ -123,6 +123,7 @@ enum RecurrenceDayShift {
         String(part.prefix { $0 != "=" }).trimmingCharacters(in: .whitespaces).uppercased()
     }
 
+    /// `part` never holds the text of a value: whoever sent the invitation may have written it.
     private static func unmovable(_ part: String) -> CalendarProviderError {
         .notSupported(
             "this repeating event repeats on days its rule names in a way a move to another day can't carry (\(part)); change just that date (which_ones 'one' with recurrence_id)")

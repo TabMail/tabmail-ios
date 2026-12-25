@@ -568,11 +568,22 @@ struct DestructiveCleanupReliabilityTests {
         await ChatFieldWords.shared.written()
         #expect(try await words() == [typed: "Typed before"], "control: the words are kept")
 
+        // The note that Google once didn't ask goes the same way.
+        AssistantAsksFirst.fromNowOn(.calendar, accountId: account.id)
+        // So does the number of its calls to Google.
+        for _ in 0..<GoogleAssistantCalls.limit { GoogleAssistantCalls(accountId: account.id).add(.calendar) }
+        defer {
+            AssistantAsksFirst.forget(accountId: snapshot.id)
+            GoogleAssistantCalls.forget(accountId: snapshot.id)
+        }
+
         // Refused (more saved files than warned of): the words stay, and the account's chats write again.
         await #expect(throws: AccountRemovalSavedFilesGrew(savedFiles: 1)) {
             try await AccountManager.shared.removeAccount(account, warnedSavedFiles: 0, warnedUnsentEmails: 0)
         }
         #expect(await MainActor.run { ChatFieldWords.shared.fill(for: typed).words } == "Typed before")
+        #expect(AssistantAsksFirst.holds(.calendar, accountId: account.id), "a refused removal keeps the note")
+        #expect(GoogleAssistantCalls(accountId: account.id).usedUpUntil(.calendar) != nil)
         await MainActor.run { ChatFieldWords.shared.apply(.put("Typed after the refusal"), to: after) }
         await ChatFieldWords.shared.written()
         #expect(try await words() == [typed: "Typed before", after: "Typed after the refusal"],
@@ -582,6 +593,8 @@ struct DestructiveCleanupReliabilityTests {
         try await AccountManager.shared.removeAccount(account, warnedSavedFiles: 1, warnedUnsentEmails: 0)
         #expect(try await pool.read { try Account.fetchCount($0) } == 0, "control: the removal committed")
         #expect(await MainActor.run { ChatFieldWords.shared.fill(for: typed).words } == "", "forgotten by the store")
+        #expect(!AssistantAsksFirst.holds(.calendar, accountId: account.id), "the note outlived its account")
+        #expect(GoogleAssistantCalls(accountId: account.id).usedUpUntil(.calendar) == nil, "the number outlived its account")
         await MainActor.run { ChatFieldWords.shared.apply(.put("Typed after the removal"), to: after) }
         await ChatFieldWords.shared.written()
         #expect(await MainActor.run { ChatFieldWords.shared.fill(for: after).words } == "")

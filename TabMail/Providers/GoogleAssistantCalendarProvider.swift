@@ -20,11 +20,11 @@ struct GoogleAssistantCalendarProvider: CalendarProvider {
 
     /// Gives the address Google has for the account. The user can edit the one in the app's settings, so it isn't that one.
     let address: @Sendable () async throws -> String
-    let connection: GoogleAssistantConnection
+    private(set) var connection: GoogleAssistantConnection
     /// Shows a question Google asks before a read.
-    let askAboutRead: GoogleAssistantConnection.Ask
+    private(set) var askAboutRead: GoogleAssistantConnection.Ask
 
-    private let known = Known()
+    private var known = Known()
     private var tapped: (open: GoogleAssistantConnection.OpenQuestion, choice: String)?
 
     init(address: @escaping @Sendable () async throws -> String, connection: GoogleAssistantConnection, askAboutRead: @escaping GoogleAssistantConnection.Ask) {
@@ -35,8 +35,31 @@ struct GoogleAssistantCalendarProvider: CalendarProvider {
 
     /// This calendar for one change: the one `open` asks about, sent with the choice the user tapped.
     func answering(_ open: GoogleAssistantConnection.OpenQuestion, choice: String) -> Self {
-        var provider = self
+        var provider = finishing()
         provider.tapped = (open, choice)
+        return provider
+    }
+
+    /// This calendar for something already under way (`GoogleAssistantConnection.finishing`).
+    func finishing() -> Self {
+        var provider = self
+        provider.connection = connection.finishing()
+        return provider
+    }
+
+    /// This calendar for one request of the assistant, whose chat `ask` shows questions in.
+    func asking(_ ask: @escaping GoogleAssistantConnection.Ask) -> Self {
+        var provider = self
+        provider.askAboutRead = ask
+        return provider
+    }
+
+    func withoutQuestions() -> any CalendarProvider { asking { _ in nil } }
+
+    /// This calendar without anything it learned from Google. What is still on its way to the old one stays there.
+    func anew() -> Self {
+        var provider = self
+        provider.known = Known()
         return provider
     }
 
@@ -45,7 +68,7 @@ struct GoogleAssistantCalendarProvider: CalendarProvider {
     // MARK: - Calendars
 
     /// What Google is asked for once: every call counts against the app's daily number at Google. In memory only,
-    /// shared by the copies `answering` makes.
+    /// shared by the copies `answering` and `asking` make.
     private final class Known: Sendable {
         let calendars = Mutex<[GCalCalendar]?>(nil)
         let address = Mutex<String?>(nil)
@@ -101,6 +124,13 @@ struct GoogleAssistantCalendarProvider: CalendarProvider {
     func forgetCalendars() { known.calendars.withLock { $0 = nil } }
 
     func primaryCalendarId() async throws -> String { Self.primary }
+
+    /// Whether `event` is the user's own, in their main calendar. Measured there: Google asks about every
+    /// delete. False when it can't be told.
+    func isOwnMeeting(_ event: GCalEvent, calendarId: String?) async -> Bool {
+        guard let own = try? await ownAddress(), event.organizer?.email?.lowercased() == own else { return false }
+        return [Self.primary, own].contains(calendarId?.lowercased())
+    }
 
     private static let primary = "primary"
     /// The most Google gives at once.
@@ -305,6 +335,63 @@ struct GoogleAssistantCalendarProvider: CalendarProvider {
         GoogleCalendarProvider.resetsChangedOccurrences(event, edit: edit)
     }
 
+    /// Google's own question about a new time of a whole series doesn't say that it resets the dates changed or
+    /// deleted one by one (measured), so the app's card does, with how many there are in the coming year. The line
+    /// stands without the number where it can't be told.
+    func resetNote(_ note: String, calendarId: String, seriesId: String, series: GCalEvent) async -> String {
+        let line = CalendarToolHelpers.exceptionsResetNote
+        guard let count = try? await datesOnTheirOwn(calendarId: calendarId, seriesId: seriesId, series: series) else { return line }
+        return "\(line) In the next 12 months: \(count)."
+    }
+
+    /// The dates of the coming year that the series' rule gives and the calendar doesn't show as the series has them.
+    private func datesOnTheirOwn(calendarId: String, seriesId: String, series: GCalEvent) async throws -> Int? {
+        let lines = series.recurrence ?? []
+        guard lines.count == 1, let rule = lines.first, rule.uppercased().hasPrefix("RRULE:"),
+              let zone = series.isAllDay ? .gmt : series.seriesZone else { return nil }
+        func day(_ date: Date) -> RecurrenceTail.Day? {
+            RecurrenceTail.Day(iso: FixedDateFormat.formatter("yyyy-MM-dd", timeZone: zone).string(from: date))
+        }
+        func day(_ time: GCalDateTime?) -> RecurrenceTail.Day? {
+            if let date = time?.date { return RecurrenceTail.Day(iso: date) }
+            return time?.dateTime.flatMap(Date.fromISO8601).flatMap(day)
+        }
+        let now = Date()
+        guard let first = day(series.start), let today = day(now) else { return nil }
+        let from = max(first, today)
+        var end = today.adding(days: Self.countedDays)
+        switch RecurrenceTail.lastDay(of: rule, seriesStart: first, zone: zone) {
+        case .day(let last): end = min(end, last.adding(days: 1))
+        case .none: break
+        case .unreadable: return nil
+        }
+        guard from < end else { return 0 }
+        guard let before = RecurrenceTail.occurrences(of: rule, seriesStart: first, before: from),
+              let through = RecurrenceTail.occurrences(of: rule, seriesStart: first, before: end) else { return nil }
+        let margin: TimeInterval = 2 * 86_400
+        let listed = try await events(
+            in: calendarId, from: now.addingTimeInterval(-margin),
+            to: now.addingTimeInterval(Double(Self.countedDays) * 86_400 + margin), onlyDefault: false, limit: Self.mostCounted
+        ).items.map(\.event)
+        guard listed.count < Self.mostCounted else { return nil }
+        let asInSeries = listed.filter { event in
+            guard event.recurringEventId == seriesId, let place = day(event.originalStartTime) else { return false }
+            return place >= from && place < end && !RecurrenceOccurrenceResolver.wasMoved(event)
+                && event.summary == series.summary && event.location == series.location
+                && event.description == series.description && Self.length(event) == Self.length(series)
+        }
+        return max(0, through - before - asInSeries.count)
+    }
+
+    private static func length(_ event: GCalEvent) -> TimeInterval? {
+        guard let start = event.startDate, let end = event.endDate else { return nil }
+        return end.timeIntervalSince(start)
+    }
+
+    private static let countedDays = 365
+    /// Four of Google's pages: in a fuller calendar the card gives no number.
+    private static let mostCounted = 4 * pageSize
+
     // MARK: - Calls
 
     private func read(_ tool: GoogleAssistantConnection.Tool, _ arguments: [String: JSONValue]) async throws -> GoogleAssistantConnection.Completed {
@@ -369,7 +456,7 @@ struct GoogleAssistantCalendarProvider: CalendarProvider {
         let name = event.startTimeZone ?? event.endTimeZone
         let known = name.map { CalendarTimeZoneResolver.zone(named: $0, in: .none) } ?? .current
         guard let zone = known else {
-            throw CalendarProviderError.unrecognizedTimeZone(name ?? "", consequence: "it did not change the event")
+            throw CalendarProviderError.unrecognizedTimeZone(consequence: "it did not change the event")
         }
         return ["allDay": .bool(false), "startTime": .string(localTime(start, in: zone)), "endTime": .string(localTime(end, in: zone)),
                 "timeZone": .string(zone.identifier)]

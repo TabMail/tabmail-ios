@@ -22,11 +22,13 @@ extension AccountManager {
 
     /// Queue `ops`, which the user has just confirmed, and wait for how each ends, in their order.
     /// Without a connection nothing is written.
-    func makeCalendarChanges(_ ops: [PendingCalendarOperation], timeoutSeconds: Double) async throws -> [CalendarOpOutcome] {
+    func makeCalendarChanges(
+        _ ops: [PendingCalendarOperation], timeoutSeconds: Double, send: CalendarSend = .first
+    ) async throws -> [CalendarOpOutcome] {
         guard NetworkMonitor.checkConnected() else {
             return ops.map { _ in .permanentFailure(reason: Self.notConnectedReason) }
         }
-        try await queueCalendarOperations(ops)
+        try await queueCalendarOperations(ops, send: send)
         return await withTaskGroup(of: (Int, CalendarOpOutcome).self) { group in
             for (index, op) in ops.enumerated() {
                 group.addTask {
@@ -43,7 +45,7 @@ extension AccountManager {
 
     /// How `op` stands when its tool stops waiting. One that was not sent yet is withdrawn.
     private func outcomeAfterWait(_ op: PendingCalendarOperation) async -> CalendarOpOutcome {
-        if calendarOpsToSend.remove(op.id) != nil {
+        if calendarOpsToSend.removeValue(forKey: op.id) != nil {
             await deleteCalendarOp(op.id)
             return .permanentFailure(reason: NetworkMonitor.checkConnected() ? Self.noAnswerReason : Self.notConnectedReason)
         }
@@ -56,17 +58,18 @@ extension AccountManager {
             return Self.outcome(kind: kind, reason: row.failureReason ?? kind.userReason, createdRealId: nil)
         }
         let isMade = row?.failureKind == .made
-        guard let provider = calendarProviders[op.accountId] else { return .unknown(reason: Self.cantTellReason) }
+        guard let provider = calendar(ofChangeTo: op.accountId, neverWaits: true) else { return .unknown(reason: Self.cantTellReason) }
         do {
             let reading = try await readCalendarChange(op, provider: provider)
             guard reading.isThere || isMade else { return .unknown(reason: Self.notShownYetReason) }
             // The write may have landed since the row was read: its record is needed for the put-back.
             if let row = await storedRow(op.id), let open = Self.unfinished(row) { return open }
+            if let row { noteIfUnasked(row) }
             await deleteCalendarOp(op.id)
             await LateCalendarFailureStore.shared.reload()
             return .success(createdRealId: reading.createdRealId)
         } catch {
-            BackgroundSyncLogger.logDebug("[CalendarQueue] Could not read \(op.operationType) \(op.id) back: \(error)")
+            BackgroundSyncLogger.logDebug("[CalendarQueue] Could not read \(op.operationType) \(op.id) back: \(error.textFreeSummary)")
             return .unknown(reason: Self.cantTellReason)
         }
     }
@@ -84,15 +87,17 @@ extension AccountManager {
     }
 
     /// What a waiting tool hears when the queue ends an operation as `kind`.
-    static func outcome(kind: CalendarFailureKind, reason: String, createdRealId: String?) -> CalendarOpOutcome {
+    static func outcome(
+        kind: CalendarFailureKind, reason: String, createdRealId: String?, earlierTitle: String? = nil
+    ) -> CalendarOpOutcome {
         switch kind {
         case .made: return .success(createdRealId: createdRealId)
-        case .notShown: return .unknown(reason: reason)
-        default: return .permanentFailure(reason: reason)
+        case .notShown, .unclear: return .unknown(reason: reason)
+        default: return .permanentFailure(reason: reason, earlierTitle: earlierTitle)
         }
     }
 
-    private func deleteCalendarOp(_ id: String) async {
+    func deleteCalendarOp(_ id: String) async {
         do {
             try await retryWrite(dbPool, label: "CalendarQueue") { db in
                 try PendingCalendarOperationQueries.deleteRow(db, id: id)
@@ -111,10 +116,16 @@ extension AccountManager {
         do {
             let reading = try await readCalendarChange(op, provider: provider)
             let kind: CalendarFailureKind = reading.isThere ? .made : .notShown
+            if reading.isThere { noteIfUnasked(op) }
             await retireAndAnnounce(op, reason: kind.userReason, kind: kind, createdRealId: reading.createdRealId)
             return reading.isThere
         } catch {
-            BackgroundSyncLogger.logDebug("[CalendarQueue] Could not read \(op.operationType) \(op.id) back: \(error)")
+            BackgroundSyncLogger.logDebug("[CalendarQueue] Could not read \(op.operationType) \(op.id) back: \(error.textFreeSummary)")
+            // The account's later changes wait for this one, so a reading that won't ever succeed ends it.
+            if op.retryCount > 0, (error as? GoogleAssistantError)?.isLasting == true {
+                await retireAndAnnounce(op, reason: CalendarFailureKind.unclear.userReason, kind: .unclear)
+                return false
+            }
             if Self.isCalendarOAuthReauthRequired(error) || Self.isCalendarMissingScopeError(error) { markAuthFailed(op.accountId) }
             do {
                 try await retryWrite(dbPool, label: "CalendarQueue") { db in
@@ -136,12 +147,13 @@ extension AccountManager {
             && (op.operationType == CalendarOperationType.create.rawValue || op.eventId == earlier.eventId)
     }
 
-    static func earlierIsThereReason(_ earlier: PendingCalendarOperation, new: PendingCalendarOperation) -> String {
-        let title = earlier.eventTitle ?? "(No title)"
-        guard new.operationType == CalendarOperationType.create.rawValue else {
-            return "Nothing new was changed. Your earlier change to \(title) was made after all; ask the user whether they still want this one"
-        }
-        return "Nothing new was created. The event asked for earlier, \(title), is in the calendar after all; ask the user whether they still want this new one, \(new.eventTitle ?? "(No title)"), too"
+    /// Why `new` is not sent. The user reads it on the card, the assistant in its answer.
+    static func earlierIsThereReason(for new: PendingCalendarOperation) -> String {
+        let isCreate = new.operationType == CalendarOperationType.create.rawValue
+        return (isCreate
+            ? "The event you asked for earlier is in the calendar after all, so nothing new was created."
+            : "Your earlier change to this event was made after all, so nothing new was changed.")
+            + " If this one is still wanted too, please ask for it again"
     }
 
     // MARK: - What an error says
@@ -150,6 +162,11 @@ extension AccountManager {
     static func nothingChanged(_ error: Error) -> (kind: CalendarFailureKind, reason: String)? {
         if case ExchangeCalendarError.mailboxFull = error {
             return (.mailboxFull, "Nothing was changed. " + CalendarFailureKind.mailboxFull.userReason)
+        }
+        if let error = error as? GoogleAssistantError {
+            guard error.provesNothingChanged else { return nil }
+            let why = error.errorDescription.map { ", because \($0)" } ?? ""
+            return (error == .refused(429) ? .busy : .notSent, "Nothing was changed\(why).")
         }
         // Another app changed the event between its read and this write, so the write was refused.
         switch error {

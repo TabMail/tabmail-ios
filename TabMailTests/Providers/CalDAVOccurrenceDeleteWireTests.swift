@@ -720,7 +720,7 @@ struct CalDAVOccurrenceDeleteWireTests {
             try await provider.deleteEvent(calendarId: W.calendarId, eventId: id, sendUpdates: "all")
         } throws: { error in
             guard case CalendarProviderError.notSupported(let reason) = error else { return false }
-            return reason == "This event uses the time zone \"\(tzid)\", which TabMail does not recognize, so it can't delete one occurrence of it. Nothing was deleted. The user can delete it in their calendar app."
+            return reason == "This event uses a time zone TabMail does not recognize, so it can't delete one occurrence of it. Nothing was deleted. The user can delete it in their calendar app."
         }
         #expect(Self.writes(http).isEmpty, "the refused delete wrote: \(Self.writes(http))")
         #expect(store.storedICS(path: W.seriesPath) == ics, "the series is not on the server as it was")

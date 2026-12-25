@@ -208,6 +208,10 @@ enum GraphAPI {
     /// Graph's error code for a mailbox over its storage quota.
     static let mailboxFullErrorCode = "ErrorQuotaExceeded"
 
+    /// Graph's error code, on a 404, for an item the mailbox doesn't have. A 404 can also be about the whole
+    /// mailbox (`MailboxNotEnabledForRESTAPI`), which says nothing about the item.
+    static let itemNotFoundErrorCode = "ErrorItemNotFound"
+
     /// Every `code` of a Graph error body (`{"error": {"code", "message", "innerError"}}`), outermost
     /// first: `error.code`, then each nested `innerError.code`. Graph's error resource says to code
     /// against `code`, never `message`. Empty when the body is not a Graph error.

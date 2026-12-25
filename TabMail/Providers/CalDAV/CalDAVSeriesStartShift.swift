@@ -226,8 +226,9 @@ extension CalDAVProvider {
 
     private static func readValue(_ text: String, property: ICSProperty, tzid: String?, isDate: Bool) throws -> ICSWallTime {
         guard let value = parseICSWallTime(text, tzid: tzid, isDate: isDate) else {
+            // Without the value: whoever sent the invitation may have written it.
             throw CalendarProviderError.notSupported(
-                "TabMail could not read this event's \(property.name) value \"\(text)\", so it did not change the event's time. Change the time in your calendar app instead.")
+                "TabMail could not read this event's \(property.name) value, so it did not change the event's time. Change the time in your calendar app instead.")
         }
         return value
     }
@@ -294,7 +295,7 @@ extension CalDAVProvider {
         case .zoned(let tzid):
             guard let zone = CalendarTimeZoneResolver.zone(named: tzid, in: zones) else {
                 throw CalendarProviderError.unrecognizedTimeZone(
-                    tzid, consequence: "it could not move the series' deleted and changed occurrences with it and did not change the event")
+                    consequence: "it could not move the series' deleted and changed occurrences with it and did not change the event")
             }
             return zone
         case .utc, .allDay, .floating:
