@@ -1328,6 +1328,11 @@ read leaves the mark alone after one try. `CalendarMasterRecurrenceTests` pins a
 event under way stands on the first requested day, one over several days names its dates, one that was over is not listed
 or counted, and a one-day event's row and the order of a day are as before.
 
+`CalendarAllDayInHoursTests` pins that an all-day event is found by any hours of a day it covers (#2200), with the three
+read tools over the real Google, Outlook and CalDAV providers in seven zones, on an ordinary day and on days the clocks
+change: listed once, no all-day event of the day beside it, each calendar asked once, and opened by its own start.
+`CalendarToolHelpersDateRangeTests` pins that a day asked for ends at the next midnight on those days too.
+
 `CalendarEditNoChangeTests` pins that a `calendar_event_edit` that names no change opens no card, reads and sends nothing
 in Google, Outlook and iCloud, and tells the assistant which fields change something without repeating what it was given.
 `CalendarUnreadableTimeTests` pins that a start or end `toolInstant` can't read reaches neither the card nor the

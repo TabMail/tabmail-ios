@@ -157,7 +157,7 @@ struct AssistantCalendarSwitchTests {
             .string(try await Self.number(event, f, translator, calendar: calendar))
         }
         let range: [String: JSONValue] = [
-            "from_date": .string(Google.day(-1)), "to_date": .string(Google.day(1)), "timezone": .string(Google.zone.identifier)]
+            "from_date": .string(Google.day(-1)), "to_date": .string(Google.day(7)), "timezone": .string(Google.zone.identifier)]
         do {
             switch tool {
             case .list: return try await CalendarReadTool().execute(arguments: range, invocation: invocation)

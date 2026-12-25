@@ -44,11 +44,12 @@ struct CalendarSearchTool: AgentTool, Sendable {
             backends: backends,
             timeMin: startDate,
             timeMax: endDate,
+            timeZone: tz,
             query: trimmedQuery,
             maxResults: 250
         )
 
-        let events = CalendarToolHelpers.withoutEventsOver(result.events, before: startDate, timeZone: tz)
+        let events = result.events
         if events.isEmpty {
             if result.unread.isEmpty {
                 return "No calendar events found matching '\(trimmedQuery)' in the requested date range."

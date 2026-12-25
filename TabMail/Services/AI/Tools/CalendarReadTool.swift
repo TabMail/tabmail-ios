@@ -28,11 +28,12 @@ struct CalendarReadTool: AgentTool, Sendable {
             backends: backends,
             timeMin: startDate,
             timeMax: endDate,
+            timeZone: tz,
             query: nil,
             maxResults: 2500
         )
 
-        let events = CalendarToolHelpers.withoutEventsOver(result.events, before: startDate, timeZone: tz)
+        let events = result.events
         if events.isEmpty {
             if result.unread.isEmpty {
                 return "No calendar events found in the requested date range."

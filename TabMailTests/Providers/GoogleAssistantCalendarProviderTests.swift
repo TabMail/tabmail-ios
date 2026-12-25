@@ -268,7 +268,7 @@ struct GoogleAssistantCalendarProviderTests {
         defer { server.http.close() }
         let account = Account(emailAddress: Self.me, displayName: "Sam", provider: .gmail)
         let result = await CalendarToolHelpers.fetchEventsFromAllCalendars(
-            backends: [(server.provider, account)], timeMin: Self.start, timeMax: Self.end, query: nil)
+            backends: [(server.provider, account)], timeMin: Self.start, timeMax: Self.end, timeZone: .current, query: nil)
         #expect(result.events.map(\.accessRole) == ["freeBusyReader"])
         #expect(result.unread.isEmpty)
     }

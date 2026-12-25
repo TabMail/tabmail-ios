@@ -1,7 +1,7 @@
-# 169 — A calendar listing says which days an event covers (#2196)
+# 169 — A calendar listing says which days an event covers (#2196, #2200)
 
-**Status:** Current. Applies to `CalendarToolHelpers.formatGroupedSummary` and `withoutEventsOver`, used by
-`calendar_read` and `calendar_search`. The words are the Thunderbird add-on's (`chat/tools/calendar_search.js`).
+**Status:** Current. Applies to `CalendarToolHelpers.formatGroupedSummary` (`calendar_read`, `calendar_search`) and
+`fetchEventsFromAllCalendars` (those two and `calendar_event_read` by start). The words are the Thunderbird add-on's (`chat/tools/calendar_search.js`).
 
 - An event that began before the first requested day stands on that first day (`from rangeStart`), not under the
   day it began. Once only, not on every day it covers.
@@ -10,12 +10,21 @@
   one-day event keeps `All day: ` or its two clock times.
 - The last day of a timed event is the day of its last second, so one that ends at midnight does not reach into the
   next day (`lastDay`).
-- An event that was over when the first day began is dropped before the listing is counted and paged. Calendars do
-  return some: an all-day event's days are read in the calendar's zone (Outlook: UTC), not the listing's.
+- **One filter decides what is in the asked range** (`isInRange`, in the shared fetch, before anything is counted or
+  paged): an event with a time by its instants, one without a length at its start; an all-day event by its own dates
+  against the days of the zone the range was given in.
+- **Each calendar is asked once, for two days more on either side** (`allDayMargin`). A calendar places all-day dates
+  in a zone of its own (Google: the calendar's; Outlook and CalDAV: UTC), so "17:00 to 23:00" in Vancouver and "8:00 to
+  10:00" in Auckland did not get that day's day off back (#2200; Radicale 3.9.4 measured). CalDAV can hold one whose end
+  is its start, found only at that one midnight, hence two days and not one.
+- A `to_date` without a time, or none, ends the range at the next midnight, not 24 hours on: on the day the clocks go
+  forward that took in the next day's all-day events (`resolveDateRange`).
+- `calendar_event_read` by `start_iso` compares an all-day event's own date in that same zone, not on the device.
+- The limit on the number of events (`maxResults`) counts the wider range, so opening by start asks for 2,500 too.
 - A repeating event whose occurrences the calendar could not work out (`occurrencesNotListed`) keeps its own first
   date: its row stands for the series, not for that day.
 - All-day rows lead the day; the others follow by the time they began.
 - `ChatIdTranslator` takes a title from the first `": "` of a row, so no time prefix may hold one
   (`ChatIdTranslatorTests`).
 
-Pinned by `CalendarEventUnderWayTests`.
+Pinned by `CalendarEventUnderWayTests`, `CalendarToolHelpersDateRangeTests` and, over the three real providers, `CalendarAllDayInHoursTests`.

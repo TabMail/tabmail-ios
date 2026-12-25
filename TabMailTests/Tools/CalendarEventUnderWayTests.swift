@@ -167,6 +167,16 @@ struct CalendarEventUnderWayTests {
         ], "\(output)")
     }
 
+    @Test("an event with a time is listed only for hours it is in, whatever the calendar gives", arguments: Tool.allCases, zones)
+    func onlyItsHours(tool: Tool, zone: String) async throws {
+        let c = try Clock(zone)
+        let output = try await answer(tool, c, [
+            try c.timed("ends-then", 0, 8, 0, 9), try c.timed("over", 0, 7, 0, 7), try c.timed("moment", 0, 9, 0, 9), try c.timed("long", -1, 9, 0, 10),
+            try c.timed("in", 0, 10, 0, 11), try c.timed("starts-then", 0, 12, 0, 13), try c.timed("moment-after", 0, 12, 0, 12),
+        ], from: "\(try c.day(0))T09:00:00", to: "\(try c.day(0))T12:00:00")
+        #expect(rows(output).dropFirst().map { $0.components(separatedBy: "Trip ").last } == ["long", "moment", "in"], "\(output)")
+    }
+
     @Test("a repeating event whose occurrences are not known keeps its own first date", arguments: Tool.allCases)
     func occurrencesNotKnown(tool: Tool) async throws {
         let c = try Clock("America/Vancouver")
