@@ -391,8 +391,8 @@ final class ChatNewThreadModel: Hashable {
     }
 
     /// The chat after its card sent the email (ADR-IOS-114), or discarded it: a new email to the same people, with
-    /// the subject, Cc and Bcc the chat carries, from the same account, with an empty field and no
-    /// attachments, in a draft and agent session of its own. Left as it is, it is not saved. Its own
+    /// the subject, Cc and Bcc the chat carries, from the same account, with no words of its own (the
+    /// field gives it any newer ones, `DynamicIslandChat.startNewEmail`) and no attachments, in a draft and agent session of its own. Left as it is, it is not saved. Its own
     /// draft, not the sent chat's: that one's row was discarded at the send, and its generation
     /// with it, or kept as it was when its attachments could not be read (`discardSavedDraft`);
     /// after a discard it is kept as it was saved.
@@ -545,7 +545,7 @@ final class ChatNewThreadModel: Hashable {
     /// Leaving would write something, or waits for a write: Back saves first, so a refused save
     /// shows and the user chooses (`ChatNewThreadView.leave`). With nothing to write, leaving is a
     /// plain close, so the system's back swipes may make it too (`ChatBackSwipeGate`), as after a
-    /// send, when the chat is the next email, empty.
+    /// send, when the chat is the next email with nothing typed since.
     var savesBeforeLeaving: Bool {
         carryGate.outstanding > 0 || inFlight != nil || pushPending
             || ChatNewDraft.needsSave(current: content, saved: saved, opened: openedContent)
@@ -595,8 +595,8 @@ final class ChatNewThreadModel: Hashable {
         return await task.value
     }
 
-    /// The app went to the background: saves what the email holds at once, since the app may be ended
-    /// while a photo is still loading, then again once that photo is in, unless the chat was left by
+    /// The app went to the background, or the chat became the sent email's thread: saves what the email
+    /// holds at once, since the app may be ended while a photo is still loading, then again once that photo is in, unless the chat was left by
     /// then (`isLeft`): the user may have left the photo out, or sent the email (#1202).
     func saveInBackground() async -> ChatNewDraftSave.Outcome {
         let outcome = await saveIfNeeded(waitsForPhotos: false)

@@ -2983,8 +2983,8 @@ by `ChatSwipeTests.bubbleSwipeWiring` and `ChatReplyFieldTests.recipientsWiring`
      agent's one presenter (`composeView(account:onOutcome:)`), and its send is not this chat's.
      Closed with compose's Discard (`ComposeOutcome.discarded`, amended 2026-12-12 from the 2.0.0 build 407
      smoke), the chat goes on as the next new email in the same way as after a Send (below), with nothing
-     left to save, so the system back swipes go back and Back saves nothing; the field's words go as the
-     card reports it. Before, a Discard gave the words back like any unsent close, the swipes stayed, and
+     of that email left to save, so with nothing typed since, the system back swipes go back and Back saves
+     nothing; the words sent to the card go as the card reports it. Before, a Discard gave the words back like any unsent close, the swipes stayed, and
      Back saved the discarded words as a draft. A chat draft saved earlier is kept as saved, as compose's
      Discard keeps a saved draft (`discardDisposition`, #254). Closed with compose's Save
      (`ComposeOutcome.savedDraft`, amended 2026-12-12), the chat goes on the same way: the email is in the
@@ -2992,15 +2992,19 @@ by `ChatSwipeTests.bubbleSwipeWiring` and `ChatReplyFieldTests.recipientsWiring`
      a Discard. Any other unsent close gives the words back.
      Once the card's Send has its durable outbox row (`ComposeOutcome.sent`):
      - The chat does not close. When the card has gone it goes on as the next new email to the same
-       people, with the subject, Cc and Bcc it carries, an empty field and no attachments, in a draft
+       people, with the subject, Cc and Bcc it carries, only newer words in its field and no attachments, in a draft
        and agent session of its own (`ChatNewThreadModel.init(after:)`; left as it is, it saves
        nothing, and the sent email's discarded generation is never written again). The sent email's
        chat draft, if it was saved, is discarded through compose's own Discard after any save in
        flight, except a reopened draft whose attachments could not be read: it is kept as it is, as
        its save is refused, since those files were not in the email sent and may exist only in that
        draft (`ChatNewThreadModel.discardSavedDraft`, `ComposeDraftDiscard`, which removes the
-       server's copy too), and its session ends. The field starts each new email from that email's
-       own words, once per session key (`DynamicIslandChat.startNewEmail`), so the sent words go.
+       server's copy too), and its session ends. The sent words leave the field as the
+       card reports the send (`ChatFieldFill.completed`, a thread's rule); words typed since are newer: they stay in
+       the field and are the next email's (`DynamicIslandChat.startNewEmail`, amended 2026-12-25; before, the next
+       email's start emptied the field whatever it held). Once the chat becomes the sent email's thread (below), its
+       field is gone and they are saved as the next email's draft at once (`ChatNewThreadView.readThread`, amended
+       2026-12-25; before, they were in memory only until Back closed the chat).
      - The chat shows the email's Sending bubble (`ChatUnsentReplyBubble`: the fill, "Sending · Undo
        Ns", Not sent with Retry and Delete) for that send's outbox row, found by the card's draft id,
        which the row keeps (`ChatNewEmailSend`, one observation). This replaces the plan above to
@@ -3048,7 +3052,7 @@ by `ChatSwipeTests.bubbleSwipeWiring` and `ChatReplyFieldTests.recipientsWiring`
        email's chat presents the reopened compose and the "Couldn't undo" notice over itself
        (`reopen(presentedBy:)`, `undoFailureMessage(presentedBy:)`), and RootView presents only while
        none is open (`topLevelReopen`). That compose closed unsent returns to the new email's chat,
-       to the same people, with an empty field.
+       to the same people, with only words typed since the send in its field.
      - Once the email's copy is in its account's Sent folder (the optimistic copy the send writes,
        or the server's, read by folder and Message-ID through `messageHeader_rfc822MessageId`), the
        chat is that email's thread for good (`ChatThreadView(opened:)` on the Sent copy): later
@@ -3056,7 +3060,11 @@ by `ChatSwipeTests.bubbleSwipeWiring` and `ChatReplyFieldTests.recipientsWiring`
        over the new email (a card, a picker, "Add recipient", and since 2026-11-25 the TabMail panel,
        which the field's drag opens at will), which it would take down; it happens as the last of
        them closes. It also waits while the next email is being written or its card waits for a photo
-       (`chatWorking`, 2026-12-25, #2181): only this chat's pill can take that card. The panel
+       (`chatWorking`, 2026-12-25, #2181): only this chat's pill can take that card. And it waits until a card
+       sent, discarded or saved has closed and the chat has gone on to the next email (`cardClosed`,
+       2026-12-25, #2218): in between, the save at the change would write the email the card is done with. And it waits
+       as long as the field shows a dictation (`fieldDictating`, #2218), whose words would be thrown away with the
+       field: they are in the field as the wait ends. The panel
        is not part of `newEmailCovered`, which also decides whether a compose card may present (the
        panel's own cards present over it). The new email and the thread share one container (a `ZStack`, never a `Group`: a Group gives its
        modifiers to each child, so the change would run the screen's close and open and take down
@@ -3083,6 +3091,12 @@ by `ChatSwipeTests.bubbleSwipeWiring` and `ChatReplyFieldTests.recipientsWiring`
        a new email only (a reply's bubble hands over inside a thread already read).
      - Accepted: a card for another email opened from a new email's chat keeps the toast, which the
        chat's cover hides until it closes.
+     - Known limits of the newer words, accepted 2026-12-25 (#2218); found by reading, not reproduced; no words are lost:
+       - Newer words saved with the current email when the app went to the background are in Drafts twice, there and with
+         the next email, once its card is discarded or saved: an email the user is done with is not written again.
+       - The app going to the background just as a card closes saves the email the card is done with once more.
+       - A save the user declined with "Leave without saving" is tried once more if the Sent copy arrives while the chat closes.
+       - If the app stalls for as long as a sent card takes to close, the sent words stay in the field for the next email.
    Tests: `ChatNewThreadTests` (routing, the pure decisions, the saves against a real database, the
    reopen route, the source wiring, including the camera's cover not closing the screen, which is
    checked only in the source: the simulator has no camera; since 2026-11-25 `fieldDragWiring`, the
@@ -3109,7 +3123,9 @@ by `ChatSwipeTests.bubbleSwipeWiring` and `ChatReplyFieldTests.recipientsWiring`
    Sending bubble, its Undo reopening the compose over the chat, the thread once the Sent copy is
    in), `ChatUndoSendTests` and `ChatUndoSendRoutingTests` (since 2026-11-24 the new email's chat:
    the bubble rule, finding the send by the card's draft, the chat modal stack, the real Send and
-   send again of its card), `ChatNewEmailRequestTests` (every new email: the route, what a link brings and its
+   send again of its card), since 2026-12-25 (#2218) in `ChatNewThreadScreenTests` `newerWordsStayAfterTheCard`,
+   `newerWordsAreSavedWhenTheThreadTakesOver`, `cardEndsBeforeTheThreadTakesOver` and `sentCopyWaitsForTheDictation`
+   (words newer than the sent ones, and what the change to the thread waits for), `ChatNewEmailRequestTests` (every new email: the route, what a link brings and its
    draft, the primary account, the source wiring) and `ChatNewEmailRequestHostedTests` (each screen
    hosted taking a contact pill's or a link's request, or not, compose filled through the email
    screen when the request goes to compose, and the agent's compose waiting for the cover),

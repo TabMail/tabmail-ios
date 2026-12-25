@@ -1763,6 +1763,8 @@ struct ChatNewThreadScreenTests {
             #expect(backend.bodies.count == 1 && backend.chatTurns.isEmpty,
                     "one compose edit, which failed, and no turn for the agent: \(backend.bodies.map { $0.suffix(200) })")
             #expect(Self.topPresented(screen) == nil && AgentToolRouter.shared.composeQueueDepth == 0, "no card opens")
+            // The field shows them again a moment after the note.
+            try await Self.waitUntil { Self.fieldText(in: screen.view) == words }
             #expect(Self.fieldText(in: screen.view) == words, "the words stay in the field")
             #expect(model.words == words, "and are still the email's")
         }
@@ -2448,6 +2450,11 @@ struct ChatNewThreadScreenTests {
         try await settle()
         #expect(HostedAccessibility.activate("chatSend", in: screen.view), "the field's Send takes a tap")
         if removingPhoto { try press("Remove it", on: await photoQuestion(screen)) }
+        return try await sendTheCard(screen: screen, fixture: fixture)
+    }
+
+    /// The card's own Send, as `sendFromTheCard` taps it, once the card is over the chat.
+    private static func sendTheCard(screen: Screen, fixture: Fixture) async throws -> OutboxMessage {
         try await waitUntil { card(screen) != nil }
         let card = try #require(card(screen), "the card opens over the chat")
         func sendEnabled() -> Bool {
@@ -2481,6 +2488,11 @@ struct ChatNewThreadScreenTests {
         try await settle()
         #expect(HostedAccessibility.activate("chatSend", in: screen.view), "the field's Send takes a tap")
         if removingPhoto { try press("Remove it", on: await photoQuestion(screen)) }
+        try await closeTheCard(answering: "Discard", screen: screen)
+    }
+
+    /// Closes the card once its email is written, and answers "Save Draft?" with `answer`.
+    private static func closeTheCard(answering answer: String, screen: Screen) async throws {
         try await waitUntil { card(screen) != nil }
         let card = try #require(card(screen), "the card opens over the chat")
         func written() -> Bool {
@@ -2493,7 +2505,7 @@ struct ChatNewThreadScreenTests {
         #expect(close.accessibilityActivate(), "Close takes a tap")
         try await waitUntil { alert(screen)?.title == "Save Draft?" }
         let ask = try #require(alert(screen), "Close asks whether to save the draft")
-        try press("Discard", on: ask)
+        try press(answer, on: ask)
     }
 
     /// Sends the card's queued email through the real outbox with a mock provider: its hold is
@@ -2761,6 +2773,456 @@ struct ChatNewThreadScreenTests {
                 }
             }
         }
+    }
+
+    /// How the card ends in `newerWordsStayAfterTheCard`.
+    enum CardEnd: String, CaseIterable, CustomTestStringConvertible {
+        case sent, discarded, savedAsDraft
+        var testDescription: String { rawValue }
+    }
+
+    /// The thread's chat does the same (`ChatFieldWordsRuntimeTests.completionLandsOnTheSendsChat`, `newerWordsTyped`).
+    @Test("Newer words typed in the panel while the card waits for its photo stay in the field, and are the next email's, after the card is sent, discarded or saved as a draft",
+          arguments: CardEnd.allCases)
+    func newerWordsStayAfterTheCard(_ end: CardEnd) async throws {
+        #expect(HostedAccessibility.isAvailable, "control: accessibility automation is available")
+        try await HostedAccessibility.withAutomation {
+            try await Self.withChatView(true) {
+                try await withCardSend { fixture, model, screen in
+                    let earlier = Set(Self.newEmailModels().map { ObjectIdentifier($0) })
+                    let photo = Self.heldPhoto(Data([7]), on: model)
+                    try await Self.sendAndTypeNewerWords(model, screen)
+                    photo.release()
+                    await photo.loading?.value
+                    switch end {
+                    case .sent: _ = try await Self.sendTheCard(screen: screen, fixture: fixture)
+                    case .discarded: try await Self.closeTheCard(answering: "Discard", screen: screen)
+                    case .savedAsDraft: try await Self.closeTheCard(answering: "Save", screen: screen)
+                    }
+                    let next = try await Self.nextEmail(after: earlier)
+                    // Past the next email's start, which once emptied the field.
+                    try await Task.sleep(for: .seconds(1))
+                    #expect(Self.fieldText(in: screen.view) == Self.newerWords, "the newer words stay in the field")
+                    #expect(next.words == Self.newerWords, "and are the next email's, for its draft")
+                }
+            }
+        }
+    }
+
+    /// Sends the card, has newer words in the next email's field, and lets the sent copy arrive, so the
+    /// chat becomes the sent email's thread. Returns the next email.
+    private func threadTakesOverNewerWords(
+        _ model: ChatNewThreadModel, _ screen: Screen, _ fixture: Fixture, copyId: String
+    ) async throws -> ChatNewThreadModel {
+        let (sent, next) = try await Self.sendWithNewerWords(model, screen, fixture)
+        try await Self.sentCopyArrives(of: sent, id: copyId, screen: screen, fixture: fixture)
+        return next
+    }
+
+    /// The card is sent with `newerWords` typed meanwhile, and the chat has gone on to the next email.
+    private static func sendWithNewerWords(
+        _ model: ChatNewThreadModel, _ screen: Screen, _ fixture: Fixture
+    ) async throws -> (sent: OutboxMessage, next: ChatNewThreadModel) {
+        let earlier = Set(newEmailModels().map { ObjectIdentifier($0) })
+        let photo = heldPhoto(Data([7]), on: model)
+        try await sendAndTypeNewerWords(model, screen)
+        photo.release()
+        await photo.loading?.value
+        let sent = try await sendTheCard(screen: screen, fixture: fixture)
+        let next = try await nextEmail(after: earlier)
+        try await waitUntil { next.words == newerWords }
+        #expect(next.words == newerWords, "control: the newer words are the next email's")
+        return (sent, next)
+    }
+
+    /// The sent email's copy lands in the Sent folder, and the chat becomes its thread.
+    private static func sentCopyArrives(of sent: OutboxMessage, id: String, screen: Screen, fixture: Fixture) async throws {
+        try await insertSentCopy(of: sent, id: id, fixture: fixture)
+        try await waitUntil { isThread(screen) }
+        #expect(isThread(screen), "control: the chat is the sent email's thread")
+    }
+
+    private static func insertSentCopy(of sent: OutboxMessage, id: String, fixture: Fixture) async throws {
+        let messageId = try #require(sent.sentMessageId, "control: the row names its Message-ID")
+        let copy = sentFolderHeader(id, rfc822MessageId: EmailFilter.normalizeMessageId(messageId))
+        try await fixture.pool.write { try copy.insert($0) }
+    }
+
+    /// Files the next email sent in the write that queues it, so its Sent copy is there from the
+    /// chat's first read of that send.
+    private static func fileTheNextSend(copyId: String, fixture: Fixture) async throws {
+        let copy = sentFolderHeader(copyId, rfc822MessageId: "not-sent-yet@example.com")
+        try await fixture.pool.write { db in
+            try copy.insert(db)
+            try db.execute(sql: """
+                CREATE TRIGGER fileTheNextSend AFTER INSERT ON outboxMessage BEGIN
+                    UPDATE messageHeader SET rfc822MessageId = trim(NEW.sentMessageId, '<>') WHERE id = '\(copy.id)';
+                END
+                """)
+        }
+    }
+
+    private func draftIds(_ fixture: Fixture, body: String) async throws -> [String] {
+        try await fixture.pool.read { db in try Draft.filter(Column("body") == body).fetchAll(db).map(\.id) }
+    }
+
+    @Test("Newer words still in the field when the chat becomes the sent email's thread are in Drafts at once, and Back makes no second draft")
+    func newerWordsAreSavedWhenTheThreadTakesOver() async throws {
+        #expect(HostedAccessibility.isAvailable, "control: accessibility automation is available")
+        try await HostedAccessibility.withAutomation {
+            try await Self.withChatView(true) {
+                try await withCardSend { fixture, model, screen in
+                    let before = try await fixture.pool.read { try Draft.fetchCount($0) }
+                    #expect(before == 0, "control: no draft yet")
+                    let next = try await threadTakesOverNewerWords(model, screen, fixture, copyId: "screen-sent-copy-newer-words")
+                    var saved: Draft?
+                    for _ in 0..<100 where saved == nil {
+                        saved = try await row(fixture, next.draftId)
+                        if saved == nil { try await Task.sleep(for: .milliseconds(100)) }
+                    }
+                    #expect(saved?.body == Self.newerWords, "the newer words are in Drafts, with the chat still open")
+                    #expect(Self.isThread(screen), "and the chat stays")
+
+                    #expect(HostedAccessibility.activate(ChatNewThreadView.backId, in: screen.view), "Back takes a tap")
+                    try await Self.waitUntil { screen.stage.pushed == nil }
+                    #expect(screen.stage.pushed == nil, "Back leaves")
+                    try await Self.settle()
+                    let holders = try await draftIds(fixture, body: Self.newerWords)
+                    #expect(holders == [next.draftId], "one draft holds them, the next email's own")
+                }
+            }
+        }
+    }
+
+    @Test("The earlier email's copy is there as the next email's card is sent, discarded or saved: the chat goes on first, then becomes the thread; nothing the card is done with is saved again, and the newer words are in one draft",
+          arguments: CardEnd.allCases)
+    func cardEndsBeforeTheThreadTakesOver(_ end: CardEnd) async throws {
+        #expect(HostedAccessibility.isAvailable, "control: accessibility automation is available")
+        try await HostedAccessibility.withAutomation {
+            try await Self.withChatView(true) {
+                try await withCardSend { fixture, _, screen in
+                    var earlier = Set(Self.newEmailModels().map { ObjectIdentifier($0) })
+                    let first = try await Self.sendFromTheCard("Lunch on Friday?", screen: screen, fixture: fixture)
+                    let second = try await Self.nextEmail(after: earlier)
+                    earlier.insert(ObjectIdentifier(second))
+                    let photo = Self.heldPhoto(Data([7]), on: second)
+                    try await Self.sendAndTypeNewerWords(second, screen, savedFirst: true)
+                    let early = try #require(try await row(fixture, second.draftId), "control: the second email's early draft")
+                    photo.release()
+                    await photo.loading?.value
+                    try await Self.waitUntil { Self.card(screen) != nil }
+                    #expect(Self.card(screen) != nil, "control: the second email's card is up")
+                    try await Self.insertSentCopy(of: first, id: "screen-sent-copy-card-end-\(end)", fixture: fixture)
+
+                    var sentSecond: OutboxMessage?
+                    switch end {
+                    case .sent:
+                        // Whichever send the chat has read as this card begins to close, its Sent copy is there.
+                        try await Self.fileTheNextSend(copyId: "screen-sent-copy-card-end-second", fixture: fixture)
+                        sentSecond = try await Self.sendTheCard(screen: screen, fixture: fixture)
+                    case .discarded: try await Self.closeTheCard(answering: "Discard", screen: screen)
+                    case .savedAsDraft: try await Self.closeTheCard(answering: "Save", screen: screen)
+                    }
+                    let third = try await Self.nextEmail(after: earlier)
+                    try await Self.waitUntil { Self.isThread(screen) }
+                    #expect(Self.isThread(screen), "then the chat is the sent email's thread")
+                    var holders: [String] = []
+                    for _ in 0..<100 where holders.isEmpty {
+                        holders = try await draftIds(fixture, body: Self.newerWords)
+                        if holders.isEmpty { try await Task.sleep(for: .milliseconds(100)) }
+                    }
+                    try await Self.settle()
+                    holders = try await draftIds(fixture, body: Self.newerWords)
+                    #expect(holders == [third.draftId], "one draft holds the newer words, the third email's own")
+
+                    let secondRow = try await row(fixture, second.draftId)
+                    if end == .sent {
+                        #expect(secondRow == nil, "the sent email's early draft is discarded")
+                    } else {
+                        #expect(secondRow?.body == early.body, "the email the card is done with keeps the words it was saved with")
+                        #expect(secondRow?.updatedAt == early.updatedAt, "it is not written again")
+                        #expect(secondRow?.attachmentsDirName == early.attachmentsDirName, "nor gets the photo back")
+                    }
+                    // A sent card's own draft stays until its send leaves the outbox (`OutboxMessage.draftId`).
+                    let sentDrafts = [first.draftId, sentSecond?.draftId].compactMap { $0 }
+                    #expect(sentDrafts.count == (end == .sent ? 2 : 1), "control: every send names its card's draft")
+                    let others = try await fixture.pool.read { try Draft.fetchAll($0) }
+                        .filter { $0.id != third.draftId && $0.id != second.draftId && !sentDrafts.contains($0.id) }
+                    #expect(others.count == (end == .savedAsDraft ? 1 : 0), "only the card's Save leaves a draft of its own")
+                }
+            }
+        }
+    }
+
+    @Test("When the save of newer words is refused as the chat becomes the sent email's thread, the thread says so and stays")
+    func refusedSaveShowsOnTheThread() async throws {
+        #expect(HostedAccessibility.isAvailable, "control: accessibility automation is available")
+        try await HostedAccessibility.withAutomation {
+            try await Self.withChatView(true) {
+                try await withCardSend(refusingSaves: true) { fixture, model, screen in
+                    let next = try await threadTakesOverNewerWords(model, screen, fixture, copyId: "screen-sent-copy-refused-save")
+                    try await Self.waitUntil { Self.alert(screen)?.title == "This draft couldn't be saved" }
+                    let refusal = try #require(Self.alert(screen), "the refusal is shown")
+                    #expect(refusal.message == ChatNewDraftSave.notQueuedMessage)
+                    try Self.press("Stay", on: refusal)
+                    try await Self.waitUntil { Self.alert(screen) == nil }
+                    #expect(Self.isThread(screen), "the chat stays the sent email's thread")
+                    #expect(next.words == Self.newerWords, "and the words are kept")
+                }
+            }
+        }
+    }
+
+    @Test("A chat that becomes the sent email's thread with nothing typed since leaves nothing in Drafts")
+    func anEmptyNextEmailLeavesNoDraft() async throws {
+        #expect(HostedAccessibility.isAvailable, "control: accessibility automation is available")
+        try await HostedAccessibility.withAutomation {
+            try await Self.withChatView(true) {
+                try await withCardSend { fixture, _, screen in
+                    let earlier = Set(Self.newEmailModels().map { ObjectIdentifier($0) })
+                    let sent = try await Self.sendFromTheCard("Lunch on Friday?", screen: screen, fixture: fixture)
+                    let next = try await Self.nextEmail(after: earlier)
+                    try await Self.sentCopyArrives(of: sent, id: "screen-sent-copy-empty-next", screen: screen, fixture: fixture)
+                    try await Self.settle()
+                    let saved = try await row(fixture, next.draftId)
+                    #expect(saved == nil, "an empty email is not saved")
+                    #expect(Self.alert(screen) == nil, "and nothing is said")
+                }
+            }
+        }
+    }
+
+    @Test("When the send fails, the chat stays the new email and newer words stay in its field")
+    func failedSendLeavesNewerWordsInTheField() async throws {
+        #expect(HostedAccessibility.isAvailable, "control: accessibility automation is available")
+        try await HostedAccessibility.withAutomation {
+            try await Self.withChatView(true) {
+                try await withCardSend { fixture, model, screen in
+                    let (sent, next) = try await Self.sendWithNewerWords(model, screen, fixture)
+                    let id = sent.id
+                    try await fixture.pool.write { db in
+                        try db.execute(sql: "UPDATE outboxMessage SET status = ? WHERE id = ?",
+                                       arguments: [OutboxStatus.failed.rawValue, id])
+                    }
+                    @MainActor func saysNotSent() -> Bool {
+                        HostedAccessibility.labels(in: screen.view).contains { $0.contains("Not sent") }
+                    }
+                    try await Self.waitUntil { saysNotSent() }
+                    #expect(saysNotSent(), "control: the bubble says that the email was not sent")
+                    try await Self.settle()
+                    #expect(!Self.isThread(screen), "the chat stays the new email")
+                    #expect(Self.fieldText(in: screen.view) == Self.newerWords, "with the newer words in its field")
+                    #expect(next.words == Self.newerWords, "as the next email's")
+                }
+            }
+        }
+    }
+
+    /// Every dictation the chat starts, with no microphone and no network: once stopped, its transcript
+    /// waits for `release`, then is `text`; nil, the transcription fails. The caller puts
+    /// `DynamicIslandChat._makeDictation` back.
+    private static func fakeDictation(
+        says text: String?
+    ) -> (made: PillCoverStopsDictationTests.Made, release: AsyncStream<Void>.Continuation) {
+        let (transcript, release) = AsyncStream<Void>.makeStream()
+        let made = PillCoverStopsDictationTests.Made()
+        DynamicIslandChat._makeDictation = {
+            let dictation = DictationController(
+                capture: FakeCapture(),
+                requestMicrophoneAccess: { true },
+                isOnline: { true },
+                isOptedOutOfAI: { false },
+                smartDictation: { false },
+                wordFrequencies: { _ in [:] },
+                dictionary: { .init(words: [], learnsWords: false) },
+                emailBody: { _ in nil },
+                corrections: nil,
+                useWords: { _ in },
+                transcribe: { _, _, _ in
+                    for await _ in transcript { break }
+                    guard let text else { throw DictationError.invalidResponse }
+                    return DictationTranscription(text: text, cleanedText: nil)
+                },
+                warmUp: {},
+                transcriptionDeadline: .seconds(60),
+                speechDetector: FakeSpeechDetector.hearing())
+            made.dictations.append(dictation)
+            return dictation
+        }
+        return (made, release)
+    }
+
+    /// A tap on the mic, which reads `label` now.
+    private static func tapMic(_ label: String, _ screen: Screen) -> Bool {
+        HostedAccessibility.elements(under: screen.view)
+            .first { $0.accessibilityLabel == label && !$0.accessibilityTraits.contains(.notEnabled) }?
+            .accessibilityActivate() ?? false
+    }
+
+    @Test("The sent email's copy arriving during a dictation waits until the dictated text is in the field, or the dictation has failed; then the chat is the thread, and the words are in one draft",
+          arguments: [false, true])
+    func sentCopyWaitsForTheDictation(fails: Bool) async throws {
+        #expect(HostedAccessibility.isAvailable, "control: accessibility automation is available")
+        let dictated = "and the menu"
+        let (made, release) = Self.fakeDictation(says: fails ? nil : dictated)
+        defer { DynamicIslandChat._makeDictation = nil }
+        try await HostedAccessibility.withAutomation {
+            try await Self.withChatView(true) {
+                try await withCardSend { fixture, model, screen in
+                    let (sent, next) = try await Self.sendWithNewerWords(model, screen, fixture)
+                    try await Self.waitUntil { Self.tapMic("Dictate", screen) || made.anyListening }
+                    try await Self.waitUntil { made.anyListening }
+                    #expect(made.anyListening, "control: the mic started a dictation")
+                    try await Self.insertSentCopy(of: sent, id: "screen-sent-copy-dictation-\(fails)", fixture: fixture)
+                    // Longer than the swap takes with nothing waiting (`sentCopyTurnsTheChatIntoItsThread`).
+                    for _ in 0..<30 {
+                        if Self.isThread(screen) { break }
+                        try await Task.sleep(for: .milliseconds(100))
+                    }
+                    #expect(!Self.isThread(screen), "the swap waits while the user dictates")
+
+                    #expect(Self.tapMic("Stop dictation", screen), "the mic stops the dictation")
+                    try await Task.sleep(for: .seconds(1))
+                    #expect(!Self.isThread(screen), "and until the text is there")
+                    release.yield(())
+                    try await Self.waitUntil { Self.isThread(screen) }
+                    #expect(Self.isThread(screen), "then the chat is the sent email's thread")
+
+                    let expected = fails ? Self.newerWords : DictationController.appending(dictated, to: Self.newerWords)
+                    // The sent card's own draft stays until its send leaves the outbox (`OutboxMessage.draftId`).
+                    let sentDraft = try #require(sent.draftId, "control: the send names its card's draft")
+                    var saved: [Draft] = []
+                    for _ in 0..<100 where saved.isEmpty {
+                        saved = try await fixture.pool.read { try Draft.fetchAll($0) }.filter { $0.id != sentDraft }
+                        if saved.isEmpty { try await Task.sleep(for: .milliseconds(100)) }
+                    }
+                    try await Self.settle()
+                    saved = try await fixture.pool.read { try Draft.fetchAll($0) }.filter { $0.id != sentDraft }
+                    #expect(saved.map(\.id) == [next.draftId], "one draft, the next email's own")
+                    #expect(saved.map(\.body) == [expected], "with the words the field held")
+                }
+            }
+        }
+    }
+
+    /// The mic is off while the card is written or waits, so a dictation meets the next email's
+    /// start only when it begins as the card leaves.
+    @Test("A dictation begun as the sent card leaves adds its words once, after the newer ones, across the next email's start")
+    func dictationGoesOnAcrossTheNextEmailsStart() async throws {
+        #expect(HostedAccessibility.isAvailable, "control: accessibility automation is available")
+        let dictated = "and the menu"
+        let (made, release) = Self.fakeDictation(says: dictated)
+        defer { DynamicIslandChat._makeDictation = nil }
+        try await HostedAccessibility.withAutomation {
+            try await Self.withChatView(true) {
+                try await withCardSend { fixture, model, screen in
+                    let earlier = Set(Self.newEmailModels().map { ObjectIdentifier($0) })
+                    let photo = Self.heldPhoto(Data([7]), on: model)
+                    try await Self.sendAndTypeNewerWords(model, screen)
+                    photo.release()
+                    await photo.loading?.value
+                    // The user taps the mic as soon as it takes a tap again.
+                    let mic = Task { @MainActor () -> Bool in
+                        while !made.anyListening, !Task.isCancelled {
+                            _ = Self.tapMic("Dictate", screen)
+                            try? await Task.sleep(for: .milliseconds(10))
+                        }
+                        return Self.newEmailModels().filter { !earlier.contains(ObjectIdentifier($0)) }.isEmpty
+                    }
+                    defer { mic.cancel() }
+                    _ = try await Self.sendTheCard(screen: screen, fixture: fixture)
+                    let next = try await Self.nextEmail(after: earlier)
+                    try await Self.waitUntil { made.anyListening }
+                    #expect(made.anyListening, "control: the mic started a dictation")
+                    mic.cancel()
+                    let beganBefore = await mic.value
+                    #expect(beganBefore, "control: before the next email started")
+                    try await Task.sleep(for: .seconds(1))
+                    #expect(Self.fieldText(in: screen.view) == Self.newerWords, "control: nothing dictated is in yet")
+
+                    _ = Self.tapMic("Stop dictation", screen)
+                    release.yield(())
+                    try await Self.waitUntil { !made.anyListening }
+                    try await Self.settle()
+                    let expected = DictationController.appending(dictated, to: Self.newerWords)
+                    #expect(Self.fieldText(in: screen.view) == expected, "the dictated words are added once")
+                    #expect(next.words == expected, "and are the next email's")
+                }
+            }
+        }
+    }
+
+    @Test("Words typed in the panel while the assistant's own card is on its way stay in the field, and are the next email's, after that card is discarded")
+    func wordsStayAfterTheAssistantsCard() async throws {
+        #expect(HostedAccessibility.isAvailable, "control: accessibility automation is available")
+        try await HostedAccessibility.withAutomation {
+            try await Self.withChatView(true) {
+                let fixture = try fixture()
+                defer { finish(fixture) }
+                let hold = DispatchSemaphore(value: 0)
+                defer { for _ in 0..<4 { hold.signal() } }
+                let backend = ChatComposeRoutingTests.Backend(asksForNewEmail: true, holdsChatTurns: hold)
+                ChatPillState.shared.aiService = backend.service
+                defer {
+                    ChatPillState.shared.aiService = .shared
+                    backend.http.close()
+                    AgentToolRouter.shared.resetComposeQueueForTesting()
+                }
+                try await withComposeTool(on: fixture) {
+                    let model = ChatNewThreadModel(account: fixture.account, queueDraftSave: { _, _ in .queued })
+                    try await withScreen(model) { screen in
+                        let earlier = Set(Self.newEmailModels().map { ObjectIdentifier($0) })
+                        try await ThreadChatTests.openPanel(in: screen.view)
+                        #expect(ThreadChatTests.type("Write to Sam about lunch", in: screen.view), "control: the panel takes words")
+                        try await Self.settle()
+                        #expect(HostedAccessibility.activate("chatSend", in: screen.view), "control: the panel's Send takes a tap")
+                        try await Self.waitUntil { backend.chatTurns.count == 1 }
+                        #expect(ThreadChatTests.type(Self.newerWords, in: screen.view), "control: the panel takes words again")
+                        try await Self.waitUntil { model.words == Self.newerWords }
+                        #expect(model.words == Self.newerWords, "control: the words typed are the field's")
+                        #expect(HostedAccessibility.activate("chatClose", in: screen.view), "control: the panel closes")
+                        try await Self.waitUntil { !Self.panelOpen(screen) }
+
+                        hold.signal()
+                        try await Self.closeTheCard(answering: "Discard", screen: screen)
+                        let next = try await Self.nextEmail(after: earlier)
+                        try await Task.sleep(for: .seconds(1))
+                        #expect(Self.fieldText(in: screen.view) == Self.newerWords, "the words stay in the field")
+                        #expect(next.words == Self.newerWords, "and are the next email's, for its draft")
+                    }
+                }
+            }
+        }
+    }
+
+    private static let newerWords = "Also ask about parking"
+
+    /// Sends from the field with a photo loading, keeps the card waiting for it, and types
+    /// `newerWords` in the panel meanwhile. `savedFirst`: the email is saved before that, without its
+    /// photo, as the app going to the background saves it.
+    private static func sendAndTypeNewerWords(
+        _ model: ChatNewThreadModel, _ screen: Screen, savedFirst: Bool = false
+    ) async throws {
+        try await sendAndWaitForThePhoto(model, screen)
+        if savedFirst {
+            let outcome = await model.saveIfNeeded(waitsForPhotos: false)
+            #expect(outcome == .saved, "control: the email is saved without its photo")
+        }
+        try press("Keep waiting", on: await photoQuestion(screen))
+        try await waitUntil { topPresented(screen) == nil }
+        try await ThreadChatTests.openPanel(in: screen.view)
+        #expect(ThreadChatTests.type(newerWords, in: screen.view), "control: the panel takes words")
+        try await waitUntil { model.words == newerWords }
+        #expect(model.words == newerWords, "control: the words typed are the field's")
+        #expect(HostedAccessibility.activate("chatClose", in: screen.view), "control: the panel closes")
+        try await waitUntil { !panelOpen(screen) }
+    }
+
+    /// The email the chat goes on to: the one model not in `earlier`.
+    private static func nextEmail(after earlier: Set<ObjectIdentifier>) async throws -> ChatNewThreadModel {
+        try await waitUntil { newEmailModels().contains { !earlier.contains(ObjectIdentifier($0)) } }
+        return try #require(newEmailModels().first { !earlier.contains(ObjectIdentifier($0)) },
+                            "control: the chat went on to the next email")
     }
 
     @Test("The sent email's copy arriving while the TabMail panel is open waits for the panel to close, then the chat is that email's thread")
@@ -3489,9 +3951,12 @@ struct ChatNewThreadScreenTests {
         window.makeKeyAndVisible()
         let screen = Screen(controller: controller, stage: stage)
         func takeDown() async {
+            // The chat may have gone on to a next email, which saves as it closes too: that save must land
+            // in this test's database, not in the next test's.
+            let open = [model.draftId] + Self.newEmailModels().map(\.draftId)
             controller.dismiss(animated: false)
             stage.shown = false
-            try? await Self.waitUntil { !DraftSessionRegistry.shared.isActive(model.draftId) }
+            try? await Self.waitUntil { !open.contains { DraftSessionRegistry.shared.isActive($0) } }
             window.isHidden = true
             window.rootViewController = nil
             ChatPillState.shared.endSession(for: model.sessionKey)
@@ -3614,6 +4079,7 @@ struct ChatNewThreadScreenTests {
                 HostedAccessibility.identifier(of: $0) == "chatSend" && !$0.accessibilityTraits.contains(.notEnabled)
             }
         }
+        #expect(model.words == "Lunch on Friday?", "control: the field keeps the words")
         #expect(HostedAccessibility.activate("chatSend", in: screen.view), "the field's Send takes a tap")
         try await waitUntil { AgentToolRouter.shared.holdsCompose(askedBy: model.sessionKey) }
         #expect(AgentToolRouter.shared.holdsCompose(askedBy: model.sessionKey), "control: the card waits")

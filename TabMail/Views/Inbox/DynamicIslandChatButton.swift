@@ -125,8 +125,8 @@ struct DynamicIslandChat: View {
         guard composeContext == nil, let message else { return nil }
         return ChatFieldWords.key(for: message)
     }
-    /// The new email whose words the field took as it started (`ChatNewEmailField.startWords`), by
-    /// its session.
+    /// The new email the field writes, by its session: the first one's own words went into the field
+    /// (`ChatNewEmailField.startWords`), each later one took the words the field held (`startNewEmail`).
     @State private var newEmailSession: String?
     @State private var inputSelection: TextSelection?
     @State private var dictation = Self.makeDictation()
@@ -1923,8 +1923,8 @@ struct DynamicIslandChat: View {
     /// (`ChatFieldCompose.newEmail`), and the new email's compose card opens with the
     /// email written, the words as its text version. The chat keeps its words itself (no `ChatFieldWords`
     /// key): its card decides what becomes of them. Sent, they empty as the card reports the send
-    /// (`ChatFieldFill.completed`), and the chat goes on as the next new email with that email's
-    /// own words (`startNewEmail`). Discarded on the card, they empty the same way: the user dropped
+    /// (`ChatFieldFill.completed`), and the chat goes on as the next new email with any
+    /// newer words (`startNewEmail`). Discarded on the card, they empty the same way: the user dropped
     /// the email, and the chat goes on as the next one (`ChatNewThreadView.cardClosed`). Closed
     /// unsent otherwise, nothing written, or Stop, the send ends and they are the user's again, and
     /// nothing written shows a note.
@@ -1995,8 +1995,9 @@ struct DynamicIslandChat: View {
     /// A new email's chat opening: its draft's words, once, then its reply field takes the
     /// keyboard (`InputFocus.replyField`: the panel, which `isTextFieldFocused` focuses, is closed
     /// as a new email's chat opens). The next new email after a send (a new session, the chat
-    /// already open) starts with its own words, none, in place of the sent email's; the keyboard
-    /// is left as it is. A draft's words can be a link's, so they don't count as the user's own.
+    /// already open) starts with the words in the field: the sent ones have gone (`.completed`), so
+    /// any there are newer, and are its words, for its draft. The field and the keyboard are left as
+    /// they are. A draft's words can be a link's, so they don't count as the user's own.
     private func startNewEmail() {
         guard let newEmail = replyField?.newEmail, newEmail.sessionKey != newEmailSession else { return }
         let opening = newEmailSession == nil
@@ -2005,7 +2006,7 @@ struct DynamicIslandChat: View {
             if !newEmail.startWords.isEmpty { fieldFill.apply(.putSuggested(newEmail.startWords)) }
             focusedInput = .replyField
         } else {
-            fieldFill.apply(.putSuggested(newEmail.startWords))
+            newEmail.wordsChanged(inputText)
         }
     }
 

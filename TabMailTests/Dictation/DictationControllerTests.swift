@@ -12,7 +12,7 @@ import Testing
 
 /// A microphone that delivers prepared buffers (or none), in order, when started. Tracks whether
 /// it is running, so tests can pin that every dictation releases it.
-private final class FakeCapture: AudioCapturing, @unchecked Sendable {
+final class FakeCapture: AudioCapturing, @unchecked Sendable {
     private struct State {
         var starts = 0
         var isRunning = false
@@ -121,7 +121,7 @@ private final class Recorded: Sendable {
 /// Hears speech in the buffers `hears` accepts, calling back at once as the classifier would.
 /// `finish` reports whether it heard any, or, `hearsWhenFlushed`, a word the classifier only
 /// catches in its last window.
-private final class FakeSpeechDetector: SpeechDetecting, @unchecked Sendable {
+final class FakeSpeechDetector: SpeechDetecting, @unchecked Sendable {
     private let heard = Mutex(false)
     private let hears: @Sendable (AVAudioPCMBuffer) -> Bool
     private let hearsWhenFlushed: Bool

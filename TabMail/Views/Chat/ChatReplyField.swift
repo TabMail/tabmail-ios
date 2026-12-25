@@ -21,7 +21,8 @@ struct ChatReplyField {
     var alternativeTap: ChatAlternativeTap? = nil
     /// Told whenever a dictation into the field starts or ends (`DynamicIslandChat.isDictating`):
     /// while its words are coming, the chat shows no line under the AI Suggestion, so a tap never
-    /// cuts off or mixes with them; nil, not told.
+    /// cuts off or mixes with them. A new email's chat doesn't become the sent email's thread
+    /// meanwhile (`ChatNewThreadView.fieldDictating`). Nil, not told.
     var dictationChanged: ((Bool) -> Void)? = nil
     /// The reply goes only to these people; nil for Reply All.
     var onlyTo: [ChatThread.Person]? = nil

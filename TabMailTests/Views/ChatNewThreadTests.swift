@@ -784,13 +784,14 @@ struct ChatNewThreadTests {
         // the panel stays out of `newEmailCovered`, which also decides whether a compose card presents.
         // On the thread already, the copy that replaced the shown one is read for the thread to
         // take in place, so nothing over it waits or is taken down.
-        #expect(Self.count("guard let copy = cardSend?.sentCopyId else { return } if let shown = reopened ?? thread { guard followsSend, copy != shown.viewModel.messageId else { return } } else { guard !newEmailCovered, !chatExpanded, !chatWorking else { return } } readingCopy = copy }", in: view) == 1)
+        #expect(Self.count("guard let copy = cardSend?.sentCopyId else { return } if let shown = reopened ?? thread { guard followsSend, copy != shown.viewModel.messageId else { return } } else { guard !newEmailCovered, !chatExpanded, !chatWorking, !fieldDictating else { return } } readingCopy = copy }", in: view) == 1)
         // The thread is read before the swap, and the swap checks again after the read: the panel or a
         // cover that opened meanwhile still holds it (`readThread`). A replacement's read goes to the
         // thread instead.
-        #expect(Self.count("if thread != nil { guard read.viewModel.message != nil else { return } reopened = read return } guard !newEmailCovered, !chatExpanded, !chatWorking else { return } thread = read }", in: view) == 1)
+        #expect(Self.count("if thread != nil { guard read.viewModel.message != nil else { return } reopened = read return } guard !newEmailCovered, !chatExpanded, !chatWorking, !fieldDictating else { return } thread = read ", in: view) == 1)
         #expect(Self.count(".onChange(of: chatExpanded) { _, open in if !open { panelOpenedByUser = false swapToThread() } }", in: view) == 1)
-        #expect(Self.count("showsAddRecipient || showsCamera || showsPhotoPicker || showsFilePicker || agentCompose != nil }", in: view) == 1)
+        #expect(Self.count("showsAddRecipient || showsCamera || showsPhotoPicker || showsFilePicker || agentCompose != nil || cardSent || cardDiscarded }", in: view) == 1,
+                "a card's end is dealt with before the swap")
     }
 
     // MARK: - Helpers
