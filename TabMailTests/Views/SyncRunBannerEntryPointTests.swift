@@ -25,8 +25,8 @@ import Testing
 /// too; one account read is enough (#675).
 ///
 /// "Failed" above means counted (`InboxErrorBanner.countsAsFailure`): for a poll,
-/// an account marked sign-in-needed never counts. A refresh judges the one error
-/// it sees (`AccountManagerState.finishSyncRun`). A change read that fails is a
+/// an account marked sign-in-needed never counts. A refresh judges every account's
+/// error by its kind (`InboxErrorBanner.line(forRefreshFailures:)`, #688). A change read that fails is a
 /// failed account too, though its pass returns the error instead of throwing it;
 /// a refresh whose change read failed reports nothing, neither raising, clearing
 /// nor advancing "Updated" (#918).
@@ -187,6 +187,147 @@ struct SyncRunBannerEntryPointTests {
             await world.providerA.setFetchMessagesThrows(refusal)
             await InboxViewModel(folders: [world.inboxA, world.inboxB]).refreshSync()
             #expect(banner == InboxErrorBanner.encryptionMessage, "\(refusal)")
+        }
+    }
+
+    // MARK: - A refresh knows every account's result (#688)
+
+    /// Refreshes the unified inbox with A failing with `first` and B, after it, with `second`
+    /// (`nil` = its folders are listed), from no banner, no failure and an "Updated" of five minutes ago.
+    private func refresh(_ world: World, first: (any Error)?, then second: (any Error)?) async -> (movedTime: Bool, bRead: Bool) {
+        let state = AccountManagerState.shared
+        let before = Date(timeIntervalSinceNow: -300)
+        state.lastSyncCompletedAt = before
+        state.lastSyncFailed = false
+        let started = AsyncStream<Void>.makeStream()
+        await world.providerA.setFetchMessagesHook { _ in started.continuation.finish() }
+        await world.providerA.setFetchMessagesThrows(first)
+        // B answers only after A's listing began and had time to fail.
+        await world.providerB.setFetchMessagesHook { _ in
+            for await _ in started.stream {}
+            try? await Task.sleep(for: .milliseconds(100))
+        }
+        await world.providerB.setFetchMessagesThrows(second)
+        await InboxViewModel(folders: [world.inboxA, world.inboxB]).refreshSync()
+        let bRead = await world.providerB.callLog.contains { $0.hasPrefix("fetchMessages(folder:INBOX") }
+        return (state.lastSyncCompletedAt != before, bRead)
+    }
+
+    private nonisolated static let counted = NSError(domain: "com.example.test", code: 9)
+    private nonisolated static let refusedEncryption = IMAPTransportSecurityError.tlsFloorNotMet(host: "mail.example.com")
+
+    @Test("a refresh where one account fails for a passing reason and another really fails shows the real failure, in either order",
+          arguments: [true, false])
+    func passingFailureDoesNotHideARealOne(passingFirst: Bool) async throws {
+        try await withWorld { world in
+            let done = await refresh(world, first: passingFirst ? Self.passing : Self.counted,
+                                     then: passingFirst ? Self.counted : Self.passing)
+            #expect(banner == InboxErrorBanner.genericMessage, "one account's passing failure hid the other's real one")
+            #expect(AccountManagerState.shared.lastSyncFailed)
+            #expect(!done.movedTime && done.bRead)
+        }
+    }
+
+    @Test("a refresh where two accounts fail shows the encryption line, in either order", arguments: [true, false])
+    func encryptionLineComesFirst(encryptionFirst: Bool) async throws {
+        try await withWorld { world in
+            let done = await refresh(world, first: encryptionFirst ? Self.refusedEncryption : Self.counted,
+                                     then: encryptionFirst ? Self.counted : Self.refusedEncryption)
+            #expect(banner == InboxErrorBanner.encryptionMessage)
+            #expect(AccountManagerState.shared.lastSyncFailed)
+            #expect(!done.movedTime && done.bRead)
+        }
+    }
+
+    /// `suspended`: the database paused as the app went to the background, else a server's 503.
+    @Test("a refresh where one account fails for a passing reason and the other is read shows nothing and leaves Updated",
+          arguments: [true, false])
+    func passingFailureOfOneAccountShowsNothing(suspended: Bool) async throws {
+        try await withWorld { world in
+            let paused = DatabaseError(resultCode: .SQLITE_ABORT, message: "Database is suspended")
+            let done = await refresh(world, first: suspended ? paused : Self.passing, then: nil)
+            #expect(banner == nil && !AccountManagerState.shared.lastSyncFailed, "a passing failure was shown")
+            #expect(!done.movedTime, "a pull that could not read an account moved \"Updated\"")
+            #expect(done.bRead, "the other account was skipped")
+        }
+    }
+
+    @Test("a refused sign-in never shows the generic line, and does not hide another account's failure")
+    func refusedSignInDoesNotHideAFailure() async throws {
+        try await withWorld { world in
+            _ = await refresh(world, first: ProviderError.authenticationFailed, then: nil)
+            #expect(banner == nil && AccountManagerState.shared.lastSyncFailed)
+            _ = await refresh(world, first: ProviderError.authenticationFailed, then: Self.counted)
+            #expect(banner == InboxErrorBanner.genericMessage)
+        }
+    }
+
+    /// RED while a cancel dropped every error of the refresh.
+    @Test("a real failure that came before the refresh was cancelled still shows")
+    func failureBeforeTheCancelStillShows() async throws {
+        try await withWorld { world in
+            let state = AccountManagerState.shared
+            let before = Date(timeIntervalSinceNow: -300)
+            state.lastSyncCompletedAt = before
+            state.lastSyncFailed = false
+            let failing = AsyncStream<Void>.makeStream(), listing = AsyncStream<Void>.makeStream()
+            let cancelled = AsyncStream<Void>.makeStream()
+            await world.providerA.setFetchMessagesHook { _ in failing.continuation.finish() }
+            await world.providerA.setFetchMessagesThrows(Self.counted)
+            await world.providerB.setFetchMessagesHook { _ in
+                listing.continuation.finish()
+                await Task.detached { for await _ in cancelled.stream {} }.value
+            }
+            let model = InboxViewModel(folders: [world.inboxA, world.inboxB])
+            let pull = Task { await model.refreshSync() }
+            for await _ in failing.stream {}
+            for await _ in listing.stream {}
+            // Time for A's failure to arrive while B's listing is held.
+            try await Task.sleep(for: .milliseconds(500))
+            pull.cancel()
+            cancelled.continuation.finish()
+            await pull.value
+            #expect(banner == InboxErrorBanner.genericMessage, "the cancel hid a failure that came before it")
+            #expect(state.lastSyncFailed)
+            #expect(state.lastSyncCompletedAt == before)
+        }
+    }
+
+    @Test("a refresh where one account really fails and another's change read fails shows the failure")
+    func failedChangeReadDoesNotHideAFailure() async throws {
+        try await withWorld { world in
+            _ = try await registerA(world, reader: Self.failingReader)
+            let done = await refresh(world, first: nil, then: Self.counted)
+            let reads = await world.providerA.changeRequests.count
+            #expect(reads == 1, "precondition: A's change read ran and failed")
+            #expect(banner == InboxErrorBanner.genericMessage, "A's failed change read hid B's failure")
+            #expect(AccountManagerState.shared.lastSyncFailed)
+            #expect(!done.movedTime && done.bRead)
+        }
+    }
+
+    @Test("a refresh cancelled while an account fails shows nothing")
+    func cancelledRefreshShowsNothing() async throws {
+        try await withWorld { world in
+            let state = AccountManagerState.shared
+            let before = Date(timeIntervalSinceNow: -300)
+            state.lastSyncCompletedAt = before
+            state.lastSyncFailed = false
+            let listing = AsyncStream<Void>.makeStream(), cancelled = AsyncStream<Void>.makeStream()
+            await world.providerA.setFetchMessagesHook { _ in
+                listing.continuation.finish()
+                // Not ended by the cancelling itself: the listing ends after it.
+                await Task.detached { for await _ in cancelled.stream {} }.value
+            }
+            await world.providerA.setFetchMessagesThrows(Self.counted)
+            let model = InboxViewModel(folders: [world.inboxA, world.inboxB])
+            let pull = Task { await model.refreshSync() }
+            for await _ in listing.stream {}
+            pull.cancel()
+            cancelled.continuation.finish()
+            await pull.value
+            #expect(banner == nil && !state.lastSyncFailed, "a cancelled refresh showed a failure")
+            #expect(state.lastSyncCompletedAt == before)
         }
     }
 

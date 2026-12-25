@@ -426,9 +426,11 @@ extension AccountManager {
     /// Each account connects (when it has no provider yet and is in `accounts`) and
     /// syncs its folders in its own task; an account's folders are sequential (shared
     /// IMAP connection). One account that cannot connect or sync never holds back or
-    /// cancels another (#689): `waitForAll` waits for every task and rethrows the
-    /// first error to finish, after every account has run. An account with no
-    /// provider that is not in `accounts` is skipped. After its folders, each
+    /// cancels another (#689): this waits for every account and returns each one's
+    /// error (`FolderSyncReads.failures`, #688), so no failure hides another. An
+    /// account that ends with an error after the caller was cancelled returns
+    /// `CancellationError`.
+    /// An account with no provider that is not in `accounts` is skipped. After its folders, each
     /// account in `accounts` runs one change read (`SyncEngine.backgroundDeltaSync`,
     /// #902); an account not in `accounts`, or one whose connect or re-list failed,
     /// gets no change read. Every folder synced here is followed (#1109,
@@ -440,8 +442,7 @@ extension AccountManager {
     /// run is not a success for every account (it never clears the inbox banner);
     /// and whether one failed (the pass catches the error and returns it, #918),
     /// so the pull read nothing new for that account and reports nothing.
-    @discardableResult
-    func syncFolders(_ folders: [Folder], connecting accounts: [Account]) async throws -> FolderSyncReads {
+    func syncFolders(_ folders: [Folder], connecting accounts: [Account]) async -> FolderSyncReads {
         let grouped = Dictionary(grouping: folders) { $0.accountId }
         let affectedAccountIds = Array(grouped.keys)
         let accountsById = Dictionary(accounts.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
@@ -453,7 +454,7 @@ extension AccountManager {
                 }
             }
         }
-        return try await withThrowingTaskGroup(of: FolderSyncReads.self) { group in
+        return await withThrowingTaskGroup(of: FolderSyncReads.self) { group in
             for (accountId, accountFolders) in grouped {
                 let connected = providers[accountId]
                 let account = accountsById[accountId]
@@ -542,29 +543,29 @@ extension AccountManager {
                     return FolderSyncReads(busy: read == nil, readFailed: read?.failure != nil)
                 }
             }
-            // Every account runs to the end; the first error is rethrown after
-            // all of them (#689), as `waitForAll` does.
+            // Every account runs to the end (#689), and every error is kept (#688).
             var reads = FolderSyncReads()
-            var firstError: (any Error)?
             while let result = await group.nextResult() {
                 switch result {
                 case .success(let account):
                     reads.busy = reads.busy || account.busy
                     reads.readFailed = reads.readFailed || account.readFailed
-                case .failure(let error): if firstError == nil { firstError = error }
+                // After the caller was cancelled, an account's error is the cancelling's, not its own.
+                case .failure(let error): reads.failures.append(Task.isCancelled ? CancellationError() : error)
                 }
             }
-            if let firstError { throw firstError }
             return reads
         }
     }
 }
 
-/// What the change reads of a refresh's accounts did (`AccountManager.syncFolders`).
-struct FolderSyncReads: Sendable, Equatable {
+/// What became of a refresh's accounts (`AccountManager.syncFolders`).
+struct FolderSyncReads: Sendable {
     /// A change read found its account busy: another pass holds the account, and
     /// its follow-up flag is set instead.
     var busy = false
     /// A change read failed: the pass caught the error and returned (#918).
     var readFailed = false
+    /// The error of each account that could not connect or sync, in the order they ended.
+    var failures: [any Error] = []
 }

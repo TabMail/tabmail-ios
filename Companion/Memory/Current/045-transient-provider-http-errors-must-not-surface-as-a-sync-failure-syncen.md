@@ -1,3 +1,8 @@
+<!-- COMPANION-CURRENT-NOTE-BEGIN -->
+**A pull judges every account (2026-12-25, #688).** `InboxViewModel.performSync` no longer has a catch arm for a
+transient error: `AccountManager.syncFolders` returns each account's error, and the passing ones are left out before the
+rest set `lastSyncFailed` and the banner line, so a passing failure never hides a real one.
+<!-- COMPANION-CURRENT-NOTE-END -->
 
 ### Transient provider HTTP errors must NOT surface as a sync failure — `SyncEngine.isTransientError` (2026-06-17)
 - **Symptom**: a momentary Microsoft Graph `503` on `GET /v1.0/me` during connect flipped the inbox sync-status subtitle to the failed state. Log chain: `[Exchange] HTTP 503 …/me` → `[AccountManager] Connect failed … (non-auth)` → `[Sync] Error: networkError(underlying: HTTPError.networkError(statusCode: 503))` → `[SyncPhaseMut] lastSyncFailed = true`.

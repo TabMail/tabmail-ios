@@ -1888,52 +1888,43 @@ final class InboxViewModel {
         // "Updated N min ago" subtitle with no way to refresh it.
         defer { isRefreshing = false }
         error = nil
-        do {
-            // Priority: sync ONLY the currently viewed folders first.
-            // e.g. unified inbox → sync inbox folders only, not sent/trash/archive.
-            // Each account connects (if it has no provider yet) and syncs in its own
-            // task, so an account that cannot connect or sync never stops the others
-            // (#689). The run's outcome is the one error that reaches this catch.
-            // Sync trigger: the pull's change read gives an account another pass
-            // holds a follow-up flag, never a wait; the folders on screen still
-            // wait for their turn, ahead of the catch-up slices already waiting
-            // (#1360). Siblings: IDLE, silent push, the open-app push,
-            // the poll, a return (the sync design block in
-            // SyncEngineOneSyncAtATime.swift; ADR-IOS-104).
-            // An account whose change read found it busy was not read by this pull,
-            // so the run is partial (its follow-up reports for it).
-            let reads = try await manager.syncFolders(folders, connecting: uniqueAccounts)
+        // Priority: sync ONLY the currently viewed folders first.
+        // e.g. unified inbox → sync inbox folders only, not sent/trash/archive.
+        // Each account connects (if it has no provider yet) and syncs in its own
+        // task, so an account that cannot connect or sync never stops the others
+        // (#689). Each failed account's error comes back in `reads.failures`.
+        // Sync trigger: the pull's change read gives an account another pass
+        // holds a follow-up flag, never a wait; the folders on screen still
+        // wait for their turn, ahead of the catch-up slices already waiting
+        // (#1360). Siblings: IDLE, silent push, the open-app push,
+        // the poll, a return (the sync design block in
+        // SyncEngineOneSyncAtATime.swift; ADR-IOS-104).
+        // An account whose change read found it busy was not read by this pull,
+        // so the run is partial (its follow-up reports for it).
+        let reads = await manager.syncFolders(folders, connecting: uniqueAccounts)
 
-            if reads.readFailed {
-                // An account's change read failed and its pass returned the error
-                // instead of throwing (#902): the pull read nothing new for it, so
-                // it shows nothing new, neither an error nor "Updated just now",
-                // and leaves the banner as it was (#918).
-                if DebugModeManager.isLoggingEnabled() { BackgroundSyncLogger.logDebug("[Sync] A change read failed; the refresh reports nothing") }
-            } else {
-                AccountManagerState.shared.lastSyncFailed = false
-                AccountManagerState.shared.finishSyncRun(coverage: reads.busy ? .partial : coverage, countedFailure: false, completed: true)
-            }
-        } catch is CancellationError {
-            // Task cancelled (e.g., user navigated away) — not user-facing
-        } catch let error where SyncEngine.isTransientError(error) {
-            // Transient provider blip — HTTP 5xx/429 from a reachable server (e.g. a
-            // momentary Microsoft Graph 503 during connect), or a temporary sign-in
-            // refusal. NOT a real sync failure: the next poll/refresh retries. Leave
-            // lastSyncFailed unchanged and show no error banner.
-            if DebugModeManager.isLoggingEnabled() { BackgroundSyncLogger.logDebug("[Sync] Transient error (not surfaced): \(error)") }
-        } catch let error where error.isDatabaseSuspensionAbort {
-            // GRDB write aborted because the database is suspended (ADR-IOS-041).
-            // Benign and expected at a background-suspension instant — retries on
-            // the next wake — so it must NOT surface as a failed sync.
-            if DebugModeManager.isLoggingEnabled() { BackgroundSyncLogger.logDebug("[Sync] Database suspended (not surfaced): \(error)") }
-        } catch {
-            if DebugModeManager.isLoggingEnabled() { BackgroundSyncLogger.logDebug("[Sync] Error: \(error)") }
+        // A passing failure (a 5xx or 429 from a reachable server, a temporary sign-in
+        // refusal, a suspended database (ADR-IOS-041), a cancelled read) is not a real
+        // sync failure: the next poll or refresh retries. It shows nothing and leaves
+        // `lastSyncFailed`, but it never hides another account's real failure (#688).
+        let failures = reads.failures.filter { error in
+            let passing = error is CancellationError || SyncEngine.isTransientError(error) || error.isDatabaseSuspensionAbort
+            if DebugModeManager.isLoggingEnabled() { BackgroundSyncLogger.logDebug("[Sync] \(passing ? "Passing error (not surfaced)" : "Error"): \(error)") }
+            return !passing
+        }
+        if !failures.isEmpty {
             AccountManagerState.shared.lastSyncFailed = true
-            // The run's outcome is the one error it sees; a failed refresh never clears.
-            AccountManagerState.shared.failRefresh(
-                line: InboxErrorBanner.countsAsFailure(error, accountMarkedSignInNeeded: false)
-                    ? InboxErrorBanner.text(for: error) : nil)
+            // A failed refresh never clears the banner.
+            AccountManagerState.shared.failRefresh(line: InboxErrorBanner.line(forRefreshFailures: failures))
+        } else if !reads.failures.isEmpty || reads.readFailed {
+            // Only passing failures, or an account's change read failed and its pass returned the error
+            // instead of throwing (#902): the pull read nothing new for it, so
+            // it shows nothing new, neither an error nor "Updated just now",
+            // and leaves the banner as it was (#918).
+            if DebugModeManager.isLoggingEnabled() { BackgroundSyncLogger.logDebug("[Sync] An account was not read; the refresh reports nothing") }
+        } else {
+            AccountManagerState.shared.lastSyncFailed = false
+            AccountManagerState.shared.finishSyncRun(coverage: reads.busy ? .partial : coverage, countedFailure: false, completed: true)
         }
 
         // Refresh loaded messages to pick up changes from sync.

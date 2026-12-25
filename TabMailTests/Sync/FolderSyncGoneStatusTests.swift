@@ -64,12 +64,7 @@ struct FolderSyncGoneStatusTests {
     func aGoneFolderIsSkippedAndTheFoldersAfterItStillSync(status: Int) async throws {
         let f = try await Self.makeFixture(accountId: "gone-\(status)", error: Self.httpError(status))
 
-        var surfaced: Error?
-        do {
-            try await AccountManager.shared.syncFolders(f.folders, connecting: [])
-        } catch {
-            surfaced = error
-        }
+        let surfaced = await AccountManager.shared.syncFolders(f.folders, connecting: []).failures.first
         let fetched = await Self.fetchedFolders(f.provider)
         await Self.tearDown(f)
 
@@ -82,12 +77,7 @@ struct FolderSyncGoneStatusTests {
     func aStatusThatDoesNotMeanGoneStillReachesTheCaller() async throws {
         let f = try await Self.makeFixture(accountId: "not-gone-500", error: Self.httpError(500))
 
-        var surfaced: Error?
-        do {
-            try await AccountManager.shared.syncFolders(f.folders, connecting: [])
-        } catch {
-            surfaced = error
-        }
+        let surfaced = await AccountManager.shared.syncFolders(f.folders, connecting: []).failures.first
         await Self.tearDown(f)
 
         #expect(surfaced != nil, "only 404 and 410 are skipped; any other status is the caller's to classify")
@@ -100,12 +90,7 @@ struct FolderSyncGoneStatusTests {
             accountId: "unconfirmed-\(refusal == nil ? "contradicted" : "refused")",
             error: ProviderListingUnconfirmed(folder: "INBOX", refusal: refusal))
 
-        var surfaced: Error?
-        do {
-            try await AccountManager.shared.syncFolders(f.folders, connecting: [])
-        } catch {
-            surfaced = error
-        }
+        let surfaced = await AccountManager.shared.syncFolders(f.folders, connecting: []).failures.first
         let fetched = await Self.fetchedFolders(f.provider)
         await Self.tearDown(f)
 
@@ -121,12 +106,7 @@ struct FolderSyncGoneStatusTests {
         let before = try f.folders.map { try #require(try FolderEpochTestFixture.readFolder(accountId: f.accountId, path: $0.path, pool: f.pool)) }
         let headersBefore = try await f.pool.read { try Int.fetchOne($0, sql: "SELECT COUNT(*) FROM messageHeader") ?? 0 }
 
-        var surfaced: Error?
-        do {
-            try await AccountManager.shared.syncFolders(f.folders, connecting: [])
-        } catch {
-            surfaced = error
-        }
+        let surfaced = await AccountManager.shared.syncFolders(f.folders, connecting: []).failures.first
         let after = try f.folders.map { try #require(try FolderEpochTestFixture.readFolder(accountId: f.accountId, path: $0.path, pool: f.pool)) }
         let headersAfter = try await f.pool.read { try Int.fetchOne($0, sql: "SELECT COUNT(*) FROM messageHeader") ?? 0 }
         await Self.tearDown(f)

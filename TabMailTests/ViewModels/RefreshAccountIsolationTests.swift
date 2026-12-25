@@ -193,6 +193,25 @@ struct RefreshAccountIsolationTests {
         }
     }
 
+    /// A connect cut short by the cancel ends with whatever error it was in, not always a
+    /// `CancellationError`: this one's own error is another, and it must not count as the account's failure.
+    @Test("an account whose connect ends after the refresh was cancelled returns the cancel, not its own error")
+    func errorAfterTheCancelIsTheCancels() async throws {
+        try await withAccounts([.connectFails]) { _, members in
+            let member = try #require(members.first)
+            let own = await AccountManager.shared.syncFolders([member.inbox], connecting: [member.account]).failures
+            let ownIsTheCancel = own.contains { $0 is CancellationError }
+            #expect(own.count == 1 && !ownIsTheCancel, "precondition: the connect fails with its own error")
+            let refresh = Task {
+                withUnsafeCurrentTask { $0?.cancel() }
+                return await AccountManager.shared.syncFolders([member.inbox], connecting: [member.account]).failures
+            }
+            let after = await refresh.value
+            let isTheCancel = after.contains { $0 is CancellationError }
+            #expect(after.count == 1 && isTheCancel, "the cancelled refresh returned the account's own error")
+        }
+    }
+
     @Test("an account whose listing fails does not cancel the other account's listing in flight")
     func syncFailureDoesNotCancelTheOtherAccount() async throws {
         try await withAccounts([.syncFails, .healthy]) { pool, members in
@@ -256,6 +275,29 @@ struct RefreshAccountIsolationTests {
             #expect(slowCount == 1,
                     "the slow account did not connect and sync after its greeting was released, so the healthy mail waited for its connect")
             #expect(!AccountManagerState.shared.lastSyncFailed, "every account synced, yet the refresh reported a failure")
+        }
+    }
+
+    /// The slow account's listing answers only after the healthy account's mail is in, so mail that
+    /// waited for it would never arrive.
+    @Test("a slow listing does not hold back the other account's refresh")
+    func slowListingDoesNotDelayTheOtherAccount() async throws {
+        try await withAccounts([.healthy, .healthy]) { pool, members in
+            let slow = members[0], quick = members[1]
+            let release = Latch()
+            await slow.provider?.setFetchMessagesHook { _ in await release.wait() }
+            let viewModel = InboxViewModel(folders: members.map(\.inbox))
+            let refresh = Task { await viewModel.refreshSync() }
+            for _ in 0..<2_000 where try Self.inboxCount(quick, pool) == 0 {
+                try await Task.sleep(for: .milliseconds(5))
+            }
+            let quickCount = try Self.inboxCount(quick, pool)
+            #expect(quickCount == 1, "the other account's mail waited for the slow listing")
+            await release.open()
+            await refresh.value
+            let slowCount = try Self.inboxCount(slow, pool)
+            #expect(slowCount == 1, "the slow account's own mail did not arrive")
+            #expect(!AccountManagerState.shared.lastSyncFailed)
         }
     }
 
