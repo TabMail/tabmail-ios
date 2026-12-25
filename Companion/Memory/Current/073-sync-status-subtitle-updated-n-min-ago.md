@@ -1,3 +1,12 @@
+<!-- COMPANION-CURRENT-NOTE-BEGIN -->
+**Which run moves the time (2026-12-25, #675).** A poll moves it when at least one account's mail was really read
+(`SyncResult.read`), so one account whose server is down for days does not hold it back for the others. A passing failure
+(a temporary refusal, a 5xx or 429, a suspended database) is never shown as a failure, and moves the time only if the pass
+had read mail before it. The pass itself reports that (`SyncEngine.ForegroundPassEnd.readMail`: its change read succeeded,
+or its full sync listed a folder); it is never worked out from how the pass ended. A background run follows the same
+rule: one that had no time left, or no bookmark, to read with moves nothing (`backgroundDeltaSync`'s `readMail`). A busy
+account still holds the time back until its follow-up has read it. A pull to refresh is stricter: any failed account keeps the time.
+<!-- COMPANION-CURRENT-NOTE-END -->
 
 ### Sync-status subtitle ("Updated N min ago")
 

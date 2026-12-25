@@ -671,9 +671,11 @@ actor SyncEngine {
     /// Only fetches new headers and enqueues to body/AI/embedding queues.
     /// Does NOT start backfill, bulk index, embedding rebuild, or full sync fallback.
     /// Designed to complete well within iOS's ~30s background budget.
-    /// Returns (changed, reason, failure) where reason describes what happened for
+    /// Returns (changed, reason, failure, readMail) where reason describes what happened for
     /// diagnostics, or nil when another pass of the account was running: the
     /// account's follow-up flag is set and nothing was read (`oneSyncAtATimeOrFollowUp`).
+    /// `readMail`: its change read succeeded. False when no time was left, or there was no
+    /// bookmark, provider or account to read with (#675).
     /// `failure` is the error a failed read ended with: the pass catches it and
     /// returns, so its callers report the account as failed instead of treating
     /// the call's return as a read (#918).
@@ -682,11 +684,11 @@ actor SyncEngine {
     ///   (ADR-IOS-104 decision 2, amended). It never waits for its turn, so the
     ///   caller's time limit counts from when the pass takes the turn.
     @discardableResult
-    func backgroundDeltaSync(account: Account, inboxOnly: Bool = false, deadline: Date? = nil) async throws -> (changed: Bool, reason: String, failure: (any Error)?)? {
+    func backgroundDeltaSync(account: Account, inboxOnly: Bool = false, deadline: Date? = nil) async throws -> (changed: Bool, reason: String, failure: (any Error)?, readMail: Bool)? {
         guard let queue = workQueues[account.id] else {
             BackgroundSyncLogger.logDebug("[Sync:bg] No provider for \(account.emailAddress) — skipping")
             BackgroundSyncLogger.log("bgDelta: \(account.emailAddress) noProvider")
-            return (false, "noProvider", nil)
+            return (false, "noProvider", nil, false)
         }
         let provider = queue.provider
 
@@ -702,10 +704,10 @@ actor SyncEngine {
 
     private func backgroundDeltaPass(
         accountId: String, queue: ProviderWorkQueue, provider: any EmailProvider, inboxOnly: Bool, deadline: Date?
-    ) async throws -> (changed: Bool, reason: String, failure: (any Error)?) {
+    ) async throws -> (changed: Bool, reason: String, failure: (any Error)?, readMail: Bool) {
         guard let account = try await accountAtTurnStart(accountId) else {
             BackgroundSyncLogger.logDebug("[Sync:bg] Account \(accountId.prefix(8)) was removed before its turn — skipping")
-            return (false, "noAccount", nil)
+            return (false, "noAccount", nil, false)
         }
 
         // Pool creates connections on demand via checkout — no explicit connect needed.
@@ -734,7 +736,7 @@ actor SyncEngine {
             }
             if result.outOfTime {
                 BackgroundSyncLogger.log("bgDelta: \(account.emailAddress) noTime")
-                return (false, "noTime", nil)
+                return (false, "noTime", nil, false)
             }
             if result.succeeded {
                 try await dbPool.write { db in
@@ -743,11 +745,11 @@ actor SyncEngine {
                 }
                 BackgroundSyncLogger.logDebug("[Sync:bg] Delta sync completed for \(account.emailAddress) (changes: \(result.hadChanges))")
                 await Self.checkpointWALThrottled()
-                return (result.hadChanges, result.hadChanges ? "deltaChanges" : "deltaNoChanges", nil)
+                return (result.hadChanges, result.hadChanges ? "deltaChanges" : "deltaNoChanges", nil, true)
             } else {
                 BackgroundSyncLogger.logDebug("[Sync:bg] Delta not ready for \(account.emailAddress) (no cursor or expired) — will full-sync on foreground")
                 BackgroundSyncLogger.log("bgDelta: \(account.emailAddress) noCursor")
-                return (false, "noCursor", nil)
+                return (false, "noCursor", nil, false)
             }
         } catch {
             // The failed attempt may have written the bookmark already (a refusal
@@ -766,7 +768,7 @@ actor SyncEngine {
                             .updateAll(db, Column("lastSyncedAt").set(to: Date()))
                     }
                     BackgroundSyncLogger.logDebug("[Sync:bg] Delta sync completed for \(account.emailAddress) after retry (changes: \(retry.hadChanges))")
-                    return (retry.hadChanges, retry.hadChanges ? "deltaChanges(retry)" : "deltaNoChanges(retry)", nil)
+                    return (retry.hadChanges, retry.hadChanges ? "deltaChanges(retry)" : "deltaNoChanges(retry)", nil, true)
                 }
             }
             BackgroundSyncLogger.logDebug("[Sync:bg] Delta sync failed for \(account.emailAddress): \(error) — will full-sync on foreground")
@@ -775,7 +777,7 @@ actor SyncEngine {
                 BackgroundSyncLogger.logError("\(error)", source: "deltaSync:\(account.emailAddress)")
             }
             let errorDesc = String(describing: error).prefix(100)
-            return (false, "error(\(errorDesc))", error)
+            return (false, "error(\(errorDesc))", error, false)
         }
     }
 
@@ -801,9 +803,22 @@ actor SyncEngine {
         // of the same account running now finishes first (`oneSyncAtATime`).
         // Settings, a new account and the epoch rebuild wait here; the poll uses
         // `syncOrFollowUp`, which never waits, and the follow-up `followUpPass`.
-        return try await oneSyncAtATime(accountId: account.id) {
+        let end = try await oneSyncAtATime(accountId: account.id) {
             try await self.foregroundPass(accountId: account.id, queue: queue, provider: provider, deadline: deadline)
         }
+        if let failure = end.passingFailure { throw failure }
+        return end.hadChanges
+    }
+
+    /// How a foreground pass ended.
+    struct ForegroundPassEnd {
+        let hadChanges: Bool
+        /// Whether it read mail: its change read succeeded, or its full sync listed a folder.
+        /// Those two also stamp `lastSyncedAt`.
+        let readMail: Bool
+        /// The passing failure (`isTransientError`, or a suspended database) that ended the pass
+        /// after it had read mail. One that ended it before is thrown, like every other failure.
+        var passingFailure: (any Error)?
     }
 
     /// Stage 2 as a sync trigger, for the poll: it runs
@@ -811,10 +826,10 @@ actor SyncEngine {
     /// follow-up flag set, when another pass holds it (`oneSyncAtATimeOrFollowUp`;
     /// the sync design block in SyncEngineOneSyncAtATime.swift). It never waits
     /// for its turn, so its caller's time limit counts from when it runs (#1289).
-    func syncOrFollowUp(account: Account, deadline: Date?) async throws -> Bool? {
+    func syncOrFollowUp(account: Account, deadline: Date?) async throws -> ForegroundPassEnd? {
         guard let queue = workQueues[account.id] else {
             BackgroundSyncLogger.logDebug("[Sync] No provider registered for \(account.emailAddress) — skipping")
-            return false
+            return ForegroundPassEnd(hadChanges: false, readMail: false)
         }
         let provider = queue.provider
         return try await oneSyncAtATimeOrFollowUp(accountId: account.id) {
@@ -845,7 +860,7 @@ actor SyncEngine {
     /// turn and clear the flag without reading.
     func followUpPass(
         accountId: String, mayStart: @escaping @MainActor @Sendable () -> Bool
-    ) async throws -> Bool? {
+    ) async throws -> ForegroundPassEnd? {
         guard let queue = workQueues[accountId] else { return nil }
         let provider = queue.provider
         return try await oneSyncAtATime(accountId: accountId, place: .aheadOfBackgroundChunks) {
@@ -864,6 +879,22 @@ actor SyncEngine {
 
     private func foregroundPass(
         accountId: String, queue: ProviderWorkQueue, provider: any EmailProvider, deadline: Date?
+    ) async throws -> ForegroundPassEnd {
+        var readMail = false
+        do {
+            let hadChanges = try await readForeground(
+                accountId: accountId, queue: queue, provider: provider, deadline: deadline, readMail: &readMail)
+            return ForegroundPassEnd(hadChanges: hadChanges, readMail: readMail)
+        } catch where readMail && (Self.isTransientError(error) || error.isDatabaseSuspensionAbort) {
+            return ForegroundPassEnd(hadChanges: false, readMail: true, passingFailure: error)
+        }
+    }
+
+    /// `foregroundPass`'s steps. `readMail` turns true as soon as mail was read, so it holds
+    /// also when a later step throws.
+    private func readForeground(
+        accountId: String, queue: ProviderWorkQueue, provider: any EmailProvider, deadline: Date?,
+        readMail: inout Bool
     ) async throws -> Bool {
         // Stage 2 has taken the turn: it is the one stage 2 a trigger that found
         // the account busy asked for (the follow-up flag in the sync design block).
@@ -914,6 +945,7 @@ actor SyncEngine {
             changePass = deltaResult
             if deltaResult.succeeded {
                 deltaSyncSucceeded = true
+                readMail = true
                 try await dbPool.write { db in
                     _ = try Account.filter(Column("id") == account.id)
                         .updateAll(db, Column("lastSyncedAt").set(to: Date()))
@@ -938,6 +970,7 @@ actor SyncEngine {
                     changePass = retryResult
                     if retryResult.succeeded {
                         deltaSyncSucceeded = true
+                        readMail = true
                         deltaSyncError = nil
                         try await dbPool.write { db in
                             _ = try Account.filter(Column("id") == account.id)
@@ -1038,6 +1071,7 @@ actor SyncEngine {
             let fullSyncDone = !listing.droppedFolder && !unprovenListingPasses.contains(pass)
             let listedAFolder = !listing.listedFolderIds.isEmpty
             fullSyncListedAFolder = listedAFolder
+            if listedAFolder { readMail = true }
             try await dbPool.write { db in
                 if listedAFolder {
                     _ = try Account.filter(Column("id") == account.id)

@@ -21,7 +21,8 @@ import Testing
 ///
 /// A poll run that skipped a busy account (`SyncResult.skipped`) is partial, and
 /// does not advance "Updated" (`lastSyncCompletedAt`): the follow-up does, once
-/// its read completes.
+/// its read completes. Nor does a run that read no account, for a passing reason
+/// too; one account read is enough (#675).
 ///
 /// "Failed" above means counted (`InboxErrorBanner.countsAsFailure`): for a poll,
 /// an account marked sign-in-needed never counts. A refresh judges the one error
@@ -60,6 +61,12 @@ struct SyncRunBannerEntryPointTests {
             let error: Error? = failing ? NSError(domain: "com.example.test", code: 8) : nil
             await providerB.setConnectThrows(error)
             await providerB.setFetchMessagesThrows(error)
+        }
+
+        /// Make every sync of `provider`'s account fail for a passing reason.
+        func setPassingFailure(_ provider: MockEmailProvider, _ error: any Error = SyncRunBannerEntryPointTests.passing) async {
+            await provider.setConnectThrows(error)
+            await provider.setFetchMessagesThrows(error)
         }
     }
 
@@ -273,6 +280,243 @@ struct SyncRunBannerEntryPointTests {
         }
     }
 
+    // MARK: - A passing failure read nothing (#675)
+
+    @Test("a foreground poll that read no account for a passing reason, a suspended database too, leaves Updated where it was and shows no failure",
+          arguments: [false, true])
+    func passingFailureOfEveryAccountDoesNotAdvanceUpdated(suspended: Bool) async throws {
+        try await withWorld { world in
+            let failure: any Error = suspended ? DatabaseError(resultCode: .SQLITE_ABORT) : Self.passing
+            await world.setPassingFailure(world.providerA, failure)
+            await world.setPassingFailure(world.providerB, failure)
+            let state = AccountManagerState.shared
+            let completedBefore = Date(timeIntervalSinceNow: -300)
+            state.lastSyncCompletedAt = completedBefore
+            state.lastSyncFailed = false
+
+            let result = await AccountManager.shared.foregroundPollRun()
+            #expect(state.lastSyncCompletedAt == completedBefore, "a poll that read nothing moved \"Updated\"")
+            #expect(!state.lastSyncFailed && !result.failed && !result.countedFailure, "a passing failure was shown")
+            #expect(banner == nil)
+        }
+    }
+
+    @Test("a foreground poll that read one of two accounts advances Updated", arguments: [true, false])
+    func oneAccountReadAdvancesUpdated(passing: Bool) async throws {
+        try await withWorld { world in
+            if passing {
+                await world.setPassingFailure(world.providerA)
+            } else {
+                await world.setFailing(true)
+            }
+            _ = try await register(world.accountB, world.providerB, world)
+            let state = AccountManagerState.shared
+            let completedBefore = Date(timeIntervalSinceNow: -300)
+            state.lastSyncCompletedAt = completedBefore
+
+            let result = await AccountManager.shared.foregroundPollRun()
+            let reads = await world.providerB.changeRequests.count
+            #expect(reads == 1, "precondition: account B was read")
+            let advanced = (state.lastSyncCompletedAt ?? .distantPast) > completedBefore
+            #expect(advanced, "one account's failure held the time back for the other")
+            #expect(result.countedFailure == !passing, "precondition: account A failed as meant")
+            #expect(!state.lastSyncFailed)
+        }
+    }
+
+    /// The pass says whether it read mail; how it ended does not. RED with the
+    /// result worked out from the end: the time stayed although new mail was in.
+    @Test("a change read that succeeds before a due full sync fails for a passing reason, a suspended database too, advances Updated",
+          arguments: [false, true])
+    func changeReadBeforeAPassingFailureAdvancesUpdated(suspended: Bool) async throws {
+        try await withWorld { world in
+            await world.setPassingFailure(world.providerB)
+            _ = try await registerA(world)
+            try await makeFullSyncDue(world)
+            await world.providerA.setFetchFoldersThrows(suspended ? DatabaseError(resultCode: .SQLITE_ABORT) : Self.passing)
+            let state = AccountManagerState.shared
+            let completedBefore = Date(timeIntervalSinceNow: -300)
+            state.lastSyncCompletedAt = completedBefore
+
+            let result = await AccountManager.shared.foregroundPollRun()
+            let reads = await world.providerA.changeRequests.count
+            let calls = await world.providerA.callLog
+            #expect(reads == 1, "precondition: the change read ran")
+            #expect(calls.contains("fetchFolders"), "precondition: the full sync ran into the refusal")
+            let advanced = (state.lastSyncCompletedAt ?? .distantPast) > completedBefore
+            #expect(advanced, "mail was read, but \"Updated\" kept its old time")
+            #expect(!state.lastSyncFailed && !result.failed && !result.countedFailure, "a passing failure was shown")
+        }
+    }
+
+    /// Only a passing failure is set aside for the mail that was read before it.
+    @Test("a change read that succeeds before a due full sync really fails is a failed sync: Updated stays and the failure shows")
+    func changeReadBeforeARealFailureIsAFailedSync() async throws {
+        try await withWorld { world in
+            await world.setBFailing(true)
+            _ = try await registerA(world)
+            try await makeFullSyncDue(world)
+            await world.providerA.setFetchFoldersThrows(Self.readFailure)
+            let state = AccountManagerState.shared
+            let completedBefore = Date(timeIntervalSinceNow: -300)
+            state.lastSyncCompletedAt = completedBefore
+            state.lastSyncFailed = false
+
+            let result = await AccountManager.shared.foregroundPollRun()
+            let reads = await world.providerA.changeRequests.count
+            #expect(reads == 1, "precondition: the change read ran")
+            #expect(state.lastSyncCompletedAt == completedBefore, "a failed sync moved \"Updated\"")
+            #expect(state.lastSyncFailed && result.failed && result.countedFailure, "a real failure was hidden")
+        }
+    }
+
+    /// Settings and a new account ask for this sync themselves and show how it ended.
+    @Test("a sync asked for directly still ends with the passing failure that came after its change read, and frees the turn")
+    func directSyncStillThrowsAPassingFailure() async throws {
+        try await withWorld { world in
+            let engine = try await registerA(world)
+            try await makeFullSyncDue(world)
+            await world.providerA.setFetchFoldersThrows(Self.passing)
+            let accountId = world.accountA.id
+            let account = try #require(try await world.pool.read { db in try Account.fetchOne(db, key: accountId) })
+            var ended: (any Error)?
+            do { _ = try await engine.sync(account: account) } catch { ended = error }
+            let reads = await world.providerA.changeRequests.count
+            #expect(reads == 1, "precondition: the change read ran")
+            let isThePassingFailure = ended.map { SyncEngine.isTransientError($0) } ?? false
+            #expect(isThePassingFailure, "the sync reported success")
+
+            await world.providerA.setFetchFoldersThrows(nil)
+            _ = try await engine.sync(account: account)
+            let readsAfter = await world.providerA.changeRequests.count
+            #expect(readsAfter == 2, "the next sync did not get its turn")
+        }
+    }
+
+    /// A listing is a read too: after a new bookmark, and after a change read that failed.
+    @Test("a pass whose full sync lists the Inbox advances Updated", arguments: [true, false])
+    func listingAloneAdvancesUpdated(newBookmark: Bool) async throws {
+        try await withWorld { world in
+            await world.setPassingFailure(world.providerB)
+            _ = try await registerA(world, reader: { _, request in
+                guard newBookmark else { throw SyncRunBannerEntryPointTests.passing }
+                return ChangeSet(account: .candidate("300"), folderList: nil, folders: request.folders.map {
+                    FolderChanges(folderId: $0.id, status: .baselineReady, addressEpoch: nil, records: [], removals: [])
+                })
+            })
+            try await makeFullSyncDue(world)
+            await world.providerA.setFolders([FolderInfo(name: "INBOX", path: "INBOX", role: .inbox, unreadCount: 0, totalCount: 0)])
+            let state = AccountManagerState.shared
+            let completedBefore = Date(timeIntervalSinceNow: -300)
+            state.lastSyncCompletedAt = completedBefore
+
+            let result = await AccountManager.shared.foregroundPollRun()
+            let listed = await world.providerA.callLog.contains { $0.hasPrefix("fetchMessages(folder:INBOX") }
+            #expect(listed, "precondition: the full sync listed the Inbox")
+            let advanced = (state.lastSyncCompletedAt ?? .distantPast) > completedBefore
+            #expect(advanced, "the Inbox was listed, but \"Updated\" kept its old time")
+            #expect(!result.failed)
+        }
+    }
+
+    /// `noAccount`: the last account was removed while the app is open. Otherwise A is an account the
+    /// sync engine has no mail for (a calendar-only one), beside a mail account refused for now.
+    @Test("a run with no account to read mail from leaves Updated where it was", arguments: [true, false])
+    func runWithNoMailToReadDoesNotAdvanceUpdated(noAccount: Bool) async throws {
+        try await withWorld { world in
+            if noAccount {
+                try await world.pool.write { db in
+                    _ = try Account.updateAll(db, Column("isActive").set(to: false))
+                }
+            } else {
+                await world.setPassingFailure(world.providerB)
+            }
+            let state = AccountManagerState.shared
+            let completedBefore = Date(timeIntervalSinceNow: -300)
+            state.lastSyncCompletedAt = completedBefore
+
+            let foreground = await AccountManager.shared.foregroundPollRun()
+            #expect(state.lastSyncCompletedAt == completedBefore, "a foreground poll that read nothing moved \"Updated\"")
+            let background = await AccountManager.shared.backgroundPollRun(accountEmail: nil, inboxOnly: false)
+            #expect(state.lastSyncCompletedAt == completedBefore, "a background run that read nothing moved \"Updated\"")
+            #expect(!foreground.failed && !background.failed)
+        }
+    }
+
+    /// The other direction: the pass ends without an error, but nothing was read.
+    /// RED with the result worked out from the end: the time moved.
+    @Test("a pass with a new bookmark whose listings are all refused for now leaves Updated where it was")
+    func passThatEndsWithoutReadingDoesNotAdvanceUpdated() async throws {
+        try await withWorld { world in
+            await world.setPassingFailure(world.providerB)
+            _ = try await registerA(world, reader: { _, request in
+                ChangeSet(account: .candidate("300"), folderList: nil, folders: request.folders.map {
+                    FolderChanges(folderId: $0.id, status: .baselineReady, addressEpoch: nil, records: [], removals: [])
+                })
+            })
+            await world.providerA.setFolders([FolderInfo(name: "INBOX", path: "INBOX", role: .inbox, unreadCount: 0, totalCount: 0)])
+            await world.providerA.setFetchMessagesThrows(Self.passing)
+            let state = AccountManagerState.shared
+            let completedBefore = Date(timeIntervalSinceNow: -300)
+            state.lastSyncCompletedAt = completedBefore
+
+            let result = await AccountManager.shared.foregroundPollRun()
+            let listed = await world.providerA.callLog.contains { $0.hasPrefix("fetchMessages(folder:INBOX") }
+            #expect(listed, "precondition: the full sync asked for the listing")
+            #expect(state.lastSyncCompletedAt == completedBefore, "a pass that read nothing moved \"Updated\"")
+            #expect(!state.lastSyncFailed && !result.failed && !result.countedFailure, "a passing failure was shown")
+        }
+    }
+
+    /// The background run's direction of the same rule. RED before #675: a run
+    /// that ended without an error moved the time, whether it had read or not.
+    @Test("a background run that had nothing to read with leaves Updated where it was; one account read moves it")
+    func backgroundRunThatReadNothingDoesNotAdvanceUpdated() async throws {
+        try await withWorld { world in
+            // No bookmark could be read: the pass ends, but its read did not succeed.
+            let nothingRead: @Sendable (ChangeCursor, ChangeRequest) async throws -> ChangeSet? = { _, request in
+                .uniform(request, account: .keep, status: .notRun)
+            }
+            let engine = try await registerA(world, reader: nothingRead)
+            _ = try await register(world.accountB, world.providerB, world, reader: nothingRead)
+            let state = AccountManagerState.shared
+            let completedBefore = Date(timeIntervalSinceNow: -300)
+            state.lastSyncCompletedAt = completedBefore
+
+            let all = await AccountManager.shared.backgroundPollRun(accountEmail: nil, inboxOnly: false)
+            let pushed = await AccountManager.shared.backgroundPollRun(accountEmail: world.accountA.emailAddress, inboxOnly: true)
+            let unknown = await AccountManager.shared.backgroundPollRun(accountEmail: "nobody@example.com", inboxOnly: true)
+            let asked = await world.providerA.changeRequests.count
+            #expect(asked == 2, "precondition: both runs reached account A's read")
+            #expect(state.lastSyncCompletedAt == completedBefore, "a background run that read nothing moved \"Updated\"")
+            let failed = all.failed || pushed.failed || unknown.failed
+            #expect(!failed, "a run that had nothing to read with was counted as failed")
+
+            _ = try await register(world.accountB, world.providerB, world)
+            _ = await AccountManager.shared.backgroundPollRun(accountEmail: nil, inboxOnly: false)
+            let advanced = (state.lastSyncCompletedAt ?? .distantPast) > completedBefore
+            #expect(advanced, "one account's empty read held the time back for the other")
+
+            // No time left at its turn: the pass reads nothing, even with a healthy account.
+            _ = try await registerA(world)
+            let late = try await engine.backgroundDeltaSync(account: world.accountA, deadline: Date())
+            #expect(late?.reason == "noTime", "precondition: the pass had no time left")
+            #expect(late?.readMail == false, "a pass with no time left counted as a read")
+        }
+    }
+
+    /// Makes account A's full sync due by its clock.
+    private func makeFullSyncDue(_ world: World) async throws {
+        let accountId = world.accountA.id
+        try await world.pool.write { db in
+            _ = try Account.filter(Column("id") == accountId)
+                .updateAll(db, Column("lastFullSyncAt").set(to: Date(timeIntervalSinceNow: -3600)))
+        }
+    }
+
+    /// The server answers, but not now.
+    private nonisolated static let passing = ProviderError.networkError(underlying: NSError(domain: "com.example.test", code: 503))
+
     // MARK: - A failed change read is a failed account (#918)
 
     /// A change read that fails with an error that counts. The pass catches it
@@ -292,6 +536,7 @@ struct SyncRunBannerEntryPointTests {
             #expect(banner == InboxErrorBanner.genericMessage, "precondition: the refresh raised")
             await world.setFailing(false)
             _ = try await registerA(world, reader: Self.failingReader)
+            _ = try await register(world.accountB, world.providerB, world)
             let state = AccountManagerState.shared
             let completedBefore = Date(timeIntervalSinceNow: -300)
             state.lastSyncCompletedAt = completedBefore
@@ -382,8 +627,8 @@ struct SyncRunBannerEntryPointTests {
         }
     }
 
-    @Test("a connection error whose retry reads is no failure: the run clears and moves Updated")
-    func connectionErrorRecoveredOnRetryIsNoFailure() async throws {
+    @Test("a connection error whose retry reads is no failure: the run clears and moves Updated", arguments: [false, true])
+    func connectionErrorRecoveredOnRetryIsNoFailure(foreground: Bool) async throws {
         try await withWorld { world in
             await raiseThroughRefresh(world)
             #expect(banner == InboxErrorBanner.genericMessage, "precondition: the refresh raised")
@@ -400,7 +645,9 @@ struct SyncRunBannerEntryPointTests {
             let completedBefore = Date(timeIntervalSinceNow: -300)
             state.lastSyncCompletedAt = completedBefore
 
-            let run = await AccountManager.shared.backgroundPollRun(accountEmail: world.accountA.emailAddress, inboxOnly: false)
+            let run = foreground
+                ? await AccountManager.shared.foregroundPollRun()
+                : await AccountManager.shared.backgroundPollRun(accountEmail: world.accountA.emailAddress, inboxOnly: false)
             let reads = calls.withLock { $0 }
             #expect(reads == 2, "precondition: the first read failed to connect and the retry read")
             #expect(!run.failed, "a read that succeeded on its retry was counted as failed")
@@ -485,6 +732,9 @@ struct SyncRunBannerEntryPointTests {
             await engine.register(
                 accountId: accountId, provider: world.providerA,
                 workQueue: ProviderWorkQueue(provider: world.providerA, maxConcurrency: SyncConfig.imapMaxConnectionCeiling))
+            // B is free and read: only the busy A holds "Updated" back.
+            _ = try await register(world.accountB, world.providerB, world)
+            let accountIdB = world.accountB.id
             let log = OneSyncAtATimeTests.PassLog()
             let release = AsyncStream<Void>.makeStream()
             // A test that stops early still ends its held pass.
@@ -503,6 +753,8 @@ struct SyncRunBannerEntryPointTests {
                 let foreground = await AccountManager.shared.foregroundPollRun()
                 let foregroundBanner = AccountManagerState.shared.syncErrorBanner
                 runs.withLock { $0.append(foreground) }
+                // As for A below: B's catch-up would take B's turn (#1340).
+                await engine.stopBackfillWorkerForTesting(accountId: accountIdB)
                 let background = await AccountManager.shared.backgroundPollRun(accountEmail: nil, inboxOnly: false)
                 runs.withLock { $0.append(background) }
                 let targeted = await AccountManager.shared.backgroundPollRun(accountEmail: emailA, inboxOnly: false)
@@ -515,6 +767,8 @@ struct SyncRunBannerEntryPointTests {
             #expect(returnedWhileHeld, "a poll waited for the busy account's turn")
             let readsWhileHeld = await world.providerA.changeRequests.count
             #expect(readsWhileHeld == 0, "a poll read the busy account")
+            let readsOfB = await world.providerB.changeRequests.count
+            #expect(readsOfB == 2, "precondition: both polls of every account read B")
             let bannerAfterPolls = banner
             let completedAfterPolls = AccountManagerState.shared.lastSyncCompletedAt
             #expect(completedAfterPolls == completedBefore,
@@ -1204,10 +1458,11 @@ struct SyncRunBannerEntryPointTests {
     /// "Updated". It took the turn, so the flag is served; the next trigger
     /// reads. RED with the follow-up's run always reported as completed:
     /// "Updated" moved with nothing read.
-    @Test("a follow-up whose read fails does not advance \"Updated\"")
-    func failedFollowUpDoesNotAdvanceUpdated() async throws {
+    @Test("a follow-up whose read fails does not advance \"Updated\", for a passing reason either", arguments: [false, true])
+    func failedFollowUpDoesNotAdvanceUpdated(passing: Bool) async throws {
         try await withWorld { world in try await withAppSchedulerRecording { stages in
-            let engine = try await registerA(world, reader: { _, _ in throw ProviderError.notConnected })
+            let failure = passing ? Self.passing : ProviderError.notConnected
+            let engine = try await registerA(world, reader: { _, _ in throw failure })
             let accountId = world.accountA.id
             let log = OneSyncAtATimeTests.PassLog()
             let release = AsyncStream<Void>.makeStream()

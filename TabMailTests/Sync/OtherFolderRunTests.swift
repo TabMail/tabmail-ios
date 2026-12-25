@@ -1353,7 +1353,7 @@ struct OtherFolderIMAPTests {
         /// asked for a follow-up and returned without a pass.
         let triggerFoundTheTurnHeld = OtherFolderShared<Bool?>(nil)
         /// The follow-up stage 2, started inside the slice.
-        let followUp = OtherFolderShared<Task<Bool?, any Error>?>(nil)
+        let followUp = OtherFolderShared<Task<SyncEngine.ForegroundPassEnd?, any Error>?>(nil)
         /// Whether the follow-up was in line for the turn before the slice went on.
         let followUpInLine = OtherFolderShared<Bool>(false)
         /// When the hook returned: the slice's provider work, and so the
@@ -1397,7 +1397,7 @@ struct OtherFolderIMAPTests {
                 var foundTheTurnHeld = false
                 if case .success(.none) = trigger { foundTheTurnHeld = true }
                 probe.triggerFoundTheTurnHeld.set(foundTheTurnHeld)
-                probe.followUp.set(Task.detached { () async throws -> Bool? in
+                probe.followUp.set(Task.detached { () async throws -> SyncEngine.ForegroundPassEnd? in
                     defer { probe.followUpEnded.set(true) }
                     return try await engine.followUpPass(accountId: accountId, mayStart: { true })
                 })

@@ -388,60 +388,6 @@ struct SyncResultTests {
 @MainActor
 struct SyncFailureTimestampGuardTests {
 
-    private var state: AccountManagerState { AccountManagerState.shared }
-
-    private func resetState() {
-        state.clearSyncPhases()
-        state.lastSyncCompletedAt = nil
-        state.lastSyncFailed = false
-    }
-
-    @Test("Successful sync updates lastSyncCompletedAt")
-    func successfulSyncUpdatesTimestamp() {
-        resetState()
-        let result = AccountManager.SyncResult(hadChanges: false, failed: false)
-        // Simulate the poll() logic
-        state.lastSyncFailed = result.failed
-        if !result.failed {
-            state.lastSyncCompletedAt = Date()
-        }
-        #expect(state.lastSyncCompletedAt != nil)
-        #expect(state.lastSyncFailed == false)
-        resetState()
-    }
-
-    @Test("Failed sync does NOT update lastSyncCompletedAt")
-    func failedSyncDoesNotUpdateTimestamp() {
-        resetState()
-        let result = AccountManager.SyncResult(hadChanges: false, failed: true)
-        // Simulate the poll() logic
-        state.lastSyncFailed = result.failed
-        if !result.failed {
-            state.lastSyncCompletedAt = Date()
-        }
-        #expect(state.lastSyncCompletedAt == nil)
-        #expect(state.lastSyncFailed == true)
-        resetState()
-    }
-
-    @Test("Failed sync preserves previous lastSyncCompletedAt")
-    func failedSyncPreservesPreviousTimestamp() {
-        resetState()
-        let previousSync = Date().addingTimeInterval(-300) // 5 min ago
-        state.lastSyncCompletedAt = previousSync
-        state.lastSyncFailed = false
-
-        let result = AccountManager.SyncResult(hadChanges: false, failed: true)
-        state.lastSyncFailed = result.failed
-        if !result.failed {
-            state.lastSyncCompletedAt = Date()
-        }
-        // Previous timestamp preserved — UI shows "Last updated 5 min ago"
-        #expect(state.lastSyncCompletedAt == previousSync)
-        #expect(state.lastSyncFailed == true)
-        resetState()
-    }
-
     @Test("Connection error is classified as connection error")
     func connectionErrorClassification() {
         #expect(SyncEngine.isConnectionError(ProviderError.notConnected))
