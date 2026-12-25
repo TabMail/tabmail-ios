@@ -264,10 +264,12 @@ struct GraphThrottlingQueueTests {
 
     // MARK: - The outbox
 
-    @Test("A persisted send refused with 429 or 503 stays queued whole with no strike and goes out later; a 500 is a strike",
+    /// Gmail's 503 can come while it works on the request, Outlook's says that the request can be repeated.
+    @Test("A persisted send refused with 429, or by Outlook with 503, stays queued whole with no strike and goes out later; after a 500, or Gmail's 503, it is looked for in Sent first, and only the 500 is a strike",
           arguments: [AccountProvider.outlook, .gmail])
     func refusedSendStaysQueued(provider kind: AccountProvider) async throws {
-        for (status, transient) in [(429, true), (503, true), (500, false)] {
+        for status in [429, 503, 500] {
+            let transient = status == 429 || (status == 503 && kind == .outlook)
             try await withFixture(kind) { f, http in
                 let accepting = Switch()
                 // Above the wait budget, so the HTTP layer hands the refusal straight back.
@@ -294,12 +296,15 @@ struct GraphThrottlingQueueTests {
                 let refused = try await f.pool.read { db in try OutboxMessage.fetchOne(db, key: seeded.id) }
                 #expect(refused != nil, "\(label): the send was dropped")
                 guard let refused else { return }
-                #expect(refused.outboxStatus == .queued, "\(label): \(refused.outboxStatus)")
-                #expect(refused.retryCount == (transient ? 0 : 1), "\(label): strikes \(refused.retryCount)")
+                #expect(refused.outboxStatus == (transient ? .queued : .lookThenSend), "\(label): \(refused.outboxStatus)")
+                #expect(refused.retryCount == (status == 500 ? 1 : 0), "\(label): strikes \(refused.retryCount)")
                 #expect(refused.sentAt == nil, "\(label): a refused send carries an acceptance stamp")
                 #expect(refused.to == draft.to && refused.subject == draft.subject && refused.body == draft.body,
                         "\(label): the queued send lost its content")
-                guard transient else { return }
+                guard transient else {
+                    #expect(await OutboxDrainLatch.waitForClear(), "\(label): the look never ended")
+                    return
+                }
 
                 accepting.turnOn()
                 await AccountManager.shared.drainOutbox()
