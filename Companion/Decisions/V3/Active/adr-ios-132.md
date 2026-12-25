@@ -43,9 +43,18 @@ puts them to use in the chat. What the user does without the assistant doesn't c
 7. **A missing sign-in is asked for in the chat** (`AssistantSignInRequest`), with a tap before Google's page opens. A change
    always asks, before anything is read or shown; for reading, "Not now" counts until the app is closed, and the result
    names the account as not read. Nothing is asked where no chat is open.
-8. **Few calls.** A list of events doesn't read the series of each repeating event (`readsSeriesForLists`): it says only
-   that the event repeats. How often is read when the assistant opens one (`CalendarToolHelpers.seriesOfOpened`), as Google
-   gives a single date without the rule. The list of calendars is read again when the user opens the calendar settings.
+8. **Every list says how often an event repeats, in every calendar.** Google and Outlook list single dates without the
+   rule. With the mark alone the assistant can take a monthly event for one every two weeks, so `calendar_read` and
+   `calendar_search` both read each series once (`CalendarToolHelpers.resolveMasterRecurrence`), and an opened date reads its
+   own (`seriesOfOpened`). iCloud's rows carry the rule already.
+   - At most four series of an account are read at once (`seriesReadsAtOnce`). Outlook allows "four concurrent requests" for
+     one app and mailbox, calendars included (learn.microsoft.com/en-us/graph/throttling-limits, "Outlook service limits",
+     read 2026-12-24; ADR-IOS-103).
+   - A series that can't be read leaves the mark alone, after that one read.
+   - A question of Google's never comes up for a rule (`withoutQuestions`): a list could bring one for each series. Where a
+     company makes Google ask before every read, the rule therefore stays unknown.
+   - No rule is kept: a change made elsewhere would show the old one. Each list costs one call for each series, and the
+     limits have room for that. The list of calendars is kept, and read again when the user opens the calendar settings.
 9. **The card says what a new time of a whole series resets.** Google's question doesn't. `resetNote` counts the dates of the
    coming year that the calendar doesn't show as the series has them, in one listing (at most four pages). Where they can't
    be counted from one repeat rule, the line stands without a number.

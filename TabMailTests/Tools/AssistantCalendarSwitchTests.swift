@@ -420,12 +420,31 @@ struct AssistantCalendarSwitchTests {
         }
     }
 
-    @Test("A list of events reads no series one by one")
-    func noSeriesReads() async throws {
-        try await Self.with("list") { f in
-            let said = try await Self.run(.search, f, chat: f.chat)
-            #expect(said.contains("Planning"), "\(said)")
-            #expect(f.server.tools == ["list_calendars", "list_events"])
+    @Test("A list says how often an event repeats, from one read of its series, and that it repeats when that fails",
+          arguments: [Tool.list, .search], [true, false])
+    func listedSeries(_ tool: Tool, seriesIsReadable: Bool) async throws {
+        try await Self.with("listed-\(tool)", seriesIsReadable: seriesIsReadable) { f in
+            let said = try await Self.run(tool, f, chat: f.chat)
+            let mark = seriesIsReadable ? #"Planning (↻ {"freq":"WEEKLY"})"# : "Planning (↻)\t"
+            #expect(said.components(separatedBy: mark).count == 3, "\(said)")
+            #expect(f.server.tools == ["list_calendars", "list_events", "get_event"])
+        }
+    }
+
+    @Test("A series Google would ask the user about first isn't read: no question comes up, and nothing is answered",
+          arguments: [Tool.list, .search, .readById, .readByTime])
+    func noQuestionForARule(_ tool: Tool) async throws {
+        let answers: @Sendable (Google.Server.Call) -> String? = {
+            $0.tool == "get_event" && $0.arguments["eventId"] == .string(Self.series) ? Google.question : nil
+        }
+        try await Self.with("no-question-\(tool)", answers: answers) { f in
+            // A question that comes up all the same is closed, so that the test ends and says so.
+            f.chat.onCard = { $0.stop() }
+            let said = try await Self.run(tool, f, chat: f.chat, event: "\(Self.series)_0")
+            #expect(said.contains("Planning (↻)\t") || said.contains("recurring: yes"), "\(said)")
+            #expect(!said.contains("freq"), "\(said)")
+            #expect(f.chat.cards.isEmpty)
+            #expect(f.server.sent.count { $0.arguments["eventId"] == .string(Self.series) } == 1 && f.choices.isEmpty)
         }
     }
 
@@ -438,17 +457,6 @@ struct AssistantCalendarSwitchTests {
             #expect(said.components(separatedBy: "recurring: yes").count == 2, "\(said)")
             #expect(said.contains(#"recurrence: {"freq":"WEEKLY"}"#) == seriesIsReadable, "\(said)")
         }
-    }
-
-    @Test("An opened event of a calendar whose lists show the rule reads no series")
-    func openedInAnOwnCalendar() async throws {
-        let own = MockCalendarProvider()
-        let event = GCalEvent(
-            id: "\(Self.series)_0", summary: "Planning", location: nil, description: nil, start: nil, end: nil, attendees: nil,
-            organizer: nil, recurrence: nil, transparency: nil, status: nil, htmlLink: nil, created: nil, updated: nil,
-            recurringEventId: Self.series)
-        #expect(await CalendarToolHelpers.seriesOfOpened(event, calendarId: "primary", provider: own) == nil)
-        #expect(await own.callLog.isEmpty)
     }
 
     // MARK: - What the app's card says after the tap
