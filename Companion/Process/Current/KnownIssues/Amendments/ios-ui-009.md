@@ -6,9 +6,9 @@
 
 ## Status
 
-📋 **ACCEPTED LIMITATION (2026-12-22, #1330, #1310, #1284, #1591, #1592; 2026-12-25, #2209).** Six rare timing
-glitches that only show something wrong for a while, not fixed (the standing rule for harmless
-display glitches). None of them writes, moves, sends, deletes or marks an email.
+📋 **ACCEPTED LIMITATION (2026-12-22, #1330, #1310, #1284, #1591, #1592; 2026-12-25, #2209, #1044).** Seven
+rare glitches that only show something wrong, not fixed (the standing rule for harmless display
+glitches). None of them writes, moves, sends, deletes or marks an email.
 
 ## Subsystem and search terms
 
@@ -16,9 +16,9 @@ Inbox sync line "Checking"; `AccountManager.foregroundSyncOne`; `setSyncPhase(.c
 `clearSyncPhases`; chat arrival rise; `onScrollGeometryChange` re-pin; removed account's progress;
 `SyncEngine.updateBackfillProgressForAccount`; `clearBackfillProgress`; incomplete-results warning;
 `DynamicIslandChatButton`; "Sent" bubble beside the email; `ChatSendBubbles`; `MailPointerMove.sent`;
-`InboxErrorBanner`; refusal for now inside a reconnect; #1330; #1310; #1284; #1591; #1592; #2209
+`InboxErrorBanner`; refusal for now inside a reconnect; gray chat link; `ChatIdTranslator.remapRealId`; `isRetiredPill`; #1330; #1310; #1284; #1591; #1592; #2209; #1044
 
-## The six cases
+## The seven cases
 
 - **"Checking" in the sync line (#1330).** A sync start writes "Checking" before it is known whether
   it will run, and a poll clears the phase of every account at its end. So the line can say
@@ -39,8 +39,13 @@ Inbox sync line "Checking"; `AccountManager.foregroundSyncOne`; `setSyncPhase(.c
   refusal. If the connection had dropped and SwiftMail signs in again inside a command, the plain
   error reaches `InboxErrorBanner`, which shows its general banner. The "sign in again" warning
   isn't raised, and the next refresh signs in afresh. Found by reading the code, not reproduced.
+- **A chat link turns gray (#1044).** Two links in the assistant's chats can name one email: a second
+  link is made for its new place before the first has followed the move. A stored link's address is
+  unique, so the first then turns gray, opens nothing and stays gray. The other link still opens the
+  email. Storing "same as that link" would give the table a second meaning that every later change
+  must honour.
 
 ## Why accepted, not fixed
 
-Each needs two things to happen within moments of each other, and each corrects itself or is gone
-after reopening the chat or the app. A report of one of them showing often would reopen it.
+Each needs two things to happen within moments of each other. Each corrects itself or is gone after
+reopening the chat or the app, except the gray link, whose email the other link still opens. A report of one of them showing often would reopen it.
