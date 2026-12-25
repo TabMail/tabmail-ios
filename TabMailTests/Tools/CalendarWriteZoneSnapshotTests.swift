@@ -897,9 +897,52 @@ struct MovedEventKeepsItsZoneTests {
         }
     }
 
-    // MARK: A whole series, named at one of its meetings
-
     enum Service: String, CaseIterable, Sendable { case google, outlook, calDAV }
+
+    @Test("an event that does not repeat moves to another day, in the zone named", arguments: Service.allCases)
+    func singleToAnotherDay(_ service: Service) async throws {
+        let named = "America/Toronto", account = "own-zone-day-\(service.rawValue)"
+        // The next day, an hour later.
+        func arguments(_ start: Date) -> [String: JSONValue] { Self.move(start.addingTimeInterval(86_400), .single, zone: named) }
+        func target(_ start: Date) -> Date { start.addingTimeInterval(86_400 + 3_600) }
+        switch service {
+        case .google:
+            try await Self.one((Self.own, Self.own)) { calendar, pool, start in
+                let run = try await runEdit(arguments(start), eventId: "one", calendarId: "primary", account: "own-zone-one", pool: pool, deviceZone: Self.phone)
+                #expect(instant(calendar.event("one")?["start"]) == target(start), "\(summary(run))")
+                #expect(instant(calendar.event("one")?["end"]) == target(start).addingTimeInterval(1_800), "\(summary(run))")
+                try Self.expectZoneLine(run, from: Self.own, to: named)
+            }
+        case .outlook:
+            let start = GraphFixture.start
+            let graph = FakeGraphCalendar([GraphSeries.onDevice(GraphFixture.event(id: "one", online: false), start: start)])
+            try await withOutlook(account, graph: graph) { graph, pool in
+                let run = try await runEdit(arguments(start), eventId: "one", calendarId: "primary", account: account, pool: pool, deviceZone: Self.phone)
+                let sent = graph.patches("one").last
+                #expect(instant(sent?["start"]) == target(start), "\(sent ?? [:]); \(summary(run))")
+                #expect(instant(sent?["end"]) == target(start).addingTimeInterval(1_800), "\(sent ?? [:])")
+                #expect(run.card != nil)
+            }
+        case .calDAV:
+            let start = Self.at(day(0), "10:00:00"), own = try #require(TimeZone(identifier: Self.own))
+            let ics = OccurrenceFixture.ics([[
+                "UID:standup-1", "DTSTAMP:\(compact(day(-7)))T000000Z", "DTSTART;TZID=\(Self.own):\(compact(day(0)))T100000",
+                "DTEND;TZID=\(Self.own):\(compact(day(0)))T103000", "SUMMARY:Standup",
+            ].joined(separator: "\n")])
+            try await withCalDAV(account, fixture: OccurrenceWireFixture(zone: own, first: start, ics: ics)) { harness, pool in
+                let run = try await runEdit(arguments(start), eventId: OccurrenceWireFixture.seriesPath, calendarId: OccurrenceWireFixture.calendarId,
+                                            account: account, pool: pool, deviceZone: Self.phone)
+                let lines = CalDAVProvider.icsLines(harness.store.storedICS(path: OccurrenceWireFixture.seriesPath) ?? "")
+                for (key, date) in [("DTSTART", target(start)), ("DTEND", target(start).addingTimeInterval(1_800))] {
+                    let line = "\(key);TZID=\(named):" + naive(date, Self.phone).replacingOccurrences(of: "[-:]", with: "", options: .regularExpression)
+                    #expect(lines.contains(line), "wanted \(line), stored \(lines); \(summary(run))")
+                }
+                try Self.expectZoneLine(run, from: Self.own, to: named)
+            }
+        }
+    }
+
+    // MARK: A whole series, named at one of its meetings
 
     static let la = TimeZone(identifier: "America/Los_Angeles")!
     static let newYork = TimeZone(identifier: "America/New_York")!
