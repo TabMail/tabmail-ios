@@ -91,6 +91,7 @@ enum ComposeDraftDiscard {
             }
             guard await AccountManager.shared.queueDraftDelete(
                 identity: identity,
+                gmailEntryId: draftRecord.serverDraftMessageId,
                 accountId: draftRecord.accountId,
                 folderPath: draftRecord.serverDraftFolderPath,
                 draftId: draftRecord.id,

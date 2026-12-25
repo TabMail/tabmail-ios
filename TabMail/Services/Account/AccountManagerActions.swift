@@ -3010,9 +3010,12 @@ extension AccountManager {
     /// A parameter doc that names parameters the signature does not have is worse
     /// than none: it tells the next editor to pass something, and what it tells them
     /// to pass is the banned identity.
+    /// - Parameter gmailEntryId: the message id of a Gmail draft's server copy, which names its entry in the
+    ///   Drafts list; its resource id names none (#2007). It picks only that entry, never what Gmail deletes.
     @discardableResult
     func queueDraftDelete(
         identity: DraftDeleteIdentity,
+        gmailEntryId: String? = nil,
         accountId: String,
         folderPath explicitFolderPath: String? = nil,
         draftId: String? = nil,
@@ -3028,7 +3031,7 @@ extension AccountManager {
             }
             let deletedAttachmentDir = try await dbPool.write { db in
                 try Self.admitDraftDelete(
-                    identity: identity, accountId: accountId, folderPath: folderPath, draftId: draftId,
+                    identity: identity, gmailEntryId: gmailEntryId, accountId: accountId, folderPath: folderPath, draftId: draftId,
                     instanceEpoch: instanceEpoch, deleteOwnedLocalDraft: deleteOwnedLocalDraft, db: db)
             }
             if let deletedAttachmentDir {
@@ -3047,18 +3050,15 @@ extension AccountManager {
     /// `.deleteDraft` operation that removes it for good and, with `deleteOwnedLocalDraft`, the draft row, whose
     /// attachment directory it returns. Throws before it writes anything when the address can't be proved.
     static func admitDraftDelete(
-        identity: DraftDeleteIdentity, accountId: String, folderPath: String, draftId: String?,
+        identity: DraftDeleteIdentity, gmailEntryId: String?, accountId: String, folderPath: String, draftId: String?,
         instanceEpoch: String?, deleteOwnedLocalDraft: Bool, db: Database
     ) throws -> String? {
         let address = try Self.validatedDraftAddress(
             identity, accountId: accountId, folderPath: folderPath, db: db)
 
         // Display removal follows only an exact provider-native header id.
-        let exactHeaderId = "\(accountId):\(folderPath):\(address.encodedId)"
-        if try MessageHeader.deleteOne(db, key: exactHeaderId) {
-            _ = try MessageBody.deleteOne(
-                db, key: ContentKey(rawValue: exactHeaderId))
-        }
+        let entryId = if case .gmail = identity { gmailEntryId ?? address.encodedId } else { address.encodedId }
+        try DraftStore.removeDraftsEntry("\(accountId):\(folderPath):\(entryId)", db: db)
 
         try Self.admitServerDraftRemoval(
             db: db, address: address, accountId: accountId, folderPath: folderPath,

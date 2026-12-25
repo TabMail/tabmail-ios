@@ -309,8 +309,7 @@ struct DraftsAdmissionAndOutboxCancelBehaviorTests {
 
         let after = try left(fixture, unsent)
         #expect(after.outbox == nil && after.draft == nil && after.turns == 0)
-        #expect(after.headers == (copy == .gmail ? [copy.listedId] : []),
-                "its entry in the Drafts list goes too, in Gmail with the next sync")
+        #expect(after.headers.isEmpty, "its entry in the Drafts list goes too")
         #expect(after.removals.map(\.messageIds) == [[copy.serverId]])
         #expect(after.removals.map(\.folderPath) == ["Drafts"])
         #expect(after.removals.map(\.draftServerUidValidity) == [copy == .imap ? 1 : nil])

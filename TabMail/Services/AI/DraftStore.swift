@@ -155,7 +155,7 @@ actor DraftStore {
     /// Remove one entry of the Drafts list with its body, inside the caller's write, and its search
     /// copy once that has committed: search is a database of its own, and a sync clears it only for
     /// entries it removes itself.
-    private static func removeDraftsEntry(_ headerId: String, db: Database) throws {
+    static func removeDraftsEntry(_ headerId: String, db: Database) throws {
         guard try MessageHeader.deleteOne(db, key: headerId) else { return }
         let contentKey = ContentKey(rawValue: headerId)
         _ = try MessageBody.deleteOne(db, key: contentKey)

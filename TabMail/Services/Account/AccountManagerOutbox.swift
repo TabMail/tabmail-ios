@@ -16,6 +16,8 @@ struct ServerDraftCleanup: Sendable, Equatable {
     let accountId: String
     let serverDraftId: String
     let gmailContainedMessageId: String?
+    /// `queueDraftDelete`'s `gmailEntryId`.
+    let gmailEntryId: String?
     let folderPath: String?
     let uidValidity: Int?
 }
@@ -1797,6 +1799,7 @@ extension AccountManager {
                         accountId: outbox.accountId,
                         serverDraftId: serverDraftId,
                         gmailContainedMessageId: outbox.serverDraftGmailMessageId,
+                        gmailEntryId: liveDraft.serverDraftMessageId ?? outbox.serverDraftGmailMessageId,
                         folderPath:
                             liveDraft.serverDraftFolderPath
                             ?? outbox.draftServerFolderPath,
@@ -1817,6 +1820,7 @@ extension AccountManager {
                 accountId: outbox.accountId,
                 serverDraftId: serverDraftId,
                 gmailContainedMessageId: outbox.serverDraftGmailMessageId,
+                gmailEntryId: outbox.serverDraftGmailMessageId,
                 folderPath: outbox.draftServerFolderPath,
                 uidValidity: outbox.draftServerUidValidity)
         }
@@ -1929,6 +1933,7 @@ extension AccountManager {
             if let identity {
                 _ = await queueDraftDelete(
                     identity: identity,
+                    gmailEntryId: cleanup.gmailEntryId,
                     accountId: cleanup.accountId,
                     folderPath: cleanup.folderPath)
             }
@@ -2582,7 +2587,7 @@ extension AccountManager {
             guard deletion.cancel.deleted else { return }
             if let dir = deletion.draftDir { DraftAttachmentStorage.deleteAttachments(dirName: dir) }
             finishOutboxCancellation(deletion.cancel)
-            // The Drafts list on screen reads again. An uploaded Gmail draft's entry goes with the next sync.
+            // The Drafts list on screen reads again.
             NotificationCenter.default.post(name: .inboxDataDidChange, object: nil)
             Task { await drainPendingQueue() }
         } catch {
@@ -2613,7 +2618,7 @@ extension AccountManager {
                 ?? draftsFolderPath(db: db, accountId: draft.accountId) else { return (cancel, nil) }
         do {
             return (cancel, try admitDraftDelete(
-                identity: identity, accountId: draft.accountId, folderPath: folderPath, draftId: draft.id,
+                identity: identity, gmailEntryId: draft.serverDraftMessageId, accountId: draft.accountId, folderPath: folderPath, draftId: draft.id,
                 instanceEpoch: kept.instanceEpoch, deleteOwnedLocalDraft: true, db: db))
         } catch ProviderError.actionIdentityResolutionFailed {
             return (cancel, nil)
