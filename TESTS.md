@@ -1720,6 +1720,14 @@ naming several mailboxes or a group (the first). The list rows assert To/Cc/Bcc 
 only at commas outside quoted-strings, comments and encoded-words. `IMAPFetchMappingAddressTests`
 covers `EmailAddress.sender(of:)` over SwiftMail's structured entries.
 
+## A test's own server — its port is its own, and is given back
+
+A test that needs a real server on the Mac makes its listener with `NWListener.onLoopbackAddress`, which listens on
+`127.0.0.1` itself. A listener that is only limited to the loopback interface can lose its requests to another
+program that listens on `127.0.0.1` with the same port and shares ports. `LoopbackServerPortTests` checks that such a
+program is refused, for that listener and for `FakeIMAPServer`, and that a `FakeIMAPServer` that is stopped and
+released leaves no open port.
+
 ## Database proof harness
 
 `DBProofHarnessTests` keeps the shared query-proof harness (`TabMailTests/Helpers/DBProofHarness.swift`,
