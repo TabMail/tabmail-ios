@@ -62,7 +62,8 @@ and the assistant's.
    - **"Nothing was changed" needs proof:** the request never left the device, or the server refused it. Anything else is
      looked up with `get_message` (labels only), and what stays open is said to be open. A change is never sent twice.
    - **At the phone's own limit** (ADR-IOS-134) no new change starts, and the card says why. Looking a change up and marking
-     a deleted email as read still go out from its reserve (`finishing`). Without the reading the change stays "can't tell yet".
+     a deleted email as read still go out from its reserve (`finishing`). Without the reading the card ends with
+     "Archive not confirmed" or "Delete not confirmed".
    - **Every request runs in a task of its own,** so Stop ends the emails after it, never the request halfway.
    - **A change made without a question** is told in the chat with an Undo, which only the user can tap and which goes the
      account's normal way: an archive back to the inbox, a delete back to its folder. From then on the app's own card asks first on that account (`AssistantAsksFirst`).

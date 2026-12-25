@@ -258,11 +258,11 @@ struct DraftComposePresenter: View {
         #else
         let prepared = await DraftOpenPreparation.prepare(source)
         #endif
-        // The chat is made here, once, from the row the preparation checked: the view never
-        // reads the draft again.
+        // The chat is made here, once, from the row the preparation checked, with its files: the
+        // view never reads the draft again, and "Opening draft" shows until both are here (#1219).
         if case .ready(let ready) = prepared,
            ChatNewThreadRoute.savedDraft(id: ready.draft.id, opensInChat: opensInChat, signedIn: signedIn) == .newThread {
-            newEmail = ChatNewThreadModel(reopening: ready.draft, account: ready.account)
+            newEmail = await ChatNewThreadModel.reopened(ready.draft, account: ready.account)
         } else {
             newEmail = nil
         }

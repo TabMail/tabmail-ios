@@ -1395,7 +1395,8 @@ struct ComposeView: View {
     /// meanwhile, so nothing typed can be replaced when the draft then loads.
     @State private var isCheckingServerCopy = false
     /// True until `loadDraftOrPrepopulate` has bound the row (attachments, change
-    /// baselines, generation cursor). Two opens start with it set:
+    /// baselines, generation cursor). Every open sets it while the draft's files are
+    /// read (#1219), and two opens start with it set:
     /// - #309, a prepared open: the fields already show the draft, but they take no
     ///   edits, and Close writes nothing: a save now would carry the not-yet-loaded
     ///   attachments as none and delete the saved files.
@@ -1411,7 +1412,8 @@ struct ComposeView: View {
     /// the open that needs it is the Undo Send reopen, which carries no caller email and hydrates no
     /// prepared draft. Until the load binds the row, the email it replies to is unknown
     /// (`persistedReplyTargetClaim`), so the Edit pill takes no request: one admitted now would run
-    /// as a new message's edit (ios#1661). The fields stay editable.
+    /// as a new message's edit (ios#1661). The fields stay editable until the draft's files are read
+    /// (`isHydratingPreparedDraft`). Close waits for it when the email is in no Drafts list.
     @State private var isLoadingSavedDraft = false
     /// Debug logging only: when this card's onAppear ran, for the bodyBranch log's timing.
     @State private var debugAppearedAt: ContinuousClock.Instant?
@@ -3103,6 +3105,14 @@ struct ComposeView: View {
         } catch {
             readResult = .failure(error)
         }
+        // The files are read here, before the row counts as loaded (#1219). Meanwhile the compose is
+        // locked as for a prepared draft, also for an open that leaves the fields editable: what was
+        // typed now would be replaced by the draft.
+        var savedFiles: Result<[DraftAttachment], any Error> = .success([])
+        if let row = try? readResult.get(), row.attachmentsDirName != nil {
+            isHydratingPreparedDraft = true
+            savedFiles = await DraftAttachmentStorage.attachments(of: row)
+        }
         draftReadState = ComposeDraftGuards.readState(readResult)
         if DebugModeManager.isLoggingEnabled() {
             let row = try? readResult.get()
@@ -3190,7 +3200,7 @@ struct ComposeView: View {
             // typed is lost); each returns as a rejected entry (ADR-IOS-092).
             setRecipients(recipients.filling(
                 to: RecipientEntry(draft.toArray), cc: RecipientEntry(draft.ccArray), bcc: RecipientEntry(draft.bccArray)))
-            // Load attachments from disk (saveDraftAndDismiss writes them via
+            // The attachments read above (saveDraftAndDismiss writes them via
             // DraftAttachmentStorage.saveAttachments; reopen restores them so
             // user sees what was saved). B1: the loader FAILS CLOSED — if a
             // referenced attachment is unreadable/missing (or the dir is gone) it
@@ -3199,9 +3209,10 @@ struct ComposeView: View {
             // disables Send + save-to-server until the user resolves it (discard,
             // or reopen to retry the load). A nil dirName is the only clean
             // attachment-less case and returns [] without throwing.
-            do {
-                attachments = try DraftAttachmentStorage.loadAttachments(dirName: draft.attachmentsDirName)
-            } catch {
+            switch savedFiles {
+            case .success(let files):
+                attachments = files
+            case .failure(let error):
                 attachmentLoadFailed = true
                 problem = .init(.attachments, "Some attachments couldn't be loaded, so this draft can't be sent or saved to the server. Close and reopen the draft to retry, or discard it.")
                 if DebugModeManager.isLoggingEnabled() {
@@ -3388,6 +3399,9 @@ struct ComposeView: View {
         // computing an authored replacement.
         guard !isSavingDraft else { return }
         guard !isSending else { return }
+        // An Undo Send whose email did not get back to Drafts: no list shows it, so leaving before it
+        // has loaded would lose it unasked. A tap on Close does nothing until then; a later one asks to save.
+        if isLoadingSavedDraft, prefillTreatAsUnsavedChanges { return }
         // #309: the prepared draft is not bound yet and took no edits, so the
         // saved row is exactly what the user opened: leave it as it is.
         if isHydratingPreparedDraft {

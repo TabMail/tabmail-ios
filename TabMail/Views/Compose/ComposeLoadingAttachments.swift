@@ -13,7 +13,7 @@ enum ComposeLoadingAttachment: Equatable, Sendable {
 }
 
 /// What compose asks when an attachment takes long to load, or never lands (#2125): save the draft
-/// without it, or take it off the email so it can be sent. A new email's chat asks it too, on Back. The attachments of a forwarded email are
+/// without it, or take it off the email so it can be sent. A new email's chat asks it too, on Back and before its compose card opens. The attachments of a forwarded email are
 /// named, so none is left out without the user knowing which.
 struct ComposeLoadingQuestion: Equatable {
     enum Purpose { case save, send, leave }
