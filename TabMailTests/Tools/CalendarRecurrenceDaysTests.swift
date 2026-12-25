@@ -97,6 +97,11 @@ struct InvalidRecurrenceCase: CustomTestStringConvertible, Sendable {
         // passed back it is refused, never dropped (which would save the series without them).
         .init(fields: ["freq": .string("MONTHLY"), "byDay": .array([.string("TU"), .string("TH")]), "other": .string("BYSETPOS=2")],
               field: "other", value: "\"BYSETPOS=2\""),
+        // A field the tools do not have is refused by name, never left out (#685).
+        .init(fields: ["freq": .string("MONTHLY"), "byDay": .array([.string("TU"), .string("TH")]), "bySetPos": .int(2)],
+              field: "bySetPos", value: "2"),
+        .init(fields: ["freq": .string("WEEKLY"), "byday": .array([.string("MO")])], field: "byday", value: "[\"MO\"]"),
+        .init(fields: ["rrule": .string("FREQ=WEEKLY;BYDAY=MO")], field: "rrule", value: "\"FREQ=WEEKLY;BYDAY=MO\""),
     ] + until
 
     /// An invalid `until` is refused like every other field, never dropped (which would save an
@@ -167,7 +172,7 @@ struct RecurrenceDaysWriterTests {
     @Test("an empty or null day field writes nothing and a null-only rule sets none")
     func emptyFieldsWriteNothing() throws {
         let input = try CalendarToolHelpers.buildGCalEventInput(
-            args(["freq": .string("DAILY"), "byDay": .array([]), "byMonthDay": .null, "wkst": .null]), isAllDay: false)
+            args(["freq": .string("DAILY"), "byDay": .array([]), "byMonthDay": .null, "wkst": .null, "bySetPos": .null]), isAllDay: false)
         #expect(input.recurrence == ["RRULE:FREQ=DAILY"])
         let none = try CalendarToolHelpers.buildGCalEventInput(args(["freq": .null]), isAllDay: false)
         #expect(none.recurrence == nil)

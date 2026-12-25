@@ -1050,9 +1050,13 @@ enum CalendarToolHelpers {
         return input
     }
 
+    /// The fields a `recurrence` argument takes, each read by a function below.
+    private static let recurrenceFields = ["freq", "interval", "count", "until", "byDay", "byMonthDay", "byMonth", "wkst"]
+
     /// The `FREQ` of a `recurrence` argument, or nil when it sets no rule (no `freq` and no other
     /// field). A `freq` that is not one of RFC 5545's tokens, or other fields without a `freq`,
-    /// is refused (`notSupported`) naming the field and the value, so it is never dropped.
+    /// is refused (`notSupported`) naming the field and the value, so it is never dropped. So is a
+    /// field the tools do not have: left out, the series would repeat more often than asked (#685).
     static func recurrenceFreq(_ rec: [String: JSONValue]) throws -> String? {
         // `other` is what the read tools show for a stored rule's parts the fields cannot express
         // (`CalendarRecurrenceFormat`). It is never written: passed back, it would be dropped and
@@ -1060,6 +1064,10 @@ enum CalendarToolHelpers {
         if let other = rec["other"], !isNullArgument(other) {
             throw CalendarProviderError.notSupported(
                 "recurrence.other has an invalid value \(Self.shownRecurrenceValue(other)): these parts of a stored rule can't be written. On an edit, omit recurrence to keep the stored rule; to create such a series, tell the user to create it in the calendar app")
+        }
+        if let unknown = rec.filter({ !recurrenceFields.contains($0.key) && !isNullArgument($0.value) }).min(by: { $0.key < $1.key }) {
+            throw CalendarProviderError.notSupported(
+                "recurrence.\(unknown.key) (\(Self.shownRecurrenceValue(unknown.value))) is not a field of this tool: it takes \(recurrenceFields.joined(separator: ", ")). If the repeat can't be said in these, tell the user to create it in the calendar app")
         }
         guard let value = rec["freq"], !isNullArgument(value) else {
             if rec.values.allSatisfy(isNullArgument) { return nil }
@@ -1301,35 +1309,22 @@ enum CalendarToolHelpers {
         return "Repeats \(phrase)"
     }
 
-    /// A stored repeat rule (`GCalEvent.recurrence`, its `RRULE:` line) in the card's words, as
-    /// `recurrenceSummary` words a rule given as arguments; nil when there is no `RRULE:` line or its
-    /// `FREQ` is not one RFC 5545 names. A stored `UNTIL` is shown as the day it ends on: a UTC
-    /// date-time in the device's zone, as the card shows the event's dates; a date, or a floating
-    /// date-time, as its own date.
-    static func storedRecurrenceSummary(_ recurrence: [String]) -> String? {
-        guard let line = recurrence.first(where: { $0.uppercased().hasPrefix("RRULE:") }) else { return nil }
-        var fields: [String: String] = [:]
+    /// The stored repeat rule of `series` in the card's words, as `recurrenceSummary` words a rule
+    /// given as arguments; nil when the words would not say when it repeats: no rule, dates of its
+    /// own beside it (`RDATE`), a further rule, or a part the fields can't express (#704). Reads the
+    /// rule as the read tools show it (`CalendarRecurrenceFormat.fields`), in the device's zone, as
+    /// the card shows the event's dates.
+    static func storedRecurrenceSummary(_ series: GCalEvent) -> String? {
+        let lines = series.recurrence ?? []
+        guard lines.allSatisfy({ CalendarRecurrenceFormat.isRuleLine($0) || $0.uppercased().hasPrefix("EXDATE") }),
+              let rule = CalendarRecurrenceFormat.fields(lines, series: series, zone: .current),
+              rule.other.isEmpty, let freq = rule.freq else { return nil }
         var dayParts: [String] = []
-        for part in line.dropFirst("RRULE:".count).split(separator: ";") {
-            let pair = part.split(separator: "=", maxSplits: 1).map { $0.trimmingCharacters(in: .whitespaces).uppercased() }
-            guard pair.count == 2 else { continue }
-            fields[pair[0]] = pair[1]
-            if ["BYDAY", "BYMONTHDAY", "BYMONTH", "WKST"].contains(pair[0]) { dayParts.append("\(pair[0])=\(pair[1])") }
-        }
-        guard let freq = fields["FREQ"].flatMap(validatedRRuleFreq) else { return nil }
-        return recurrenceText(
-            freq: freq, interval: fields["INTERVAL"].flatMap { Int($0) }, dayParts: dayParts,
-            count: fields["COUNT"].flatMap { Int($0) }, until: fields["UNTIL"].map(storedUntilDay))
-    }
-
-    /// A stored `UNTIL` as a `yyyy-MM-dd` day (see `storedRecurrenceSummary`); the value as stored
-    /// when it is neither form.
-    private static func storedUntilDay(_ until: String) -> String {
-        if let instant = FixedDateFormat.formatter("yyyyMMdd'T'HHmmss'Z'", timeZone: .gmt).date(from: until) {
-            return FixedDateFormat.formatter("yyyy-MM-dd", timeZone: .current).string(from: instant)
-        }
-        guard let date = FixedDateFormat.formatter("yyyyMMdd", timeZone: .gmt).date(from: String(until.prefix(8))) else { return until }
-        return FixedDateFormat.formatter("yyyy-MM-dd", timeZone: .gmt).string(from: date)
+        if let days = rule.byDay { dayParts.append("BYDAY=\(days.joined(separator: ","))") }
+        if let days = rule.byMonthDay { dayParts.append("BYMONTHDAY=\(days.map(String.init).joined(separator: ","))") }
+        if let months = rule.byMonth { dayParts.append("BYMONTH=\(months.map(String.init).joined(separator: ","))") }
+        if let wkst = rule.wkst { dayParts.append("WKST=\(wkst)") }
+        return recurrenceText(freq: freq, interval: rule.interval, dayParts: dayParts, count: rule.count, until: rule.until)
     }
 
     /// The confirmation card's line for a delete that removes a repeating series, every occurrence
@@ -1353,7 +1348,7 @@ enum CalendarToolHelpers {
         let note = moved.map {
             "This and every later occurrence will be deleted (from \($0.now), originally \($0.originally)); earlier ones stay."
         } ?? "This and every later occurrence will be deleted; earlier ones stay."
-        guard let rule = storedRecurrenceSummary(series.recurrence ?? []) else { return [note] }
+        guard let rule = storedRecurrenceSummary(series) else { return [note] }
         return [note, "Repeats \(rule)"]
     }
 
@@ -1371,7 +1366,7 @@ enum CalendarToolHelpers {
     static func seriesDeleteLines(_ event: GCalEvent) -> [String] {
         if event.recurringEventId?.isEmpty == false { return [occurrenceDeleteNote] }
         guard let recurrence = event.recurrence, !recurrence.isEmpty else { return [] }
-        guard let rule = storedRecurrenceSummary(recurrence) else { return [seriesDeleteNote] }
+        guard let rule = storedRecurrenceSummary(event) else { return [seriesDeleteNote] }
         return [seriesDeleteNote, "Repeats \(rule)"]
     }
 

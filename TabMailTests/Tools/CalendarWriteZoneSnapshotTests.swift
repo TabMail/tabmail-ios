@@ -1131,6 +1131,20 @@ struct CalendarCardZoneLabelTests {
         #expect(label?.contains("Asia/Kathmandu") == true, "label: \(String(describing: label))")
     }
 
+    @Test("the row's short name is the one in use at the event's start, whatever the season is now (#859)")
+    func rowNamesTheEventsSeason() throws {
+        let device = try #require(TimeZone(identifier: "Asia/Kathmandu"))
+        let newYork = try #require(TimeZone(identifier: "America/New_York"))
+        // Six months apart, so one of the two is in the season it is not now.
+        for start in [Date(), Date().addingTimeInterval(182 * 24 * 3_600)] {
+            let event = AgentToolRouter.ActionConfirmation.CalendarEventDetail(
+                eventId: "", calendarId: "", title: "Planning", startDate: start, endDate: start.addingTimeInterval(3_600),
+                isAllDay: false, timeZoneId: "America/New_York")
+            let label = ActionConfirmationCard.eventTimezoneLabel(event, deviceZone: device)
+            #expect(label == "\(newYork.abbreviation(for: start) ?? "") (America/New_York)")
+        }
+    }
+
     @Test("a Windows zone name is the zone it names")
     func windowsNameIsItsZone() throws {
         let device = try #require(TimeZone(identifier: "Asia/Tokyo"))

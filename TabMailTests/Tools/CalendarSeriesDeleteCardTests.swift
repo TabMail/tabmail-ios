@@ -35,11 +35,13 @@ struct CalendarSeriesDeleteCardTests {
         }
     }
 
-    private static func event(id: String, recurrence: [String]?, recurringEventId: String?) -> GCalEvent {
-        let start = Date().addingTimeInterval(7 * 24 * 60 * 60)
+    private static func event(
+        id: String, recurrence: [String]?, recurringEventId: String?,
+        start: Date = Date().addingTimeInterval(7 * 24 * 60 * 60), zone: String? = nil
+    ) -> GCalEvent {
         return GCalEvent(
             id: id, summary: "Standup", location: nil, description: nil,
-            start: GCalDateTime(dateTime: start.iso8601String(), date: nil, timeZone: nil),
+            start: GCalDateTime(dateTime: start.iso8601String(), date: nil, timeZone: zone),
             end: GCalDateTime(dateTime: start.addingTimeInterval(30 * 60).iso8601String(), date: nil, timeZone: nil),
             attendees: nil, organizer: nil, recurrence: recurrence, transparency: nil,
             status: "confirmed", htmlLink: nil, created: nil, updated: nil,
@@ -124,43 +126,59 @@ struct CalendarSeriesDeleteCardTests {
         #expect(lines.isEmpty, "the card for an event that does not repeat has a line: \(lines)")
     }
 
-    @Test("a stored rule in the card's words: interval, days, months, count, until; an unreadable rule is still a series")
-    func storedRuleInWords() throws {
-        #expect(CalendarToolHelpers.storedRecurrenceSummary(["RRULE:FREQ=DAILY"]) == "daily")
-        #expect(CalendarToolHelpers.storedRecurrenceSummary(["RRULE:FREQ=MONTHLY;INTERVAL=2;BYDAY=-1FR"])
-                == "every 2 months on the last Friday")
-        #expect(CalendarToolHelpers.storedRecurrenceSummary(["EXDATE:20990105", "RRULE:FREQ=YEARLY;BYMONTH=3;BYMONTHDAY=1"])
-                == "yearly in March on day 1")
-        // A month out of range is left out, not read past the month list.
-        #expect(CalendarToolHelpers.storedRecurrenceSummary(["RRULE:FREQ=YEARLY;BYMONTH=13"]) == "yearly")
+    private static func words(_ recurrence: [String]) -> String? {
+        CalendarToolHelpers.storedRecurrenceSummary(event(id: "series-2", recurrence: recurrence, recurringEventId: nil))
+    }
 
-        // UNTIL as a date is that date; as a UTC date-time, the day it is in the device's zone.
-        let utc = try #require(TimeZone(identifier: "UTC"))
-        let day = Date().addingTimeInterval(30 * 24 * 60 * 60)
-        let basic = DateFormatter()
-        basic.locale = Locale(identifier: "en_US_POSIX")
-        basic.timeZone = utc
-        basic.dateFormat = "yyyyMMdd"
-        let shown = DateFormatter()
-        shown.locale = Locale(identifier: "en_US_POSIX")
-        shown.timeZone = utc
-        shown.dateFormat = "yyyy-MM-dd"
-        #expect(CalendarToolHelpers.storedRecurrenceSummary(["RRULE:FREQ=WEEKLY;UNTIL=\(basic.string(from: day))"])
-                == "weekly (until \(shown.string(from: day)))")
-        basic.dateFormat = "yyyyMMdd'T'HHmmss'Z'"
-        shown.timeZone = .current
-        #expect(CalendarToolHelpers.storedRecurrenceSummary(["RRULE:FREQ=WEEKLY;UNTIL=\(basic.string(from: day))"])
-                == "weekly (until \(shown.string(from: day)))")
+    @Test("a stored rule in the card's words: interval, days, months, count, until", arguments: [
+        (["RRULE:FREQ=DAILY"], "daily"),
+        (["RRULE:FREQ=MONTHLY;INTERVAL=2;BYDAY=-1FR"], "every 2 months on the last Friday"),
+        (["EXDATE:20990105", "RRULE:FREQ=YEARLY;BYMONTH=3;BYMONTHDAY=1"], "yearly on day 1 in March"),
+        (["RRULE:FREQ=WEEKLY;BYDAY=MO,WE;COUNT=10;WKST=SU"], "weekly on Monday, Wednesday week starts Sunday (10 times)"),
+        // One weekday and one position of it are that numbered weekday, as Outlook stores it.
+        (["RRULE:FREQ=MONTHLY;BYDAY=TU;BYSETPOS=2"], "monthly on the second Tuesday"),
+    ] as [([String], String)])
+    func storedRuleInWords(_ recurrence: [String], _ expected: String) {
+        #expect(Self.words(recurrence) == expected)
+    }
 
-        // No RRULE line, or a FREQ RFC 5545 does not name: no words for the rule, but a series
-        // is still said to be one.
-        #expect(CalendarToolHelpers.storedRecurrenceSummary(["RDATE:20990105"]) == nil)
-        #expect(CalendarToolHelpers.storedRecurrenceSummary(["RRULE:FREQ=FORTNIGHTLY"]) == nil)
-        let rdateOnly = Self.event(id: "series-2", recurrence: ["RDATE:20990105"], recurringEventId: nil)
-        #expect(CalendarToolHelpers.seriesDeleteLines(rdateOnly) == [CalendarToolHelpers.seriesDeleteNote])
+    @Test("a stored end is the day of the last occurrence, in the device's zone")
+    func storedEndInWords() throws {
+        // A daily series at noon in the device's zone, so its last day has one name there.
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = .current
+        let today = calendar.startOfDay(for: Date())
+        let start = try #require(calendar.date(byAdding: .hour, value: 12, to: today))
+        let last = try #require(calendar.date(byAdding: .day, value: 30, to: start))
+        let shown = FixedDateFormat.formatter("yyyy-MM-dd", timeZone: .current).string(from: last)
+        // The end as an instant at the last occurrence, one second before the next, and as a bare date.
+        let utc = FixedDateFormat.formatter("yyyyMMdd'T'HHmmss'Z'", timeZone: .gmt)
+        let next = try #require(calendar.date(byAdding: .day, value: 1, to: last))
+        for until in [utc.string(from: last), utc.string(from: next.addingTimeInterval(-1)),
+                      FixedDateFormat.formatter("yyyyMMdd", timeZone: .current).string(from: last)] {
+            let series = Self.event(id: "series-2", recurrence: ["RRULE:FREQ=DAILY;UNTIL=\(until)"], recurringEventId: nil,
+                                    start: start, zone: TimeZone.current.identifier)
+            #expect(CalendarToolHelpers.storedRecurrenceSummary(series) == "daily (until \(shown))", "stored \(until)")
+        }
+    }
 
-        // A frequency the popover's phrase does not name keeps its token on the card.
-        #expect(CalendarToolHelpers.storedRecurrenceSummary(["RRULE:FREQ=HOURLY;INTERVAL=2"]) == "every 2 hourly")
+    @Test("a rule the words can't say whole gets none, and the card still says every occurrence goes (#704)", arguments: [
+        ["RRULE:FREQ=MONTHLY;BYDAY=TU,TH;BYSETPOS=2"],
+        ["RRULE:FREQ=YEARLY;BYWEEKNO=20;BYDAY=MO"],
+        ["RRULE:FREQ=YEARLY;BYYEARDAY=100"],
+        ["RRULE:FREQ=DAILY;BYHOUR=9,17"],
+        ["RRULE:FREQ=HOURLY;INTERVAL=2"],
+        ["RRULE:FREQ=YEARLY;BYMONTH=13"],
+        ["RRULE:FREQ=FORTNIGHTLY"],
+        ["RRULE:FREQ=WEEKLY;BYDAY=MO", "RRULE:FREQ=WEEKLY;BYDAY=TH"],
+        ["RRULE:FREQ=WEEKLY;BYDAY=MO", "RDATE:20990105T100000Z"],
+        ["RDATE:20990105"],
+    ])
+    func unsayableRuleGetsNoWords(_ recurrence: [String]) {
+        #expect(Self.words(recurrence) == nil, "shown as \(Self.words(recurrence) ?? "none")")
+        let series = Self.event(id: "series-2", recurrence: recurrence, recurringEventId: nil)
+        #expect(CalendarToolHelpers.seriesDeleteLines(series) == [CalendarToolHelpers.seriesDeleteNote])
+        #expect(CalendarToolHelpers.followingDeleteLines(series: series, moved: nil).count == 1)
     }
 
     /// The event popover's line, exactly as `EventPillPopover.describeRecurrence` gave it before
