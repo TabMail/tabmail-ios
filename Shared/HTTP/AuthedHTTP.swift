@@ -33,6 +33,9 @@ struct AuthedHTTP: Sendable {
     /// count no bytes.
     @TaskLocal static var requestWentOutForTesting: Bool?
     #endif
+    /// True around a provider's send: the requests in it that carry the email or its files get the limits of a send
+    /// (`sessionForRequest`).
+    @TaskLocal static var sendsEmail = false
     let auth: any AuthSource
     let retry: HTTPRetryPolicy
     let logLabel: String?

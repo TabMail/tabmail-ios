@@ -57,6 +57,9 @@ Added after the line beginning "9. **Auto-retry then escalate** ":
    least 10 s after the error and with no timer of its own; the third ends as Failed, when Sent doesn't have it. Gmail's 503 is no strike.
    Only a round asked for from outside the Outbox since the error counts (`outboxAskedAt`): the rounds the Outbox starts
    for lost answers would let several such messages start each other's tries, all three within a minute.
+   The requests that carry an email being sent, or its files (`AuthedHTTP.sendsEmail`), have no limit as a whole either:
+   they end after 180 s without movement (`HTTPConfig.sendIdleTimeoutSeconds`, which says why no sooner). Every other web
+   request keeps 60 s without movement and 300 s as a whole.
 <!-- COMPANION-CURRENT-NOTE-END -->
 ## Outbox Reliability Rules
 

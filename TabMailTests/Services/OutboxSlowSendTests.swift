@@ -131,6 +131,50 @@ struct OutboxSlowSendTests {
         }
     }
 
+    /// Gmail and Outlook send with one web request, which may stand still for minutes (`HTTPConfig.sendIdleTimeoutSeconds`).
+    @Test("Messages behind a web send that hangs go out, on its account and another", arguments: [AccountProvider.gmail, .outlook])
+    func slowWebSendHoldsUpNoOther(_ kind: AccountProvider) async throws {
+        try await Self.withAccounts { fixture in
+            let http = FakeHTTP.Scenario()
+            defer { http.close() }
+            let answer = DispatchSemaphore(value: 0), sends = CallCounter()
+            let onTheWire = OneShotGate()
+            defer { answer.signal() }
+            let done = FakeHTTP.CannedResponse.json(raw: #"{"id":"sent-1","threadId":"thread-1"}"#)
+            for path in ["/messages/send", "/sendMail"] {
+                http.register(path: path, method: "POST") { _ in
+                    guard sends.next() == 1 else { return done }
+                    onTheWire.open()
+                    return .parked { answer.wait(); return done }
+                }
+            }
+            http.register(path: "/messages/sent-1", method: "GET", response: .json(raw: #"{"id":"sent-1","threadId":"thread-1"}"#))
+            let web = try FolderEpochTestFixture.makeAccount(
+                id: "web-\(UUID().uuidString.prefix(8).lowercased())", provider: kind, pool: fixture.pool)
+            let provider: any EmailProvider = kind == .gmail
+                ? GmailProvider(userEmail: "user@example.com", accessToken: { _ in "token" }, session: http.session)
+                : ExchangeProvider(userEmail: "user@example.com", accessToken: { _ in "token" }, session: http.session)
+            try await TestProviderRegistry.withRegisteredProvider(accountId: web.id, provider: provider) {
+                let big = try fixture.queue("Big", on: web, age: 30)
+                let small = try fixture.queue("Small", on: web, age: 20)
+                let other = try fixture.queue("Other", on: fixture.second, age: 10)
+                let round = Task { await AccountManager.shared.drainOutbox() }
+                await onTheWire.wait()
+                try await fixture.expectEventually("a message waited for the hanging one") {
+                    try fixture.row(small) == nil && fixture.row(other) == nil
+                }
+                #expect(try fixture.row(big)?.outboxStatus == .sending, "control: the first one still hangs")
+                #expect(sends.next() == 3, "each message was sent once")
+                try await fixture.expectEventually("not in time") { await !AccountManager.shared.isDrainingOutbox }
+
+                answer.signal()
+                try await fixture.expectEventually("the slow send was never finished") { try fixture.row(big) == nil }
+                await round.value
+                #expect(sends.next() == 4, "a message was sent a second time")
+            }
+        }
+    }
+
     @Test("A return during a round: the repair after it leaves a send that still runs alone and takes one that nothing runs")
     func repairAfterTheRound() async throws {
         try await Self.withAccounts { fixture in

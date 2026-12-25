@@ -172,6 +172,8 @@ final class FakeHTTP: URLProtocol, @unchecked Sendable {
         /// handler that cannot see the precondition cannot distinguish "create
         /// only" from "overwrite" and silently blesses either one.
         let headers: [String: String]
+        /// How long the request may stand still (`URLRequest.timeoutInterval`).
+        let timeout: TimeInterval
 
         /// Case-insensitive lookup. HTTP field names are case-insensitive
         /// (RFC 9110 §5.1) and `URLSession` normalises some of them on the way
@@ -223,7 +225,7 @@ final class FakeHTTP: URLProtocol, @unchecked Sendable {
         }
 
         func take(
-            method: String, url: URL, body: Data?, headers: [String: String]
+            method: String, url: URL, body: Data?, headers: [String: String], timeout: TimeInterval
         ) -> CannedResponse? {
             let registered: RegisteredResponse? = state.withLock { value in
                 value.calls.append((method: method.uppercased(), url: url.absoluteString, body: body))
@@ -243,7 +245,8 @@ final class FakeHTTP: URLProtocol, @unchecked Sendable {
                 method: method.uppercased(),
                 url: url,
                 body: body,
-                headers: headers
+                headers: headers,
+                timeout: timeout
             ))
         }
 
@@ -437,7 +440,8 @@ final class FakeHTTP: URLProtocol, @unchecked Sendable {
             method: method,
             url: url,
             body: body,
-            headers: request.allHTTPHeaderFields ?? [:]
+            headers: request.allHTTPHeaderFields ?? [:],
+            timeout: request.timeoutInterval
         )
     }
 
