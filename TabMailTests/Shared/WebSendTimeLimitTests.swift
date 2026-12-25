@@ -64,7 +64,7 @@ struct WebSendTimeLimitTests {
                 }
             }
             let answer = Array("HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}".utf8)
-            _ = send(client, answer, answer.count, 0)
+            _ = Darwin.send(client, answer, answer.count, 0)
         }
 
         func stop() { close(listener) }
