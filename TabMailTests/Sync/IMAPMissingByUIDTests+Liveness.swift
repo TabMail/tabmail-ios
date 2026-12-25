@@ -26,7 +26,7 @@ extension IMAPMissingByUIDTests {
             let start = w.server.recordedCommands().count
             var run = SyncEngine.CatchUpRun(
                 storageLimitInForce: true, deadline: Date().addingTimeInterval(60),
-                sliceSeconds: SyncConfig.catchUpSliceSeconds, intervalSeconds: SyncConfig.catchUpSliceIntervalSeconds,
+                sliceSeconds: SyncConfig.catchUpSliceSeconds, intervalSeconds: 0,
                 clock: { Date() })
             run.listingRangeMessages = w.rangeMessages
             await AccountManager.shared.clearRecentlyCompletedForTesting()
