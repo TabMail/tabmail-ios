@@ -124,11 +124,12 @@ struct GoogleAssistantConnection: Sendable {
         case deleteEvent = "delete_event"
         case updateMessageLabels = "update_message_labels"
         case trashMessage = "trash_message"
+        case getMessage = "get_message"
 
         var permission: GoogleAssistantPermission {
             switch self {
             case .listCalendars, .listEvents, .getEvent, .createEvent, .updateEvent, .deleteEvent: .calendar
-            case .updateMessageLabels, .trashMessage: .mail
+            case .updateMessageLabels, .trashMessage, .getMessage: .mail
             }
         }
 
