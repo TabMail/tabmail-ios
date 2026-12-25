@@ -123,6 +123,38 @@ struct OutboxSlowSendTests {
         }
     }
 
+    @Test("A return during a round: the repair after it leaves a send that still runs alone and takes one that nothing runs")
+    func repairAfterTheRound() async throws {
+        try await Self.withAccounts { fixture in
+            let answer = OneShotGate(), onTheWire = OneShotGate()
+            await fixture.mail.setSendHook(Self.holdFirstCall(until: answer, reached: onTheWire))
+            defer { answer.open() }
+            let big = try fixture.queue("Big", on: fixture.first, age: 30)
+            let left = try fixture.queue("Left", on: fixture.second, age: 20)
+            try await fixture.pool.writeWithoutTransaction {
+                try $0.execute(sql: "UPDATE outboxMessage SET status = ? WHERE id = ?", arguments: [OutboxStatus.sending.rawValue, left])
+            }
+            let round = Task { await AccountManager.shared.drainOutbox() }
+            await onTheWire.wait()
+            await AccountManager.shared.reconcileOutboxOnForeground()
+            #expect(await AccountManager.shared.outboxReconcileIsDue, "precondition: the return found no round")
+            #expect(try fixture.row(left)?.outboxStatus == .sending, "the return pushed through the round")
+
+            await round.value
+            try await fixture.expectEventually("the message nothing sends stayed at Sending") {
+                try fixture.row(left)?.outboxStatus != .sending
+            }
+            try await fixture.expectEventually("not in time") { await !AccountManager.shared.isDrainingOutbox }
+            #expect(try fixture.row(big)?.outboxStatus == .sending, "a send on the wire was put back")
+            #expect(await fixture.mail.sentDrafts.count == 1, "the running send was started a second time")
+            #expect(await !AccountManager.shared.outboxReconcileIsDue, "the repair would run without an end")
+
+            answer.open()
+            try await fixture.expectEventually("the slow send was never finished") { try fixture.row(big) == nil }
+            #expect(await fixture.mail.sentDrafts.count == 1)
+        }
+    }
+
     @Test("A sent message whose Sent copy is still being filed is filed once")
     func slowSentCopyIsFiledOnce() async throws {
         try await Self.withAccounts { fixture in
