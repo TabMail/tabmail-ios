@@ -985,6 +985,21 @@ What these tools refuse now is still finished when an earlier version queued it,
 rule and of a series moved to another date put the edit straight into the queue (`queuedRun`, `runQueued`), with no card.
 Tool tests written in the queue's words give them through `WhichOnesArguments`, which turns them into `which_ones`.
 
+## The assistant's archive and delete at Google (ADR-IOS-129)
+
+- `AssistantMailChangeTests`: the loop of the two chat tools with a made-up server. One card and one tap per email, in turn;
+  "Don't allow", a refusal, an unclear answer, Stop, a closed chat and a missing or changed sign-in each send nothing more and
+  say how many emails were not touched. "Nothing was changed" is said only when that is proven; an unclear answer is looked
+  up, and what stays open is said to be open. The user's own change to the same email wins. No case writes a queue row.
+  The card's first line names what is really sent, before and after.
+- `CoordinatedToolActionTests`: a request with emails of both kinds of account changes each its own way after its own yes.
+- `AssistantMailRouteTests`: only the two tools start a change and only the notice's button takes one back; which accounts
+  go this way, with and without the client ID; over the wire, Google's question, its state and the user's answer reach no
+  row, no log and not the assistant, an answer brought along in the arguments is ignored, and the account's own mail
+  connection is not used; ten changes beside a running sync leave one follow-up.
+- `GoogleAssistantMailTests`: the exact tool and labels of each request, which errors prove that nothing was changed, where
+  an email is by its labels alone, and what still goes out at the phone's own limit of calls (ADR-IOS-134).
+
 ## An edit of every occurrence reaches the series
 
 `CalendarSeriesScopeTests.swift` pins the system properties of a series edit (`CalendarSeriesScope`). An
