@@ -42,7 +42,7 @@ settings:
 packages:
   SwiftMail:
     url: https://github.com/TabMail/SwiftMail.git
-    revision: 27f2a59923a2889945ecc9b6f169da8d71b84fbf
+    revision: db1f7f624d411db63220c414516d05a2b3df7a79
   SwiftSoup:
     url: https://github.com/scinfu/SwiftSoup.git
     from: "2.6.0"
