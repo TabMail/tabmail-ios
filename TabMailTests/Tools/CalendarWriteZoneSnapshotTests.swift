@@ -907,6 +907,7 @@ struct MovedEventKeepsItsZoneTests {
     /// What the series holds after an edit of every meeting, and the run's card.
     private struct Stored {
         let start: Date?
+        let end: Date?
         let zone: String?
         let rule: String
         let run: Run
@@ -957,7 +958,7 @@ struct MovedEventKeepsItsZoneTests {
                 let run = try await runEdit(arguments, eventId: "ser", calendarId: "primary", account: account, pool: pool, deviceZone: phone)
                 let start = calendar.event("ser")?["start"] as? [String: Any]
                 let rule = (calendar.event("ser")?["recurrence"] as? [String])?.first ?? ""
-                stored = Stored(start: instant(start), zone: start?["timeZone"] as? String, rule: rule.components(separatedBy: "BYDAY=").last ?? "", run: run)
+                stored = Stored(start: instant(start), end: instant(calendar.event("ser")?["end"]), zone: start?["timeZone"] as? String, rule: rule.components(separatedBy: "BYDAY=").last ?? "", run: run)
             }
             return try #require(stored)
         case .outlook:
@@ -978,7 +979,7 @@ struct MovedEventKeepsItsZoneTests {
                 let start = graph.patches("ser-1").last?["start"] as? [String: Any]
                 let zone = (start?["timeZone"] as? String).flatMap { CalendarTimeZoneResolver.zone(named: $0, in: .none) }
                 let days = ((graph.event("ser-1")?["recurrence"] as? [String: Any])?["pattern"] as? [String: Any])?["daysOfWeek"] as? [String]
-                stored = Stored(start: instant(start), zone: zone?.identifier, rule: days?.map { $0.prefix(2).uppercased() }.joined(separator: ",") ?? "", run: run)
+                stored = Stored(start: instant(start), end: instant(graph.patches("ser-1").last?["end"]), zone: zone?.identifier, rule: days?.map { $0.prefix(2).uppercased() }.joined(separator: ",") ?? "", run: run)
             }
             return try #require(stored)
         case .calDAV:
@@ -995,11 +996,15 @@ struct MovedEventKeepsItsZoneTests {
                 let ics = harness.store.storedICS(path: OccurrenceWireFixture.seriesPath) ?? ""
                 let lines = CalDAVProvider.icsLines(ics)
                 // The series comes first in the file, with its rule; a changed meeting after it.
-                let start = try #require(lines.first { $0.hasPrefix("DTSTART;TZID=") }).dropFirst("DTSTART;TZID=".count).split(separator: ":").map(String.init)
-                let zone = try #require(TimeZone(identifier: start[0])), text = Array(start[1])
-                let digits = "\(String(text[0..<4]))-\(String(text[4..<6]))-\(String(text[6..<11])):\(String(text[11..<13])):\(String(text[13..<15]))"
+                func time(_ name: String) throws -> (at: Date?, zone: TimeZone) {
+                    let value = try #require(lines.first { $0.hasPrefix("\(name);TZID=") }).dropFirst("\(name);TZID=".count).split(separator: ":").map(String.init)
+                    let zone = try #require(TimeZone(identifier: value[0])), text = Array(value[1])
+                    let digits = "\(String(text[0..<4]))-\(String(text[4..<6]))-\(String(text[6..<11])):\(String(text[11..<13])):\(String(text[13..<15]))"
+                    return (EKEventStoreHelper.parseNaiveISO(digits, timeZone: zone), zone)
+                }
+                let start = try time("DTSTART")
                 let rule = CalDAVProvider.extractRRule(from: ics) ?? ""
-                stored = Stored(start: EKEventStoreHelper.parseNaiveISO(digits, timeZone: zone), zone: zone.identifier,
+                stored = Stored(start: start.at, end: try time("DTEND").at, zone: start.zone.identifier,
                                 rule: rule.components(separatedBy: "BYDAY=").last ?? "", run: run)
             }
             return try #require(stored)
@@ -1123,6 +1128,9 @@ struct MovedEventKeepsItsZoneTests {
             let stored = try await Self.change(service, first: first, place: place, now: now, phone: Self.newYork, ["end_iso": at(2_700)])
             let card = try #require(stored.card, "\(summary(stored.run))"), shown = try cardInstant(card, "end")
             #expect(card.startDate == now && shown == now.addingTimeInterval(2_700), "\(card)")
+            // No other meeting moves: the series keeps its start, and ends that long after it.
+            #expect(stored.start == nil && service == .outlook || stored.start == first, "\(stored)")
+            #expect(stored.end == first.addingTimeInterval(2_700), "\(stored)")
             #expect(stored.run.queued.isEmpty && !card.changes.contains(CalendarToolHelpers.ruleChangeResetNote), "\(summary(stored.run))")
         }
     }
@@ -1545,15 +1553,19 @@ struct CalendarRecurrenceIdZoneTests {
     @Test("Google: a new time of day of every occurrence, named by a later occurrence's id in another zone, is written to the series at the drain")
     func googleWholeSeriesTimeOfDayAcrossZones() async throws {
         let slot = try #require(LateSeries.at(day(7)))
-        let newStart = try #require(utcAt("\(day(7))T01:00:00"))
+        // On the same date in the series' zone and in the one named, where it is kept from then on.
+        let newStart = try #require(utcAt("\(day(7))T14:00:00"))
         let (device, edit) = try fixedZones(at: slot)
+        var there = Calendar(identifier: .gregorian)
+        there.timeZone = edit
+        let first = try #require(there.date(byAdding: .day, value: -7, to: newStart))
         try await withGoogle("rid-g-all", seed: LateSeries.calendar(rule: "RRULE:FREQ=WEEKLY")) { calendar, pool in
             let r = try await runEdit([
                 "timezone": .string(edit.identifier),
                 "start_iso": .string(naive(newStart, edit)), "end_iso": .string(naive(newStart.addingTimeInterval(1_800), edit)),
             ], eventId: LateSeries.instanceId(day(7)), calendarId: "primary", account: "rid-g-all", pool: pool, deviceZone: device)
             _ = try #require(r.card, "\(r.cards.count) cards: \(summary(r))")
-            #expect(instant(calendar.event(LateSeries.id)?["start"]) == utcAt("\(day(0))T01:00:00"),
+            #expect(instant(calendar.event(LateSeries.id)?["start"]) == first,
                     "series \(calendar.event(LateSeries.id)?["start"] ?? "none"); \(summary(r))")
         }
     }

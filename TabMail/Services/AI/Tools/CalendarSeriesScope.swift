@@ -461,6 +461,8 @@ enum CalendarSeriesScope {
               !givesRule(args) else { return nil }
         // Both scopes read the series (`usesSeries`); one not read is refused, never passed.
         let series = try named.readSeries()
+        // An event that does not repeat moves to any date.
+        guard !(series.recurrence ?? []).isEmpty else { return nil }
         // A series put in the zone named has to be on its own dates there. Its own zone is looked at
         // too: with a clock change since the first occurrence, a time near midnight can leave the
         // first one's date there, which the queue's pass refuses (`route`).
