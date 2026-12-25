@@ -169,6 +169,11 @@ protocol CalendarProvider: Sendable {
     /// The edit's confirmation card says so when it does (#423).
     func editResetsChangedOccurrences(_ event: GCalEvent, edit: GCalEventInput) -> Bool
 
+    /// Whether an edit in `scope` of an event that `repeats`, or not, stays in the time zone it is
+    /// stored in even when the edit names another for its new times. Default: no, the zone named is
+    /// stored.
+    func keepsOwnZone(repeats: Bool, scope: String) -> Bool
+
     /// The card's line for an edit of every occurrence that resets the ones changed one by one
     /// (`editResetsChangedOccurrences`). Default: `note`.
     func resetNote(_ note: String, calendarId: String, seriesId: String, series: GCalEvent) async -> String
@@ -301,6 +306,7 @@ enum CalendarProviderError: Error {
 extension CalendarProvider {
     nonisolated var calendarAppName: String { CalendarSeriesRefusal.unnamedCalendar }
     nonisolated func withoutQuestions() -> any CalendarProvider { self }
+    nonisolated func keepsOwnZone(repeats: Bool, scope: String) -> Bool { false }
     func resetNote(_ note: String, calendarId: String, seriesId: String, series: GCalEvent) async -> String { note }
 
     func updateSeries(calendarId: String, eventId: String, event: GCalEventInput, sendUpdates: String, record: SeriesEditRecorder) async throws -> GCalEvent {
@@ -2473,6 +2479,11 @@ actor GoogleCalendarProvider: CalendarProvider {
         } else {
             merged.startDateTime = existing.start?.dateTime
             merged.startTimeZone = existing.start?.timeZone
+            // A zone given alone is the start's own, which Outlook's read does not label it with.
+            if let name = patch.startTimeZone, let zone = CalendarTimeZoneResolver.zone(named: name, in: .none), let start = existing.startDate {
+                merged.startDateTime = start.iso8601String(timeZone: zone)
+                merged.startTimeZone = name
+            }
         }
 
         // Resolve end.
@@ -2496,9 +2507,11 @@ actor GoogleCalendarProvider: CalendarProvider {
                 }
             } else if let sdt = patch.startDateTime, let startInstant = Date.fromISO8601(sdt) {
                 let endInstant = startInstant.addingTimeInterval(duration)
-                let tz = patch.startTimeZone.flatMap { CalendarTimeZoneResolver.zone(named: $0, in: .none) } ?? .current
+                // In the end's own zone when the patch gives that alone, else in the start's.
+                let name = patch.endTimeZone ?? patch.startTimeZone
+                let tz = name.flatMap { CalendarTimeZoneResolver.zone(named: $0, in: .none) } ?? .current
                 merged.endDateTime = endInstant.iso8601String(timeZone: tz)
-                merged.endTimeZone = patch.startTimeZone ?? existing.end?.timeZone
+                merged.endTimeZone = name ?? existing.end?.timeZone
             } else {
                 // Couldn't parse — fall back to inheriting existing end.
                 if existing.isAllDay { merged.endDate = existing.end?.date }

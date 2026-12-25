@@ -744,6 +744,531 @@ struct CalendarWriteZoneSnapshotTests {
     }
 }
 
+// MARK: - A moved event stays in its own time zone (#2195)
+
+// INVARIANT: an event stays in the time zone it was made in when it is moved and nobody names a zone. Its
+// other guests go on by that zone's clock, and so do a series' later meetings when clocks change.
+@Suite("A moved event stays in its own time zone", .serialized, .processGlobalState)
+struct MovedEventKeepsItsZoneTests {
+    enum What: String, CaseIterable, Sendable { case series, occurrence, single }
+
+    static let own = "America/Vancouver"
+    static let phone = TimeZone(identifier: "America/Toronto")!
+    static func at(_ d: String, _ time: String) -> Date { EKEventStoreHelper.parseNaiveISO("\(d)T\(time)", timeZone: TimeZone(identifier: own)!)! }
+    /// The event named, moved an hour later as the user in Toronto says it, with no zone; `zone` names one.
+    static func move(_ start: Date, _ what: What, zone: String? = nil) -> [String: JSONValue] {
+        let clock = zone.flatMap(TimeZone.init(identifier:)) ?? phone
+        var arguments: [String: JSONValue] = [
+            "start_iso": .string(naive(start.addingTimeInterval(3_600), clock)), "end_iso": .string(naive(start.addingTimeInterval(5_400), clock)),
+        ]
+        if what == .occurrence {
+            arguments["edit_scope"] = .string("this_only")
+            arguments["recurrence_id"] = .string(naive(start, phone))
+        }
+        if let zone { arguments["timezone"] = .string(zone) }
+        return arguments
+    }
+
+    /// The card's lines about the time zone: one when the event leaves `own` for the one named, none when it stays.
+    private static func expectZoneLine(_ run: Run, from own: String, to named: String?) throws {
+        let card = try #require(run.card, "\(summary(run))")
+        #expect(card.changes.filter { $0.hasPrefix("Time zone: ") } == (named.map { ["Time zone: \(own) → \($0)"] } ?? []), "\(card.changes)")
+    }
+
+    @Test("Google", arguments: What.allCases, [nil, "America/Toronto"])
+    func google(_ what: What, named: String?) async throws {
+        func times(_ d: String) -> [String: Any] { [
+            "start": ["dateTime": Self.at(d, "10:00:00").iso8601String(timeZone: TimeZone(identifier: Self.own)!), "timeZone": Self.own],
+            "end": ["dateTime": Self.at(d, "10:30:00").iso8601String(timeZone: TimeZone(identifier: Self.own)!), "timeZone": Self.own],
+        ] }
+        func event(_ id: String, _ d: String, _ more: [String: Any] = [:]) -> [String: Any] {
+            ["id": id, "summary": "Standup", "status": "confirmed"].merging(times(d)) { $1 }.merging(more) { $1 }
+        }
+        let start = Self.at(day(what == .occurrence ? 7 : 0), "10:00:00")
+        let instance = "ser_" + naive(start, .gmt).replacingOccurrences(of: "-", with: "").replacingOccurrences(of: ":", with: "") + "Z"
+        let id = switch what { case .series: "ser"; case .occurrence: instance; case .single: "one" }
+        let account = "own-zone-g-\(what)-\(named == nil)"
+        let http = FakeHTTP.Scenario()
+        defer { http.close() }
+        let calendar = FakeGoogleCalendar([
+            event("ser", day(0), ["recurrence": ["RRULE:FREQ=WEEKLY"]]),
+            event(instance, day(7), ["recurringEventId": "ser", "originalStartTime": times(day(7))["start"]!]),
+            event("one", day(0)),
+        ])
+        calendar.install(on: http)
+        let provider = GoogleCalendarProvider(accessToken: { _ in "test-token" }, session: http.session)
+        try await withCalendar(account: account, kind: .gmail, provider: provider) { pool in
+            let r = try await runEdit(Self.move(start, what, zone: named), eventId: id, calendarId: "primary", account: account, pool: pool, deviceZone: Self.phone)
+            let stored = calendar.event(id)?["start"] as? [String: Any]
+            #expect(instant(stored) == start.addingTimeInterval(3_600), "\(stored ?? [:]); \(summary(r))")
+            #expect(stored?["timeZone"] as? String == named ?? Self.own, "\(stored ?? [:])")
+            try Self.expectZoneLine(r, from: Self.own, to: named)
+        }
+    }
+
+    @Test("Outlook", arguments: What.allCases, [nil, "America/Toronto"])
+    func outlook(_ what: What, named: String?) async throws {
+        let account = "own-zone-x-\(what)-\(named == nil)"
+        let start = what == .occurrence ? GraphFixture.occurrenceStart : GraphFixture.start
+        var single = GraphSeries.onDevice(GraphFixture.event(id: "one", online: false), start: start)
+        var occurrence = GraphSeries.occurrence(id: GraphSeries.later, at: GraphFixture.occurrenceStart)
+        for (key, zone) in [("originalStartTimeZone", "Pacific Standard Time"), ("originalEndTimeZone", "GMT Standard Time")] {
+            single[key] = zone
+            occurrence[key] = zone
+        }
+        let graph = FakeGraphCalendar([
+            GraphSeries.onDevice(GraphFixture.event(id: "ser-1", recurring: true), start: GraphFixture.start),
+            GraphSeries.occurrence(id: GraphSeries.first, at: GraphFixture.start), occurrence, single,
+        ])
+        let id = switch what { case .series: "ser-1"; case .occurrence: GraphSeries.later; case .single: "one" }
+        try await withOutlook(account, graph: graph) { graph, pool in
+            let r = try await runEdit(Self.move(start, what, zone: named), eventId: id, calendarId: "primary", account: account, pool: pool, deviceZone: Self.phone)
+            let sent = graph.patches(id).last?["start"] as? [String: Any]
+            #expect(instant(sent) == start.addingTimeInterval(3_600), "\(sent ?? [:]); \(summary(r))")
+            // A series keeps its zone whatever the edit names (#719).
+            #expect(sent?["timeZone"] as? String == (what == .series ? "Pacific Standard Time" : named ?? "Pacific Standard Time"), "\(sent ?? [:])")
+            let end = graph.patches(id).last?["end"] as? [String: Any]
+            #expect(instant(end) == start.addingTimeInterval(5_400), "\(end ?? [:])")
+            #expect(end?["timeZone"] as? String == (what == .series ? "Pacific Standard Time" : named ?? "GMT Standard Time"), "\(end ?? [:])")
+            try Self.expectZoneLine(r, from: "America/Los_Angeles", to: what == .series ? nil : named)
+        }
+    }
+
+    @Test("Outlook: a new start or a new end given alone leaves both sides in their own zones", arguments: [What.occurrence, .single], ["start_iso", "end_iso"])
+    func outlookOneSide(_ what: What, given: String) async throws {
+        let account = "own-zone-x-side-\(what)-\(given)", id = what == .occurrence ? GraphSeries.later : "one"
+        let start = what == .occurrence ? GraphFixture.occurrenceStart : GraphFixture.start
+        var event = what == .occurrence
+            ? GraphSeries.occurrence(id: id, at: start) : GraphSeries.onDevice(GraphFixture.event(id: id, online: false), start: start)
+        event["originalStartTimeZone"] = "Pacific Standard Time"
+        event["originalEndTimeZone"] = "GMT Standard Time"
+        let graph = FakeGraphCalendar([GraphSeries.onDevice(GraphFixture.event(id: "ser-1", recurring: true), start: GraphFixture.start), event])
+        var arguments = Self.move(start, what)
+        arguments[given == "start_iso" ? "end_iso" : "start_iso"] = nil
+        try await withOutlook(account, graph: graph) { graph, pool in
+            let r = try await runEdit(arguments, eventId: id, calendarId: "primary", account: account, pool: pool, deviceZone: Self.phone)
+            let sent = graph.patches(id).last, newStart = sent?["start"] as? [String: Any], newEnd = sent?["end"] as? [String: Any]
+            // A new start alone keeps the length, a new end alone the start.
+            #expect(instant(newStart) == (given == "start_iso" ? start.addingTimeInterval(3_600) : start), "\(newStart ?? [:]); \(summary(r))")
+            #expect(instant(newEnd) == start.addingTimeInterval(5_400), "\(newEnd ?? [:])")
+            #expect(newStart?["timeZone"] as? String == "Pacific Standard Time" && newEnd?["timeZone"] as? String == "GMT Standard Time", "\(sent ?? [:])")
+        }
+    }
+
+    @Test("an all-day event given times has no zone to keep: it is in the zone of the times, and the card names no change of zone",
+          arguments: [nil, "America/Vancouver"])
+    func allDayMadeTimed(_ named: String?) async throws {
+        var event = GraphFixture.event(id: "one", online: false, allDay: true)
+        event["originalStartTimeZone"] = "Tokyo Standard Time"
+        event["originalEndTimeZone"] = "Tokyo Standard Time"
+        var arguments = Self.move(GraphFixture.start, .single, zone: named)
+        arguments["all_day"] = .bool(false)
+        try await withOutlook("own-zone-x-timed", graph: FakeGraphCalendar([event])) { graph, pool in
+            let r = try await runEdit(arguments, eventId: "one", calendarId: "primary", account: "own-zone-x-timed", pool: pool, deviceZone: Self.phone)
+            for (key, date) in [("start", GraphFixture.start.addingTimeInterval(3_600)), ("end", GraphFixture.start.addingTimeInterval(5_400))] {
+                let sent = graph.patches("one").last?[key] as? [String: Any]
+                #expect(instant(sent) == date && sent?["timeZone"] as? String == named ?? Self.phone.identifier, "\(sent ?? [:]); \(summary(r))")
+            }
+            let card = try #require(r.card, "\(summary(r))")
+            #expect(!card.changes.contains { $0.hasPrefix("Time zone: ") }, "\(card.changes)")
+        }
+    }
+
+    @Test("CalDAV", arguments: What.allCases, [nil, "America/Toronto"])
+    func calDAV(_ what: What, named: String?) async throws {
+        let account = "own-zone-c-\(what)-\(named == nil)", first = Self.at(day(0), "10:00:00")
+        let start = Self.at(day(what == .occurrence ? 7 : 0), "10:00:00")
+        let ics = OccurrenceFixture.ics([[
+            "UID:standup-1", "DTSTAMP:\(compact(day(-7)))T000000Z",
+            "DTSTART;TZID=\(Self.own):\(compact(day(0)))T100000", "DTEND;TZID=\(Self.own):\(compact(day(0)))T103000",
+            "SUMMARY:Standup"].joined(separator: "\n") + (what == .single ? "" : "\nRRULE:FREQ=WEEKLY")])
+        let fixture = OccurrenceWireFixture(zone: TimeZone(identifier: Self.own)!, first: first, ics: ics)
+        try await withCalDAV(account, fixture: fixture) { harness, pool in
+            let r = try await runEdit(Self.move(start, what, zone: named), eventId: OccurrenceWireFixture.seriesPath, calendarId: OccurrenceWireFixture.calendarId,
+                                      account: account, pool: pool, deviceZone: Self.phone)
+            let lines = CalDAVProvider.icsLines(harness.store.storedICS(path: OccurrenceWireFixture.seriesPath) ?? "").filter { $0.hasPrefix("DTSTART") || $0.hasPrefix("DTEND") }
+            // One meeting stays in its series' zone, whatever zone the edit names.
+            let moved = start.addingTimeInterval(3_600), zone = what == .occurrence ? Self.own : named ?? Self.own
+            for (key, date) in [("DTSTART", moved), ("DTEND", moved.addingTimeInterval(1_800))] {
+                let line = "\(key);TZID=\(zone):" + naive(date, TimeZone(identifier: zone)!).replacingOccurrences(of: "-", with: "").replacingOccurrences(of: ":", with: "")
+                #expect(lines.contains(line), "wanted \(line), stored \(lines); \(summary(r))")
+            }
+            try Self.expectZoneLine(r, from: Self.own, to: what == .occurrence ? nil : named)
+        }
+    }
+
+    enum Service: String, CaseIterable, Sendable { case google, outlook, calDAV }
+
+    @Test("an event that does not repeat moves to another day, in the zone named", arguments: Service.allCases)
+    func singleToAnotherDay(_ service: Service) async throws {
+        let named = "America/Toronto", account = "own-zone-day-\(service.rawValue)"
+        // The next day, an hour later.
+        func arguments(_ start: Date) -> [String: JSONValue] { Self.move(start.addingTimeInterval(86_400), .single, zone: named) }
+        func target(_ start: Date) -> Date { start.addingTimeInterval(86_400 + 3_600) }
+        switch service {
+        case .google:
+            try await Self.one((Self.own, Self.own)) { calendar, pool, start in
+                let run = try await runEdit(arguments(start), eventId: "one", calendarId: "primary", account: "own-zone-one", pool: pool, deviceZone: Self.phone)
+                #expect(instant(calendar.event("one")?["start"]) == target(start), "\(summary(run))")
+                #expect(instant(calendar.event("one")?["end"]) == target(start).addingTimeInterval(1_800), "\(summary(run))")
+                try Self.expectZoneLine(run, from: Self.own, to: named)
+            }
+        case .outlook:
+            let start = GraphFixture.start
+            let graph = FakeGraphCalendar([GraphSeries.onDevice(GraphFixture.event(id: "one", online: false), start: start)])
+            try await withOutlook(account, graph: graph) { graph, pool in
+                let run = try await runEdit(arguments(start), eventId: "one", calendarId: "primary", account: account, pool: pool, deviceZone: Self.phone)
+                let sent = graph.patches("one").last
+                #expect(instant(sent?["start"]) == target(start), "\(sent ?? [:]); \(summary(run))")
+                #expect(instant(sent?["end"]) == target(start).addingTimeInterval(1_800), "\(sent ?? [:])")
+                #expect(run.card != nil)
+            }
+        case .calDAV:
+            let start = Self.at(day(0), "10:00:00"), own = try #require(TimeZone(identifier: Self.own))
+            let ics = OccurrenceFixture.ics([[
+                "UID:standup-1", "DTSTAMP:\(compact(day(-7)))T000000Z", "DTSTART;TZID=\(Self.own):\(compact(day(0)))T100000",
+                "DTEND;TZID=\(Self.own):\(compact(day(0)))T103000", "SUMMARY:Standup",
+            ].joined(separator: "\n")])
+            try await withCalDAV(account, fixture: OccurrenceWireFixture(zone: own, first: start, ics: ics)) { harness, pool in
+                let run = try await runEdit(arguments(start), eventId: OccurrenceWireFixture.seriesPath, calendarId: OccurrenceWireFixture.calendarId,
+                                            account: account, pool: pool, deviceZone: Self.phone)
+                let lines = CalDAVProvider.icsLines(harness.store.storedICS(path: OccurrenceWireFixture.seriesPath) ?? "")
+                for (key, date) in [("DTSTART", target(start)), ("DTEND", target(start).addingTimeInterval(1_800))] {
+                    let line = "\(key);TZID=\(named):" + naive(date, Self.phone).replacingOccurrences(of: "[-:]", with: "", options: .regularExpression)
+                    #expect(lines.contains(line), "wanted \(line), stored \(lines); \(summary(run))")
+                }
+                try Self.expectZoneLine(run, from: Self.own, to: named)
+            }
+        }
+    }
+
+    // MARK: A whole series, named at one of its meetings
+
+    static let la = TimeZone(identifier: "America/Los_Angeles")!
+    static let newYork = TimeZone(identifier: "America/New_York")!
+
+    /// What the series holds after an edit of every meeting, and the run's card.
+    private struct Stored {
+        let start: Date?
+        let end: Date?
+        let zone: String?
+        let rule: String
+        let run: Run
+        var card: AgentToolRouter.ActionConfirmation.CalendarEventDetail? { run.card }
+    }
+
+    private static func calendar(_ zone: TimeZone) -> Calendar {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = zone
+        return calendar
+    }
+
+    private static func weekday(_ date: Date, _ zone: TimeZone) -> Int { calendar(zone).component(.weekday, from: date) - 1 }
+
+    /// The rule of a weekly series that names the weekday of `date` in `zone`, as `Stored.rule` gives it.
+    private static func weekly(on date: Date, _ zone: TimeZone) -> String { ["SU", "MO", "TU", "WE", "TH", "FR", "SA"][weekday(date, zone)] }
+
+    /// A weekly series kept in Los Angeles, from `first`, and its meeting at `place`, which is at `now`. `arguments` change
+    /// every meeting and name that one; the phone is in `phone`. The rule names its weekday with `namesDay` (Outlook's always does);
+    /// `rule` is another one, on Google and CalDAV.
+    private static func change(
+        _ service: Service, first: Date, place: Date, now: Date, namesDay: Bool = false, rule: String? = nil, phone: TimeZone, _ arguments: [String: JSONValue]
+    ) async throws -> Stored {
+        var arguments = arguments
+        arguments["edit_scope"] = .string("all")
+        arguments["recurrence_id"] = .string(naive(now, phone))
+        let account = "own-zone-series-\(service.rawValue)"
+        let repeats = "RRULE:" + (rule ?? "FREQ=WEEKLY" + (namesDay ? ";BYDAY=\(weekly(on: first, la))" : ""))
+        func wall(_ date: Date) -> String { naive(date, la).replacingOccurrences(of: "[-:]", with: "", options: .regularExpression) }
+        switch service {
+        case .google:
+            func time(_ date: Date) -> [String: Any] { ["dateTime": date.iso8601String(timeZone: la), "timeZone": la.identifier] }
+            func event(_ id: String, _ start: Date, _ more: [String: Any]) -> [String: Any] {
+                ["id": id, "summary": "Standup", "status": "confirmed", "start": time(start), "end": time(start.addingTimeInterval(1_800))].merging(more) { $1 }
+            }
+            func instance(_ place: Date, _ now: Date) -> [String: Any] {
+                let id = "ser_" + naive(place, .gmt).replacingOccurrences(of: "[-:]", with: "", options: .regularExpression) + "Z"
+                return event(id, now, ["recurringEventId": "ser", "originalStartTime": time(place)])
+            }
+            let http = FakeHTTP.Scenario()
+            defer { http.close() }
+            let calendar = FakeGoogleCalendar([
+                event("ser", first, ["recurrence": [repeats]]), instance(first, first), instance(place, now),
+            ])
+            calendar.install(on: http)
+            var stored: Stored?
+            try await withCalendar(account: account, kind: .gmail, provider: GoogleCalendarProvider(accessToken: { _ in "test-token" }, session: http.session)) { pool in
+                let run = try await runEdit(arguments, eventId: "ser", calendarId: "primary", account: account, pool: pool, deviceZone: phone)
+                let start = calendar.event("ser")?["start"] as? [String: Any]
+                let rule = (calendar.event("ser")?["recurrence"] as? [String])?.first ?? ""
+                stored = Stored(start: instant(start), end: instant(calendar.event("ser")?["end"]), zone: start?["timeZone"] as? String, rule: rule.components(separatedBy: "BYDAY=").last ?? "", run: run)
+            }
+            return try #require(stored)
+        case .outlook:
+            var series = GraphSeries.onDevice(GraphFixture.event(id: "ser-1", start: first, recurring: true), start: first)
+            let names = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"]
+            var recurrence = try #require(series["recurrence"] as? [String: Any])
+            var pattern = try #require(recurrence["pattern"] as? [String: Any]), range = try #require(recurrence["range"] as? [String: Any])
+            pattern["daysOfWeek"] = [names[weekday(first, la)]]
+            range["startDate"] = String(naive(first, la).prefix(10))
+            recurrence["pattern"] = pattern
+            recurrence["range"] = range
+            series["recurrence"] = recurrence
+            var meeting = GraphSeries.occurrence(id: GraphSeries.later, at: now)
+            meeting["originalStart"] = place.iso8601String(timeZone: la)
+            var stored: Stored?
+            try await withOutlook(account, graph: FakeGraphCalendar([series, GraphSeries.occurrence(id: GraphSeries.first, at: first), meeting])) { graph, pool in
+                let run = try await runEdit(arguments, eventId: "ser-1", calendarId: "primary", account: account, pool: pool, deviceZone: phone)
+                let start = graph.patches("ser-1").last?["start"] as? [String: Any]
+                let zone = (start?["timeZone"] as? String).flatMap { CalendarTimeZoneResolver.zone(named: $0, in: .none) }
+                let days = ((graph.event("ser-1")?["recurrence"] as? [String: Any])?["pattern"] as? [String: Any])?["daysOfWeek"] as? [String]
+                stored = Stored(start: instant(start), end: instant(graph.patches("ser-1").last?["end"]), zone: zone?.identifier, rule: days?.map { $0.prefix(2).uppercased() }.joined(separator: ",") ?? "", run: run)
+            }
+            return try #require(stored)
+        case .calDAV:
+            func times(_ start: Date) -> String {
+                "DTSTART;TZID=\(la.identifier):\(wall(start))\nDTEND;TZID=\(la.identifier):\(wall(start.addingTimeInterval(1_800)))\nSUMMARY:Standup"
+            }
+            let head = "UID:standup-1\nDTSTAMP:\(compact(day(-7)))T000000Z\n"
+            var events = [head + times(first) + "\n" + repeats]
+            if now != place { events.append(head + "RECURRENCE-ID;TZID=\(la.identifier):\(wall(place))\n" + times(now)) }
+            var stored: Stored?
+            try await withCalDAV(account, fixture: OccurrenceWireFixture(zone: la, first: first, ics: OccurrenceFixture.ics(events))) { harness, pool in
+                let run = try await runEdit(arguments, eventId: OccurrenceWireFixture.seriesPath, calendarId: OccurrenceWireFixture.calendarId,
+                                            account: account, pool: pool, deviceZone: phone)
+                let ics = harness.store.storedICS(path: OccurrenceWireFixture.seriesPath) ?? ""
+                let lines = CalDAVProvider.icsLines(ics)
+                // The series comes first in the file, with its rule; a changed meeting after it.
+                func time(_ name: String) throws -> (at: Date?, zone: TimeZone) {
+                    let value = try #require(lines.first { $0.hasPrefix("\(name);TZID=") }).dropFirst("\(name);TZID=".count).split(separator: ":").map(String.init)
+                    let zone = try #require(TimeZone(identifier: value[0])), text = Array(value[1])
+                    let digits = "\(String(text[0..<4]))-\(String(text[4..<6]))-\(String(text[6..<11])):\(String(text[11..<13])):\(String(text[13..<15]))"
+                    return (EKEventStoreHelper.parseNaiveISO(digits, timeZone: zone), zone)
+                }
+                let start = try time("DTSTART")
+                let rule = CalDAVProvider.extractRRule(from: ics) ?? ""
+                stored = Stored(start: start.at, end: try time("DTEND").at, zone: start.zone.identifier,
+                                rule: rule.components(separatedBy: "BYDAY=").last ?? "", run: run)
+            }
+            return try #require(stored)
+        }
+    }
+
+    /// `date`'s meeting `weeks` weeks on, at the same time of day in `zone`.
+    private static func later(_ date: Date, weeks: Int, in zone: TimeZone) throws -> Date {
+        try #require(calendar(zone).date(byAdding: .day, value: 7 * weeks, to: date))
+    }
+
+    @Test("moved after the clocks changed, the meeting named is at the time asked, in the calendar and on the card",
+          arguments: Service.allCases, [nil, "America/Santiago"])
+    func meetingAcrossAClockChange(_ service: Service, named: String?) async throws {
+        // The clocks change in Los Angeles between the series' first meeting and the one named. They don't in Phoenix, where
+        // the phone is, and they change the other way, on another date, in Santiago.
+        let phone = try #require(TimeZone(identifier: "America/Phoenix"))
+        let change = try #require(Self.la.nextDaylightSavingTimeTransition(after: Date()))
+        let before = Self.calendar(Self.la).startOfDay(for: change.addingTimeInterval(-21 * 86_400))
+        let first = try #require(Self.calendar(Self.la).date(bySettingHour: 10, minute: 0, second: 0, of: before))
+        let meeting = try Self.later(first, weeks: 8, in: Self.la)
+        #expect(Self.la.secondsFromGMT(for: first) != Self.la.secondsFromGMT(for: meeting))
+        let asked = meeting.addingTimeInterval(3_600), clock = named.flatMap(TimeZone.init(identifier:)) ?? phone
+        var arguments: [String: JSONValue] = ["start_iso": .string(naive(asked, clock)), "end_iso": .string(naive(asked.addingTimeInterval(1_800), clock))]
+        if let named { arguments["timezone"] = .string(named) }
+        let stored = try await Self.change(service, first: first, place: meeting, now: meeting, phone: phone, arguments)
+
+        // Outlook keeps a series in its own zone whatever the edit names (#719).
+        let zone = service == .outlook ? Self.la : named.flatMap(TimeZone.init(identifier:)) ?? Self.la
+        #expect(stored.zone == zone.identifier, "\(summary(stored.run))")
+        let start = try #require(stored.start, "\(summary(stored.run))")
+        let onItsDate = try Self.later(start, weeks: 8, in: zone)
+        #expect(onItsDate == asked, "the meeting named is at \(onItsDate), not \(asked)")
+        let card = try #require(stored.card, "\(summary(stored.run))")
+        #expect(card.startDate == meeting && card.endDate == meeting.addingTimeInterval(1_800), "\(card)")
+        let shown = try cardInstant(card, "start"), shownEnd = try cardInstant(card, "end")
+        #expect(shown == asked && shownEnd == asked.addingTimeInterval(1_800), "\(card.changes)")
+        #expect(card.changes.contains(CalendarToolHelpers.everyOccurrenceNote), "\(card.changes)")
+        #expect(card.changes.filter { $0.hasPrefix("Time zone: ") } == (zone == Self.la ? [] : ["Time zone: America/Los_Angeles → \(zone.identifier)"]), "\(card.changes)")
+    }
+
+    @Test("a time near midnight that a named zone would put on another date is refused before the card, and works without the zone",
+          arguments: [Service.google, .calDAV], [true, false])
+    func nearMidnightAcrossAClockChange(_ service: Service, namesZone: Bool) async throws {
+        // Phoenix keeps one clock all year. A time just inside the meeting's date in Los Angeles is there just outside the first
+        // meeting's date, on the other side of the clock change.
+        let phoenix = try #require(TimeZone(identifier: "America/Phoenix"))
+        let change = try #require(Self.la.nextDaylightSavingTimeTransition(after: Date()))
+        let before = Self.calendar(Self.la).startOfDay(for: change.addingTimeInterval(-21 * 86_400))
+        let first = try #require(Self.calendar(Self.la).date(bySettingHour: 10, minute: 0, second: 0, of: before))
+        let meeting = try Self.later(first, weeks: 8, in: Self.la)
+        let forward = Self.la.secondsFromGMT(for: first) < Self.la.secondsFromGMT(for: meeting)
+        let asked = try #require(Self.calendar(Self.la).date(bySettingHour: forward ? 0 : 23, minute: forward ? 15 : 45, second: 0, of: meeting))
+        var arguments: [String: JSONValue] = ["start_iso": .string(naive(asked, phoenix)), "end_iso": .string(naive(asked.addingTimeInterval(1_800), phoenix))]
+        if namesZone { arguments["timezone"] = .string(phoenix.identifier) }
+        let stored = try await Self.change(service, first: first, place: meeting, now: meeting, phone: phoenix, arguments)
+        #expect(stored.zone == Self.la.identifier, "\(summary(stored.run))")
+        if namesZone {
+            #expect(stored.run.cards.isEmpty && stored.run.queued.isEmpty && stored.start == first, "\(summary(stored.run))")
+            #expect(stored.run.out.contains(CalendarSeriesScope.otherDateInNamedZone(phoenix, own: Self.la)), "\(stored.run.out)")
+        } else {
+            let start = try #require(stored.start), onItsDate = try Self.later(start, weeks: 8, in: Self.la)
+            #expect(stored.card != nil && onItsDate == asked, "\(onItsDate), not \(asked); \(summary(stored.run))")
+        }
+    }
+
+    @Test("a new length with the start said again in the phone's zone resets nothing, and the card says so", arguments: Service.allCases)
+    func newLengthWithTheSameStart(_ service: Service) async throws {
+        let first = try #require(EKEventStoreHelper.parseNaiveISO("\(day(0))T10:00:00", timeZone: Self.la))
+        let meeting = try Self.later(first, weeks: 1, in: Self.la)
+        let stored = try await Self.change(service, first: first, place: meeting, now: meeting, phone: Self.newYork, [
+            "start_iso": .string(naive(meeting, Self.newYork)), "end_iso": .string(naive(meeting.addingTimeInterval(2_700), Self.newYork)),
+        ])
+        let card = try #require(stored.card, "\(summary(stored.run))")
+        #expect(!card.changes.contains(CalendarToolHelpers.ruleChangeResetNote), "\(card.changes)")
+        #expect(stored.start == first && stored.zone == Self.la.identifier, "\(stored)")
+    }
+
+    @Test("a series is not put in a zone where it is on another date, whatever its rule, and has the time asked in its own",
+          arguments: Service.allCases, ["FREQ=DAILY", "FREQ=WEEKLY", "its weekday"])
+    func otherDateInTheZoneNamed(_ service: Service, rule: String) async throws {
+        // 16:00 in Los Angeles moved to 17:00, which is the next morning in Tokyo.
+        let tokyo = try #require(TimeZone(identifier: "Asia/Tokyo"))
+        let first = try #require(EKEventStoreHelper.parseNaiveISO("\(day(0))T16:00:00", timeZone: Self.la))
+        let meeting = try Self.later(first, weeks: 1, in: Self.la)
+        let asked = try #require(Self.calendar(Self.la).date(bySettingHour: 17, minute: 0, second: 0, of: meeting))
+        #expect(Self.weekday(asked, Self.la) != Self.weekday(asked, tokyo))
+        let namesDay = rule == "its weekday"
+        for named in [true, false] {
+            var arguments: [String: JSONValue] = ["start_iso": .string(naive(asked, tokyo)), "end_iso": .string(naive(asked.addingTimeInterval(1_800), tokyo))]
+            if named { arguments["timezone"] = .string(tokyo.identifier) }
+            let stored = try await Self.change(service, first: first, place: meeting, now: meeting, namesDay: namesDay, rule: namesDay ? nil : rule, phone: tokyo, arguments)
+            // Outlook keeps a series in its own zone whatever the edit names (#719), so there is nothing to refuse.
+            if named, service != .outlook {
+                #expect(stored.run.cards.isEmpty && stored.run.queued.isEmpty && stored.start == first, "\(summary(stored.run))")
+                #expect(stored.run.out.contains(CalendarSeriesScope.otherDateInNamedZone(tokyo, own: Self.la)), "\(stored.run.out)")
+            } else {
+                let start = try #require(stored.start, "\(summary(stored.run))"), onItsDate = try Self.later(start, weeks: 1, in: Self.la)
+                #expect(stored.card != nil && onItsDate == asked, "\(onItsDate), not \(asked); \(summary(stored.run))")
+                if namesDay { #expect(stored.rule == Self.weekly(on: asked, Self.la), "\(stored.rule)") }
+            }
+            #expect(stored.zone == nil && service == .outlook || stored.zone == Self.la.identifier, "\(stored)")
+        }
+    }
+
+    @Test("a new time for every meeting is not taken from one moved by hand before, and a new length is", arguments: Service.allCases)
+    func meetingMovedByHand(_ service: Service) async throws {
+        let first = try #require(EKEventStoreHelper.parseNaiveISO("\(day(0))T10:00:00", timeZone: Self.la))
+        let place = try Self.later(first, weeks: 1, in: Self.la)
+        // To another time of its day, and to another day.
+        for now in [place.addingTimeInterval(7_200), try Self.later(first, weeks: 1, in: Self.la).addingTimeInterval(2 * 86_400)] {
+            func at(_ seconds: TimeInterval) -> JSONValue { .string(naive(now.addingTimeInterval(seconds), Self.newYork)) }
+            // A new time; its present start said again with a new end.
+            for arguments in [["start_iso": at(3_600), "end_iso": at(5_400)], ["start_iso": at(3_600)], ["start_iso": at(0), "end_iso": at(2_700)]] {
+                let stored = try await Self.change(service, first: first, place: place, now: now, phone: Self.newYork, arguments)
+                #expect(stored.run.cards.isEmpty && stored.run.queued.isEmpty, "\(summary(stored.run))")
+                #expect(stored.start == nil && service == .outlook || stored.start == first, "\(stored)")
+                #expect(stored.run.out.contains(CalendarSeriesScope.namesMovedOccurrence(place: naive(place, Self.newYork))), "\(stored.run.out)")
+            }
+            // The meeting takes a new length from its own start, as the card shows.
+            let stored = try await Self.change(service, first: first, place: place, now: now, phone: Self.newYork, ["end_iso": at(2_700)])
+            let card = try #require(stored.card, "\(summary(stored.run))"), shown = try cardInstant(card, "end")
+            #expect(card.startDate == now && shown == now.addingTimeInterval(2_700), "\(card)")
+            // No other meeting moves: the series keeps its start, and ends that long after it.
+            #expect(stored.start == nil && service == .outlook || stored.start == first, "\(stored)")
+            #expect(stored.end == first.addingTimeInterval(2_700), "\(stored)")
+            #expect(stored.run.queued.isEmpty && !card.changes.contains(CalendarToolHelpers.ruleChangeResetNote), "\(summary(stored.run))")
+        }
+    }
+
+    // MARK: One event on Google
+
+    /// Runs `body` with one event, from `day(0)` 10:00 in Vancouver for half an hour, its start and end stored in the zones given.
+    private static func one(
+        _ zones: (start: String?, end: String?), _ body: (FakeGoogleCalendar, DatabasePool, Date) async throws -> Void
+    ) async throws {
+        let start = at(day(0), "10:00:00")
+        func time(_ date: Date, _ zone: String?) -> [String: Any] {
+            var time: [String: Any] = ["dateTime": date.iso8601String(timeZone: TimeZone(identifier: own)!)]
+            time["timeZone"] = zone
+            return time
+        }
+        let http = FakeHTTP.Scenario()
+        defer { http.close() }
+        let calendar = FakeGoogleCalendar([[
+            "id": "one", "summary": "Standup", "status": "confirmed", "start": time(start, zones.start), "end": time(start.addingTimeInterval(1_800), zones.end),
+        ]])
+        calendar.install(on: http)
+        let provider = GoogleCalendarProvider(accessToken: { _ in "test-token" }, session: http.session)
+        try await withCalendar(account: "own-zone-one", kind: .gmail, provider: provider) { pool in try await body(calendar, pool, start) }
+    }
+
+    private static func zones(_ calendar: FakeGoogleCalendar) -> [String?] {
+        ["start", "end"].map { (calendar.event("one")?[$0] as? [String: Any])?["timeZone"] as? String }
+    }
+
+    @Test("the card names the zones only when the event is put in another", arguments: [nil, "", "America/Vancouver", "America/Toronto"])
+    func cardNamesTheZones(_ named: String?) async throws {
+        try await Self.one((Self.own, Self.own)) { calendar, pool, start in
+            let run = try await runEdit(Self.move(start, .single, zone: named), eventId: "one", calendarId: "primary", account: "own-zone-one", pool: pool, deviceZone: Self.phone)
+            let lines = try #require(run.card, "\(summary(run))").changes.filter { $0.hasPrefix("Time zone: ") }
+            #expect(lines == (named == "America/Toronto" ? ["Time zone: America/Vancouver → America/Toronto"] : []))
+            #expect(Self.zones(calendar) == Array(repeating: named == "America/Toronto" ? "America/Toronto" : Self.own, count: 2))
+        }
+    }
+
+    @Test("a new end given alone, in a zone named, leaves the event in its own zone")
+    func endAlone() async throws {
+        try await Self.one((Self.own, Self.own)) { calendar, pool, start in
+            let end = start.addingTimeInterval(7_200)
+            let run = try await runEdit(["end_iso": .string(naive(end, Self.phone)), "timezone": .string(Self.phone.identifier)], eventId: "one",
+                                        calendarId: "primary", account: "own-zone-one", pool: pool, deviceZone: Self.phone)
+            #expect(instant(calendar.event("one")?["end"]) == end && instant(calendar.event("one")?["start"]) == start, "\(summary(run))")
+            #expect(Self.zones(calendar) == [Self.own, Self.own])
+            #expect(run.card?.changes.contains { $0.hasPrefix("Time zone: ") } == false)
+        }
+    }
+
+    @Test("the card names no change of zone when an event is made all-day")
+    func timedMadeAllDay() async throws {
+        try await Self.one((Self.own, Self.own)) { calendar, pool, _ in
+            let run = try await runEdit(["all_day": .bool(true), "start_iso": .string(day(0)), "end_iso": .string(day(1)), "timezone": .string(Self.phone.identifier)],
+                                        eventId: "one", calendarId: "primary", account: "own-zone-one", pool: pool, deviceZone: Self.phone)
+            let card = try #require(run.card, "\(summary(run))")
+            #expect(!card.changes.contains { $0.hasPrefix("Time zone: ") }, "\(card.changes)")
+            #expect((calendar.event("one")?["start"] as? [String: Any])?["date"] as? String == day(0), "\(summary(run))")
+        }
+    }
+
+    @Test("an event whose end has a zone of its own keeps both, and one whose end names none ends in the start's",
+          arguments: ["Europe/London", nil], [true, false])
+    func startAndEndInTwoZones(_ endZone: String?, givesEnd: Bool) async throws {
+        try await Self.one((Self.own, endZone)) { calendar, pool, start in
+            var arguments = Self.move(start, .single)
+            if !givesEnd { arguments["end_iso"] = nil }
+            let run = try await runEdit(arguments, eventId: "one", calendarId: "primary", account: "own-zone-one", pool: pool, deviceZone: Self.phone)
+            #expect(instant(calendar.event("one")?["start"]) == start.addingTimeInterval(3_600), "\(summary(run))")
+            #expect(instant(calendar.event("one")?["end"]) == start.addingTimeInterval(5_400))
+            #expect(Self.zones(calendar) == [Self.own, endZone ?? Self.own])
+        }
+    }
+
+    @Test("an event with no zone TabMail can use is written in the phone's zone, as before", arguments: [nil, "Not/AZone"])
+    func noUsableZone(_ zone: String?) async throws {
+        try await Self.one((zone, zone)) { calendar, pool, start in
+            let run = try await runEdit(Self.move(start, .single), eventId: "one", calendarId: "primary", account: "own-zone-one", pool: pool, deviceZone: Self.phone)
+            #expect(instant(calendar.event("one")?["start"]) == start.addingTimeInterval(3_600), "\(summary(run))")
+            #expect(Self.zones(calendar) == [Self.phone.identifier, Self.phone.identifier])
+        }
+    }
+
+    @Test("a change queued by an earlier version is written in the zone of its times, as it was")
+    func queuedBefore() async throws {
+        try await Self.one((Self.own, Self.own)) { calendar, pool, start in
+            let run = try await runQueued(.edit, Self.move(start, .single), eventId: "one", calendarId: "primary", account: "own-zone-one", pool: pool, deviceZone: Self.phone)
+            #expect(instant(calendar.event("one")?["start"]) == start.addingTimeInterval(3_600), "\(summary(run))")
+            #expect(Self.zones(calendar) == [Self.phone.identifier, Self.phone.identifier])
+        }
+    }
+}
+
 // MARK: - The queued arguments name the zone the card showed
 
 @Suite("A queued calendar write names the zone its times are in (#753)")
@@ -1071,15 +1596,19 @@ struct CalendarRecurrenceIdZoneTests {
     @Test("Google: a new time of day of every occurrence, named by a later occurrence's id in another zone, is written to the series at the drain")
     func googleWholeSeriesTimeOfDayAcrossZones() async throws {
         let slot = try #require(LateSeries.at(day(7)))
-        let newStart = try #require(utcAt("\(day(7))T01:00:00"))
+        // On the same date in the series' zone and in the one named, where it is kept from then on.
+        let newStart = try #require(utcAt("\(day(7))T14:00:00"))
         let (device, edit) = try fixedZones(at: slot)
+        var there = Calendar(identifier: .gregorian)
+        there.timeZone = edit
+        let first = try #require(there.date(byAdding: .day, value: -7, to: newStart))
         try await withGoogle("rid-g-all", seed: LateSeries.calendar(rule: "RRULE:FREQ=WEEKLY")) { calendar, pool in
             let r = try await runEdit([
                 "timezone": .string(edit.identifier),
                 "start_iso": .string(naive(newStart, edit)), "end_iso": .string(naive(newStart.addingTimeInterval(1_800), edit)),
             ], eventId: LateSeries.instanceId(day(7)), calendarId: "primary", account: "rid-g-all", pool: pool, deviceZone: device)
             _ = try #require(r.card, "\(r.cards.count) cards: \(summary(r))")
-            #expect(instant(calendar.event(LateSeries.id)?["start"]) == utcAt("\(day(0))T01:00:00"),
+            #expect(instant(calendar.event(LateSeries.id)?["start"]) == first,
                     "series \(calendar.event(LateSeries.id)?["start"] ?? "none"); \(summary(r))")
         }
     }

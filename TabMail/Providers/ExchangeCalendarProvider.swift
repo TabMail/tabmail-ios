@@ -3347,6 +3347,9 @@ actor ExchangeCalendarProvider: CalendarProvider {
         return end
     }
 
+    /// A series is written in the zone its rule repeats in, whatever zone the edit names (#719).
+    nonisolated func keepsOwnZone(repeats: Bool, scope: String) -> Bool { repeats && scope == "all" }
+
     /// Whether the whole-series edit `edit` resets the occurrences of `event` changed one by one
     /// (#423). Graph resets a series' deleted and moved occurrences when a PATCH changes its
     /// rule, and when it changes its start or end (measured on a work account, 2026-11-10: a

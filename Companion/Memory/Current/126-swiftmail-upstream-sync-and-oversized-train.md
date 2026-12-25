@@ -607,6 +607,12 @@ serializer that writes recipients:
   - The SMTP sources are unchanged, so every text the app's STARTTLS classification reads (`IOS-TLS-002`) is the same.
 - App and NSE pin `e89c14d160f2d9e80a17ff0cccc6cf31cc4ca953` (`project.yml` and the root `Package.resolved`).
 
+## 2026-12-23 — pin `6637034` (iPhone 2.0.3)
+
+- iPhone 2.0.3 pins `66370344edd77c097b97261e60f8aa78f676f74a`: the revision 2.0.2 uses (`57a8734`) plus one change of ours. When the envelope is omitted, every repeated address line of the header is read, in order. A fetch with the envelope is unchanged.
+- The same change on the current upstream is `db1f7f6`, below.
+- Both revisions stay fetchable through the fork's tag `tabmail-ios-pin-27f2a59`, so 2.0.2 and 2.0.3 can still be built.
+
 ## 2026-12-25 — pin `db1f7f6`, swift-nio-imap 0.5.0 (#2202)
 
 - Fork main is upstream `24ec871` plus one change of ours, `db1f7f6` (every repeated address line is read when the

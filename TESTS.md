@@ -1372,6 +1372,15 @@ host's zone, and compares the write on the fake with the card.
   Windows) is shown on the card and written in that zone; an all-day create keeps its date; a row queued with no zone (before
   #753) drains in the device's zone. Red-first: with the zone stamp removed every non-control case
   but the floating one fails; with the floating formatter reverted the floating case fails.
+- `MovedEventKeepsItsZoneTests` (#2195): a series, one occurrence and a single event moved with no zone named
+  stay in their own time zone on Google, Outlook and CalDAV, and take a named one where that calendar stores
+  it; the meeting named stands at the time asked after a clock change, on the card and in the calendar; a new time
+  for every meeting named at one moved by hand is refused before the card, and a new length is taken from it; a new
+  length with the start said again resets nothing; the "Time zone" line, exact for a series, one occurrence and a single
+  event on each calendar, only when the zone changes, not when an event changes between all-day and timed; a start or an
+  end alone, an end in another zone (Google, Outlook), an unusable zone, and a row queued by an earlier version. A named
+  zone that would put a series, whatever its rule, on another date is refused before the card (Google, CalDAV;
+  `AssistantCalendarSwitchTests` for the assistant connection), and works with no zone named.
 - `CalendarCardZoneLabelTests`: the card names a zone only when it is not the device's; a Windows
   name is the zone it names.
 - `CalendarQueuedZoneStampTests`: the queued arguments name the card's zone when the assistant gave

@@ -1273,7 +1273,9 @@ struct CalendarEditToolSeriesScopeTests {
         let range = ((graph.event("ser-1")?["recurrence"] as? [String: Any])?["range"] as? [String: Any])
         #expect(range?["type"] as? String == "noEnd", "the series was capped: \(range ?? [:])")
         #expect(graph.patches(GraphSeries.later).isEmpty, "the occurrence was moved on its own")
-        #expect(r.cards.first?.changes.contains("start → \(GraphFixture.naive(seriesStart))") == true,
+        // The card shows the occurrence named, and the new time on its date.
+        #expect(r.cards.first?.startDate == GraphFixture.occurrenceStart)
+        #expect(r.cards.first?.changes.contains("start → \(GraphFixture.naive(GraphFixture.occurrenceStart.addingTimeInterval(3_600)))") == true,
                 "card: \(r.cards.first?.changes ?? [])")
         #expect(r.out.contains("The change applies to the whole event, every occurrence if it repeats"), "\(r.out)")
     }
@@ -1307,7 +1309,8 @@ struct CalendarEditToolSeriesScopeTests {
                 "the series did not take the new time on its own date: \(series?["start"] ?? "none"); \(r.run.out)")
         #expect(series?["recurrence"] as? [String] == [GoogleSeries.onItsWeekday], "rule: \(series?["recurrence"] ?? "none")")
         #expect(r.calendar.writes == ["PATCH \(GoogleSeries.id)"], "writes: \(r.calendar.writes)")
-        #expect(r.run.cards.first?.changes.contains("start → \(day(0))T11:00:00") == true,
+        #expect(r.run.cards.first?.startDate == utcAt("\(day(7))T09:00:00"))
+        #expect(r.run.cards.first?.changes.contains("start → \(day(7))T11:00:00") == true,
                 "card: \(r.run.cards.first?.changes ?? [])")
         #expect(r.run.out.contains("The change applies to the whole event, every occurrence if it repeats"), "\(r.run.out)")
     }
@@ -3631,6 +3634,8 @@ struct InvariantCase: CustomTestStringConvertible, Sendable {
         // (`CalendarSeriesRefusal`).
         if scope == "this_and_following" || kind == .dateWithRule { return .refused }
         if scope == "all", kind.movesTheDate { return .refused }
+        // No new time for the whole series from an occurrence moved on its own.
+        if scope == "all", kind == .timeOfDay, state != .unmoved { return .refused }
         // The tool requires recurrence_id for one occurrence.
         if form == .ownId, scope != "all" { return .refused }
         // Two occurrences start at that time: the series' id with it names neither.
@@ -3758,10 +3763,11 @@ struct GoogleSeriesScopeInvariantTests {
             if entry.kind == .rename {
                 #expect(series?["summary"] as? String == "Renamed", "\(label): the series kept its title")
             } else {
-                #expect(instant(series?["start"]) == card.startDate.addingTimeInterval(0) || card.changes.contains { $0.hasPrefix("start → ") },
-                        "\(label): the card shows no new start")
-                let written = card.changes.first { $0.hasPrefix("start → ") }.map { String($0.dropFirst("start → ".count)) }
-                #expect(instant(series?["start"]) == written.flatMap(utcAt), "\(label): the series starts \(series?["start"] ?? "none"), the card said \(written ?? "none")")
+                #expect(card.startDate == now, "\(label): the card shows \(card.startDate), the occurrence is at \(now)")
+                let said = card.changes.first { $0.hasPrefix("start → ") }.map { String($0.dropFirst("start → ".count)) } ?? "none"
+                #expect(invariantArguments(entry, now: now)["start_iso"] == .string(said), "\(label): the card says \(said)")
+                // The occurrence the card shows, a week after the first, is at that time on that date.
+                #expect(instant(series?["start"])?.addingTimeInterval(7 * 86_400) == utcAt(said), "\(label): the series starts \(series?["start"] ?? "none"), the card said \(said)")
             }
         case .one:
             #expect(r.calendar.writes == ["PATCH \(occurrenceId)"], "\(label): writes \(r.calendar.writes)")
@@ -3860,8 +3866,11 @@ struct ExchangeSeriesScopeInvariantTests {
             if entry.kind == .rename {
                 #expect(series?["subject"] as? String == "Renamed", "\(label): the series kept its subject")
             } else {
-                let written = card.changes.first { $0.hasPrefix("start → ") }.map { String($0.dropFirst("start → ".count)) }
-                #expect(instant(series?["start"]) == written.flatMap(utcAt), "\(label): the series starts \(series?["start"] ?? "none"), the card said \(written ?? "none")")
+                #expect(card.startDate == now, "\(label): the card shows \(card.startDate), the occurrence is at \(now)")
+                let said = card.changes.first { $0.hasPrefix("start → ") }.map { String($0.dropFirst("start → ".count)) } ?? "none"
+                #expect(invariantArguments(entry, now: now)["start_iso"] == .string(said), "\(label): the card says \(said)")
+                // The occurrence the card shows, a week after the first, is at that time on that date.
+                #expect(instant(series?["start"])?.addingTimeInterval(7 * 86_400) == utcAt(said), "\(label): the series starts \(series?["start"] ?? "none"), the card said \(said)")
             }
         case .one:
             #expect(graph.created.isEmpty && graph.patches("ser-1").isEmpty, "\(label): the series was written")
