@@ -19,7 +19,8 @@ save on the phone has to stay immediate, so that the edit survives an app that e
    relaunch) uploads only once that row is gone. Uploaded while its email goes out, its copy could stay in Drafts. A
    completed send deletes the draft, so its upload ends without a request; Undo Send and Move to Drafts return the draft,
    and it uploads then. The row is found by draft id, whatever account it names.
-5. Deleting the phone's draft (`DraftStore.applyDelete`: a completed send, Discard, a delete in the Drafts list) deletes
+5. Deleting the phone's draft (`DraftStore.applyDelete`: a completed send, Discard, Delete on a chat's
+   "Not sent" bubble, a delete in the Drafts list) deletes
    its own entry in the Drafts list and that entry's text in the same write. Search is a database of its own:
    its copy goes right after that write, since a sync clears search only for entries it removes itself. The Drafts list
    deletes the entry the user picked itself, so it clears that entry's search copy itself. Without an upload no server copy replaces the

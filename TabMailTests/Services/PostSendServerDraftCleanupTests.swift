@@ -249,6 +249,68 @@ struct PostSendServerDraftCleanupTests {
                 "the cleanup op neither completed nor terminated — it is parked, which wedges this lane")
     }
 
+    @Test("Delete on a chat's \"Not sent\" bubble removes the draft from the server for good, and only that one")
+    @MainActor
+    func deletingAFailedSendRemovesTheServerDraft() async throws {
+        let accountId = "failed-send-delete"
+        let (draftUID, draftRfc822, other) = (4712, "failed-send-draft@example.com", "another-draft@example.com")
+        let (pool, dir, previous) = try Self.makeFixture(accountId: accountId)
+        defer { AppDatabase.shared.withLock { $0 = previous }; TestDatabaseTeardown.retire(pool: pool, directory: dir) }
+
+        let server = FakeIMAPServer(mailboxes: [
+            "INBOX": [],
+            "Drafts": [Self.message(uid: draftUID, id: draftRfc822), Self.message(uid: draftUID + 1, id: other)],
+        ])
+        server.setUidValidity(Self.draftsEpoch, for: "Drafts")
+        server.expectMutation(rfc822MessageId: draftRfc822)
+        try server.start()
+        defer { server.stop() }
+
+        let epoch = UUID().uuidString
+        let now = Date().timeIntervalSince1970
+        var draft = Draft(
+            id: "failed-send-draft", accountId: accountId,
+            toJSON: Draft.encodeStringArray(["recipient@example.com"]), ccJSON: Draft.encodeStringArray([]),
+            bccJSON: Draft.encodeStringArray([]), subject: "failed send", body: "not sent", replyToId: nil,
+            isForward: false, editHistoryJSON: nil, createdAt: now, updatedAt: now)
+        draft.instanceEpoch = epoch
+        draft.serverDraftId = "\(draftUID)"
+        draft.serverDraftFolderPath = "Drafts"
+        draft.serverDraftUidValidity = Self.draftsEpoch
+        var outbox = OutboxMessage(
+            accountId: accountId,
+            draft: DraftMessage(to: ["recipient@example.com"], subject: "failed send", body: "not sent"))
+        outbox.status = OutboxStatus.failed.rawValue
+        outbox.draftId = draft.id
+        outbox.instanceEpoch = epoch
+        let (kept, row) = (draft, outbox)
+        try await pool.write { db in
+            try kept.insert(db)
+            try row.insert(db)
+        }
+
+        let provider = Self.provider(for: server)
+        try await provider.connect()
+        defer { Task { try? await provider.disconnect() } }
+
+        try await TestProviderRegistry.withRegisteredProvider(accountId: accountId, provider: provider) {
+            await AccountManager.shared.deleteUnsentMessage(row.id)
+            // The Delete starts the queue itself; this only waits for it.
+            for _ in 0..<500 where server.messageIDs(in: "Drafts").count > 1 {
+                try await Task.sleep(nanoseconds: 10_000_000)
+            }
+            #expect(server.messageIDs(in: "Drafts") == ["<\(other)>"], "gone from Drafts")
+            #expect(server.messageIDs(in: "INBOX").isEmpty, "and moved nowhere")
+            await Self.drainUntilSettled(pool)
+        }
+
+        #expect(server.wrongMessageViolations().isEmpty)
+        let left = try await pool.read { db in
+            try Draft.fetchCount(db) + OutboxMessage.fetchCount(db) + PendingOperation.fetchCount(db)
+        }
+        #expect(left == 0)
+    }
+
     // MARK: - 2. The legacy row: a delete with no identity of its own
 
     @Test("A delete with no identity of its own never adopts the one at its stale address")

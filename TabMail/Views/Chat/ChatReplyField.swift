@@ -804,9 +804,9 @@ struct ChatUnsentReply: Identifiable, Equatable, Sendable {
         AccountManager.shared.retryOutboxMessage(outboxId)
     }
 
-    /// Delete on a "Not sent" bubble: the Outbox's own Discard for the same row.
+    /// Delete on a "Not sent" bubble: the email and its draft go.
     @MainActor func delete() {
-        AccountManager.shared.discardOutboxMessageConfirmed(outboxId)
+        Task { await AccountManager.shared.deleteUnsentMessage(outboxId) }
     }
 }
 
