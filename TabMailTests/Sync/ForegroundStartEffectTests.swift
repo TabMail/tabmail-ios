@@ -717,6 +717,35 @@ struct ForegroundStartEffectTests {
         }
     }
 
+    /// IDLE's own first sign-in takes `ALERT` and `OVERQUOTA` for a refused password, as every sign-in
+    /// of the app does; only the sign-in SwiftMail repeats (below) leaves them to the retry.
+    @Test("IDLE whose own sign-in is refused with an alert or over a quota stops with no retry",
+          arguments: ["[ALERT] Please log in via your web browser", "[OVERQUOTA] Account exceeded command or bandwidth limits"])
+    func firstSignInRefusedWithAnAlertStopsIdle(answer: String) async throws {
+        try await withWorld(realIdle: true) { world in
+            let server = world.server
+            func logins() -> Int { server.recordedCommands().filter { $0.hasPrefix("LOGIN") }.count }
+            let account = try await world.addAccount(connect: true)
+            server.failNextCommand(containing: "LOGIN", message: answer)
+            let state = ScreenState(accounts: 1)
+            let window = try Self.host(state, start: { world.scheduler.startForegroundPolling() })
+            defer { Self.close(window) }
+            let refused = await eventually(seconds: 5) { server.consumedInjectedFailureCount() == 1 }
+            try #require(refused, "precondition: IDLE's sign-in was refused")
+            await settle()
+            let marked = await AccountManager.shared.authFailedAccounts.contains(account.id)
+            #expect(marked, "the refusal reached the sign-in record")
+            let loginsAfterRefusal = logins()
+
+            // Past IDLE's 10 s retry: no second sign-in with the refused password.
+            try? await Task.sleep(for: .seconds(12))
+            let retried = logins() - loginsAfterRefusal
+            #expect(retried == 0, "IDLE signed in \(retried) more time(s) with the refused password")
+            let isLive = server.recordedCommands().contains { $0.hasPrefix("IDLE") }
+            #expect(!isLive, "IDLE went live after its sign-in was refused")
+        }
+    }
+
     /// The sign-in SwiftMail repeats inside a command, when it reopens a connection that
     /// dropped, can be refused for now too. That refusal arrives as a raw `loginFailed`,
     /// not as `createServer`'s `ProviderTemporaryRefusal`, and must keep IDLE's retry

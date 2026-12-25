@@ -169,11 +169,11 @@ struct IMAPLoginRefusalSignInTests {
     }
 
     @Test("a password refused while a dropped connection signs in again raises the warning, and the next use signs in afresh and clears it",
-          arguments: PooledUse.allCases)
-    func refusalInsideReconnectMarks(use: PooledUse) async throws {
+          arguments: PooledUse.allCases, ["[AUTHENTICATIONFAILED] Invalid credentials", "Login failed"])
+    func refusalInsideReconnectMarks(use: PooledUse, answer: String) async throws {
         try await withProvider { server, provider, accountId in
             let thrown = try await reuseAfterDrop(use, server: server, provider: provider) {
-                server.failNextCommand(containing: "LOGIN", message: "[AUTHENTICATIONFAILED] Invalid credentials")
+                server.failNextCommand(containing: "LOGIN", message: answer)
             }
             let error = try #require(thrown, "the refused sign-in did not reach the caller")
             #expect(server.consumedInjectedFailureCount() == 1, "precondition: the repeated sign-in was refused")
