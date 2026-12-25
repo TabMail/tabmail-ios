@@ -66,7 +66,7 @@ struct AuthedHTTP: Sendable {
         try await request(url: url, method: "GET", body: nil, extraHeaders: extraHeaders)
     }
 
-    /// With `reportsLostAnswer`, a request that went out whole and got no answer throws `HTTPAnswerLost`.
+    /// With `reportsLostAnswer`, a request the server may have carried out without saying so throws `HTTPAnswerLost`.
     func post(
         _ url: String, body: Data, extraHeaders: [String: String] = [:], reportsLostAnswer: Bool = false
     ) async throws -> Data {
@@ -207,7 +207,14 @@ struct AuthedHTTP: Sendable {
             return data
         }
         onFailure?(method, result.statusCode, result.errorBody)
-        throw HTTPError.networkError(statusCode: result.statusCode)
+        let refusal = HTTPError.networkError(statusCode: result.statusCode)
+        // A server error can come after the work was done. Google says of 500, 502, 503 and 504 alike that the error
+        // "arises while processing the request" (Gmail API, "Resolve errors"). Microsoft says the same of 500, but
+        // of 503 that the request can be repeated (Graph, "Error responses"): `HTTPRetryPolicy.graph` repeats it.
+        if reportsLostAnswer, 500..<600 ~= result.statusCode, !retry.retryableStatusCodes.contains(result.statusCode) {
+            throw HTTPAnswerLost(cause: refusal)
+        }
+        throw refusal
     }
 
     private func currentOrRefresh() async throws -> String {

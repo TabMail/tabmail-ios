@@ -217,6 +217,47 @@ struct WebSendLostAnswerTests {
         }
     }
 
+    @Test("A server error to the send may hide a sent message; a refusal, and Outlook's 503, can't", arguments: [
+        (true, 500, true), (true, 502, true), (true, 503, true), (true, 504, true), (true, 400, false), (true, 413, false),
+        (false, 500, true), (false, 502, true), (false, 504, true), (false, 503, false), (false, 400, false), (false, 413, false),
+    ])
+    func serverError(onGmail: Bool, status: Int, mayBeSent: Bool) async throws {
+        let fileSets: [[DraftAttachment]] = onGmail ? [[]] : [[], [Self.file]]
+        for files in fileSets {
+            let http = FakeHTTP.Scenario()
+            defer { http.close() }
+            // A `Retry-After` past the HTTP layer's own patience, so a 503 comes back at once.
+            let answer = FakeHTTP.CannedResponse.raw(
+                statusCode: status, headers: ["Retry-After": String(Int(HTTPConfig.retryWaitBudgetSeconds) + 1)])
+            for path in ["/messages/send", "/sendMail", "/messages/g1/send"] {
+                http.register(path: path, method: "POST", response: answer)
+            }
+            http.register(path: "/mailFolders/drafts/messages", method: "POST", response: .json(raw: #"{"id":"g1"}"#, statusCode: 201))
+            http.register(path: "/messages/g1/attachments", method: "GET", response: .json(raw: #"{"value":[]}"#))
+            http.register(path: "/messages/g1/attachments", method: "POST", response: .json(raw: #"{"id":"a1"}"#, statusCode: 201))
+            http.register(path: "/messages/g1", method: "DELETE", response: .status(204))
+            let provider: any EmailProvider = onGmail ? Self.gmail(http) : Self.outlook(http)
+            let error = await #expect(throws: (any Error).self) { _ = try await provider.send(draft: Self.draft(files: files)) }
+            #expect((error is HTTPAnswerLost) == mayBeSent)
+            #expect(http.recordedCalls().filter { $0.url.hasSuffix("/send") || $0.url.hasSuffix("/sendMail") }.count == 1)
+            if mayBeSent {
+                let cause = try #require((error as? HTTPAnswerLost)?.cause as? HTTPError)
+                guard case .networkError(let code) = cause else { Issue.record("another error"); continue }
+                #expect(code == status)
+            }
+        }
+    }
+
+    @Test("Outlook: a server error while the files go up sent nothing")
+    func uploadServerError() async throws {
+        let http = FakeHTTP.Scenario()
+        defer { http.close() }
+        http.register(path: "/mailFolders/drafts/messages", method: "POST", response: .status(500))
+        await #expect(throws: ProviderError.self) {
+            _ = try await Self.outlook(http).send(draft: Self.draft(files: [Self.file]))
+        }
+    }
+
     @Test("Outlook: the look asks the whole mailbox for exactly this Message-ID; a draft isn't a sent message", arguments: [
         (#"{"value":[]}"#, SentCopyLook.missing),
         (#"{"value":[{"id":"d","isDraft":true}]}"#, .missing),

@@ -97,8 +97,9 @@ func retryAfterSeconds(_ response: URLResponse) -> TimeInterval? {
     return TimeInterval(seconds)
 }
 
-/// The whole request went out and no answer came: the server may have done what it asked. Only a request made
-/// with `reportsLostAnswer` throws it; any other throws `cause` itself.
+/// The server may have done what the request asked, but didn't say so: the whole request went out and no answer came,
+/// or the answer was a server error of its own (`cause` is then the `HTTPError`; see `AuthedHTTP.request`). Only a
+/// request made with `reportsLostAnswer` throws it; any other throws `cause` itself.
 struct HTTPAnswerLost: Error {
     let cause: any Error
 }

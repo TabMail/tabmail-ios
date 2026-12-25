@@ -833,9 +833,9 @@ extension AccountManager {
     /// Writes what a send that threw leaves on its row.
     private func recordFailedSend(_ current: OutboxMessage, _ error: any Error) async {
         // The whole email went out and the server's answer was lost: it may be out, so it is looked for in Sent
-        // before it goes out again, and it never ends as Failed.
+        // before it goes out again. The same goes for a web server's own error (`HTTPAnswerLost`).
         if (error as? SMTPSendError)?.acceptance == .ambiguous || error is HTTPAnswerLost {
-            await recordLostAnswer(current)
+            await recordLostAnswer(current, serverError: (error as? HTTPAnswerLost)?.cause as? HTTPError)
             return
         }
         // Send failed — three-tier error classification:
@@ -850,7 +850,7 @@ extension AccountManager {
         var tries = OutboxTries(retryCount: current.retryCount)
         if !isTransient { tries.refused += 1 }
         let newRetryCount = tries.retryCount
-        let shouldAutoRetry = !isFatal && (isTransient || tries.refused < 3)
+        let shouldAutoRetry = !isFatal && (isTransient || !tries.isUsedUp)
         let newStatus = shouldAutoRetry ? OutboxStatus.queued.rawValue : OutboxStatus.failed.rawValue
         // Always for a row that ends Failed: its text on screen does not name the error.
         if !shouldAutoRetry || (!(error is CancellationError) && !SyncEngine.isConnectionError(error)) {
@@ -883,32 +883,40 @@ extension AccountManager {
 
     // MARK: - Lost answers
 
-    private func recordLostAnswer(_ current: OutboxMessage) async {
+    /// Without an answer the message never ends as Failed, and its next try waits for a growing gap. After a
+    /// `serverError` it keeps the count and the rhythm of a refusal: the next round tries it again, and the third such
+    /// error ends it as Failed (not a "try again later"), both only when it isn't in Sent.
+    private func recordLostAnswer(_ current: OutboxMessage, serverError: HTTPError?) async {
         var tries = OutboxTries(retryCount: current.retryCount)
-        tries.unanswered += 1
+        if let serverError {
+            if !serverError.asksToRetryLater { tries.refused += 1 }
+            BackgroundSyncLogger.logError("Send failed for \(current.id): \(serverError.textFreeSummary)", source: "outbox:\(current.accountId)")
+        } else {
+            tries.unanswered += 1
+        }
         let counted = tries
+        // A time in the past sets no timer (`earliestFutureHoldWakeTarget`).
+        let holdUntil = Date().addingTimeInterval(serverError == nil ? counted.waitForAnotherSend : 0)
+        let failedLine = serverError.map(Self.failedSendLine)
         do {
             try await retryWrite(dbPool, label: "Outbox") { db in
                 try db.execute(
-                    sql: "UPDATE outboxMessage SET status = ?, errorMessage = NULL, retryCount = ?, holdUntil = ? WHERE id = ?",
-                    arguments: [
-                        OutboxStatus.lookThenSend.rawValue, counted.retryCount,
-                        Date().addingTimeInterval(counted.waitForAnotherSend), current.id,
-                    ])
+                    sql: "UPDATE outboxMessage SET status = ?, errorMessage = ?, retryCount = ?, holdUntil = ? WHERE id = ?",
+                    arguments: [OutboxStatus.lookThenSend.rawValue, failedLine, counted.retryCount, holdUntil, current.id])
             }
         } catch {
             BackgroundSyncLogger.logDebug("[Outbox] CRITICAL: could not record the lost answer of \(current.id): \(error) — stays 'sending'; the next reconcile looks for it in Sent")
             return
         }
-        BackgroundSyncLogger.logDebug("[Outbox] The server's answer for \(current.id) was lost (\(counted.unanswered)) — looking in Sent before it goes out again")
+        BackgroundSyncLogger.logDebug("[Outbox] \(current.id) may be out (answers lost \(counted.unanswered), server errors \(counted.refused)) — looking in Sent before it goes out again")
         NotificationCenter.default.post(name: .backgroundDataDidChange, object: nil)
         // A send can outlast its round, so the round that looks and arms the timer may be over.
         Task { await drainOutbox() }
     }
 
     /// Looks in Sent for every message that may already be out (`OutboxStatus.lookThenSend`). There: it is filed as
-    /// sent. Not there, and its wait was over when the look began: it goes out again, by itself. A look that fails
-    /// changes nothing; the next round looks again.
+    /// sent. Not there, and its wait was over when the look began: it goes out again, by itself, or is Failed when its
+    /// tries are used up. A look that fails changes nothing; the next round looks again.
     ///
     /// Runs after each round and beside the next ones, so a slow look holds up no send.
     func lookForLostAnswers() async {
@@ -936,7 +944,10 @@ extension AccountManager {
     /// True when the message isn't in Sent and is queued to go out again.
     private func lookForLostAnswer(_ message: OutboxMessage) async -> Bool {
         guard let queue = workQueues[message.accountId] else { return false }
-        let waitIsOver = (message.holdUntil ?? .distantPast) <= Date()
+        // After a server error (it left a text) `holdUntil` is the end of the try: the server gets the same time to file
+        // its copy as after a lost answer.
+        let filing = message.errorMessage == nil ? 0 : SyncConfig.outboxFirstLookGapSeconds
+        let waitIsOver = (message.holdUntil ?? .distantPast).addingTimeInterval(filing) <= Date()
         do {
             if let messageId = message.sentMessageId,
                case .found(let sentIdentity) = try await lookInSent(message, messageId: messageId, queue: queue) {
@@ -951,7 +962,8 @@ extension AccountManager {
                 return false
             }
             guard waitIsOver else { return false }
-            return try await leaveLookThenSend(message.id, to: .queued, sentAt: nil)
+            let isUsedUp = OutboxTries(retryCount: message.retryCount).isUsedUp
+            return try await leaveLookThenSend(message.id, to: isUsedUp ? .failed : .queued, sentAt: nil) && !isUsedUp
         } catch {
             BackgroundSyncLogger.logDebug("[Outbox] Look in Sent for \(message.id) failed: \(error.textFreeSummary) — the next round looks again")
             return false

@@ -226,6 +226,77 @@ struct OutboxLostAnswerTests {
         }
     }
 
+    private static func serverError(_ status: Int) -> HTTPAnswerLost {
+        HTTPAnswerLost(cause: HTTPError.networkError(statusCode: status))
+    }
+
+    @Test("A server that always answers with its own error: three sends, each after a look and a round of its own, then Failed")
+    func serverErrors() async throws {
+        try await Self.withAccount { fixture in
+            await fixture.mail.setSendThrows(Self.serverError(500))
+            let id = try fixture.queue("Error")
+            await AccountManager.shared.drainOutbox()
+            for sends in 1...3 {
+                try await fixture.expectEventually("send \(sends) never came") {
+                    try fixture.row(id)?.retryCount == sends
+                }
+                try await fixture.idle()
+                #expect(try fixture.row(id)?.outboxStatus == .lookThenSend)
+                #expect(await fixture.mail.lookedForInSent.count >= sends, "the first look waits for nothing")
+                // Two more rounds, one second after the error: too soon for the server to have filed its copy.
+                try await fixture.waitIsOver(id)
+                try await fixture.waitIsOver(id)
+                try await fixture.idle()
+                #expect(await fixture.mail.sentDrafts.count == sends, "sent again within ten seconds")
+                #expect(try fixture.row(id)?.outboxStatus == .lookThenSend)
+                let timed = try fixture.pool.unsafeRead { try AccountManager.earliestFutureHoldWakeTarget(now: .distantPast, db: $0) }
+                let wakesAt = try #require(timed?.holdUntil)
+                #expect(wakesAt <= Date(), "a timer would try it more often than the rounds do")
+                try fixture.change(id, "holdUntil", Date().addingTimeInterval(-10))
+                await AccountManager.shared.drainOutbox()
+            }
+            try await fixture.expectEventually("it never ended") { try fixture.row(id)?.outboxStatus == .failed }
+            #expect(try fixture.row(id)?.errorMessage == "The message couldn't be sent. Retry, or move it to Drafts.")
+            await AccountManager.shared.drainOutbox()
+            try await fixture.idle()
+            #expect(await fixture.mail.sentDrafts.count == 3)
+            #expect(await Set(fixture.mail.sentDrafts.map(\.messageId)).count == 1)
+        }
+    }
+
+    @Test("The third server error, and the message is in Sent: it is filed as sent, not Failed")
+    func lastServerErrorButSent() async throws {
+        try await Self.withAccount { fixture in
+            await fixture.mail.setSendThrows(Self.serverError(500))
+            await fixture.mail.setInSent { _ in true }
+            let id = try fixture.queue("Error")
+            try fixture.change(id, "retryCount", 2)
+            await AccountManager.shared.drainOutbox()
+            try await fixture.expectEventually("it was never filed") { try fixture.row(id) == nil }
+            #expect(await fixture.mail.sentDrafts.count == 1)
+            #expect(await fixture.mail.appendedToSent.count == 1)
+        }
+    }
+
+    @Test("A server that asks to be tried again later: a look before every try, no growing gap, never Failed")
+    func serverUnavailable() async throws {
+        try await Self.withAccount { fixture in
+            await fixture.mail.setSendThrows(Self.serverError(503))
+            let id = try fixture.queue("Unavailable")
+            for sends in 1...4 {
+                await AccountManager.shared.drainOutbox()
+                try await fixture.expectEventually("send \(sends) never came") {
+                    let sent = await fixture.mail.sentDrafts.count
+                    return try sent == sends && fixture.row(id)?.outboxStatus == .lookThenSend
+                }
+                try await fixture.idle()
+                #expect(try fixture.row(id)?.retryCount == 0)
+                #expect(await fixture.mail.lookedForInSent.count >= sends)
+                try fixture.change(id, "holdUntil", Date().addingTimeInterval(-10))
+            }
+        }
+    }
+
     @Test("A look that fails changes nothing; the next round looks again")
     func failedLook() async throws {
         try await Self.withAccount { fixture in
