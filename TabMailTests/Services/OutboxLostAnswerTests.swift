@@ -253,7 +253,7 @@ struct OutboxLostAnswerTests {
                 try await fixture.idle()
                 #expect(await fixture.mail.sentDrafts.count == sends, "sent again within ten seconds")
                 #expect(try fixture.row(id)?.outboxStatus == .lookThenSend)
-                let timed = try fixture.pool.unsafeRead { try AccountManager.earliestFutureHoldWakeTarget(now: .distantPast, db: $0) }
+                let timed = try await fixture.pool.unsafeRead { try AccountManager.earliestFutureHoldWakeTarget(now: .distantPast, db: $0) }
                 let wakesAt = try #require(timed?.holdUntil)
                 #expect(wakesAt <= Date(), "a timer would try it more often than the rounds do")
                 try fixture.change(id, "holdUntil", Date().addingTimeInterval(-10))
