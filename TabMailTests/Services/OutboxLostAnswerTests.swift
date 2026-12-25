@@ -73,8 +73,10 @@ struct OutboxLostAnswerTests {
         SMTPSendError(phase: .content, acceptance: .ambiguous, reason: reason)
     }
 
-    private static func withAccount(sentFolder: Bool = true, _ body: (Fixture) async throws -> Void) async throws {
-        let (pool, dir, previous) = try FolderEpochTestFixture.makeAppDB()
+    private static func withAccount(
+        sentFolder: Bool = true, trace: (@Sendable (String) -> Void)? = nil, _ body: (Fixture) async throws -> Void
+    ) async throws {
+        let (pool, dir, previous) = try FolderEpochTestFixture.makeAppDB(trace: trace)
         defer { InstalledTestDatabaseLifetime.finish(previous: previous, pool: pool, directory: dir) }
         let account = try FolderEpochTestFixture.makeAccount(
             id: "lost-\(UUID().uuidString.prefix(8).lowercased())", provider: .imap, pool: pool)
@@ -307,6 +309,31 @@ struct OutboxLostAnswerTests {
             answer.open()
             try await fixture.expectEventually("the wait that ended during the look was forgotten") { try fixture.row(id) == nil }
             #expect(await fixture.mail.sentDrafts.map(\.subject) == ["Other", "Lost"])
+            #expect(await fixture.mail.lookedForInSent.count == 2, "sent again on a look that began before its wait was over")
+        }
+    }
+
+    private final class WaitEnd: Sendable {
+        let date = Mutex<Date?>(nil)
+    }
+
+    @Test("A wait that ends while the round starts its looks wakes the Outbox")
+    func waitEndsWithTheRound() async throws {
+        let waitEnd = WaitEnd()
+        let looksRead: @Sendable (String) -> Void = { sql in
+            guard sql.contains("\"sentAt\" IS NULL"), let end = waitEnd.date.withLock({ $0 }) else { return }
+            Thread.sleep(until: end.addingTimeInterval(0.5))
+        }
+        try await Self.withAccount(trace: looksRead) { fixture in
+            let id = try fixture.queue("Waiting")
+            let end = Date().addingTimeInterval(1)
+            try fixture.change(id, "holdUntil", end)
+            waitEnd.date.withLock { $0 = end }
+            await AccountManager.shared.drainOutbox()
+            #expect(Date() > end, "precondition: the round read its looks until after the wait")
+            waitEnd.date.withLock { $0 = nil }
+            try await fixture.expectEventually("nothing sent it once its wait was over") { try fixture.row(id) == nil }
+            #expect(await fixture.mail.sentDrafts.count == 1)
         }
     }
 

@@ -537,6 +537,11 @@ extension AccountManager {
         } catch {
             earliest = nil
         }
+        // After the read above: a wait that ends meanwhile is over for the look. Before the timer is armed: nothing may
+        // wait between that and the end of the round, or a timer that fires at once finds the Outbox still draining.
+        // Its own task, so a cancelled round starts the looks too.
+        await Task { await self.startLooksForLostAnswers() }.value
+
         if let interval = Self.wakeUpDelay(for: earliest, at: Date()) {
             // One timer: a wait of hours outlives many rounds, and each would leave its own.
             outboxWakeUp?.cancel()
@@ -546,10 +551,6 @@ extension AccountManager {
                 await self?.drainOutbox()
             }
         }
-
-        // Last: a wait that ends after the timer's read above is over for the look, and a look that queues its message
-        // finds the Outbox free. Its own task, so a cancelled round starts the looks too.
-        await Task { await self.startLooksForLostAnswers() }.value
     }
 
     /// The waiting row a wake-up timer must be armed for: the EARLIEST row whose
