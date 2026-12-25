@@ -166,11 +166,11 @@ struct ComposeDraftSaveTests {
         #expect(!oldDirRemains, "the replaced directory is removed once the save committed")
     }
 
-    /// ios#1890: compose's From changed after the draft was saved. The row keeps its account, and
-    /// the save names that account, which the real queue admits; queued to the picked account, it
-    /// was refused, and compose's Save showed "couldn't be saved to your Drafts folder" each time.
-    @Test("A save under another account than the row's names the row's own account, which the real queue admits")
-    func saveUnderAnotherAccountNamesTheRowsAccount() async throws {
+    /// compose's From changed after the draft was saved: the row moves to the picked account
+    /// (ios#2134), and the save names the account the row has, the only one the real queue admits
+    /// (ios#1890). What else moves is `DraftFromChangedTests`.
+    @Test("A save under another account than the row's moves the row there and names that account, which the real queue admits")
+    func saveUnderAnotherAccountMovesTheRow() async throws {
         let fixture = try fixture()
         defer { finish(fixture) }
         let other = try FolderEpochTestFixture.makeAccount(id: "compose-other", provider: .imap, pool: fixture.pool)
@@ -185,14 +185,14 @@ struct ComposeDraftSaveTests {
             admit: { draft in
                 try await DraftStore.shared.saveAsync(draft, epoch: Self.generation, expectedPredecessor: Self.generation)
             })
-        #expect(outcome == .committed(previousPushStatus: "pushed", accountId: Self.accountId), "the row's own account")
+        #expect(outcome == .committed(previousPushStatus: "pushed", accountId: other.id), "the account picked")
         let savedRow = try await row(fixture, id)
         let saved = try #require(savedRow)
-        #expect(saved.accountId == Self.accountId && saved.body == "New words", "control: the row kept its account and took the words")
+        #expect(saved.accountId == other.id && saved.body == "New words")
         guard case .committed(_, let pushTo) = outcome else { return }
         let admitted = await AccountManager.shared.queueDraftSave(draftId: id, accountId: pushTo) == .queued
         #expect(admitted, "the push is admitted to the account the save names")
-        let refused = await AccountManager.shared.queueDraftSave(draftId: id, accountId: other.id) == .queued
+        let refused = await AccountManager.shared.queueDraftSave(draftId: id, accountId: Self.accountId) == .queued
         #expect(!refused, "control: the real queue refuses a push to another account than the row's")
     }
 

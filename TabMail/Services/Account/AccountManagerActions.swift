@@ -2866,6 +2866,8 @@ extension AccountManager {
             bodyText: draft.body)
     }
 
+    typealias ProvedDraftAddress = (encodedId: String, addressKind: DraftDeleteAddressKind, mintedUidValidity: Int?)
+
     /// The provider-native address a draft identity names in `folderPath`, or a
     /// thrown `actionIdentityResolutionFailed` when the address cannot be proved
     /// to belong there. An IMAP address must name this mailbox, a positive UID
@@ -2876,7 +2878,7 @@ extension AccountManager {
         accountId: String,
         folderPath: String,
         db: Database
-    ) throws -> (encodedId: String, addressKind: DraftDeleteAddressKind, mintedUidValidity: Int?) {
+    ) throws -> ProvedDraftAddress {
         switch identity {
         case .imap(let addressFolder, let uidValidity, let uid):
             guard addressFolder == folderPath,
@@ -2902,19 +2904,31 @@ extension AccountManager {
         }
     }
 
-    /// The header id of the server copy a draft row records, only when the row's
-    /// stored address is proved to belong to this Drafts folder by
-    /// `validatedDraftAddress`, the check draft deletion uses. A Gmail row is
-    /// checked by its copy's message id (`serverDraftMessageId`), which keys its
-    /// entry. A row carrying an IMAP address (mailbox and UIDVALIDITY), or any row
-    /// in a folder that has a UIDVALIDITY, is checked as an IMAP address; a row
-    /// without one is checked by its id alone. `nil` when ownership cannot be proved.
+    /// The header id of the server copy a draft row records, only when
+    /// `provedServerDraftAddress` proves its address. `nil` otherwise.
     static func provedServerDraftHeaderId(
         for draft: Draft,
         accountId: String,
         folderPath: String,
         db: Database
     ) throws -> String? {
+        try provedServerDraftAddress(for: draft, accountId: accountId, folderPath: folderPath, db: db)
+            .map { "\(accountId):\(folderPath):\($0.encodedId)" }
+    }
+
+    /// The address of the server copy a draft row records, only when the row's
+    /// stored address is proved to belong to this Drafts folder by
+    /// `validatedDraftAddress`, the check draft deletion uses. A Gmail row is
+    /// checked by its copy's message id (`serverDraftMessageId`), which keys its
+    /// entry. A row carrying an IMAP address (mailbox and UIDVALIDITY), or any row
+    /// in a folder that has a UIDVALIDITY, is checked as an IMAP address; a row
+    /// without one is checked by its id alone. `nil` when ownership cannot be proved.
+    static func provedServerDraftAddress(
+        for draft: Draft,
+        accountId: String,
+        folderPath: String,
+        db: Database
+    ) throws -> ProvedDraftAddress? {
         guard let serverId = draft.serverDraftId, !serverId.isEmpty else { return nil }
         let folder = try Folder.fetchOne(db, key: "\(accountId):\(folderPath)")
         let identity: DraftDeleteIdentity
@@ -2930,9 +2944,26 @@ extension AccountManager {
         } else {
             identity = .demo(localId: serverId)
         }
-        guard let address = try? validatedDraftAddress(
-            identity, accountId: accountId, folderPath: folderPath, db: db) else { return nil }
-        return "\(accountId):\(folderPath):\(address.encodedId)"
+        return try? validatedDraftAddress(identity, accountId: accountId, folderPath: folderPath, db: db)
+    }
+
+    /// Queue the removal of the server copy at `address`, inside the caller's write.
+    static func admitServerDraftRemoval(
+        db: Database, address: ProvedDraftAddress, accountId: String, folderPath: String,
+        draftId: String?, instanceEpoch: String?
+    ) throws {
+        var deleteDraftOp = PendingOperation(
+            type: .deleteDraft,
+            messageIds: [address.encodedId],
+            accountId: accountId,
+            folderPath: folderPath,
+            observedUidValidity: address.mintedUidValidity,
+            draftServerUidValidity: address.mintedUidValidity,
+            instanceEpoch: instanceEpoch,
+            draftId: draftId,
+            draftDeleteAddressKind: address.addressKind
+        )
+        try deleteDraftOp.insert(db)
     }
 
     /// The work after a Drafts admission commits: search indexing, then the
@@ -2996,28 +3027,19 @@ extension AccountManager {
                 folderPath = try await draftsFolderPath(accountId: accountId)
             }
             let deletedAttachmentDir = try await dbPool.write { db -> String? in
-                let (encodedId, addressKind, mintedUidValidity) = try Self.validatedDraftAddress(
+                let address = try Self.validatedDraftAddress(
                     identity, accountId: accountId, folderPath: folderPath, db: db)
 
                 // Display removal follows only an exact provider-native header id.
-                let exactHeaderId = "\(accountId):\(folderPath):\(encodedId)"
+                let exactHeaderId = "\(accountId):\(folderPath):\(address.encodedId)"
                 if try MessageHeader.deleteOne(db, key: exactHeaderId) {
                     _ = try MessageBody.deleteOne(
                         db, key: ContentKey(rawValue: exactHeaderId))
                 }
 
-                var deleteDraftOp = PendingOperation(
-                    type: .deleteDraft,
-                    messageIds: [encodedId],
-                    accountId: accountId,
-                    folderPath: folderPath,
-                    observedUidValidity: mintedUidValidity,
-                    draftServerUidValidity: mintedUidValidity,
-                    instanceEpoch: instanceEpoch,
-                    draftId: draftId,
-                    draftDeleteAddressKind: addressKind
-                )
-                try deleteDraftOp.insert(db)
+                try Self.admitServerDraftRemoval(
+                    db: db, address: address, accountId: accountId, folderPath: folderPath,
+                    draftId: draftId, instanceEpoch: instanceEpoch)
                 if deleteOwnedLocalDraft {
                     guard let draftId,
                           let instanceEpoch,

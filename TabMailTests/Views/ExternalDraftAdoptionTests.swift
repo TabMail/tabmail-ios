@@ -476,7 +476,7 @@ struct ExternalDraftAdoptionSaveTests {
         let provider = MockEmailProvider(
             saveDraftResult: .created(.imap(folder: "Drafts", uidValidity: 900_001, uid: 8)))
         let result = try await DraftStore.shared.pushDraftToServer(
-            draftId: draftId, expectedInstanceEpoch: epoch, provider: provider,
+            draftId: draftId, accountId: "acc-imap", expectedInstanceEpoch: epoch, provider: provider,
             runtimeKind: .imap, draftsFolderPath: "Drafts")
 
         let calls = await provider.callLog

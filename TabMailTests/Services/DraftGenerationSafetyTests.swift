@@ -232,7 +232,7 @@ struct DraftGenerationSafetyTests {
         }
 
         let result = try await DraftStore.shared.pushDraftToServer(
-            draftId: initial.id, expectedInstanceEpoch: "E1", provider: provider,
+            draftId: initial.id, accountId: initial.accountId, expectedInstanceEpoch: "E1", provider: provider,
             runtimeKind: .outlook, draftsFolderPath: "Drafts")
 
         let live = try await fixture.0.read { try Draft.fetchOne($0, key: initial.id) }
@@ -280,7 +280,7 @@ struct DraftGenerationSafetyTests {
         var rethrown = false
         do {
             _ = try await DraftStore.shared.pushDraftToServer(
-                draftId: initial.id, expectedInstanceEpoch: "E1", provider: failingProvider,
+                draftId: initial.id, accountId: initial.accountId, expectedInstanceEpoch: "E1", provider: failingProvider,
                 runtimeKind: .outlook, draftsFolderPath: "Drafts")
         } catch { rethrown = true }
         #expect(
@@ -296,7 +296,7 @@ struct DraftGenerationSafetyTests {
         let retryProvider = MockEmailProvider(
             saveDraftResult: .created(.outlook(graphId: "retry-resource")))
         let retry = try await DraftStore.shared.pushDraftToServer(
-            draftId: initial.id, expectedInstanceEpoch: "E1", provider: retryProvider,
+            draftId: initial.id, accountId: initial.accountId, expectedInstanceEpoch: "E1", provider: retryProvider,
             runtimeKind: .outlook, draftsFolderPath: "Drafts")
         #expect(retry == .completed)
         let retryCalls = await retryProvider.callLog
@@ -318,7 +318,7 @@ struct DraftGenerationSafetyTests {
         let succeedingProvider = MockEmailProvider(
             saveDraftResult: .created(.outlook(graphId: "new-resource")))
         let result = try await DraftStore.shared.pushDraftToServer(
-            draftId: initial.id, expectedInstanceEpoch: "E1", provider: succeedingProvider,
+            draftId: initial.id, accountId: initial.accountId, expectedInstanceEpoch: "E1", provider: succeedingProvider,
             runtimeKind: .outlook, draftsFolderPath: "Drafts")
 
         live = try await fixture.0.read { try Draft.fetchOne($0, key: initial.id) }
@@ -360,7 +360,7 @@ struct DraftGenerationSafetyTests {
         var thrown: Error?
         do {
             _ = try await DraftStore.shared.pushDraftToServer(
-                draftId: initial.id, expectedInstanceEpoch: "E1", provider: unusedProvider,
+                draftId: initial.id, accountId: initial.accountId, expectedInstanceEpoch: "E1", provider: unusedProvider,
                 runtimeKind: .unknown, draftsFolderPath: "Drafts")
         } catch { thrown = error }
         guard let providerError = thrown as? ProviderError,
@@ -393,7 +393,7 @@ struct DraftGenerationSafetyTests {
         let retryProvider = MockEmailProvider(
             saveDraftResult: .created(.outlook(graphId: "resolved-resource")))
         let retry = try await DraftStore.shared.pushDraftToServer(
-            draftId: initial.id, expectedInstanceEpoch: "E1", provider: retryProvider,
+            draftId: initial.id, accountId: initial.accountId, expectedInstanceEpoch: "E1", provider: retryProvider,
             runtimeKind: .outlook, draftsFolderPath: "Drafts")
         #expect(retry == .completed)
         let live = try await fixture.0.read { try Draft.fetchOne($0, key: initial.id) }
@@ -408,7 +408,7 @@ struct DraftGenerationSafetyTests {
         let staleProvider = MockEmailProvider(
             saveDraftResult: .created(.outlook(graphId: "must-not-be-used-either")))
         let stale = try await DraftStore.shared.pushDraftToServer(
-            draftId: superseded.id, expectedInstanceEpoch: "E0-superseded", provider: staleProvider,
+            draftId: superseded.id, accountId: superseded.accountId, expectedInstanceEpoch: "E0-superseded", provider: staleProvider,
             runtimeKind: .outlook, draftsFolderPath: "Drafts")
         #expect(stale == .notApplied,
                 "a superseded generation is a provider-authoritative exit 3 and must still retire")
@@ -483,7 +483,7 @@ struct DraftGenerationSafetyTests {
         let provider = MockEmailProvider(
             saveDraftResult: .created(.outlook(graphId: "mock-graph-id")))
         let result = try await DraftStore.shared.pushDraftToServer(
-            draftId: initial.id, expectedInstanceEpoch: "E1", provider: provider,
+            draftId: initial.id, accountId: initial.accountId, expectedInstanceEpoch: "E1", provider: provider,
             runtimeKind: .outlook, draftsFolderPath: "Drafts")
         #expect(result == .completed, "setup: the push must have completed for a promotion to occur")
 
@@ -562,14 +562,14 @@ struct DraftGenerationSafetyTests {
 
         let firstProvider = MockEmailProvider(
             saveDraftResult: .created(.outlook(graphId: "first-resource")))
-        await firstProvider.setSaveDraftHook { [id = initial.id] in
+        await firstProvider.setSaveDraftHook { [id = initial.id, accountId = initial.accountId] in
             // Runs INSIDE the provider call: the row is durably `"pushing"` and the
             // save is genuinely on the wire — the window no before/after snapshot
             // can observe.
             claimedDuringCall.withLock { $0 = DraftStore.isPushInFlightForTesting(id) }
             do {
                 let disposition = try await DraftStore.shared.pushDraftToServer(
-                    draftId: id, expectedInstanceEpoch: "E1", provider: concurrentProvider,
+                    draftId: id, accountId: accountId, expectedInstanceEpoch: "E1", provider: concurrentProvider,
                     runtimeKind: .outlook, draftsFolderPath: "Drafts")
                 secondAttempt.withLock { $0 = "returned \(disposition)" }
             } catch {
@@ -578,7 +578,7 @@ struct DraftGenerationSafetyTests {
         }
 
         let first = try await DraftStore.shared.pushDraftToServer(
-            draftId: initial.id, expectedInstanceEpoch: "E1", provider: firstProvider,
+            draftId: initial.id, accountId: initial.accountId, expectedInstanceEpoch: "E1", provider: firstProvider,
             runtimeKind: .outlook, draftsFolderPath: "Drafts")
 
         // LEG 1 — nothing was pushed twice, and the refusal was not a disposition.
@@ -621,7 +621,7 @@ struct DraftGenerationSafetyTests {
         let laterProvider = MockEmailProvider(
             saveDraftResult: .created(.outlook(graphId: "second-resource")))
         let later = try await DraftStore.shared.pushDraftToServer(
-            draftId: initial.id, expectedInstanceEpoch: "E1", provider: laterProvider,
+            draftId: initial.id, accountId: initial.accountId, expectedInstanceEpoch: "E1", provider: laterProvider,
             runtimeKind: .outlook, draftsFolderPath: "Drafts")
         #expect(later == .completed)
         let laterCalls = await laterProvider.callLog

@@ -1638,6 +1638,7 @@ final class AccountOperationExecutor {
             // (`DraftStore.reAdmitOrphanedPushingDraft`).
             let disposition = try await DraftStore.shared.pushDraftToServer(
                 draftId: draftId,
+                accountId: op.accountId,
                 expectedInstanceEpoch: instanceEpoch,
                 provider: provider,
                 runtimeKind: AccountManager.draftRuntimeIdentityKind(for: provider),

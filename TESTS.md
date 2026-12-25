@@ -794,6 +794,15 @@ it runs the page shows neither the plans nor the sentence, nor an Apple subscrib
 once; a check with no answer ends it at `AccountPlanConfig.planPickerCheckLimit`, at most 2 seconds;
 a later answer still brings the sentence.
 
+## A saved draft follows a changed From
+
+`DraftFromChangedTests` (ios#2134) saves a draft through compose's own writer under one account, then under another, for
+IMAP, Gmail and Outlook: the draft is in the new account's Drafts only, the old server copy's removal is queued at its
+proved address, the first account's waiting upload makes no request, and a copy made by an upload that was running is
+removed too. It also covers a renumbered IMAP folder, there and back, an account without Drafts, Send with its Undo, and
+the real queue against two `FakeIMAPServer`s. Close counting a pick in From as a change is pinned in
+`UndoSendReturnsToDraftsTests` (compose) and `ChatNewDraftSaveTests` (the chat's new email).
+
 ## Draft placeholders and the Drafts sync window
 
 `DraftPlaceholderStaleWindowTests` saves a draft through `AccountManager.queueDraftSave`, lands that

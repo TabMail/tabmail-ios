@@ -159,7 +159,7 @@ enum ComposeDraftGuards {
     }
 
     /// The row explicit Save persists: the existing row with the authored fields
-    /// replaced, or, when the key holds no row yet, a new row stamped with the
+    /// and the account (From) replaced, or, when the key holds no row yet, a new row stamped with the
     /// reply target's address. `existing` must be the row read under `id`.
     static func draftToSave(
         existing: Draft?, id: String, accountId: String,
@@ -168,6 +168,7 @@ enum ComposeDraftGuards {
         isForward: Bool, isReplyAll: Bool, attachmentsDirName: String?, now: Double
     ) -> Draft {
         if var e = existing {
+            e.accountId = accountId
             e.isReplyAll = isReplyAll
             e.toJSON = Draft.encodeStringArray(recipients.to)
             e.ccJSON = Draft.encodeStringArray(recipients.cc)
@@ -203,6 +204,14 @@ enum ComposeDraftGuards {
         d.replyToProviderMessageId = replyTo?.messageId
         d.replyToUidValidity = replyTo?.observedUidValidity
         return d
+    }
+
+    /// The row whose server copy the sent email replaces: the row Send read before its save, or none
+    /// when that save moved the draft to the account it is sent from (ios#2134). The save already
+    /// queued the old copy's removal on its own account; named again here, the sending account would
+    /// be asked to delete another account's address, which on IMAP can be another draft there.
+    static func serverCopyReplacedBySend(_ row: Draft?, sendingAccountId: String) -> Draft? {
+        row?.accountId == sendingAccountId ? row : nil
     }
 
     /// What a tap on Send does (#384, ADR-IOS-100). The suggestion bubble and the
@@ -343,6 +352,8 @@ enum ComposeDraftGuards {
         var cc: [String]
         var bcc: [String]
         var attachmentsFingerprint: [String]
+        /// The account picked in From: Save moves the draft to it, so a pick is a change.
+        var fromAccountId: String? = nil
 
         static let empty = Baseline(subject: "", body: "", to: [], cc: [], bcc: [], attachmentsFingerprint: [])
     }
@@ -3314,16 +3325,17 @@ struct ComposeView: View {
         let (to, cc, bcc) = recipients.stored
         return ComposeDraftGuards.Baseline(
             subject: subject, body: messageBody, to: to, cc: cc, bcc: bcc,
-            attachmentsFingerprint: attachmentsFingerprint(attachments))
+            attachmentsFingerprint: attachmentsFingerprint(attachments), fromAccountId: selectedAccount?.id)
     }
 
     @discardableResult
-    private func saveThroughGeneration(_ draft: Draft) async throws -> DraftStore.SaveResult {
+    private func saveThroughGeneration(_ draft: Draft, forSend: Bool = false) async throws -> DraftStore.SaveResult {
         try await admissionCursor.admit { newEpoch, expectedPredecessor in
             try await DraftStore.shared.saveAsync(
                 draft,
                 epoch: newEpoch,
-                expectedPredecessor: expectedPredecessor)
+                expectedPredecessor: expectedPredecessor,
+                forSend: forSend)
         }
     }
 
@@ -3553,6 +3565,9 @@ struct ComposeView: View {
             }
         case .readFailed:
             sendError = "Couldn't save this draft — the database was busy. Try again in a moment."
+            return
+        case .noDraftsFolder:
+            sendError = ComposeDraftGuards.noDraftsFolderMessage
             return
         case .attachmentsNotStaged(let reason):
             sendError = "Failed to save attachments: \(reason)"
@@ -4329,7 +4344,12 @@ struct ComposeView: View {
             // N→0 leaves this nil and the superseded dir is destroyed post-commit.
             ownedDraft.attachmentsDirName = stagingDirName
 
-            guard try await saveThroughGeneration(ownedDraft) == .applied else {
+            // Sent from another account than it was saved in, the draft moves there with this save. Its
+            // upload waits as an AI edit's does, so none starts before the email is in the Outbox.
+            if let draftRecord, draftRecord.accountId != snapshot.account.id {
+                DraftSessionRegistry.shared.holdUploadWhileOpen(snapshot.draftId)
+            }
+            guard try await saveThroughGeneration(ownedDraft, forSend: true) == .applied else {
                 throw DraftStore.DraftEpochAdmissionError.staleOrReserved
             }
             // Disposition-driven cleanup, AFTER the durable commit
@@ -4357,6 +4377,7 @@ struct ComposeView: View {
         var sentWordsKey: String?
         if let fieldWordsKey, await ChatFieldWords.shared.keepsSentWords(in: fieldWordsKey) { sentWordsKey = fieldWordsKey }
 
+        let replacedCopy = ComposeDraftGuards.serverCopyReplacedBySend(draftRecord, sendingAccountId: snapshot.account.id)
         // Queue to outbox (persists to GRDB + disk, then drains async).
         // If persistence fails, show error — do NOT dismiss or the message is lost.
         let queued: (outboxId: String, holdUntil: Date?)
@@ -4373,11 +4394,12 @@ struct ComposeView: View {
                 replyToHeaderId: snapshot.resolvedReplyTarget?.id,
                 isForward: snapshot.isForward,
                 isReplyAll: snapshot.isReplyAll,
-                serverDraftId: draftRecord?.serverDraftId,
-                draftUidValidity: draftRecord?.serverDraftUidValidity,
-                draftServerFolderPath: draftRecord?.serverDraftFolderPath,
+                serverDraftId: replacedCopy?.serverDraftId,
+                draftUidValidity: replacedCopy?.serverDraftUidValidity,
+                draftServerFolderPath: replacedCopy?.serverDraftFolderPath,
                 serverDraftGmailMessageId: {
-                    guard case .gmail(_, let containedMessageId)? = openAuthority?.address else {
+                    guard replacedCopy != nil,
+                          case .gmail(_, let containedMessageId)? = openAuthority?.address else {
                         return nil
                     }
                     return containedMessageId

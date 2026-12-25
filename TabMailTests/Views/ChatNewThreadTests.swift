@@ -1131,7 +1131,7 @@ struct ChatNewDraftSaveTests {
         // The push: what reaches the provider names the email by a fresh Message-ID.
         let provider = MockEmailProvider(saveDraftResult: .created(.imap(folder: "Drafts", uidValidity: 1, uid: 7)))
         _ = try? await DraftStore.shared.pushDraftToServer(
-            draftId: model.draftId, expectedInstanceEpoch: epoch, provider: provider,
+            draftId: model.draftId, accountId: Self.accountId, expectedInstanceEpoch: epoch, provider: provider,
             runtimeKind: .imap, draftsFolderPath: "Drafts")
         let sent = await provider.savedDraftPayloads.map(\.draft)
         #expect(sent.count == 1, "control: the push reached the provider")
@@ -1859,14 +1859,15 @@ struct ChatNewDraftSaveTests {
     }
 }
 
-// MARK: - The draft's account follows From as compose's does (ios#1890)
+// MARK: - The draft's account follows From as compose's does (ios#2134)
 
 extension ChatNewDraftSaveTests {
-    @Test("A draft first saved after a pick in From is the picked account's; once saved, a later pick sends from it but the row keeps its account, as compose keeps a draft's")
+    @Test("A draft is the account's that was picked in From when it was saved, also when only From changed since the last save")
     func draftAccountFollowsFromAsCompose() async throws {
         let fixture = try fixture()
         defer { finish(fixture) }
         let other = try FolderEpochTestFixture.makeAccount(id: "chat-new-email-other", provider: .imap, pool: fixture.pool)
+        try FolderEpochTestFixture.insertFolder(accountId: other.id, path: "Drafts", role: .drafts, pool: fixture.pool)
         let recorder = QueueRecorder()
 
         let picked = makeModel(fixture, recorder)
@@ -1877,23 +1878,43 @@ extension ChatNewDraftSaveTests {
         #expect(first.accountId == other.id, "first saved after the pick: the picked account's draft")
         #expect(recorder.calls == ["\(picked.draftId)|\(other.id)"], "pushed to the picked account")
 
-        let kept = makeModel(fixture, recorder)
-        kept.words = "Dinner?"
-        #expect(await kept.saveIfNeeded() == .saved)
-        kept.setAccount(other)
-        kept.words = "Dinner on Saturday?"
-        #expect(await kept.saveIfNeeded() == .saved)
-        let again = try #require(try await row(fixture, kept.draftId))
-        #expect(again.body == "Dinner on Saturday?", "control: the second save wrote")
-        #expect(again.accountId == Self.accountId, "a row already written keeps the account it was first saved to")
-        #expect(recorder.calls.last == "\(kept.draftId)|\(Self.accountId)", "its push is queued to that account, not the pick")
+        let moved = makeModel(fixture, recorder)
+        moved.words = "Dinner?"
+        #expect(await moved.saveIfNeeded() == .saved)
+        let before = try #require(try await row(fixture, moved.draftId))
+        #expect(before.accountId == Self.accountId, "control: first saved to the account the chat opened with")
+        #expect(!moved.savesBeforeLeaving, "control: nothing to save")
+        moved.setAccount(other)
+        #expect(moved.savesBeforeLeaving, "a pick in From is a change")
+        #expect(await moved.saveIfNeeded() == .saved)
+        let again = try #require(try await row(fixture, moved.draftId))
+        #expect(again.accountId == other.id, "the draft moved to the picked account")
+        #expect(recorder.calls.last == "\(moved.draftId)|\(other.id)", "its push is queued there")
     }
 
-    /// ios#1890 r1: a From pick after the draft's row exists. The row keeps its account, so the
-    /// push must go there: the real queue refuses a push to another account's row, and every save
-    /// after the pick was refused, Back keeping the chat open.
-    @Test("A draft saved, then another From picked: later saves are pushed to the draft's own account through the real queue, not refused")
+    /// A From pick after the draft's row exists: the real queue refuses a push to another account
+    /// than the row's (ios#1890), so the row and its push must move together.
+    @Test("A draft saved, then another From picked: later saves are pushed to the picked account through the real queue, not refused")
     func fromPickedAfterASaveStillPushes() async throws {
+        let fixture = try fixture()
+        defer { finish(fixture) }
+        let other = try FolderEpochTestFixture.makeAccount(id: "chat-new-email-other", provider: .imap, pool: fixture.pool)
+        for account in [Self.accountId, other.id] {
+            try FolderEpochTestFixture.insertFolder(accountId: account, path: "Drafts", role: .drafts, pool: fixture.pool)
+        }
+        let model = ChatNewThreadModel(account: fixture.account)
+        model.words = "Dinner?"
+        #expect(await model.saveIfNeeded() == .saved, "control: the first save is pushed")
+        model.setAccount(other)
+        model.words = "Dinner on Saturday?"
+        #expect(await model.saveIfNeeded() == .saved, "the save after the pick is pushed")
+        let saved = try #require(try await row(fixture, model.draftId))
+        #expect(saved.body == "Dinner on Saturday?" && saved.accountId == other.id)
+    }
+
+    /// The refusal of the save itself: answered as saved, Back would close the chat and the last words with it.
+    @Test("An account without a Drafts folder picked in From: the save is refused and says so, the draft stays; with the folder it moves")
+    func pickedAccountWithoutADraftsFolder() async throws {
         let fixture = try fixture()
         defer { finish(fixture) }
         let other = try FolderEpochTestFixture.makeAccount(id: "chat-new-email-other", provider: .imap, pool: fixture.pool)
@@ -1903,8 +1924,14 @@ extension ChatNewDraftSaveTests {
         #expect(await model.saveIfNeeded() == .saved, "control: the first save is pushed")
         model.setAccount(other)
         model.words = "Dinner on Saturday?"
-        #expect(await model.saveIfNeeded() == .saved, "the save after the pick is pushed")
-        let saved = try #require(try await row(fixture, model.draftId))
-        #expect(saved.body == "Dinner on Saturday?" && saved.accountId == Self.accountId)
+        #expect(await model.saveIfNeeded() == .refused(ComposeDraftGuards.noDraftsFolderMessage))
+        #expect(model.words == "Dinner on Saturday?" && model.savesBeforeLeaving, "the words stay, and leaving tries again")
+        let kept = try #require(try await row(fixture, model.draftId))
+        #expect(kept.body == "Dinner?" && kept.accountId == Self.accountId)
+
+        try FolderEpochTestFixture.insertFolder(accountId: other.id, path: "Drafts", role: .drafts, pool: fixture.pool)
+        #expect(await model.saveIfNeeded(now: { Date().addingTimeInterval(1) }) == .saved)
+        let moved = try #require(try await row(fixture, model.draftId))
+        #expect(moved.body == "Dinner on Saturday?" && moved.accountId == other.id)
     }
 }

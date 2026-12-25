@@ -37,11 +37,14 @@ enum ComposeDraftSave {
     enum Outcome: Equatable {
         /// The save committed and this snapshot was adopted. `previousPushStatus` is the row's
         /// server push status before it (nil for a first save). `accountId` is the account the row
-        /// is saved under, which its push is queued to: a row already written keeps its own
-        /// (`ComposeDraftGuards.draftToSave`), whichever From is picked now (ios#1890).
+        /// is saved under, which its push is queued to: the From picked now, to which the save moved
+        /// a row already written (`DraftStore.admitSave`, ios#2134).
         case committed(previousPushStatus: String?, accountId: String)
         /// The row read threw: nothing was written.
         case readFailed
+        /// The picked account has no Drafts folder to move the saved draft to. The save rolled back, so the draft stays
+        /// where it was, its copy on the server included.
+        case noDraftsFolder
         /// The attachments could not be staged: nothing was written.
         case attachmentsNotStaged(reason: String)
         /// The save threw or rolled back: the row and its attachments are as they were.
@@ -155,7 +158,7 @@ enum ComposeDraftSave {
                 saveApplied: false, stagingDir: stagingDirName, previousDir: previousDirName) {
                 DraftAttachmentStorage.deleteAttachments(dirName: dir)
             }
-            return .saveFailed(reason: error.localizedDescription)
+            return error is AccountManager.NoDraftsFolder ? .noDraftsFolder : .saveFailed(reason: error.localizedDescription)
         }
         // Disposition-driven attachment cleanup (persist-before-destroy). The DB
         // has durably committed; only NOW is it safe to destroy files.

@@ -31,13 +31,15 @@ enum ChatNewThreadRoute: Equatable {
 
 /// What a new email's chat holds and decides, free of the view so it is tested on its own.
 enum ChatNewDraft {
-    /// The chat's words, recipients and attachments as its draft stores them.
+    /// The chat's words, recipients, attachments and account as its draft stores them.
     struct Content: Equatable {
         var words: String
         /// The To entries a save writes (`toEntries`).
         var recipients: [String]
         /// The attachments themselves: a change is told by their bytes, never by name and size alone.
         var attachments: [DraftAttachment]
+        /// The account picked in From, which the draft moves to with its next save.
+        var fromAccountId: String? = nil
 
         /// Something the user would lose by leaving: words that are not only spaces, or an
         /// attachment. Recipients alone are not kept.
@@ -188,8 +190,8 @@ enum ChatNewDraftSave {
     /// compose, or by this chat's first save) is kept, as the chat does not edit them. A new row
     /// takes them from `carried`, what a `mailto:` link brought. `committed` says the row now
     /// holds this version on the device: true also when only the queue refused its push.
-    /// `accountId` is the account a new row is saved under; the push goes to the account the row
-    /// is saved under, which a row already written keeps (ios#1890).
+    /// `accountId` is the account the row is saved under, which its push goes to; a row already
+    /// written moves there from the account it had (`DraftStore.admitSave`, ios#2134).
     static func run(
         draftId: String,
         accountId: String,
@@ -220,6 +222,8 @@ enum ChatNewDraftSave {
             rowAccountId = accountId
         case .readFailed:
             return (.refused(busyMessage), false)
+        case .noDraftsFolder:
+            return (.refused(ComposeDraftGuards.noDraftsFolderMessage), false)
         case .attachmentsNotStaged(let reason):
             return (.refused("The attachments couldn't be saved: \(reason)"), false)
         case .saveFailed(let reason):
@@ -252,7 +256,7 @@ final class ChatNewThreadModel: Hashable {
     /// The account the email is sent from: the one the chat opened with until the user picks
     /// another in the recipients sheet's From (`ChatReplyToSheet`), as compose's From. The compose
     /// card opens from it, and the draft saves with it; as in compose, a draft row already written
-    /// keeps the account it was first saved to (`ComposeDraftGuards.draftToSave`).
+    /// moves to it with the next save (`DraftStore.admitSave`).
     private(set) var account: Account?
     /// This chat's own agent session, in memory only (`ChatPillState`); the screen ends it as it
     /// closes (`ChatPillState.endSession`).
@@ -330,7 +334,7 @@ final class ChatNewThreadModel: Hashable {
         openedContent = ChatNewDraft.Content(
             words: startWords,
             recipients: ChatNewDraft.toEntries(people: to.people, authored: to.authored, leftovers: to.leftovers),
-            attachments: [])
+            attachments: [], fromAccountId: account?.id)
     }
 
     /// A saved draft, reopened: its words, recipients and attachments, in its own generation, as
@@ -368,7 +372,7 @@ final class ChatNewThreadModel: Hashable {
         let savedContent = ChatNewDraft.Content(
             words: draft.body,
             recipients: ChatNewDraft.toEntries(people: to.people, authored: to.authored, leftovers: to.leftovers),
-            attachments: loaded)
+            attachments: loaded, fromAccountId: account.id)
         saved = savedContent
         openedContent = savedContent
     }
@@ -395,7 +399,7 @@ final class ChatNewThreadModel: Hashable {
         openedContent = ChatNewDraft.Content(
             words: "",
             recipients: ChatNewDraft.toEntries(people: sent.people, authored: sent.authoredTo, leftovers: sent.toLeftovers),
-            attachments: [])
+            attachments: [], fromAccountId: sent.account?.id)
     }
 
     /// A new draft id for each compose card the chat opens (`card`), as compose gives a new email
@@ -406,7 +410,7 @@ final class ChatNewThreadModel: Hashable {
         ChatNewDraft.Content(
             words: words,
             recipients: ChatNewDraft.toEntries(people: people, authored: authoredTo, leftovers: toLeftovers),
-            attachments: attachments)
+            attachments: attachments, fromAccountId: account?.id)
     }
 
     var sendAction: ChatNewDraft.SendAction { ChatNewDraft.send(people: people) }

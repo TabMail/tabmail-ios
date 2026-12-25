@@ -25,6 +25,19 @@ save on the phone has to stay immediate, so that the edit survives an app that e
    deletes the entry the user picked itself, so it clears that entry's search copy itself. Without an upload no server copy replaces the
    entry, and no sync is sure to remove it: a partial IMAP listing judges no entry without a UID. The key is built from the
    row just read, so a newer draft under the same id keeps its entry; an uploaded copy's entry is left to the server delete.
+6. **A saved draft follows its From (2026-12-24, ios#2134).** A save under another account than the row's moves the
+   draft there in the save's own write (`DraftStore.admitSave`, `moveBetweenDrafts`): the row takes the new account and
+   loses its server address; its entry leaves the first account's Drafts and enters the new account's, with its upload
+   queued; the removal of the first server's copy is queued at its proved address, never by a search. An address that
+   can't be proved (a renumbered IMAP folder) removes nothing. Before, the row kept its first account, so Send refused it
+   and a reopen lost the pick.
+   - The first account's waiting upload ends without a request: `pushDraftToServer` compares the upload's account with
+     the row's. One already running makes a copy no row holds; its last write queues that copy's removal.
+   - Send's save moves the draft too. Send then names no server copy to the Outbox
+     (`ComposeDraftGuards.serverCopyReplacedBySend`): the sending account would be asked to delete another account's
+     address, which on IMAP can be another draft there. It holds the moved draft's upload first, as decision 1 does, so
+     none starts before the email is in the Outbox.
+   - Close counts a pick in From as a change (`ComposeDraftGuards.Baseline.fromAccountId`).
 
 **Consequences:**
 - Other devices show an AI edit after Save or close, not during the edit.
@@ -34,3 +47,7 @@ save on the phone has to stay immediate, so that the edit survives an app that e
   that never reached the server. A draft already on the server keeps the AI edit on Discard (ADR-IOS-096) and uploads it.
 - An upload the queue has already started when an AI edit is saved may still carry that edit.
 - A close SwiftUI does not report leaves the upload waiting until the next launch.
+- A save that would move a draft to an account without a Drafts folder rolls back whole: the draft stays in the first
+  account's Drafts and on its server, Save says so and the editor stays open. Only Send's save may move it there
+  (`admitSave(forSend:)`), since the draft goes to the Outbox next.
+- Until a queued removal has run, a sync of the first account can show the old copy again, as after Discard.

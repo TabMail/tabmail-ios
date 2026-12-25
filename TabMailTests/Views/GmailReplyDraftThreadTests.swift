@@ -113,7 +113,7 @@ struct GmailReplyDraftThreadTests {
         let provider = GmailProvider(userEmail: draftUserEmail, accessToken: { _ in "token" }, session: http.session)
 
         let created = try await DraftStore.shared.pushDraftToServer(
-            draftId: draftId, expectedInstanceEpoch: "tabmail-E1", provider: provider,
+            draftId: draftId, accountId: draftAccountId, expectedInstanceEpoch: "tabmail-E1", provider: provider,
             runtimeKind: .gmail, draftsFolderPath: "DRAFT")
         try #require(created == .completed, "precondition: the first upload created the Gmail draft")
 
@@ -127,7 +127,7 @@ struct GmailReplyDraftThreadTests {
             try DraftStore.applySave(edited, db: db)
         }
         let updated = try await DraftStore.shared.pushDraftToServer(
-            draftId: draftId, expectedInstanceEpoch: try #require(pushed.instanceEpoch), provider: provider,
+            draftId: draftId, accountId: draftAccountId, expectedInstanceEpoch: try #require(pushed.instanceEpoch), provider: provider,
             runtimeKind: .gmail, draftsFolderPath: "DRAFT")
         try #require(updated == .completed, "precondition: the second upload updated the Gmail draft")
 
