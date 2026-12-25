@@ -109,7 +109,7 @@ struct PrivacyBulletEntryWritersTests {
                          content: Loop.codeText, userMessage: role == "user" ? Loop.codeText : nil, type: "normal", chars: 4,
                          renderedContent: nil, sessionId: nil, remindersSnapshot: nil, emailContextJSON: nil, thinkingContent: nil, privacyValues: role == "user" ? nil : "[]")
             }
-            await service.refineKB(sessionTurns: [turn("user"), turn("assistant"), turn("user"), turn("assistant"), turn("user"), turn("assistant")])
+            try? await service.refineKB(sessionTurns: [turn("user"), turn("assistant"), turn("user"), turn("assistant"), turn("user"), turn("assistant")])
         }
     }
 
@@ -199,7 +199,7 @@ struct PrivacyBulletEntryWritersTests {
             if compact {
                 _ = await Caller.service(http).compactActionRulesNow()
             } else if case .read(let capture) = await store.readBeforeAI(.action, "action-rule refine") {
-                await Caller.service(http).autoUpdateUserPromptOnTag(
+                try? await Caller.service(http).autoUpdateUserPromptOnTag(
                     subject: "Weekly news", from: "news@example.com", summaryBlurb: "News", summaryTodos: "", summaryValues: .empty,
                     originalAction: "none", userManualTag: "delete", actionCapture: capture, emailBody: nil)
             }

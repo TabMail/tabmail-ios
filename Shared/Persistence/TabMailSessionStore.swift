@@ -110,6 +110,13 @@ final class TabMailSessionStore: @unchecked Sendable {
         }
     }
 
+    /// No session is stored, or its removal is under way. False when the Keychain could not be read.
+    var isSignedOut: Bool {
+        if isCleanupPending { return true }
+        guard case .notFound = backend.readShared(account: Self.pointerAccount) else { return false }
+        return true
+    }
+
     @MainActor
     @discardableResult
     func installNewSession(_ data: Data) throws -> ActiveSession {

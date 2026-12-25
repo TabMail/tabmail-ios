@@ -736,6 +736,9 @@ struct RootView: View {
             // sign-in: forget this process's authoritative-apply marker so
             // the plan-picker latch consumer waits for a fresh response.
             AISubscriptionGate.shared.noteSignedOut()
+            // What the account's use still had to teach the AI goes with its session.
+            Task { await BackfillAIQueue.shared.dropAfterSignOut() }
+            ChatPillState.shared.noteSignedOut()
             withAnimation {
                 hasTabMailSession = false
                 hasCompletedConsentGate = false

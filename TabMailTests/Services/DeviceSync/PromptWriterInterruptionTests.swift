@@ -74,14 +74,14 @@ struct PromptWriterInterruptionTests {
             let (client, http) = try backend(["refined_kb": store.rawKB + "\n- \(tag) old AI result"], gate: gate)
             defer { http.close() }
             let service = KBRefinementService(backendClient: client)
-            let pending = Task { await service.refineKB(sessionTurns: turns()) }
+            let pending = Task { try await service.refineKB(sessionTurns: turns()) }
             guard try await untilStarted(gate) else {
-                gate.release(); await pending.value
+                gate.release(); _ = await pending.result
                 Issue.record("the request did not reach the parked backend")
                 return
             }
             if interrupt { #expect(await store.edit("newer KB edit") { try $0.addBullet("\(tag) newer user edit", to: .knowledgeBase) } == .saved) }
-            gate.release(); await pending.value
+            gate.release(); try await pending.value
             #expect(!gate.timedOut)
             #expect(persisted(.kb).contains("\(tag) old AI result") == !interrupt)
             if interrupt { #expect(persisted(.kb).contains("\(tag) newer user edit"), "the newer edit is durable") }
@@ -155,16 +155,16 @@ struct QueuedActionRefineTests {
             }
             defer { http.close() }
             let service = AIService(backendClient: BackendClient(llmSession: http.session))
-            let pending = Task { await BackfillAIQueue(ai: service).dispatchActionRefine(snapshot(tag)) }
+            let pending = Task { try await BackfillAIQueue(ai: service).dispatchActionRefine(snapshot(tag)) }
             let end = ContinuousClock.now + .seconds(10)
             while !gate.started, ContinuousClock.now < end { try await Task.sleep(for: .milliseconds(20)) }
             guard gate.started else {
-                gate.release(); await pending.value
+                gate.release(); _ = await pending.result
                 Issue.record("the dispatch did not reach the parked backend")
                 return
             }
             if interrupt { #expect(await store.edit("newer rule edit") { try $0.addBullet("\(tag) newer user edit", to: .archiveRules) } == .saved) }
-            gate.release(); await pending.value
+            gate.release(); try await pending.value
             #expect(!gate.timedOut)
             let sent = http.recordedCalls().compactMap(\.body).map { String(decoding: $0, as: UTF8.self) }
             #expect(sent.contains { $0.contains("\(tag) subject") }, "the snapshot's subject reached the request")
@@ -349,7 +349,7 @@ struct ActionRuleExactByteTests {
         let rule = await seedRule(tag)
         let (ai, http) = try mockModel(patch: "DEL\ndelete\n\(rule.decomposed)\nADD\ndelete\n\(rule.decomposed)")
         defer { http.close() }
-        await BackfillAIQueue(ai: ai).dispatchActionRefine(snapshot(tag))
+        try await BackfillAIQueue(ai: ai).dispatchActionRefine(snapshot(tag))
         #expect(hasBytes(persisted(), rule.decomposed), "the re-spelled rule was saved")
         #expect(!hasBytes(persisted(), rule.composed), "the old spelling is gone")
         await PromptStoreTestCleanup.remove(tag: tag, from: store)
@@ -394,10 +394,11 @@ struct ActionRuleExactByteTests {
         let tag = PromptStoreTestCleanup.tag()
         let (ai, http) = try mockModel(patch: "ADD\ndelete\n\(tag) drained rule")
         defer { http.close() }
-        let snap = snapshot(tag)
+        var snap = snapshot(tag)
+        snap.tabMailUserId = "user-a"
         let row = try PendingAIRefinement.make(snap, now: Int64(Date().timeIntervalSince1970 * 1000))
         try await pool.write { db in try row.insert(db) }
-        await BackfillAIQueue(ai: ai).processOne(dedupKey: snap.dedupKey)
+        await BackfillAIQueue(ai: ai, signedInUser: { .user("user-a") }).processOne(dedupKey: snap.dedupKey)
         #expect(persisted().contains("\(tag) drained rule"), "the drain ran the refine")
         let left = try await pool.read { try PendingAIRefinement.fetchCount($0) }
         #expect(left == 0, "the row was retired after it ran")

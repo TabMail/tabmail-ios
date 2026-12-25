@@ -23,6 +23,9 @@ actor AIService {
         self.peerProbe = peerProbe
     }
 
+    /// Whether AI requests are refused for want of a sign-in (`BackendClient.isSignedOut`).
+    nonisolated var isSignedOut: Bool { backendClient.isSignedOut }
+
     /// UserDefaults key for the privacy opt-out toggle (Settings → AI Settings → Privacy).
     /// When true, blocks ALL AI backend calls. Device Sync cache hits still work.
     /// Declared once in `AIConsentPolicy`, shared with the notification extension.

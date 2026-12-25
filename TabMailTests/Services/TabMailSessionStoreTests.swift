@@ -41,6 +41,27 @@ struct TabMailSessionStoreTests {
     }
 
     @MainActor
+    @Test("Who is signed in: the account, nobody after a sign-out or while one is under way, and unknown when the Keychain can't be read")
+    func signedInUserTellsASignOutFromAFailedRead() throws {
+        let harness = makeHarness()
+        func user() -> TabMailAuthService.SignedInUser { TabMailAuthService.signedInUser(sessionStore: harness.store) }
+        #expect(user() == .nobody)
+        _ = try harness.store.installNewSession(sessionData(user: "A", token: "A1"))
+        #expect(user() == .user("A"))
+        harness.backend.failNextSharedRead(status: errSecInteractionNotAllowed)
+        #expect(user() == .unknown)
+        #expect(user() == .user("A"), "the next read answers")
+        harness.store.markCleanupPending()
+        #expect(user() == .nobody)
+        harness.store.clearCleanupPending()
+        try harness.store.deactivate()
+        #expect(user() == .nobody)
+        #expect(harness.store.isSignedOut)
+        harness.backend.failNextSharedRead(status: errSecInteractionNotAllowed)
+        #expect(!harness.store.isSignedOut, "a read that failed says nothing about the sign-in")
+    }
+
+    @MainActor
     @Test("late refresh cannot recreate a signed-out generation")
     func persistDoesNotRecreateSignedOutState() async throws {
         let harness = makeHarness()

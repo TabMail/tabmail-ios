@@ -182,6 +182,11 @@ struct ComposeRecipientWiringTests {
         let start = try #require(text.range(of: "private func recomputeReply() {"))
         let end = try #require(text[start.upperBound...].range(of: "// MARK: - "))
         let action = String(text[start.upperBound..<end.lowerBound])
+        // Signed out, it asks nothing and opens the chat panel, whose bar says to sign in.
+        let signedOut = try #require(action.range(of: "guard !ChatPillState.shared.aiService.isSignedOut else { " +
+            "withAnimation(.spring(response: 0.45, dampingFraction: 0.82)) { chatExpanded = true } return }"))
+        let asks = try #require(action.range(of: "agentSendFence.beginAgent()"))
+        #expect(signedOut.upperBound < asks.lowerBound)
         #expect(Self.count("guard !Task.isCancelled else { return } shownSuggestion = result writtenEmail = result }", in: action) == 1,
                 "the new reply replaces the suggestion, and is the email written in the card; no reply keeps both")
         #expect(Self.count("shownSuggestion", in: action) == 1, "nothing else changes the suggestion")

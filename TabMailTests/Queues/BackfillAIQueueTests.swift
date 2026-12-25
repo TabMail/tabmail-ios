@@ -123,6 +123,9 @@ struct BackfillAIQueueDemoRetagTests {
     func demoRetagQueuesNoRefinement() async throws {
         let fixture = try install()
         defer { InstalledTestDatabaseLifetime.finish(previous: fixture.2, pool: fixture.0, directory: fixture.1) }
+        // Signed in, so that only the demo keeps the entry out.
+        SignedInUserForTesting.set(.user("user-a"))
+        defer { SignedInUserForTesting.set(nil) }
 
         await BackfillAIQueue.shared.enqueueActionRefine(ActionRefineSnapshot(
             messageStableId: "\(DemoSeed.demoAccountId):INBOX:demo-msg-5",
@@ -151,6 +154,8 @@ struct BackfillAIQueueDemoRetagTests {
         store._resetForTests()
         store.isActive = true
         try #require(DemoModeStore.isDemoActive)
+        SignedInUserForTesting.set(.user("user-a"))
+        defer { SignedInUserForTesting.set(nil) }
 
         let snapshot = ActionRefineSnapshot(
             messageStableId: "acc-real:INBOX:42",
@@ -168,6 +173,7 @@ struct BackfillAIQueueDemoRetagTests {
         #expect(rows[0].jobType == BackfillAIJobType.actionRefine.rawValue)
         let payload = try JSONDecoder().decode(ActionRefineSnapshot.self, from: Data(rows[0].payloadJSON.utf8))
         #expect(payload.accountId == "acc-real")
+        #expect(payload.tabMailUserId == "user-a", "the entry carries the TabMail account that made it")
         #expect(payload.userManualTag == ActionTag.delete.rawValue)
     }
 }

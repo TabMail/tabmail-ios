@@ -31,8 +31,8 @@ actor KBRefinementService {
     /// Refine the KB with turns from a completed chat session. A refine whose event came before a reset still
     /// runs after it (DS-REFINE-QUEUE).
     /// Matches TB's `kbUpdate(conversationHistory)`.
-    /// Fire-and-forget safe — logs errors internally.
-    func refineKB(sessionTurns: [ChatTurn]) async {
+    /// Throws when the request failed, so the queued job is tried again; every other end is logged and returns.
+    func refineKB(sessionTurns: [ChatTurn]) async throws {
         // Respect the AI setting (matches AIService.disableLLMCalls check)
         guard !AIService.isAIOff else {
             BackgroundSyncLogger.logDebug("[KBRefine] Skipped — AI calls disabled (privacy opt-out)")
@@ -107,7 +107,7 @@ actor KBRefinementService {
 
             if let error = response.error, !error.isEmpty {
                 BackgroundSyncLogger.logDebug("[KBRefine] Backend error: \(error)")
-                return
+                throw BackendError.requestFailed(statusCode: 0)
             }
 
             guard let refinedKB = response.refined_kb else {
@@ -126,9 +126,13 @@ actor KBRefinementService {
             let outcome = await PromptStore.shared.writeAfterRead(capture, text: stored.text, values: stored.values, "KB refine")
 
             BackgroundSyncLogger.logDebug("[KBRefine] KB refinement complete (\(outcome))")
+        } catch where error is AIOffError || error is PrivacyFilterError {
+            // Not a failure another try can mend: the job ends here.
+            BackgroundSyncLogger.logDebug("[KBRefine] Ended: \(error)")
         } catch {
             let duration = Date().timeIntervalSince(startTime)
             BackgroundSyncLogger.logDebug("[KBRefine] Failed after \(String(format: "%.1f", duration))s: \(error)")
+            throw error
         }
     }
 

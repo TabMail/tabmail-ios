@@ -48,12 +48,17 @@ actor BackendClient {
     /// request is sent (`refuseIfAIOff`). Test seam: production reads the setting itself.
     private let isAIOff: @Sendable () -> Bool
 
+    /// Whether an AI request needs a sign-in to be sent (`refuseWithoutSignIn`). Always in production. Test seam:
+    /// a client over an injected session sends without one unless the test asks for the check.
+    private let needsSignIn: Bool
+
     /// The limits every AI request of the process obeys (`AIRequestLimits`). Test seam: production shares one.
     let limits: AIRequestLimits
 
     init(llmSession: URLSession? = nil, isAIOff: @escaping @Sendable () -> Bool = { AIService.isAIOff },
-         limits: AIRequestLimits = .shared) {
+         limits: AIRequestLimits = .shared, needsSignIn: Bool? = nil) {
         self.limits = limits
+        self.needsSignIn = needsSignIn ?? (llmSession == nil)
         self.llmSession = llmSession ?? {
             let config = URLSessionConfiguration.ephemeral
             config.timeoutIntervalForResource = SyncConfig.llmResourceTimeoutSeconds
@@ -66,7 +71,7 @@ actor BackendClient {
     // MARK: - AI request dispatch
 
     /// Every AI request leaves through `aiBytes` or `aiData`, the only users of the LLM
-    /// sessions. Each checks the AI setting right before the send, after every wait the
+    /// sessions. Each checks the sign-in (`refuseWithoutSignIn`) and the AI setting right before the send, after every wait the
     /// request had (a free slot, the auth token, a rate-limit back-off, the client tools of
     /// the round before), so turning AI off stops an operation at its next request: a
     /// retry, a tool round, a queued job, a dictation chunk. A request already sent is not
@@ -77,16 +82,33 @@ actor BackendClient {
         throw AIOffError()
     }
 
+    /// An AI request without a token is not sent, whoever asked for it. Read on the request itself: its token is the one
+    /// `currentAuthToken` found for it. Signed out, it ends as the server's own refusal would. Signed in, or in the demo, a
+    /// token that can't be had now (offline, the sign-in service busy) is a connection failure, which the caller can try again.
+    private func refuseWithoutSignIn(_ request: URLRequest) throws {
+        guard needsSignIn, request.value(forHTTPHeaderField: "Authorization") == nil else { return }
+        let signedOut = isSignedOut
+        BackgroundSyncLogger.logAIProcessing("[HTTP] request not sent: \(signedOut ? "nobody is signed in" : "no token now")")
+        throw signedOut ? BackendError.unauthorized : URLError(.notConnectedToInternet)
+    }
+
+    /// Whether an AI request would be refused for want of a sign-in. The demo has a token of its own.
+    nonisolated var isSignedOut: Bool {
+        needsSignIn && !DemoModeStore.isDemoActive && TabMailAuthService.signedInUser() == .nobody
+    }
+
     /// A streamed AI request (completions). `session` nil is the default LLM session. Like every AI
     /// request, it never follows a redirect from TabMail's servers (`OwnServerRedirectPolicy`).
     private func aiBytes(for request: URLRequest, session: URLSession? = nil) async throws -> (URLSession.AsyncBytes, URLResponse) {
         try refuseIfAIOff()
+        try refuseWithoutSignIn(request)
         return try await (session ?? llmSession).bytes(for: request, delegate: OwnServerRedirectPolicy.shared)
     }
 
     /// A plain AI request (dictation transcription and its warm-up).
     private func aiData(for request: URLRequest) async throws -> (Data, URLResponse) {
         try refuseIfAIOff()
+        try refuseWithoutSignIn(request)
         return try await llmSession.data(for: request, delegate: OwnServerRedirectPolicy.shared)
     }
 
@@ -238,7 +260,12 @@ extension BackendClient {
             redacted_placeholders: filtered.sent.flagged ? true : nil
         ))
 
-        let (data, response) = try await aiData(for: request)
+        let data: Data, response: URLResponse
+        do {
+            (data, response) = try await aiData(for: request)
+        } catch BackendError.unauthorized {
+            throw DictationError.unauthorized
+        }
         guard let http = response as? HTTPURLResponse else { throw DictationError.invalidResponse }
         guard http.statusCode == 200 else {
             throw DictationError(status: http.statusCode, code: (try? JSONDecoder().decode(TranscriptionErrorBody.self, from: data))?.error)

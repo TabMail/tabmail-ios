@@ -9,7 +9,8 @@ extension AIService {
     // MARK: - Auto-Update User Prompt on Manual Tag (port of TB autoUpdateUserPrompt.js)
 
     /// When user manually overrides an AI-assigned tag, send the disagreement to the backend
-    /// for automatic refinement of user_action.md. Fire-and-forget — errors are logged, not thrown.
+    /// for automatic refinement of user_action.md. Throws when the request failed, so the queued job is tried again;
+    /// every other end is logged and returns.
     /// Actor isolation provides natural serialization (matches TB's semaphore-of-1 pattern).
     func autoUpdateUserPromptOnTag(
         subject: String,
@@ -21,7 +22,7 @@ extension AIService {
         userManualTag: String,
         actionCapture: PromptCapture,
         emailBody: String?
-    ) async {
+    ) async throws {
         // user_action.md as read before the backend call, and the labels it shows: the patch deletes
         // only those whose text it removes (DS-CAPTURE).
         let currentUserActionMd = actionCapture.text
@@ -97,6 +98,8 @@ extension AIService {
                     .json { AIService.patchJSONObject($0) }, scanOnly: emailBody.map { [$0] } ?? []))
             BackgroundSyncLogger.logDebug("[AIService] autoUpdatePrompt: backend responded, assistantLen=\(response.assistant?.count ?? 0)")
 
+            if let error = response.error, !error.isEmpty { throw BackendError.requestFailed(statusCode: 0) }
+
             guard let assistantText = response.assistant, !assistantText.isEmpty else {
                 BackgroundSyncLogger.logDebug("[AIService] autoUpdatePrompt: FAIL LLM returned empty response")
                 return
@@ -134,8 +137,12 @@ extension AIService {
                 actionCapture, text: updated, values: actionCapture.values.merging(answer.values), "action-rule refine")
             BackgroundSyncLogger.logDebug("[AIService] autoUpdatePrompt: user_action.md \(outcome) (before=\(beforeLen) after=\(afterLen))")
 
+        } catch where error is AIOffError || error is PrivacyFilterError {
+            // Not a failure another try can mend: the job ends here.
+            BackgroundSyncLogger.logDebug("[AIService] autoUpdatePrompt: ended \(error)")
         } catch {
             BackgroundSyncLogger.logDebug("[AIService] autoUpdatePrompt: ERROR \(error)")
+            throw error
         }
     }
 

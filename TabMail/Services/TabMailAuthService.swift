@@ -4,6 +4,7 @@
 
 import AuthenticationServices
 import Foundation
+import Synchronization
 
 enum TabMailProvider: String {
     case apple
@@ -58,6 +59,27 @@ final class TabMailAuthService {
     nonisolated static func getSession(sessionStore: TabMailSessionStore = .shared) -> TabMailSession? {
         guard let record = sessionStore.loadActiveSession() else { return nil }
         return try? JSONDecoder().decode(TabMailSession.self, from: record.data)
+    }
+
+    enum SignedInUser: Equatable, Sendable {
+        case user(String)
+        case nobody
+        /// The Keychain could not be read, which says nothing about the sign-in.
+        case unknown
+    }
+
+    #if DEBUG
+    /// Test-only answer for `signedInUser` on the shared store, for tests that reach it through `BackfillAIQueue.shared`.
+    nonisolated static let signedInUserOverrideForTesting = Mutex<SignedInUser?>(nil)
+    #endif
+
+    /// Who is signed in to TabMail now, telling a sign-out from a session that can't be read for a moment.
+    nonisolated static func signedInUser(sessionStore: TabMailSessionStore = .shared) -> SignedInUser {
+        #if DEBUG
+        if sessionStore === TabMailSessionStore.shared, let user = signedInUserOverrideForTesting.withLock({ $0 }) { return user }
+        #endif
+        if let session = getSession(sessionStore: sessionStore) { return .user(session.userId) }
+        return sessionStore.isSignedOut ? .nobody : .unknown
     }
 
     enum SessionCompletionMode {

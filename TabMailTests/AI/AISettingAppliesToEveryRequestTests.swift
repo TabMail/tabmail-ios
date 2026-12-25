@@ -707,7 +707,7 @@ struct AISettingAppliesToEveryRequestTests {
         source.components(separatedBy: "\n").filter { !$0.trimmingCharacters(in: .whitespaces).hasPrefix("//") }
     }
 
-    @Test("the backend client sends AI requests only right after its check of the setting")
+    @Test("the backend client sends AI requests only right after its checks of the setting and the sign-in")
     func theBackendClientSendsOnlyAfterItsCheck() throws {
         let lines = Self.codeLines(try Self.source("TabMail/Services/BackendClient.swift"))
         let sendPattern = #"\.(bytes|data|upload|download)\((for|from):|(data|upload|download|webSocket)Task\("#
@@ -725,7 +725,8 @@ struct AISettingAppliesToEveryRequestTests {
         let sendLines = sends.map { lines[$0] }
         #expect(sends.count == 2, "sends outside the shared session: \(sendLines)")
         for index in sends {
-            #expect(lines[index - 1].contains("try refuseIfAIOff()"), "\(lines[index]) is not right after the check")
+            #expect(lines[index - 2].contains("try refuseIfAIOff()"), "\(lines[index]) is not right after the setting's check")
+            #expect(lines[index - 1].contains("try refuseWithoutSignIn(request)"), "\(lines[index]) is not right after the sign-in's check")
             #expect(lines[index].contains("llmSession"))
         }
         // The LLM sessions carry nothing else.
