@@ -1643,14 +1643,17 @@ actor AccountManager {
 
     /// Make an accepted, saved password probe the account's live provider. Attaches
     /// the account's real sign-in reporter and stores the provider in ONE actor
-    /// turn (no `await` between), so the live provider always reports.
-    func installAcceptedPasswordProbeAsLive(_ provider: IMAPProvider, accountId: String) {
+    /// turn (no `await` between), so the live provider always reports. Returns the
+    /// provider it replaced, whose IDLE the caller stops.
+    func installAcceptedPasswordProbeAsLive(_ provider: IMAPProvider, accountId: String) -> IMAPProvider? {
         // The replaced provider still holds the old password; a refusal it reports
         // late must not mark the account the user just fixed. Detach it in the
         // same actor turn as the swap (no await between).
-        (providers[accountId] as? IMAPProvider)?.attachSignInOutcomeReporter(nil)
+        let replaced = providers[accountId] as? IMAPProvider
+        replaced?.attachSignInOutcomeReporter(nil)
         provider.attachSignInOutcomeReporter(makeSignInOutcomeReporter(accountId: accountId))
         providers[accountId] = provider
+        return replaced
     }
 
     /// The reporter the provider factory injects for `accountId`.

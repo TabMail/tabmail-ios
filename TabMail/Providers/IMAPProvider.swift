@@ -1364,6 +1364,7 @@ actor IMAPProvider: EmailProvider, MessageExistenceProbe {
             let isUnhealthy = Self.pooledConnectionUnusable(after: error)
             if isUnhealthy { parseAndApplyServerLimit(from: error) }
             await releaseFolderConnection(folder: folder, healthy: !isUnhealthy)
+            await reportRefusalInsideReconnect(error)
             throw Self.providerError(from: error)
         }
     }
@@ -1969,6 +1970,22 @@ actor IMAPProvider: EmailProvider, MessageExistenceProbe {
         let isUnhealthy = Self.pooledConnectionUnusable(after: error)
         if isUnhealthy { parseAndApplyServerLimit(from: error) }
         await releaseActionConnection(healthy: !isUnhealthy)
+        await reportRefusalInsideReconnect(error)
+    }
+
+    /// Reports a password the server refused while SwiftMail was signing in again
+    /// by itself: a command (or IDLE) that finds its session dropped reopens the
+    /// connection and repeats the sign-in, which `createServer`, the reporter of
+    /// every other sign-in, never sees. A refusal for now and a network failure
+    /// report nothing.
+    ///
+    /// The pool's callers call this after they released the connection: the report
+    /// suspends, and nothing may suspend between their generation check and the
+    /// release. A refusal from before a teardown is not reported; the connection
+    /// that replaces it signs in and reports for itself.
+    private func reportRefusalInsideReconnect(_ error: Error) async {
+        guard let refusal = error as? IMAPError, refusal.isSignInRefusal else { return }
+        await signInOutcomeBox.withLock { $0 }?(.credentialsRefused)
     }
 
     /// Whether a pooled connection must be dropped after `error`.
@@ -1983,8 +2000,16 @@ actor IMAPProvider: EmailProvider, MessageExistenceProbe {
     /// selection; its one side effect is that the first STATUS after such a
     /// reconnect may omit UIDNEXT/HIGHESTMODSEQ (SwiftMail picks STATUS attributes
     /// from the capabilities before it reconnects), which the next poll restores.
+    ///
+    /// A refused sign-in, for now or for the password, IS: here it can only be the
+    /// one SwiftMail repeated on a connection it had just reopened, and it leaves
+    /// that connection open but not signed in. Reused, every command on it would
+    /// fail while a NOOP still passes. Dropped, the next use signs in through
+    /// `createServer`, which reports the outcome, so an accepted sign-in clears the
+    /// warning this refusal raised.
     nonisolated static func pooledConnectionUnusable(after error: Error) -> Bool {
         if error is IMAPConnectionAbortedError { return true }
+        if case IMAPError.loginFailed = error { return true }
         return SyncEngine.isConnectionError(error)
             || "\(error)".contains("PayloadTooLargeError")
     }
@@ -2173,6 +2198,7 @@ actor IMAPProvider: EmailProvider, MessageExistenceProbe {
             }
             let isUnhealthy = Self.pooledConnectionUnusable(after: error)
             await releaseActionConnection(healthy: !isUnhealthy)
+            await reportRefusalInsideReconnect(error)
             throw Self.providerError(from: error)
         }
     }
@@ -3761,6 +3787,9 @@ actor IMAPProvider: EmailProvider, MessageExistenceProbe {
                 // (`SyncScheduler.startImapIdle`). A network
                 // error and a dropped stream keep the retry below too.
                 if DebugModeManager.isLoggingEnabled() { BackgroundSyncLogger.logDebug("[IMAP:IDLE] Sign-in refused — IDLE stops until a sign-in is accepted") }
+                // Before the stop, so a return in between finds the account marked.
+                // Without a claim the refusal was `createServer`'s, already reported.
+                if claimed != nil { await self.reportRefusalInsideReconnect(error) }
                 await self.stopIdle()
             } catch {
                 if let claimed {

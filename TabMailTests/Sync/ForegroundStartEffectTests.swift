@@ -284,6 +284,46 @@ struct ForegroundStartEffectTests {
         }
     }
 
+    /// The replaced provider's IDLE is out of reach of every later stop (they look up
+    /// the live provider only), so the update itself ends it (#1347).
+    @Test("A password update ends the replaced provider's live IDLE and not the work still running on it, and leaving the app then ends the only IDLE there is")
+    func passwordUpdateEndsTheReplacedIdle() async throws {
+        try await withWorld(realIdle: true) { world in
+            let server = world.server
+            func idleCommands() -> Int { server.recordedCommands().filter { $0.hasPrefix("IDLE") }.count }
+            let account = try await world.addAccount(connect: true)
+            let state = ScreenState(accounts: 1)
+            let window = try Self.host(state, start: { world.scheduler.startForegroundPolling() })
+            defer { Self.close(window) }
+            let live = await eventually(seconds: 5) { server.idlingSessionCount() == 1 }
+            try #require(live, "precondition: the first provider's IDLE is live")
+
+            // An operation of the replaced provider that is still running.
+            let installed = await AccountManager.shared.provider(for: account) as? IMAPProvider
+            let replaced = try #require(installed)
+            let gate = IdleReadGate()
+            defer { gate.release() }
+            await replaced.setFolderConnectionTestHookForTesting { _ in await gate.hold() }
+            let running = Task {
+                try await replaced.currentUIDs(rfc822MessageId: "<running@example.com>", folderPath: "INBOX")
+            }
+            let held = await eventually(seconds: 5) { gate.isHolding }
+            try #require(held, "precondition: the operation holds its connection")
+
+            try await AccountManager.shared.updatePassword(server.password, for: account)
+            let oneIdle = await eventually(seconds: 5) { idleCommands() == 2 && server.idlingSessionCount() == 1 }
+            #expect(oneIdle, "\(server.idlingSessionCount()) IDLE sessions are open after \(idleCommands()) IDLE commands")
+
+            gate.release()
+            let found = await running.result
+            #expect(throws: Never.self) { try found.get() }
+
+            world.scheduler.stopPolling()
+            let none = await eventually(seconds: 5) { server.idlingSessionCount() == 0 }
+            #expect(none, "an IDLE session outlived leaving the app")
+        }
+    }
+
     @Test("A connect while foreground polling is off starts no IDLE, before any start and after the app left")
     func connectWithPollingOffStartsNoIdle() async throws {
         try await withWorld { world in
@@ -747,6 +787,8 @@ struct ForegroundStartEffectTests {
             await settle()
             let slotCleared = await provider.currentIdleServerForTesting() == nil
             #expect(slotCleared, "the claimed IDLE connection stayed in its slot after the refusal")
+            let marked = await AccountManager.shared.authFailedAccounts.contains(account.id)
+            #expect(marked, "the refused repeated sign-in did not raise the sign-in warning")
             let loginsAfterRefusal = logins()
 
             // Past IDLE's 10 s retry: no further sign-in, and IDLE never goes live.
