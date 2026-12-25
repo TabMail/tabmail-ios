@@ -39,7 +39,8 @@ struct LateCalendarFailureBanner: View {
         }
         .padding(.horizontal)
         .padding(.vertical, 8)
-        .background(failure.kind == .made ? Theme.cardBackground : Theme.errorBg)
+        // Tint the row only, not the bars above it (`InboxTrialReminder`).
+        .background(failure.kind == .made ? Theme.cardBackground : Theme.errorBg, ignoresSafeAreaEdges: [])
         .foregroundStyle(failure.kind == .made ? Theme.textPrimary : Theme.errorFg)
         .confirmationDialog(
             SavedPutBackFilesWarning.dismissTitle, isPresented: $confirmingDismiss, titleVisibility: .visible
