@@ -64,10 +64,10 @@ struct GoogleAssistantConnectionTests {
         }
     }
 
-    @Test("The app can call eight tools, each at one fixed address with one permission")
+    @Test("The app can call nine tools, each at one fixed address with one permission")
     func fixedList() {
         let calendar = ["list_calendars", "list_events", "get_event", "create_event", "update_event", "delete_event"]
-        let mail = ["update_message_labels", "trash_message"]
+        let mail = ["update_message_labels", "trash_message", "get_message"]
         #expect(Set(Tool.allCases.map(\.rawValue)) == Set(calendar + mail))
         for tool in Tool.allCases {
             let isMail = mail.contains(tool.rawValue)

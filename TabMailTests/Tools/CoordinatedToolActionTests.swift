@@ -721,6 +721,56 @@ struct CoordinatedToolActionTests {
         #expect(!output.contains("failed_ids"), "got: \(output)")
     }
 
+    /// One request with emails of an ordinary account and of one whose mail service has a server for assistants.
+    @Test("A mixed request changes both kinds after their own yes and counts them together", arguments: [AssistantMailAction.archive, .trash])
+    @MainActor
+    func mixedRequestAccepted(action: AssistantMailAction) async throws {
+        let (pool, inbox, archive, trash, dir, previous) = try makeTestDB()
+        defer { restoreTestDB(pool: pool, previous: previous, dir: dir); clearOverlay() }
+        clearOverlay()
+        try await pool.writeWithoutTransaction { db in
+            var account = Account(emailAddress: "ann@example.com", displayName: "Ann", provider: .gmail)
+            account.id = "acc-own-server"
+            try account.insert(db)
+        }
+        let ownInbox = Folder(name: "INBOX", path: "INBOX", role: .inbox, accountId: "acc-own-server")
+        let ordinary = makeDurableHeader(folder: inbox, messageId: "m-ordinary")
+        let own = makeDurableHeader(folder: ownInbox, messageId: "m-own")
+        try await pool.writeWithoutTransaction { db in
+            try ownInbox.insert(db)
+            try ordinary.insert(db)
+            try own.insert(db)
+        }
+        let translator = MockChatIdTranslator()
+        await translator.seed(21, realId: own.id)
+        await translator.seed(22, realId: ordinary.id)
+        let server = AssistantMailChangeTests.Server(), chat = AssistantMailChangeTests.Chat()
+        let context = ToolContext(db: pool, translator: translator, assistantMail: AssistantMailSupport(
+            mail: { $0.id == "acc-own-server" ? server : nil }, askToSignIn: { _, _ in false }, isActive: { true },
+            sync: { _ in }, undo: { _ in .failed }, readingPause: .zero))
+        let arguments: [String: JSONValue] = ["unique_ids": .array([.int(21), .int(22)])]
+        let invocation = ToolInvocation(uiSink: chat, sessionKey: "mixed-request")
+        let output = action == .archive
+            ? try await EmailArchiveTool(context: context).execute(arguments: arguments, invocation: invocation)
+            : try await EmailDeleteTool(context: context).execute(arguments: arguments, invocation: invocation)
+        await drainWriteQueue()
+
+        #expect(chat.cards.map { $0.question != nil } == [false, true], "the ordinary emails' card comes first")
+        #expect(chat.cards.map { $0.emails.map(\.numericId) } == [[22], [21]])
+        #expect(server.answered == ["m-own"])
+        let (rows, operations) = try await pool.read { db in
+            (try MessageHeader.fetchAll(db), try PendingOperation.fetchAll(db))
+        }
+        #expect(rows.first { $0.messageId == "m-ordinary" }?.folderPath == (action == .archive ? archive : trash).path)
+        #expect(rows.first { $0.messageId == "m-own" }?.folderPath == "INBOX", "its own sync moves it")
+        #expect(operations.map(\.accountId) == ["acc1"])
+        let result = try #require(JSONSerialization.jsonObject(with: Data(output.utf8)) as? [String: Any])
+        let verb = action == .archive ? "archived" : "deleted"
+        #expect(result["success"] as? Bool == true)
+        #expect(result["\(verb)_count"] as? Int == 2)
+        #expect(result["\(verb)_subjects"] as? [String] == ["Subj m-ordinary", "Subj m-own"])
+    }
+
     @Test("T4.V8: EmailDeleteTool reports success=false with deleted_count 0 and a pending_ids list — and NO failed_ids — when the admission was refused by an unknown folder epoch")
     func deleteToolReportsPendingNotSuccessAndNotFailure() async throws {
         let (pool, _, _, _, dir, previous) = try makeTestDB()

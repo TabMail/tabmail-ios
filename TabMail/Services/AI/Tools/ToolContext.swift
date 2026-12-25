@@ -75,6 +75,9 @@ struct ToolContext: Sendable {
     /// The user's contacts, for the recipients a draft names (`AddedRecipients`). Tests give their own.
     let contacts: @Sendable () async -> [AddedRecipients.Contact]
 
+    /// The accounts whose emails the assistant changes on a server of its own (`AssistantMailChange`).
+    let assistantMail: AssistantMailSupport
+
     /// Production default: uses app singletons.
     init() {
         self.db = AppDatabase.rawPool
@@ -82,6 +85,7 @@ struct ToolContext: Sendable {
         self.routerOverride = nil
         self.deviceZoneOverride = nil
         self.contacts = UserContacts.load
+        self.assistantMail = .live
     }
 
     /// Test injection: provide custom DB, translator, and (optionally) router and device zone.
@@ -92,12 +96,14 @@ struct ToolContext: Sendable {
         translator: any ChatIdTranslating,
         router: AgentToolRouter? = nil,
         deviceZone: TimeZone? = nil,
-        contacts: @escaping @Sendable () async -> [AddedRecipients.Contact] = { [] }
+        contacts: @escaping @Sendable () async -> [AddedRecipients.Contact] = { [] },
+        assistantMail: AssistantMailSupport = .live
     ) {
         self.db = db
         self.translator = translator
         self.routerOverride = router
         self.deviceZoneOverride = deviceZone
         self.contacts = contacts
+        self.assistantMail = assistantMail
     }
 }
