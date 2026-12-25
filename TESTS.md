@@ -1281,6 +1281,12 @@ naming the field and the value, with nothing sent.
 repeating event in Google, Outlook and iCloud, that an opened date gives the rule too, and that a series that can't be
 read leaves the mark alone after one try. `CalendarMasterRecurrenceTests` pins at most four reads of an account at once.
 
+`CalendarEditNoChangeTests` pins that a `calendar_event_edit` that names no change opens no card, reads and sends nothing
+in Google, Outlook and iCloud, and tells the assistant which fields change something without repeating what it was given.
+`CalendarUnreadableTimeTests` pins that a start or end `toolInstant` can't read reaches neither the card nor the
+calendar, that every form it reads is still written, timed and all-day, in the same three calendars, that an empty
+title, start, end or availability is as if left out, and that an empty place or description clears it.
+
 `TabMailTests/Tools/CalendarRecurrenceFormatTests.swift` pins #552's read format
 (`CalendarRecurrenceFormat`): each stored part in its field and order, the rest in `other` (a FREQ
 below DAILY, BYHOUR, invalid tokens, a part twice, day fields the writer refuses with that FREQ, an

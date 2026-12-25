@@ -176,6 +176,8 @@ that aren't included in the request body maintain their previous values".
   unreachable. An all-day value is a plain calendar date taken as spelled (its first ten characters,
   `toolAllDayDate`), never the day its instant falls on in the label's zone. The paragraph above records the
   earlier reading.
+  A start or end `toolInstant` can't read ("tomorrow") is refused by `buildGCalEventInput`, so before the
+  card and before any write (`CalendarToolHelpers.unreadableTime`); it used to be handed on as given.
   `day` reads the device's zone while the stored range keeps its `recurrenceTimeZone`; where the two
   disagree on the date, the range start can be a day off (#463).
 - A rule the edit gives is written as before (rebuilt from the RRULE by `toGraphEventJSON`). It still

@@ -7789,7 +7789,7 @@ struct CalendarSeriesRefusalTests {
     }
 
     @Test("A new time for all whose end can't be read never becomes a change from one date on: no card, nothing queued or written, whether or not the user has answered",
-          arguments: Service.allCases, ["", "10:45", "tomorrow"])
+          arguments: Service.allCases, ["10:45", "tomorrow"])
     @MainActor
     func unreadableEndForAllIsRefused(service: Service, end: String) async throws {
         let later = occurrences(service).later
@@ -7805,7 +7805,7 @@ struct CalendarSeriesRefusalTests {
     }
 
     @Test("A new time for all whose start can't be read is not taken for another day: no card, nothing queued or written, and the assistant is told how to give it",
-          arguments: Service.allCases, ["", "11:00", "tomorrow"])
+          arguments: Service.allCases, ["11:00", "tomorrow"])
     func unreadableStartForAllIsRefused(service: Service, start: String) async throws {
         let r = try await run([
             "which_ones": .string("every_one"), "recurrence_id": .string(GraphFixture.naive(occurrences(service).later)),
@@ -7815,6 +7815,33 @@ struct CalendarSeriesRefusalTests {
                 "cards \(r.run.cards.map(\.changes)), queued \(r.run.queued.count), writes \(r.writes)")
         #expect(r.run.out.contains(CalendarSeriesScope.unreadableTimeForAll) && r.run.out.contains("NOT changed"), "\(r.run.out)")
         #expect(r.run.notes.isEmpty, "notes: \(r.run.notes)")
+    }
+
+    @Test("A new start or end of one occurrence that can't be read: no card, nothing queued or written",
+          arguments: Service.allCases, ["start_iso", "end_iso"])
+    func unreadableTimeForOneIsRefused(service: Service, key: String) async throws {
+        for value in ["11:00", "tomorrow"] {
+            let r = try await run([
+                "which_ones": .string("one"), "recurrence_id": .string(GraphFixture.naive(occurrences(service).later)),
+                key: .string(value), "title": .string("Team standup"), "timezone": .string("UTC"),
+            ], service, delete: false, account: "bad-one-\(service.rawValue)-\(key.count)-\(value.count)")
+            #expect(r.run.cards.isEmpty && r.run.queued.isEmpty && r.writes.isEmpty,
+                    "cards \(r.run.cards.map(\.changes)), queued \(r.run.queued.count), writes \(r.writes)")
+            #expect(r.run.out.contains("\(key) is not a time TabMail can read") && r.run.out.contains("NOT changed"), "\(r.run.out)")
+        }
+    }
+
+    @Test("An empty title, start, end or availability beside a new place is as if left out, for one date and for all: one card without it, one write",
+          arguments: Service.allCases, ["one", "every_one"])
+    func emptyTimesAreLeftOut(service: Service, which: String) async throws {
+        let r = try await run([
+            "which_ones": .string(which), "recurrence_id": .string(GraphFixture.naive(occurrences(service).later)),
+            "location": .string("Room 2"), "timezone": .string("UTC"),
+        ].merging(CalendarEditNoChangeTests.allEmpty) { $1 }, service, delete: false, account: "empty-times-\(service.rawValue)-\(which)")
+        let lines = r.run.cards.flatMap(\.changes)
+        #expect(r.run.cards.count == 1 && lines.contains("location → Room 2"), "\(lines); \(r.run.out)")
+        #expect(!lines.contains { $0.hasPrefix("title") || $0.hasPrefix("start") || $0.hasPrefix("end") || $0.hasPrefix("availability") }, "\(lines)")
+        #expect(r.writes.count == 1, "writes: \(r.writes)")
     }
 
     @Test("Outlook: a new time for all of a series whose zone TabMail can't read is refused for that reason, not as another day")

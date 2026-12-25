@@ -963,7 +963,8 @@ enum CalendarToolHelpers {
     /// Build a `GCalEventInput` from tool arguments.
     ///
     /// Throws `CalendarProviderError.notSupported` when a recurrence `interval` or `count` is
-    /// present but is not a whole number of 1 or more (see `recurrenceNumber`).
+    /// present but is not a whole number of 1 or more (see `recurrenceNumber`), and when a start or
+    /// end can't be read (`unreadableTime`): a calendar would leave it out or refuse it.
     static func buildGCalEventInput(_ arguments: [String: JSONValue], isAllDay: Bool?) throws -> GCalEventInput {
         let resolvedTz = try resolveWriteTimeZone(arguments, consequence: "it did not write the event")
         let tz = resolvedTz.identifier
@@ -978,6 +979,9 @@ enum CalendarToolHelpers {
             input.transparency = transparency.lowercased() == "free" ? "transparent" : "opaque"
         }
 
+        if let reason = unreadableTime(arguments, in: resolvedTz, allDay: isAllDay == true) {
+            throw CalendarProviderError.notSupported(reason)
+        }
         // Start
         if let startIso = stringArgOpt(arguments, "start_iso") {
             if isAllDay == true {
@@ -1806,11 +1810,10 @@ enum CalendarToolHelpers {
     /// A tool start or end as RFC 3339 in `timeZone`: the instant `toolInstant` reads, spelled with
     /// `timeZone`'s offset, so the wall time before the offset is the wall time in the zone the
     /// value is labelled with. Every later reader (the Graph write, the end of a start-only move,
-    /// a weekly rule's weekday, the CalDAV lines) then reads the same instant. A value in no form
-    /// `toolInstant` reads is passed on as given.
-    private static func toRFC3339(_ iso: String, timeZone: TimeZone) -> String {
-        guard let date = toolInstant(iso, timeZone: timeZone) else { return iso }
-        return date.iso8601String(timeZone: timeZone)
+    /// a weekly rule's weekday, the CalDAV lines) then reads the same instant. nil for a value in no
+    /// form `toolInstant` reads, which the builder refuses (`unreadableTime`).
+    private static func toRFC3339(_ iso: String, timeZone: TimeZone) -> String? {
+        toolInstant(iso, timeZone: timeZone)?.iso8601String(timeZone: timeZone)
     }
 
     /// The instant a calendar tool's `start_iso` or `end_iso` names. The tools ask for a wall time
@@ -1837,21 +1840,34 @@ enum CalendarToolHelpers {
     /// ten characters of a date-time, whatever offset follows.
     static func toolAllDayDate(_ iso: String) -> String { String(iso.prefix(10)) }
 
-    /// The offset-free forms `toolInstant` reads in the label's zone, longest first.
+    /// `arguments` without an empty start, end or availability, nor an empty one of `more`: an assistant
+    /// fills a field it has nothing for with "". An empty location or description clears it and stays.
+    static func leavingOutEmpty(_ arguments: [String: JSONValue], _ more: String...) -> [String: JSONValue] {
+        arguments.filter { !(["start_iso", "end_iso", "transparency"] + more).contains($0.key) || stringArgOpt(arguments, $0.key) != "" }
+    }
+
+    /// Why a `start_iso` or `end_iso` given can't be written, or nil: `toolInstant` reads no date in it
+    /// for an all-day event, or no time for a timed one. The value is not repeated.
+    static func unreadableTime(_ arguments: [String: JSONValue], in zone: TimeZone, allDay: Bool) -> String? {
+        let unread = ["start_iso", "end_iso"].first { key in
+            stringArgOpt(arguments, key).map { toolInstant($0, timeZone: zone, allDay: allDay) == nil } ?? false
+        }
+        return unread.map { "\($0) is not a \(allDay ? "date" : "time") TabMail can read (give it as \(allDay ? "yyyy-MM-dd" : "yyyy-MM-ddTHH:mm:ss"))" }
+    }
+
     /// Why a timed `start_iso` or `end_iso` can't be written: it names no instant in `zone`
     /// (`toolInstant` reads none of the forms the tools take); nil when each one given names an
     /// instant, or the edit is stated all-day (a date has no time). A wall time a clock change
     /// skips is read (Foundation reads it as the instant an hour on), so it is not refused here.
+    /// Asked before the event is read, so only of a value with a time part: whether any other is a
+    /// date or a time depends on the event's kind, and the builder refuses it before the card.
     static func unreadableWallTime(_ arguments: [String: JSONValue], in zone: TimeZone) -> String? {
         if case .bool(true) = arguments["all_day"] { return nil }
-        for key in ["start_iso", "end_iso"] {
-            guard let value = stringArgOpt(arguments, key), value.contains("T"),
-                  toolInstant(value, timeZone: zone) == nil else { continue }
-            return "\(key) '\(value)' is not a time TabMail can read (give it as yyyy-MM-ddTHH:mm:ss)."
-        }
-        return nil
+        let withTime = arguments.filter { stringArg(arguments, $0.key).contains("T") }
+        return unreadableTime(withTime, in: zone, allDay: false).map { "\($0)." }
     }
 
+    /// The offset-free forms `toolInstant` reads in the label's zone, longest first.
     private static let toolWallTimeFormats = ["yyyy-MM-dd'T'HH:mm:ss", "yyyy-MM-dd'T'HH:mm", "yyyy-MM-dd"]
 
     // MARK: - Attendee Delta (calendar_event_edit-v1.5.21)

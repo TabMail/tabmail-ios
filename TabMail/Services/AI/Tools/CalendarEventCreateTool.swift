@@ -28,7 +28,9 @@ struct CalendarEventCreateTool: AgentTool, Sendable {
         // the queue drains.
         let deviceZone = ctx.deviceZone
         if let offline = CalendarToolHelpers.notConnected(tool: name) { return offline }
+        let arguments = CalendarToolHelpers.leavingOutEmpty(arguments)
         let title = CalendarToolHelpers.stringArg(arguments, "title")
+        let eventTitle = title.isEmpty ? "(No title)" : title
         let startIso = CalendarToolHelpers.stringArg(arguments, "start_iso")
         let endIso = CalendarToolHelpers.stringArg(arguments, "end_iso")
         let allDay = CalendarToolHelpers.boolArg(arguments, "all_day")
@@ -41,7 +43,15 @@ struct CalendarEventCreateTool: AgentTool, Sendable {
             return CalendarToolHelpers.eventAnswer([
                 "ok": false,
                 "error": "calendar_event_create failed: \(reason) The event was NOT created. Name the zone by its IANA name (e.g. 'America/Los_Angeles') and call calendar_event_create again.",
-            ], titles: title.isEmpty ? "(No title)" : title)
+            ], titles: eventTitle)
+        }
+        // A start or end given that can't be read is refused before the card, never replaced by the
+        // current time or the default length.
+        if let reason = CalendarToolHelpers.unreadableTime(arguments, in: tz, allDay: allDay == true) {
+            return CalendarToolHelpers.eventAnswer([
+                "ok": false,
+                "error": "calendar_event_create failed: \(reason). The event was NOT created. Correct the time and call calendar_event_create again.",
+            ], titles: eventTitle)
         }
 
         // Resolve start date
@@ -90,8 +100,6 @@ struct CalendarEventCreateTool: AgentTool, Sendable {
             let minutes = CalendarProviderDispatch.defaultEventDurationMinutes
             endDate = startDate.addingTimeInterval(TimeInterval(minutes * 60))
         }
-
-        let eventTitle = title.isEmpty ? "(No title)" : title
 
         // Extract attendee list for confirmation card
         let attendeeNames = CalendarToolHelpers.eventPillAttendees(fromArguments: arguments)
