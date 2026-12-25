@@ -1119,8 +1119,8 @@ final class FakeCalDAVStore: Sendable {
         self.refusesAttendeesWithoutOrganizer = refusesAttendeesWithoutOrganizer
     }
 
-    func seed(path: String, ics: String) {
-        state.withLock { $0.resources[path] = Resource(ics: ics, etag: "\"seed\"") }
+    func seed(path: String, ics: String, etag: String = "\"seed\"") {
+        state.withLock { $0.resources[path] = Resource(ics: ics, etag: etag) }
     }
 
     /// The entity tag this store currently holds for `path`, or nil when it is
@@ -1239,12 +1239,17 @@ final class FakeCalDAVStore: Sendable {
     }
 
     /// A WebDAV `DELETE` (RFC 4918 §9.6): the resource is gone for good, 204, or
-    /// 404 when there was none. Removing it for real is what lets a test assert
+    /// 404 when there was none; with an `If-Match` that is not the resource's current strong
+    /// tag, or when there is no resource to match, 412 and nothing removed (RFC 9110 §13.1.1).
+    /// Removing it for real is what lets a test assert
     /// the series is still there rather than only that no request was counted.
     func handleDELETE(_ request: FakeHTTP.Request) -> FakeHTTP.CannedResponse {
         let path = request.url.path
-        let removed = state.withLock { $0.resources.removeValue(forKey: path) }
-        return .raw(statusCode: removed == nil ? 404 : 204)
+        let ifMatch = request.header("If-Match")
+        return state.withLock { value in
+            if let ifMatch, ifMatch.hasPrefix("W/") || value.resources[path]?.etag != ifMatch { return .raw(statusCode: 412) }
+            return .raw(statusCode: value.resources.removeValue(forKey: path) == nil ? 404 : 204)
+        }
     }
 
     private static func xmlEscaped(_ text: String) -> String {

@@ -15,12 +15,14 @@ struct CalendarReadTool: AgentTool, Sendable {
     }
 
     func execute(arguments: [String: JSONValue], invocation: ToolInvocation) async throws -> String {
+        let tz: TimeZone
+        do { tz = try CalendarToolHelpers.resolveTimeZone(arguments) } catch let unknown as CalendarToolHelpers.UnknownReadTimeZone { return unknown.answer }
         let backends = try await CalendarProviderDispatch.resolveAll(for: invocation)
         guard !backends.isEmpty else {
             return CalendarProviderDispatch.notAvailableMessage
         }
 
-        let (startDate, endDate) = CalendarToolHelpers.resolveDateRange(arguments)
+        let (startDate, endDate) = CalendarToolHelpers.resolveDateRange(arguments, in: tz)
 
         let result = await CalendarToolHelpers.fetchEventsFromAllCalendars(
             backends: backends,
@@ -41,7 +43,6 @@ struct CalendarReadTool: AgentTool, Sendable {
         }
 
         let seriesById = await CalendarToolHelpers.resolveMasterRecurrence(events: result.events, backends: backends)
-        let tz = CalendarToolHelpers.resolveTimeZone(arguments)
         Task { await CalendarToolHelpers.cacheEventDetailsForPills(result.events, calendarNames: result.calendarNames) }
         let output = CalendarToolHelpers.withUnreadNote(
             CalendarToolHelpers.formatGroupedSummary(
