@@ -492,7 +492,8 @@ struct InboxView: View {
                     }
                     .padding(.horizontal)
                     .padding(.vertical, 8)
-                    .background(Theme.errorBg)
+                    // Tint the row only, not the bars above it.
+                    .background(Theme.errorBg, ignoresSafeAreaEdges: [])
                     .foregroundStyle(Theme.errorFg)
                 }
 

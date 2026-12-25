@@ -250,6 +250,8 @@ struct ActionRulesView: View {
                         Spacer()
                     }
                 }
+                // A tap here keeps the keyboard, as on Add (`BulletListEditor`): this is the list's last row.
+                .textInputBoxRow()
             }
             .listRowBackground(Palette.boxBg)
             }
@@ -274,6 +276,8 @@ struct ActionRulesView: View {
         }
         .scrollContentBackground(.hidden)
         .background(Palette.previewPaneBg)
+        .scrollDismissesKeyboard(.interactively)
+        .dismissKeyboardOnTap()
         .navigationTitle("")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {

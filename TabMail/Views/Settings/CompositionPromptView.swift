@@ -39,6 +39,8 @@ struct CompositionPromptView: View {
         }
         .scrollContentBackground(.hidden)
         .background(Palette.previewPaneBg)
+        .scrollDismissesKeyboard(.interactively)
+        .dismissKeyboardOnTap()
         .navigationTitle("Composition")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {

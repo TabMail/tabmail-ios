@@ -83,6 +83,8 @@ struct TabMailLoginView: View {
             .frame(maxWidth: .infinity, minHeight: (UIApplication.shared.connectedScenes.first as? UIWindowScene)?.screen.bounds.height ?? 800)
         }
         .background(Palette.previewPaneBg)
+        .scrollDismissesKeyboard(.interactively)
+        .dismissKeyboardOnTap()
     }
 
     // MARK: - Providers View

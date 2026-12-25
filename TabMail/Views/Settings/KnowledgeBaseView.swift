@@ -26,6 +26,8 @@ struct KnowledgeBaseView: View {
         }
         .scrollContentBackground(.hidden)
         .background(Palette.previewPaneBg)
+        .scrollDismissesKeyboard(.interactively)
+        .dismissKeyboardOnTap()
         .navigationTitle("Knowledge Base")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {

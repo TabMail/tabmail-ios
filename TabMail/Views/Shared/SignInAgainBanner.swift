@@ -45,6 +45,7 @@ struct SignInAgainBanner: View {
         }
         .padding(.horizontal)
         .padding(.vertical, 8)
-        .background(Color.orange.opacity(0.12))
+        // Tint the row only, not the bars above it (`InboxTrialReminder`).
+        .background(Color.orange.opacity(0.12), ignoresSafeAreaEdges: [])
     }
 }

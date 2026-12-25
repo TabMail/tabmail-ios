@@ -133,6 +133,8 @@ struct AddAccountICloudView: View {
             .padding(.bottom, 40)
         }
         .background(Palette.previewPaneBg)
+        .scrollDismissesKeyboard(.interactively)
+        .dismissKeyboardOnTap()
         .onAppear {
             // Pre-fill email if we detected an Apple domain
             if ICloudConfig.isAppleDomain(detectedEmail) && !detectedEmail.contains("privaterelay") {

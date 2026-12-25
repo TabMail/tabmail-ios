@@ -28,7 +28,9 @@ import SwiftUI
 ///   them for a tap outside every input.
 /// - `--keyboard-focus-add-recipient`: a button opening a new email's "Add recipient" sheet
 ///   (`ChatReplyToSheet`), whose search lists the fixture's one contact for anything typed.
-/// Each screen also has an "Other field" that can hold the keyboard first.
+/// - `--keyboard-focus-screen=<Screen>`: a whole screen as the app shows it, with nothing added, for the
+///   taps and the drag that put its keyboard away.
+/// Each of the fixtures above but the last also has an "Other field" that can hold the keyboard first.
 struct KeyboardFocusTestScene: View {
     static let templateId = "keyboard-focus-fixture-template"
     static let rejectedRecipient = "notanaddress"
@@ -61,8 +63,14 @@ struct KeyboardFocusTestScene: View {
     /// Height of the plain empty area below the fields, the target of a tap outside every input.
     static let emptyAreaHeight: CGFloat = 80
 
+    /// The screens `--keyboard-focus-screen=` opens. None gets a keyboard dismissal here: each must bring its own.
+    enum Screen: String {
+        case signIn, addAccount, addICloud, addCalendar, actionRules, composition, knowledgeBase
+    }
+
     private enum Mode {
         case template, chip, bullet, search, fork, caret, covered, addRecipient
+        case screen(Screen)
     }
 
     private let mode: Mode = {
@@ -74,6 +82,9 @@ struct KeyboardFocusTestScene: View {
         if arguments.contains("--keyboard-focus-caret") { return .caret }
         if arguments.contains("--keyboard-focus-covered") { return .covered }
         if arguments.contains("--keyboard-focus-add-recipient") { return .addRecipient }
+        let option = "--keyboard-focus-screen="
+        if let name = arguments.first(where: { $0.hasPrefix(option) })?.dropFirst(option.count),
+           let screen = Screen(rawValue: String(name)) { return .screen(screen) }
         return .template
     }()
 
@@ -216,6 +227,8 @@ struct KeyboardFocusTestScene: View {
                     }
                     .padding()
                     .dismissKeyboardOnTap()
+                case .screen(let screen):
+                    NavigationStack { Self.whole(screen) }
                 }
             }
         }
@@ -229,10 +242,24 @@ struct KeyboardFocusTestScene: View {
             case .fork:
                 try? await Self.seedPastSession()
                 AISubscriptionGate.shared.openGate()
-            case .chip, .bullet, .search, .caret, .covered, .addRecipient:
+                // Without an answer to the AI question, as on a new simulator, the mic starts nothing.
+                AIService.recordAIChoice(aiEnabled: true, resume: {})
+            case .chip, .bullet, .search, .caret, .covered, .addRecipient, .screen:
                 break
             }
             ready = true
+        }
+    }
+
+    @ViewBuilder private static func whole(_ screen: Screen) -> some View {
+        switch screen {
+        case .signIn: TabMailLoginView(onSignedIn: {})
+        case .addAccount: AddAccountGeneralView()
+        case .addICloud: AddAccountICloudView(detectedEmail: "person@example.com")
+        case .addCalendar: CalendarSetupView()
+        case .actionRules: ActionRulesView()
+        case .composition: CompositionPromptView()
+        case .knowledgeBase: KnowledgeBaseView()
         }
     }
 
