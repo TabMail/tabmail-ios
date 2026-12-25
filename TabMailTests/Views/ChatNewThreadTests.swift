@@ -1867,6 +1867,7 @@ extension ChatNewDraftSaveTests {
         let fixture = try fixture()
         defer { finish(fixture) }
         let other = try FolderEpochTestFixture.makeAccount(id: "chat-new-email-other", provider: .imap, pool: fixture.pool)
+        try FolderEpochTestFixture.insertFolder(accountId: other.id, path: "Drafts", role: .drafts, pool: fixture.pool)
         let recorder = QueueRecorder()
 
         let picked = makeModel(fixture, recorder)
