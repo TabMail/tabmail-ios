@@ -48,7 +48,7 @@ struct WebSendTimeLimitTests {
         private static func serve(_ client: Int32, pieces: Int, pause: TimeInterval, answers: Bool) {
             var chunk = [UInt8](repeating: 0, count: 65_536)
             let piece = WebSendTimeLimitTests.bodySize / pieces
-            var received = 0, pausedAt = 0
+            var head = Data(), received = 0, pausedAt = 0
             guard answers else {
                 // Holds the connection open until the client gives up.
                 while recv(client, &chunk, chunk.count, 0) > 0 {}
@@ -57,7 +57,13 @@ struct WebSendTimeLimitTests {
             while received < WebSendTimeLimitTests.bodySize {
                 let count = recv(client, &chunk, chunk.count, 0)
                 guard count > 0 else { return }
-                received += count
+                if received == 0 {
+                    head.append(contentsOf: chunk[..<count])
+                    guard let end = head.range(of: Data("\r\n\r\n".utf8)) else { continue }
+                    received = head.count - end.upperBound
+                } else {
+                    received += count
+                }
                 if received / piece > pausedAt {
                     pausedAt = received / piece
                     Thread.sleep(forTimeInterval: pause)
@@ -114,6 +120,46 @@ struct WebSendTimeLimitTests {
         #expect(error?.code == .timedOut)
     }
 
+    @Test("The longer wait of a send beats the session's own shorter one", arguments: [true, false])
+    func longerWait(sends: Bool) async throws {
+        let server = try SlowServer(pieces: 1, pause: 3, answers: true)
+        defer { server.stop() }
+        let impatient = Self.session(total: 60, idle: 1)
+        defer { impatient.invalidateAndCancel() }
+        let status = await AuthedHTTP.$sendsEmail.withValue(sends) {
+            try? await Self.send(on: impatient, port: server.port)
+        }
+        #expect(status == (sends ? 200 : nil))
+    }
+
+    /// Production gives its requests no session, so this is what a user's send goes out on.
+    @Test("Without a session of its own a send goes out on the one without the total limit, any other request on the shared one",
+          arguments: [true, false])
+    func goesOutOn(sends: Bool) async throws {
+        let server = try SlowServer(pieces: 1, pause: 0, answers: false)
+        defer { server.stop() }
+        let http = AuthedHTTP(
+            auth: AccountAuthSource(accountId: "user@example.com", accessToken: { _ in "token" }), retry: .gmail)
+        let url = "http://127.0.0.1:\(server.port)/send"
+        let request = AuthedHTTP.$sendsEmail.withValue(sends) { Task { try await http.post(url, body: Data("{}".utf8)) } }
+        func isOn(_ session: URLSession) async -> Bool {
+            await session.allTasks.contains { $0.originalRequest?.url?.absoluteString == url }
+        }
+        let (expected, other) = sends
+            ? (sendingEphemeralSession, sharedEphemeralSession) : (sharedEphemeralSession, sendingEphemeralSession)
+        let end = Date().addingTimeInterval(10)
+        var isThere = await isOn(expected)
+        while !isThere, Date() < end {
+            try await Task.sleep(for: .milliseconds(20))
+            isThere = await isOn(expected)
+        }
+        let isOnOther = await isOn(other)
+        #expect(isThere)
+        #expect(!isOnOther)
+        request.cancel()
+        _ = await request.result
+    }
+
     // MARK: - Which session and limits a request gets
 
     @Test("The session for sends has the shared one's settings, except for the limit on the whole request")
@@ -157,7 +203,9 @@ struct WebSendTimeLimitTests {
     private static let ofASend: Set<TimeInterval> = [HTTPConfig.sendIdleTimeoutSeconds]
 
     /// A mailbox that takes a draft, its files (one of them in ranges) and the send, or refuses the send.
-    private static func outlook(_ http: FakeHTTP.Scenario, limits: Limits, sendStatus: Int = 202) -> ExchangeProvider {
+    private static func outlook(
+        _ http: FakeHTTP.Scenario, limits: Limits, sendStatus: Int = 202, ownSession: Bool = true
+    ) -> ExchangeProvider {
         func register(_ step: String, _ path: String, _ method: String, _ answer: FakeHTTP.CannedResponse) {
             http.register(path: path, method: method) { limits.note(step, $0); return answer }
         }
@@ -175,7 +223,7 @@ struct WebSendTimeLimitTests {
         }
         register("send", "/messages/g1/send", "POST", .raw(statusCode: sendStatus))
         register("cleanup", "/messages/g1", "DELETE", .status(204))
-        return ExchangeProvider(userEmail: "user@example.com", accessToken: { _ in "token" }, session: http.session)
+        return ExchangeProvider(userEmail: "user@example.com", accessToken: { _ in "token" }, session: ownSession ? http.session : nil)
     }
 
     private static func draft(files: Bool) -> DraftMessage {
@@ -186,11 +234,15 @@ struct WebSendTimeLimitTests {
         ] : [])
     }
 
-    @Test("Outlook: every request that carries the email or its files gets the limits of a send; the rest keep theirs")
-    func outlookSend() async throws {
+    // Without a session of its own, as in production, each request's session is chosen where it goes out.
+    @Test("Outlook: every request that carries the email or its files gets the limits of a send; the rest keep theirs",
+          arguments: [true, false])
+    func outlookSend(ownSession: Bool) async throws {
         let http = FakeHTTP.Scenario(), limits = Limits()
         defer { http.close() }
-        _ = try await Self.outlook(http, limits: limits).send(draft: Self.draft(files: true))
+        _ = try await AuthedHTTP.$sessionOverride.withValue(ownSession ? nil : http.session) {
+            try await Self.outlook(http, limits: limits, ownSession: ownSession).send(draft: Self.draft(files: true))
+        }
         #expect(limits.all == [
             "create": Self.ofASend, "file": Self.ofASend, "session": Self.ofASend, "range": Self.ofASend,
             "send": Self.ofASend, "list": Self.usual,
