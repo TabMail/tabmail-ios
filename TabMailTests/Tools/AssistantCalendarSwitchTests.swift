@@ -630,6 +630,23 @@ struct AssistantCalendarSwitchTests {
         }
     }
 
+    @Test("A new time for every meeting is not taken from one that was moved by hand")
+    func seriesNamedAtAMovedMeeting() async throws {
+        let place = Google.start.addingTimeInterval(7 * 86_400), now = place.addingTimeInterval(7_200)
+        let moved = Self.occurrence(1, start: now)
+        try await Self.with("moved-meeting", answers: { call in
+            call.tool == "list_events" ? Google.content(#"{"events":[\#(Self.occurrence(0)),\#(moved)]}"#) : nil
+        }) { f in
+            Self.confirm(f.chat)
+            let said = try await Self.run(.edit, f, chat: f.chat, event: Self.series, edit: [
+                "recurrence_id": .string(Google.clock(now)), "which_ones": .string("every_one"),
+                "start_iso": .string(Google.clock(now.addingTimeInterval(3_600))), "end_iso": .string(Google.clock(now.addingTimeInterval(5_400))),
+            ])
+            #expect(said.contains(CalendarSeriesScope.namesMovedOccurrence(place: Google.clock(place))), "\(said)")
+            #expect(f.chat.cards.isEmpty && !f.server.sent.contains { $0.tool == "update_event" }, "\(f.server.sent)")
+        }
+    }
+
     @Test("\"Don't allow\" changes nothing, and Google hears it once", arguments: Tool.changes)
     func refused(_ tool: Tool) async throws {
         try await Self.with("deny-\(tool)", asks: true) { f in
