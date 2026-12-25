@@ -18,6 +18,8 @@ final class KeyboardFocusRaceUITests: XCTestCase {
     private let focusSeconds: TimeInterval = 5
     /// Long enough for a late `endEditing` to have landed.
     private let holdSeconds: TimeInterval = 1
+    /// Enough drags to reach the end of a Settings page from its top.
+    private let endDrags = 12
     /// Where inside a field a caret-moving tap lands, as a fraction of its frame (near the top left).
     private let caretTapOffset: CGFloat = 0.2
     /// Where a word-selecting double tap lands horizontally: on the one typed word, near the start.
@@ -567,9 +569,267 @@ final class KeyboardFocusRaceUITests: XCTestCase {
         XCTAssertTrue(app.keyboards.firstMatch.exists, "and the keyboard is up")
     }
 
-    private func launch(_ mode: String) -> XCUIApplication {
+    // MARK: - Whole screens: the keyboard goes away
+
+    func testSignInKeyboardGoesAway() {
+        let app = launch("--keyboard-focus-screen=signIn")
+        defer { app.terminate() }
+        app.buttons["Sign in with Email"].firstMatch.tap()
+        let field = app.textFields["email@example.com"].firstMatch
+        keyboardGoesAway(from: field, tapping: app.staticTexts["Enter your email"].firstMatch, in: app)
+
+        // With the keyboard up, a button does its job on the first tap.
+        raiseKeyboard(on: field, in: app)
+        app.buttons["Back to sign in options"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["Sign in with Email"].firstMatch.waitForExistence(timeout: focusSeconds), "one tap went back")
+    }
+
+    func testAddAccountKeyboardGoesAway() {
+        let app = launch("--keyboard-focus-screen=addAccount")
+        defer { app.terminate() }
+        app.buttons["Other (IMAP)"].firstMatch.tap()
+        let name = app.textFields["Name"].firstMatch
+        keyboardGoesAway(from: name, tapping: app.staticTexts["Choose your email provider"].firstMatch, in: app)
+        raiseKeyboard(on: name, in: app)
+        oneTapMovesTheKeyboard(to: app.textFields["Email"].firstMatch, in: app)
+        let calendarToo = app.switches["Also connect iCloud Calendar"].firstMatch
+        oneTapWorks(on: app.buttons["iCloud"].firstMatch, in: app, before: !calendarToo.exists) {
+            calendarToo.waitForExistence(timeout: focusSeconds)
+        }
+    }
+
+    func testAddICloudKeyboardGoesAway() {
+        let app = launch("--keyboard-focus-screen=addICloud")
+        defer { app.terminate() }
+        let email = app.textFields["Apple ID Email"].firstMatch
+        keyboardGoesAway(from: email, tapping: app.staticTexts["Connect your iCloud"].firstMatch, in: app)
+        raiseKeyboard(on: email, in: app)
+        oneTapMovesTheKeyboard(to: app.secureTextFields["App-Specific Password"].firstMatch, in: app)
+        let calendarOnly = app.buttons["Calendar Only"].firstMatch
+        oneTapWorks(on: calendarOnly, in: app, before: !calendarOnly.isSelected) {
+            let chosen = XCTNSPredicateExpectation(predicate: NSPredicate(format: "isSelected == true"), object: calendarOnly)
+            return XCTWaiter.wait(for: [chosen], timeout: focusSeconds) == .completed
+        }
+    }
+
+    func testAddCalendarKeyboardGoesAway() {
+        let app = launch("--keyboard-focus-screen=addCalendar")
+        defer { app.terminate() }
+        app.buttons["Other CalDAV"].firstMatch.tap()
+        let server = app.textFields["CalDAV Server URL"].firstMatch
+        keyboardGoesAway(from: server, tapping: app.staticTexts["Choose your calendar provider"].firstMatch, in: app)
+        raiseKeyboard(on: server, in: app)
+        oneTapMovesTheKeyboard(to: app.textFields["Username"].firstMatch, in: app)
+        let appleId = app.textFields["Apple ID Email"].firstMatch
+        oneTapWorks(on: app.buttons["iCloud Calendar"].firstMatch, in: app, before: !appleId.exists) {
+            appleId.waitForExistence(timeout: focusSeconds)
+        }
+    }
+
+    func testActionRulesKeyboardGoesAway() {
+        listKeyboardGoesAway("actionRules")
+    }
+
+    func testCompositionKeyboardGoesAway() {
+        listKeyboardGoesAway("composition")
+    }
+
+    func testKnowledgeBaseKeyboardGoesAway() {
+        listKeyboardGoesAway("knowledgeBase")
+    }
+
+    // At its end, a page moves down when the keyboard closes under it. A button there still does its job
+    // on the first tap: the tap must not be lost to what moved under the finger.
+
+    func testAddAtTheEndOfAListWorksOnTheFirstTap() {
+        continueAfterFailure = false
+        let app = launch("--keyboard-focus-screen=actionRules")
+        defer { app.terminate() }
+        let reset = app.buttons["Reset to Defaults"].firstMatch
+        closingTheKeyboardMovesTheEnd(reset, in: app)
+        raiseKeyboardAtTheEnd(reset, in: app)
+        let line = "Line \(UUID().uuidString.prefix(6))"
+        app.typeText(line)
+        scrollToTheEnd(reset, in: app)
+        lowest(app.buttons.matching(identifier: "Add"))?.tap()
+        XCTAssertTrue(app.staticTexts[line].waitForExistence(timeout: focusSeconds), "one tap on Add added the line")
+        addedOnce(line, in: app)
+    }
+
+    func testTheLastButtonOfAListWorksOnTheFirstTap() {
+        continueAfterFailure = false
+        let app = launch("--keyboard-focus-screen=actionRules")
+        defer { app.terminate() }
+        let reset = app.buttons["Reset to Defaults"].firstMatch
+        closingTheKeyboardMovesTheEnd(reset, in: app)
+        raiseKeyboardAtTheEnd(reset, in: app)
+        reset.tap()
+        XCTAssertTrue(app.buttons["Reset"].firstMatch.waitForExistence(timeout: focusSeconds), "one tap on Reset to Defaults asked")
+    }
+
+    /// The space the list leaves around a row's content is its button too, with the keyboard down (the control) and up.
+    func testTheEdgeOfTheLastRowWorksOnTheFirstTap() {
+        continueAfterFailure = false
+        for keyboardUp in [false, true] {
+            let app = launch("--keyboard-focus-screen=actionRules")
+            defer { app.terminate() }
+            let reset = app.buttons["Reset to Defaults"].firstMatch
+            XCTAssertTrue(app.textFields.firstMatch.waitForExistence(timeout: waitSeconds), "control: the page opened")
+            if keyboardUp { raiseKeyboardAtTheEnd(reset, in: app) } else { scrollToTheEnd(reset, in: app) }
+            let row = lowest(app.cells.containing(.button, identifier: "Reset to Defaults"))
+            XCTAssertNotNil(row, "control: the row is listed")
+            row?.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.1)).tap()
+            XCTAssertTrue(app.buttons["Reset"].firstMatch.waitForExistence(timeout: focusSeconds), "one tap on the row's edge asked, keyboard up: \(keyboardUp)")
+        }
+    }
+
+    func testTheEdgeOfAddWorksOnTheFirstTap() {
+        continueAfterFailure = false
+        for keyboardUp in [false, true] {
+            let app = launch("--keyboard-focus-screen=actionRules")
+            defer { app.terminate() }
+            let reset = app.buttons["Reset to Defaults"].firstMatch
+            XCTAssertTrue(app.textFields.firstMatch.waitForExistence(timeout: waitSeconds), "control: the page opened")
+            raiseKeyboardAtTheEnd(reset, in: app)
+            let line = "Line \(UUID().uuidString.prefix(6))"
+            app.typeText(line)
+            if !keyboardUp {
+                app.navigationBars.firstMatch.tap()
+                XCTAssertTrue(keyboardIsGone(in: app), "control: the keyboard closed")
+            }
+            scrollToTheEnd(reset, in: app)
+            XCTAssertEqual(app.keyboards.firstMatch.exists, keyboardUp, "control: the scroll left the keyboard as it was")
+            let row = lowest(app.cells.containing(.button, identifier: "Add"))
+            XCTAssertNotNil(row, "control: the row is listed")
+            row?.coordinate(withNormalizedOffset: CGVector(dx: 0.975, dy: 0.5)).tap()
+            XCTAssertTrue(app.staticTexts[line].waitForExistence(timeout: focusSeconds), "one tap beside Add added the line, keyboard up: \(keyboardUp)")
+            addedOnce(line, in: app)
+        }
+    }
+
+    func testTheLastButtonOfTheSignInPageWorksOnTheFirstTap() {
+        continueAfterFailure = false
+        // Large text: the page is longer than the space above the keyboard.
+        let app = launch("--keyboard-focus-screen=signIn", "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXL")
+        defer { app.terminate() }
+        let withEmail = app.buttons["Sign in with Email"].firstMatch
+        XCTAssertTrue(withEmail.waitForExistence(timeout: waitSeconds), "control: the page opened")
+        withEmail.tap()
+        let back = app.buttons["Back to sign in options"].firstMatch
+        closingTheKeyboardMovesTheEnd(back, in: app)
+        raiseKeyboardAtTheEnd(back, in: app)
+        back.tap()
+        XCTAssertTrue(withEmail.waitForExistence(timeout: focusSeconds), "one tap went back")
+    }
+
+    /// Control: with the page at its end, closing the keyboard moves `last` away from the finger.
+    private func closingTheKeyboardMovesTheEnd(_ last: XCUIElement, in app: XCUIApplication) {
+        XCTAssertTrue(app.textFields.firstMatch.waitForExistence(timeout: waitSeconds), "control: the page opened")
+        raiseKeyboardAtTheEnd(last, in: app)
+        let before = last.frame.minY
+        app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.02, dy: 0.3)).tap()
+        XCTAssertTrue(keyboardIsGone(in: app), "control: the keyboard closed")
+        RunLoop.current.run(until: Date().addingTimeInterval(holdSeconds))
+        XCTAssertGreaterThan(last.frame.minY - before, last.frame.height, "control: the page moved by more than the button")
+    }
+
+    /// The keyboard up in the page's last field, and the page scrolled to its end above it.
+    private func raiseKeyboardAtTheEnd(_ last: XCUIElement, in app: XCUIApplication) {
+        scrollToTheEnd(last, in: app)
+        guard let field = lowest(app.textFields) else { return XCTFail("control: a field shows") }
+        field.tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: focusSeconds), "control: the keyboard is up")
+        RunLoop.current.run(until: Date().addingTimeInterval(holdSeconds))
+        scrollToTheEnd(last, in: app)
+        XCTAssertTrue(app.keyboards.firstMatch.exists, "control: scrolling to the end kept the keyboard")
+    }
+
+    /// Drags the page up, beside its rows' content, until `last` is wholly above the keyboard.
+    private func scrollToTheEnd(_ last: XCUIElement, in app: XCUIApplication) {
+        let page = app.windows.firstMatch
+        for _ in 0..<endDrags where !isAboveTheKeyboard(last, in: app) {
+            page.coordinate(withNormalizedOffset: CGVector(dx: 0.03, dy: 0.5))
+                .press(forDuration: 0.05, thenDragTo: page.coordinate(withNormalizedOffset: CGVector(dx: 0.03, dy: 0.2)))
+        }
+        XCTAssertTrue(isAboveTheKeyboard(last, in: app), "control: the page is at its end")
+    }
+
+    private func isAboveTheKeyboard(_ element: XCUIElement, in app: XCUIApplication) -> Bool {
+        guard element.exists, element.isHittable else { return false }
+        let keyboard = app.keyboards.firstMatch
+        let bottom = keyboard.exists ? keyboard.frame.minY : app.windows.firstMatch.frame.maxY
+        return element.frame.maxY <= bottom
+    }
+
+    private func lowest(_ query: XCUIElementQuery) -> XCUIElement? {
+        query.allElementsBoundByIndex.filter(\.isHittable).max { $0.frame.maxY < $1.frame.maxY }
+    }
+
+    /// A Settings list: its navigation bar is outside every field, and Add keeps the keyboard in its field.
+    private func listKeyboardGoesAway(_ screen: String) {
+        let app = launch("--keyboard-focus-screen=\(screen)")
+        defer { app.terminate() }
+        let field = app.textFields.firstMatch
+        keyboardGoesAway(from: field, tapping: app.navigationBars.firstMatch, in: app)
+        let line = "Line \(UUID().uuidString.prefix(6))"
+        raiseKeyboard(on: field, in: app)
+        field.typeText(line)
+        app.buttons["Add"].firstMatch.tap()
+        XCTAssertTrue(app.staticTexts[line].waitForExistence(timeout: focusSeconds), "one tap added the line")
+        addedOnce(line, in: app)
+        // Only Add's own row keeps the keyboard, not the lines above it.
+        XCTAssertTrue(app.keyboards.firstMatch.exists, "control: Add kept the keyboard")
+        app.staticTexts[line].firstMatch.tap()
+        XCTAssertTrue(keyboardIsGone(in: app), "a tap on the line above Add put the keyboard away")
+    }
+
+    private func addedOnce(_ line: String, in app: XCUIApplication) {
+        // Long enough for a second add to have landed.
+        RunLoop.current.run(until: Date().addingTimeInterval(holdSeconds))
+        XCTAssertEqual(app.staticTexts.matching(identifier: line).count, 1, "one tap added the line once")
+    }
+
+    /// The keyboard `field` raised goes away on a tap outside every field, and on a drag down the page.
+    private func keyboardGoesAway(from field: XCUIElement, tapping outside: XCUIElement, in app: XCUIApplication) {
+        raiseKeyboard(on: field, in: app)
+        outside.tap()
+        XCTAssertTrue(keyboardIsGone(in: app), "a tap outside put the keyboard away")
+        raiseKeyboard(on: field, in: app)
+        let page = app.windows.firstMatch
+        page.coordinate(withNormalizedOffset: CGVector(dx: 0.03, dy: 0.4))
+            .press(forDuration: 0.05, thenDragTo: page.coordinate(withNormalizedOffset: CGVector(dx: 0.03, dy: 0.98)))
+        XCTAssertTrue(keyboardIsGone(in: app), "a drag down the page put the keyboard away")
+    }
+
+    private func raiseKeyboard(on field: XCUIElement, in app: XCUIApplication) {
+        XCTAssertTrue(field.waitForExistence(timeout: waitSeconds), "control: the field shows")
+        field.tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: focusSeconds), "control: the keyboard is up")
+    }
+
+    private func oneTapMovesTheKeyboard(to other: XCUIElement, in app: XCUIApplication) {
+        other.tap()
+        XCTAssertTrue(waitForFocus(other, timeout: focusSeconds), "one tap moved the keyboard to the other field")
+        XCTAssertTrue(app.keyboards.firstMatch.exists, "and the keyboard is up")
+    }
+
+    /// With the keyboard up, one tap on `button` does its job at once instead of only putting the keyboard away.
+    private func oneTapWorks(on button: XCUIElement, in app: XCUIApplication, before: Bool, does job: () -> Bool) {
+        XCTAssertTrue(app.keyboards.firstMatch.exists, "control: the keyboard is up")
+        XCTAssertTrue(isAboveTheKeyboard(button, in: app), "control: the button shows above the keyboard")
+        XCTAssertTrue(before, "control: the button's job isn't done yet")
+        button.tap()
+        XCTAssertTrue(job(), "one tap on the button did its job")
+    }
+
+    private func keyboardIsGone(in app: XCUIApplication) -> Bool {
+        let gone = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: app.keyboards.firstMatch)
+        return XCTWaiter.wait(for: [gone], timeout: focusSeconds) == .completed
+    }
+
+    private func launch(_ mode: String...) -> XCUIApplication {
         let app = XCUIApplication()
-        app.launchArguments = ["--screenshot-splash", "--keyboard-focus-ui-test", mode]
+        app.launchArguments = ["--screenshot-splash", "--keyboard-focus-ui-test"] + mode
         app.launch()
         return app
     }

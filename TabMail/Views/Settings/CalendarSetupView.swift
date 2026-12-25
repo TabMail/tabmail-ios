@@ -80,6 +80,8 @@ struct CalendarSetupView: View {
             .frame(maxWidth: .infinity)
         }
         .background(Palette.previewPaneBg)
+        .scrollDismissesKeyboard(.interactively)
+        .dismissKeyboardOnTap()
         .navigationTitle("Add Calendar")
     }
 

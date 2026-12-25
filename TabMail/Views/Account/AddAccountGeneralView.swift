@@ -72,6 +72,8 @@ struct AddAccountGeneralView: View {
             .frame(maxWidth: .infinity)
         }
         .background(Palette.previewPaneBg)
+        .scrollDismissesKeyboard(.interactively)
+        .dismissKeyboardOnTap()
         // No `.navigationTitle` — the inline `Text("Add Account")` is
         // the canonical title for this screen. When this view is
         // pushed via `NavigationLink` from Settings, dropping the

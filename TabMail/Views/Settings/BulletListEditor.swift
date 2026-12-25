@@ -78,6 +78,9 @@ struct BulletListEditor: View {
             }
             .disabled(newItem.trimmingCharacters(in: .whitespaces).isEmpty)
         }
+        // Add belongs to its field: a tap on it keeps the keyboard. Closing it first would move a list that
+        // is at its end, and the tap would be lost.
+        .textInputBoxRow()
 
         if let refusal {
             Text(refusal)

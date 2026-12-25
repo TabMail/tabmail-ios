@@ -81,7 +81,8 @@ extension KeyboardDismissView: UIGestureRecognizerDelegate {
 }
 
 /// Covers a text field's own box, laid over it so it is exactly as large and sits above the box's
-/// own controls but below anything drawn later over the box. It never takes a touch: its hit test
+/// own controls but below anything drawn later over the box. With `textInputBoxRow` it covers the
+/// list row the field is in, up to the row's edges. It never takes a touch: its hit test
 /// answers only while the dismiss tap probes, so the box's controls get every real touch.
 private final class TextInputBoxMarkerView: UIView {
     /// Set only for the duration of one `isHit` probe, on the main thread.
@@ -104,6 +105,9 @@ private final class TextInputBoxMarkerView: UIView {
 }
 
 private struct TextInputBoxMarker: UIViewRepresentable {
+    /// More than a list leaves between a row's content and its edge.
+    static let pastTheRow: CGFloat = 60
+
     func makeUIView(context: Context) -> UIView {
         TextInputBoxMarkerView()
     }
@@ -116,6 +120,12 @@ extension View {
     /// token's remove) counts as a tap on the field and keeps the keyboard (the keyboard dismiss rule).
     func textInputBox() -> some View {
         overlay(TextInputBoxMarker())
+    }
+
+    /// `textInputBox()` for a whole list row, put on the row's content: the space the list leaves around the
+    /// content is the row's button too. The mark reaches past the row on every side; the row's own bounds end it.
+    func textInputBoxRow() -> some View {
+        overlay(TextInputBoxMarker().padding(-TextInputBoxMarker.pastTheRow))
     }
 
     /// Dismiss the keyboard when the user taps outside any text input.
