@@ -34,7 +34,8 @@ Added after the line beginning "9. **Auto-retry then escalate** ":
    (`AccountManager.sendWithinRound`), so no send holds up the others or a sync pass. `liveOutboxSends` names the
    messages being sent: anything that resets a `sending` row or files a Sent copy skips them. When iOS is about
    to freeze the app, an SMTP send ends, while connecting too (`IMAPProvider.send`), costs no strike, and the return
-   sends the message again. A send that ends while connecting or signing in has sent nothing of the message: it stays
+   sends the message again. Its result can't be written then, so the return's `reconcileOutbox` does that; when a round
+   still holds the Outbox at the return, it runs as soon as the round ends (`outboxReconcileIsDue`). A send that ends while connecting or signing in has sent nothing of the message: it stays
    `queued` and never goes through the look below.
    Since #2167 a message that may already be out is `lookThenSend`: its whole text went out and the answer was lost
    (`SMTPSendError.acceptance == .ambiguous`), or the app ended while sending it (reconcile). Rule 4 holds, with a look

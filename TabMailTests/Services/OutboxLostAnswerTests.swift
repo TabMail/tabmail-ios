@@ -166,10 +166,14 @@ struct OutboxLostAnswerTests {
     func notInSent() async throws {
         try await Self.withAccount { fixture in
             await fixture.mail.setSendThrows(Self.lost())
-            await fixture.mail.setSendHook { try? await Task.sleep(for: .seconds(1)) }
+            let ends = Mutex(Date.distantPast)
+            await fixture.mail.setSendHook {
+                try? await Task.sleep(for: .seconds(1))
+                ends.withLock { $0 = Date() }
+            }
             let id = try fixture.queue("Lost")
             await AccountManager.shared.drainOutbox()
-            let ended = Date()
+            let ended = ends.withLock { $0 }
             try await fixture.idle()
             let waiting = try #require(try fixture.row(id))
             #expect(waiting.outboxStatus == .lookThenSend)

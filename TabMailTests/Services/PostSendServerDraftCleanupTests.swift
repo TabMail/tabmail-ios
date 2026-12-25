@@ -425,8 +425,8 @@ struct PostSendServerDraftCleanupTests {
     @MainActor
     func cleanupReconcileIsNotSkippedBehindALeftoverDrain() async throws {
         // A TEST-HARNESS property, not a product one. In the app, a reconcile
-        // that finds a drain running skips by design and is redone at the next
-        // foreground or launch (IOS-OUTBOX-006, memory 104); do NOT "fix"
+        // that finds a drain running skips by design and is redone when that drain
+        // ends (IOS-OUTBOX-006, memory 104); do NOT "fix"
         // `reconcileOutbox` to wait for or push through the latch. What this
         // pins is that this suite's helper waits out a drain an earlier send
         // left in its post-send gap, then proves the reconcile ran. Red-first:
