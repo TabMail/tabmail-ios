@@ -9,6 +9,9 @@
 
 Surfaced post-`e4dd08e92` by two independent reviewers; **the CLASS has TWO production entries with different attributions — the LAUNCH entry is PRE-EXISTING (verbatim in `v2final` `e28dd4edb` and shipped `07a4bb703`), the FOREGROUND entry is candidate-introduced by `792048ebd`**; **BLOCKING** — not registrable, because the end state is a delivered message the user was told was discarded, which nothing recovers; ✅ **FIXED** by the commit carrying this row
 
+<!-- KNOWN-ISSUES-AMENDMENT-BEGIN -->
+**Amended 2026-12-24 (#2167): a reconciliation that finds a drain in flight runs as soon as that drain ends** (`outboxReconcileIsDue`), no longer only at the next foreground return or launch. It leaves `liveOutboxSends` alone, since a send can outlast its drain.
+<!-- KNOWN-ISSUES-AMENDMENT-END -->
 ## Subsystem and search terms
 
 Outbox; `AccountManager.reconcileOutbox`; `AccountManager.performOutboxReconciliation`; `AccountManager.reconcileOutboxOnForeground`; `AccountManager.reconcilePendingOperations`; `isDrainingOutbox`; `atomicClaim`; `stampSentAt`; `discardOutboxMessageConfirmed`; `PrioritizedDatabase.read`; `NSEDataBridge.mergeIfStagingPending`; actor reentrancy; latch read before a suspension; Outbox Reliability Rules 3 and 10; `TabMail/Services/Account/AccountManagerOutbox.swift`

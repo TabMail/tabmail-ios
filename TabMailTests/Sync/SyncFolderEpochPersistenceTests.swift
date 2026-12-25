@@ -142,11 +142,15 @@ enum FolderEpochTestFixture {
     /// the shared slot so `SyncEngine.dbPool` / `AppDatabase.dbPool` hit the test DB.
     /// Idiom copied from the sibling `StaleProtectionTests.makeAppDB`. With `trace`, every
     /// connection hands it each statement it runs, its SQL as written (`Database.trace`).
-    static func makeAppDB(trace: (@Sendable (String) -> Void)? = nil) throws -> (pool: DatabasePool, dir: URL, previous: AppDatabase?) {
+    /// `suspends`: refuses writes between iOS's freeze and the return, as the app's own database does.
+    static func makeAppDB(
+        suspends: Bool = false, trace: (@Sendable (String) -> Void)? = nil
+    ) throws -> (pool: DatabasePool, dir: URL, previous: AppDatabase?) {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         var config = Configuration()
         config.foreignKeysEnabled = true
+        config.observesSuspensionNotifications = suspends
         if let trace {
             config.prepareDatabase { db in db.trace(options: .statement) { trace($0.description) } }
         }
