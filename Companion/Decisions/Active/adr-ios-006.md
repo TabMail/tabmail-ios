@@ -36,6 +36,20 @@ run goes on from it, and nothing new is stored. Gmail and Exchange already stopp
   telling the two cutoffs apart would need a new marker.
 
 Tests: `BackfillStopInsideFolderTests`.
+
+**Current note (2026-12-24, #1151): a higher limit brings older mail back.** Choosing a higher Email Index Limit, or
+Unlimited, in Settings (`SyncEngine.changeStorageLimit`) starts every folder's older-mail walk again from the top,
+with Smart Reindex's own folder reset (`resetCrawlState(foldersOnly:)`; emails without text are not retried), then
+stores the limit, then starts the workers afresh. Every folder is listed once more, also when nothing had been
+removed; mail on the phone is not downloaded again. The Wi-Fi and battery rules and the 80% stop hold as for any
+walk. A reset that fails stores nothing and the picker goes back. A lower limit is only stored. A walk already
+running under the old limit cannot finish a folder over the reset: its writes check the folder's version. A prune
+keeps the limit it started with, so the foreground maintenance it runs in is ended when the higher limit is stored;
+the batch in hand still lands, and the next poll starts maintenance again under the new limit. Known limit: the
+overnight job's prune is a task of its own and is not ended, so mail it deletes after the user raises the limit in
+the same minutes stays away until a Smart Reindex.
+Until now the picker only stored the number, and mail the prune had removed stayed away until a Smart Reindex.
+Tests: `StorageLimitChangeTests`.
 <!-- COMPANION-CURRENT-NOTE-END -->
 
 ## ADR-IOS-006: Storage-Budget Retention with Progressive Crawling

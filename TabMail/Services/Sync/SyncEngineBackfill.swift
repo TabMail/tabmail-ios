@@ -231,7 +231,10 @@ extension SyncEngine {
     /// Smart Reindex: reset crawl cursors so backfill re-walks from top.
     /// Anchors oldestSyncedDate to now and clears cursors so IMAP walks from UIDNEXT
     /// and Gmail/Exchange from first page. Existing messages are naturally deduped.
-    func resetCrawlState() async {
+    /// A raised storage limit resets the folders alone (`foldersOnly`,
+    /// `changeStorageLimit`). Returns whether the folders' write landed.
+    @discardableResult
+    func resetCrawlState(foldersOnly: Bool = false) async -> Bool {
         // Increment generation for all accounts before cancelling — prevents
         // stale task defer from clearing a replacement task's dictionary entry.
         for accountId in headerBackfillTasks.keys {
@@ -246,7 +249,7 @@ extension SyncEngine {
         // Cursors = nil → IMAP inits from UIDNEXT-1, Gmail/Exchange from first page.
         let now = Date()
         // Background-tagged: bulk smart-reindex folder/message resets yield to UI work.
-        try? await AppDatabase.backgroundPool.write { db in
+        let foldersReset: Void? = try? await AppDatabase.backgroundPool.write { db in
             _ = try Folder.filter(Column("path") != "")
                 .updateAll(db,
                     Column("backfillComplete").set(to: false),
@@ -256,6 +259,7 @@ extension SyncEngine {
                     Column("backfillPageHeldSince").set(to: nil as Date?)
                 )
         }
+        guard !foldersOnly else { return foldersReset != nil }
         // Reset bodyEmptyConfirmed — gives previously-empty messages a fresh chance,
         // and bodyMetadataOversized so a row whose metadata FETCH overflowed the
         // parser buffer is re-attempted too (the overflow is fragmentation-dependent,
@@ -274,6 +278,43 @@ extension SyncEngine {
                 """)
         }
         BackgroundSyncLogger.logDebug("[SmartReindex] Crawl state reset — backfill will re-walk from top")
+        return foldersReset != nil
+    }
+
+    /// The user chose a new Email Index Limit in Settings. A higher limit, or none,
+    /// brings back the older mail the storage prune removed (#1151): every folder's
+    /// older-mail walk starts again from the top, and mail still on the phone is not
+    /// loaded twice. A lower limit is only stored; the next prune applies it.
+    ///
+    /// The folders are reset first, then the limit is stored: if the app dies in
+    /// between, the folders are walked once for nothing, while the other order could
+    /// leave a higher limit with the removed mail missing for good. A folder reset
+    /// that fails stores nothing and returns false, so the user can choose again.
+    ///
+    /// The workers start afresh after the limit is stored, with nothing awaited in
+    /// between: a sync that lands during the reset can start one that still reads the
+    /// old limit, or that found every folder complete and is about to end.
+    ///
+    /// A storage prune under way keeps the limit it started with and would go on deleting
+    /// behind the new walk, so the maintenance it runs in is ended with the old limit; the
+    /// next foreground poll starts it again. Known limit: the overnight job's prune is a
+    /// task of its own and is not ended. It matters only when the limit is raised while
+    /// that job is still deleting; a Smart Reindex then brings the mail back.
+    func changeStorageLimit(toMB newLimitMB: Int, accounts: [Account]) async -> Bool {
+        guard newLimitMB > StorageEstimator.budgetMB else {
+            StorageEstimator.budgetMB = newLimitMB
+            return true
+        }
+        let foldersReset = await resetCrawlState(foldersOnly: true)
+        if foldersReset {
+            StorageEstimator.budgetMB = newLimitMB
+            cancelMaintenance()
+        }
+        for account in accounts {
+            resetBackfill(accountId: account.id)
+            startBackfill(account: account)
+        }
+        return foldersReset
     }
 
     /// Start persistent background backfill for an account.
