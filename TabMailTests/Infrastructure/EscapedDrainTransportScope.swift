@@ -342,19 +342,25 @@ enum OutboxDrainLatch {
         static let pollIntervalMs = 10
     }
 
-    /// Waits, up to `Config.waitSeconds`, until no outbox drain owns the outbox.
-    /// Returns whether the latch is clear. Stops early if the task is cancelled.
+    /// Waits, up to `Config.waitSeconds`, until no outbox drain owns the outbox and no send it
+    /// started is still running. Returns whether both hold. Stops early if the task is cancelled.
     static func waitForClear() async -> Bool {
         let deadline = Date().addingTimeInterval(Config.waitSeconds)
         while Date() < deadline, !Task.isCancelled {
-            if await !AccountManager.shared.isDrainingOutbox { return true }
+            if await isClear() { return true }
             do {
                 try await Task.sleep(for: .milliseconds(Config.pollIntervalMs))
             } catch {
                 break
             }
         }
-        return await !AccountManager.shared.isDrainingOutbox
+        return await isClear()
+    }
+
+    /// A repair the last round still owes (`outboxReconcileIsDue`) is about to start a round of its own.
+    private static func isClear() async -> Bool {
+        let owed = await AccountManager.shared.outboxReconcileIsDue
+        return await AccountManager.shared.outboxIsIdleForTesting && !owed
     }
 
     /// The scope-boundary form: waits for the latch and records an issue if it

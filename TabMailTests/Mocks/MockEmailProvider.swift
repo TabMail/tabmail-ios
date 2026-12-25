@@ -277,6 +277,8 @@ actor MockEmailProvider: EmailProvider {
     /// reconcile-versus-drain hazard lives, and it cannot be observed from
     /// before/after states.
     var sendHook: (@Sendable () async -> Void)?
+    /// Runs in `appendToSentFolder`, after the call is recorded.
+    var appendHook: (@Sendable () async -> Void)?
     /// Awaited from INSIDE `disconnect()`, after the call is logged: lets a test hold an account's
     /// teardown on the wire and observe what has already happened while it is parked.
     var disconnectHook: (@Sendable () async -> Void)?
@@ -410,6 +412,7 @@ actor MockEmailProvider: EmailProvider {
     func appendToSentFolder(draft: DraftMessage, sentFolderPath: String?, messageId: String) async throws -> Bool {
         callLog.append("appendToSentFolder(sentFolderPath:\(sentFolderPath ?? "nil"),messageId:\(messageId))")
         appendedToSent.append((draft: draft, sentFolderPath: sentFolderPath, messageId: messageId))
+        if let hook = appendHook { await hook() }
         if let error = appendToSentThrows { throw error }
         return appendToSentResult
     }
@@ -559,6 +562,8 @@ actor MockEmailProvider: EmailProvider {
         moveHook = hook
     }
 
+    func setAppendHook(_ hook: (@Sendable () async -> Void)?) { appendHook = hook }
+
     func setSendHook(_ hook: (@Sendable () async -> Void)?) {
         sendHook = hook
     }
@@ -584,6 +589,7 @@ actor MockEmailProvider: EmailProvider {
         saveDraftHook = nil
         moveHook = nil
         sendHook = nil
+        appendHook = nil
         disconnectHook = nil
     }
 }

@@ -354,7 +354,7 @@ serializer that writes recipients:
   deviations. The app and NSE pin moved from `9b48bdeb` to `018ca90`, which also brings in upstream
   #250 to #261. Collision check, all clear:
   - #256 raises the SMTP greeting, EHLO and STARTTLS defaults to minutes. `IMAPProvider.send` is still
-    capped by `SyncConfig.smtpSendTimeoutSeconds` (30 s) through `withTimeout`. SwiftMail now honours
+    capped by `SyncConfig.smtpConnectTimeoutSeconds` (30 s) through `withTimeout`. SwiftMail now honours
     cancellation, so a send that times out no longer keeps running after the outbox has recorded the
     timeout.
   - #253 pins swift-nio-imap to the main revision containing #849. The decoder's line cap becomes
