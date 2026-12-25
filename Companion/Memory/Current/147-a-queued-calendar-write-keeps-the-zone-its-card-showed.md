@@ -67,7 +67,9 @@ of a series shifted for everybody else when clocks changed.
 - The tool stamps `keeps_own_timezone` into the queued arguments (`stampingOwnZone`): true when no zone was
   named for a new start, or when the calendar would not store it (`CalendarProvider.keepsOwnZone`: an
   Outlook series, #719; one occurrence of a CalDAV series). `CalendarSeriesScope.writeInput` then writes the
-  same moments in the event's own zones (`inOwnZone`; an end stored in a zone of its own keeps that).
+  same moments in the event's own zones (`inOwnZone`; an end stored in a zone of its own keeps that). A side the
+  edit does not give gets its zone alone, and `mergeExistingEventWithPatch` writes that side in it: Outlook's read
+  labels both sides with the phone's zone.
 - False: the zone named is stored, and the card says "Time zone: America/Vancouver → America/Toronto" when
   it differs from the event's.
 - As before #2195: an all-day event, one whose zone is missing or unreadable, and a row queued without the
@@ -78,10 +80,13 @@ of a series shifted for everybody else when clocks changed.
 - A whole series: the time asked stands on the date of the meeting named. `movedToFirst` counts the calendar
   days back in the zone the series will be stored in, so the first meeting's moment can differ from the asked
   time by an hour when clocks changed in between. `dayMove` reads the new start's date there too: a series put
-  in a zone where it falls on another day has its weekday turned, one that keeps its zone does not.
+  in a zone where it falls on another day has its weekday turned, one that keeps its zone does not. A time near
+  midnight can then land on another date than the first meeting's in the series' own zone, which the queue refuses:
+  `routeEvery` refuses it before the card (`otherDateInNamedZone`), and it works with no zone named.
+- The card's note about resetting changed meetings is judged on the edit as written (`writeInput`), never on the
+  times in the phone's zone: on Google another zone is a new start.
 
 ## Tests
-
 
 `TabMailTests/Tools/CalendarWriteZoneSnapshotTests.swift` drives the real tools with
 `ToolContext(deviceZone:)` set to a zone that is not the host's, drains in the host's zone, and

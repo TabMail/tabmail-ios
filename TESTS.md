@@ -1376,8 +1376,10 @@ host's zone, and compares the write on the fake with the card.
   stay in their own time zone on Google, Outlook and CalDAV, and take a named one where that calendar stores
   it; the meeting named stands at the time asked after a clock change, on the card and in the calendar; a rule
   that names its weekday turns only with the zone the series is put in; a meeting moved by hand is shown where it
-  is, with the reset note; the "Time zone" line only when the zone changes; an end alone, an end in another zone,
-  an unusable zone, and a row queued by an earlier version.
+  is, with the reset note, and a new length with the start said again has none; the "Time zone" line only when the
+  zone changes, not when an event changes between all-day and timed; a start or an end alone, an end in another zone
+  (Google, Outlook), an unusable zone, and a row queued by an earlier version. A named zone that would put a time
+  near midnight on another date is refused before the card (Google, CalDAV), and works with no zone named.
 - `CalendarCardZoneLabelTests`: the card names a zone only when it is not the device's; a Windows
   name is the zone it names.
 - `CalendarQueuedZoneStampTests`: the queued arguments name the card's zone when the assistant gave

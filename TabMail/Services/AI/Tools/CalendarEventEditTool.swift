@@ -528,9 +528,7 @@ struct CalendarEventEditTool: AgentTool, Sendable {
             changes.append(await provider.resetNote(
                 CalendarToolHelpers.exceptionsResetNote, calendarId: lookupCalId, seriesId: named.seriesId, series: series))
         } else if resolvedScope == "all", shown.recurrence?.isEmpty == false,
-           let edit = try? CalendarToolHelpers.buildGCalEventInput(
-               arguments, isAllDay: CalendarToolHelpers.boolArg(arguments, "all_day") ?? shown.isAllDay),
-           provider.editResetsChangedOccurrences(shown, edit: edit) {
+           provider.editResetsChangedOccurrences(shown, edit: input) {
             changes.append(await provider.resetNote(
                 CalendarToolHelpers.ruleChangeResetNote, calendarId: lookupCalId, seriesId: named.seriesId, series: shown))
         }

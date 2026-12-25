@@ -298,6 +298,13 @@ enum CalendarSeriesScope {
             guard let moved = movedToFirst(args, from: now, to: first, series: series, zone: zone) else {
                 return fromHere()
             }
+            // Put in another zone, a time near midnight can land on another date than the first
+            // occurrence's when the clocks change in between. The queue's pass refuses that, so it is
+            // refused here, before the card.
+            if let start = CalendarToolHelpers.stringArgOpt(moved, "start_iso"), let own = series.seriesZone,
+               !sameDate(start, as: first, series: series, zone: zone) {
+                throw CalendarProviderError.notSupported(otherDateInNamedZone(own: own))
+            }
             written = moved
         }
         written["edit_scope"] = .string("all")
@@ -394,6 +401,12 @@ enum CalendarSeriesScope {
     /// whose zone TabMail can't read (`GCalEvent.seriesZone` nil).
     static let unreadableSeriesZone =
         "This series' time zone isn't one TabMail can read, so its time can't be changed for the whole series."
+
+    /// Why a new time in a named zone is refused when the series can't be put in that zone on its own
+    /// dates (`routeEvery`). Left in its own zone it can have the same time.
+    static func otherDateInNamedZone(own: TimeZone) -> String {
+        "put in the time zone named, this repeating event would move to another date where the clocks change; to give it this time in its own time zone (\(own.identifier)), leave out timezone and pass start_iso and end_iso in the user's own time zone"
+    }
 
     /// What the assistant is told when an edit of every occurrence gives a new date but names no
     /// occurrence. A whole series can't be moved to another date (`CalendarSeriesRefusal`).
@@ -513,20 +526,23 @@ enum CalendarSeriesScope {
     }
 
     /// `input` with its new times, the same moments, in the time zones `event`'s start and end are
-    /// stored in. As given for an all-day event, which has no zone, and where TabMail can't read the
-    /// zone or the event names none.
+    /// stored in. A side the edit does not give gets its zone alone, which the merge writes it in
+    /// (`mergeExistingEventWithPatch`). As given for an all-day event, which has no zone, and where
+    /// TabMail can't read the zone or the event names none.
     private static func inOwnZone(_ input: GCalEventInput, of event: GCalEvent) -> GCalEventInput {
-        guard event.start?.dateTime != nil else { return input }
-        func own(_ time: String?, _ name: String?) -> (time: String, name: String)? {
-            guard let name, let zone = CalendarTimeZoneResolver.zone(named: name, in: .none),
-                  let at = time.flatMap(Date.fromISO8601) else { return nil }
-            return (at.iso8601String(timeZone: zone), name)
+        guard event.start?.dateTime != nil, input.startDateTime != nil || input.endDateTime != nil else { return input }
+        func own(_ name: String?) -> (name: String, zone: TimeZone)? {
+            guard let name, let zone = CalendarTimeZoneResolver.zone(named: name, in: .none) else { return nil }
+            return (name, zone)
+        }
+        func same(_ time: String?, in zone: TimeZone) -> String? {
+            time.map { Date.fromISO8601($0)?.iso8601String(timeZone: zone) ?? $0 }
         }
         var input = input
-        if let start = own(input.startDateTime, event.seriesZoneName) { (input.startDateTime, input.startTimeZone) = start }
-        let endZone = event.startZoneIsDisplay == true ? event.eventEndZoneName : event.end?.timeZone
-        if let end = own(input.endDateTime, endZone) ?? own(input.endDateTime, event.seriesZoneName) {
-            (input.endDateTime, input.endTimeZone) = end
+        let start = own(event.seriesZoneName)
+        if let start { (input.startDateTime, input.startTimeZone) = (same(input.startDateTime, in: start.zone), start.name) }
+        if let end = own(event.startZoneIsDisplay == true ? event.eventEndZoneName : event.end?.timeZone) ?? start {
+            (input.endDateTime, input.endTimeZone) = (same(input.endDateTime, in: end.zone), end.name)
         }
         return input
     }

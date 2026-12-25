@@ -2479,6 +2479,11 @@ actor GoogleCalendarProvider: CalendarProvider {
         } else {
             merged.startDateTime = existing.start?.dateTime
             merged.startTimeZone = existing.start?.timeZone
+            // A zone given alone is the start's own, which Outlook's read does not label it with.
+            if let name = patch.startTimeZone, let zone = CalendarTimeZoneResolver.zone(named: name, in: .none), let start = existing.startDate {
+                merged.startDateTime = start.iso8601String(timeZone: zone)
+                merged.startTimeZone = name
+            }
         }
 
         // Resolve end.
@@ -2502,9 +2507,11 @@ actor GoogleCalendarProvider: CalendarProvider {
                 }
             } else if let sdt = patch.startDateTime, let startInstant = Date.fromISO8601(sdt) {
                 let endInstant = startInstant.addingTimeInterval(duration)
-                let tz = patch.startTimeZone.flatMap { CalendarTimeZoneResolver.zone(named: $0, in: .none) } ?? .current
+                // In the end's own zone when the patch gives that alone, else in the start's.
+                let name = patch.endTimeZone ?? patch.startTimeZone
+                let tz = name.flatMap { CalendarTimeZoneResolver.zone(named: $0, in: .none) } ?? .current
                 merged.endDateTime = endInstant.iso8601String(timeZone: tz)
-                merged.endTimeZone = patch.startTimeZone ?? existing.end?.timeZone
+                merged.endTimeZone = name ?? existing.end?.timeZone
             } else {
                 // Couldn't parse — fall back to inheriting existing end.
                 if existing.isAllDay { merged.endDate = existing.end?.date }
