@@ -25,6 +25,10 @@ struct ExchangeCatchUpState: Codable, Equatable, Sendable {
     var lapseCount: Int?
     /// `lapseCount` as it stood when the last COMPLETED listing started.
     var listedLapseCount: Int?
+    /// How many completed listings in a row went past something because a
+    /// request failed (`Listing.requestFailed`); absent after one that did not.
+    /// The folder is listed again (`CatchUpSchedule.repeatDue`).
+    var failedListings: Int?
     /// The catch-up saw the folder's backfill walk unfinished since the last
     /// listing started while the walk was complete. Once the walk completes, a
     /// new listing is due: the walk pages by offset, so a message deleted or
@@ -63,6 +67,9 @@ struct ExchangeCatchUpState: Codable, Equatable, Sendable {
         var candidateHeldSince: Date?
         /// The range being listed, if any.
         var range: RangeScan?
+        /// This listing went past something because a request failed: refused,
+        /// cut, timed out or never sent. An answer that cannot be used never sets it.
+        var requestFailed: Bool?
     }
 
     /// One range's listing in progress. It resumes at a date (`upperSecond`),
@@ -147,16 +154,19 @@ extension ExchangeProvider {
     /// 3. a new listing starts when none has completed yet, when a lapse came
     ///    after the last one started (`ExchangeCatchUpState.lapsedSinceLastListing`),
     ///    or when the walk is complete and was seen unfinished since the last
-    ///    listing started (`ExchangeCatchUpState.walkIncompleteSeen`);
+    ///    listing started (`ExchangeCatchUpState.walkIncompleteSeen`), or because
+    ///    requests failed in the last one (`CatchUpSchedule.repeatDue`);
     /// 4. otherwise nothing: while the folder's change cursor is valid the delta
     ///    follows it, and a lapse is what loses changes.
     nonisolated static func catchUpPlan(
-        state: ExchangeCatchUpState?, trackingGateOpen: Bool, walkComplete: Bool
+        state: ExchangeCatchUpState?, trackingGateOpen: Bool, walkComplete: Bool, now: Date
     ) -> CatchUpPlan {
         if let listing = state?.listing { return .list(listing) }
         guard trackingGateOpen else { return .none }
         if state?.lastCompletedAt == nil || state?.lapsedSinceLastListing == true
-            || (walkComplete && state?.walkIncompleteSeen == true) {
+            || (walkComplete && state?.walkIncompleteSeen == true)
+            || CatchUpSchedule.repeatDue(
+                failedListings: state?.failedListings, lastCompletedAt: state?.lastCompletedAt, now: now) {
             return .list(ExchangeCatchUpState.Listing(lapseCountAtStart: state?.lapseCount))
         }
         return .none
@@ -292,7 +302,7 @@ extension ExchangeProvider {
         if !folder.backfillComplete { newState.walkIncompleteSeen = true }
         let gateOpen = Self.catchUpTrackingGateOpen(folder)
         let plan = Self.catchUpPlan(
-            state: newState, trackingGateOpen: gateOpen, walkComplete: folder.backfillComplete)
+            state: newState, trackingGateOpen: gateOpen, walkComplete: folder.backfillComplete, now: context.clock())
         guard case .list(var listing) = plan else {
             // Nothing to list. An unfinished walk seen is recorded; no request
             // is made.
@@ -340,15 +350,19 @@ extension ExchangeProvider {
                         // The listing covered the folder.
                         newState.lastCompletedAt = context.clock()
                         newState.listedLapseCount = listing.lapseCountAtStart
+                        newState.failedListings = CatchUpSchedule.failedListings(
+                            after: newState.failedListings, requestFailed: listing.requestFailed)
                         var settled = newState
                         settled.listing = nil
                         guard case .list(var next) = Self.catchUpPlan(
-                            state: settled, trackingGateOpen: gateOpen, walkComplete: folder.backfillComplete) else {
+                            state: settled, trackingGateOpen: gateOpen, walkComplete: folder.backfillComplete,
+                            now: context.clock()) else {
                             listingDone = true
                             break rangeLoop
                         }
-                        // A lapse came after this listing started, or the walk
-                        // completed after it started: a new listing starts at once.
+                        // A lapse came after this listing started, the walk
+                        // completed after it started, or a request failed in it: a
+                        // new listing starts at once.
                         Self.start(&next, state: &newState, folder: folder)
                         listing = next
                         continue rangeLoop
@@ -422,6 +436,8 @@ extension ExchangeProvider {
                         switch CatchUpDirectLoad.pageVerdict(load, heldSince: &scan.loadHeldSince) {
                         case .passes:
                             break
+                        case .passedOver:
+                            listing.requestFailed = true
                         case .stopsOnBudget:
                             listing.range = scan
                             throw FolderStop.budget
@@ -534,13 +550,17 @@ extension ExchangeProvider {
     /// cannot be used (`unreadable`) keeps the candidate for a later slice, and
     /// no answer (`unanswered`, a failed batch) stops the folder for the slice;
     /// either way the candidate is held on the page walk's hold clock, and past
-    /// the hold bound the held candidates are let go with their rows kept.
+    /// the hold bound the held candidates are let go with their rows kept; one
+    /// let go with no answer or a server error (5xx) is noted
+    /// (`Listing.requestFailed`), so the folder is listed again and asks about it
+    /// again.
     /// Returns once no candidate is left; throws when the folder must stop.
     private func proveCandidates(
         _ listing: inout ExchangeCatchUpState.Listing, folder: Folder,
         allowance: GraphCatchUpAllowance, result: inout CatchUpFolderResult
     ) async throws(FolderStop) {
         var askedThisSlice = Set<String>()
+        var serverErrorSeen = false
         while true {
             let unasked = listing.pendingCandidates.filter { !askedThisSlice.contains($0) }
             if unasked.isEmpty {
@@ -552,6 +572,7 @@ extension ExchangeProvider {
                 guard Self.candidateHoldExpired(&listing.candidateHeldSince) else { throw .held }
                 listing.pendingCandidates = []
                 listing.candidateHeldSince = nil
+                if serverErrorSeen { listing.requestFailed = true }
                 return
             }
             let width = min(unasked.count, SyncConfig.graphBatchMaxRequests, allowance.requestsLeft)
@@ -571,6 +592,7 @@ extension ExchangeProvider {
                 batch = ExchangeDetailBatch(unanswered: Dictionary(uniqueKeysWithValues: chunk.map { ($0, 0) }))
             }
             askedThisSlice.formUnion(chunk)
+            if !batch.serverErrors.isEmpty { serverErrorSeen = true }
             var settled = Set<String>()
             for detail in batch.details {
                 settled.insert(detail.header.messageId)
@@ -586,6 +608,7 @@ extension ExchangeProvider {
                     let unproved = Set(batch.unanswered.keys).union(batch.unreadable)
                     listing.pendingCandidates.removeAll { unproved.contains($0) }
                     listing.candidateHeldSince = nil
+                    listing.requestFailed = true
                 }
                 throw .held
             }
