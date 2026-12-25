@@ -177,16 +177,16 @@ enum StorageEstimator {
         }
     }
 
-    /// The older-mail walk's storage check, for one walk run (#1437). The walk picks
-    /// no more folders once the space used reaches the storage prune's target,
+    /// The older-mail walk's storage check, for one walk run (#1437). The walk loads
+    /// no more once the space used reaches the storage prune's target,
     /// `SyncConfig.storagePruneTargetPercent` of the limit, so it stops where the
-    /// prune stops. It checks at each folder pick, as the check it replaced did: a
-    /// folder once picked is walked until it is complete or the run's time is up, so
-    /// a run can carry the space used past the target by up to that folder's mail,
-    /// which the next prune then deletes. `start` walks the storage folder once for
-    /// the run; `reached()` re-reads only the page totals. A measure that cannot be
-    /// read counts as reached: the walk loads nothing it cannot check, and its next
-    /// run checks again.
+    /// prune stops. It checks at each folder pick, which on Gmail and Exchange is
+    /// each page, and on IMAP also before each UID range (#1115), so a run can carry
+    /// the space used past the target by the ranges its connections have under way,
+    /// and by the text of the loaded emails, which is downloaded after the walk.
+    /// `start` walks the storage folder once for the run; `reached()` re-reads only
+    /// the page totals. A measure that cannot be read counts as reached: the walk
+    /// loads nothing it cannot check, and its next run checks again.
     ///
     /// *Superseded (#1437):* `isOverBudget()`, a walk of the storage folder against
     /// 100% of the limit before every folder pick, gated both the walk and the prune.

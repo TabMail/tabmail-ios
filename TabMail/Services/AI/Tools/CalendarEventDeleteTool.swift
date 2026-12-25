@@ -225,11 +225,13 @@ struct CalendarEventDeleteTool: AgentTool, Sendable {
         let cut: String?
 
         /// The arguments queued with the delete: the scope as decided here, and for a cut, where
-        /// and in which zone (`deleteCutKey`, `recurrenceIdZoneKey`). An event that does not
+        /// and in which zone (`deleteCutKey`, `recurrenceIdZoneKey`), and the version of the event
+        /// the card shows (`deleteVersionKey`). An event that does not
         /// repeat drops a scope it was given: it is deleted as it is.
         func queuedArguments(_ arguments: [String: JSONValue], deviceZone: TimeZone) -> [String: JSONValue] {
             var queued = arguments
             queued.removeValue(forKey: CalendarToolHelpers.deleteCutKey)
+            queued[CalendarToolHelpers.deleteVersionKey] = cardEvent.storedVersion.map(JSONValue.string)
             if let scope { queued["delete_scope"] = .string(scope) } else { queued.removeValue(forKey: "delete_scope") }
             if let cut {
                 queued[CalendarToolHelpers.deleteCutKey] = .string(cut)

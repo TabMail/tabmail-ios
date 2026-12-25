@@ -13,7 +13,9 @@ import Foundation
 /// back at the new time, a changed occurrence no longer names any occurrence,
 /// and the series loses its last occurrence. Thunderbird moves the same values
 /// when a series' start changes, and leaves an override's own `DTSTART` and
-/// `DTEND` where the user put them; so does this.
+/// `DTEND` where the user put them; so does this. An override that still starts
+/// where the series put it, changed in its title or other details, has no start
+/// of its own: it moves with the series and keeps its length (#618).
 ///
 /// The move is whole days plus the wall-clock difference, measured in the
 /// series' own frame, never an absolute duration: a weekly 10:00 series moved
@@ -109,7 +111,8 @@ extension CalDAVProvider {
 
     /// Move every value RFC 5545 ties to the series' start: the master's
     /// `EXDATE` and `RDATE` values and, when `moveUntil`, its `RRULE`'s
-    /// `UNTIL`, and each override's `RECURRENCE-ID`. When `moveEnd`, the
+    /// `UNTIL`, and each override's `RECURRENCE-ID`, with its `DTSTART` and
+    /// `DTEND` when it still starts there (`startsAtItsPlace`). When `moveEnd`, the
     /// master's `DTEND` moves the same way, so an event whose start moves
     /// keeps its length (in days for an all-day event, on the wall clock for a
     /// timed one); a master with `DURATION` and no `DTEND` has nothing to move.
@@ -137,7 +140,7 @@ extension CalDAVProvider {
 
             let names: Set<String>
             if block.contains(where: { $0.hasPrefix("RECURRENCE-ID") }) {
-                names = ["RECURRENCE-ID"]
+                names = startsAtItsPlace(block, zones: shift.zones) ? ["RECURRENCE-ID", "DTSTART", "DTEND"] : ["RECURRENCE-ID"]
             } else if !handledMaster {
                 // The master is the first VEVENT with no RECURRENCE-ID, as in
                 // every other helper of this merge.
@@ -152,6 +155,17 @@ extension CalDAVProvider {
             output.append(contentsOf: try shiftProperties(named: names, in: block, by: shift))
         }
         return output.joined(separator: "\r\n")
+    }
+
+    /// Whether an override VEVENT starts where its series puts it (its `RECURRENCE-ID`): the same
+    /// value, or the same instant written in another zone.
+    private static func startsAtItsPlace(_ block: [String], zones: CalendarTimeZoneContext) -> Bool {
+        let lines = topLevel(icsUnits(block.joined(separator: "\r\n"))).map(\.text)
+        guard let placeLine = lines.first(where: { ICSProperty($0)?.name == "RECURRENCE-ID" }), let place = ICSProperty(placeLine),
+              let startLine = lines.first(where: { ICSProperty($0)?.name == "DTSTART" }), let start = ICSProperty(startLine) else { return false }
+        if place.value == start.value, place.tzid == start.tzid { return true }
+        guard let from = try? parseICSDateTime(placeLine, zones: zones), let to = try? parseICSDateTime(startLine, zones: zones) else { return false }
+        return from == to
     }
 
     private static func shiftProperties(named names: Set<String>, in block: [String], by shift: SeriesStartShift) throws -> [String] {

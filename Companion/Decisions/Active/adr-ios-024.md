@@ -19,6 +19,20 @@
 > - One of these changes, or a contact edit, that was accepted and could not be made says so on its card
 >   (`failureReason`). A card whose turn was stopped is answered as cancelled and takes no tap after.
 >
+> **Amendment, 2026-12-24: a card never says done when it wasn't.** `contacts_delete` and the five template tools set
+> `failureReason` too when the accepted action was not done. `template_share` sets it only when nothing can have been
+> stored (not signed in, no connection made, or the marketplace refused with a 4xx). After a lost answer or a 5xx it
+> isn't known, and the card says that (`outcome`, `TemplateShareTool.notKnown`). The request is not repeated: the
+> marketplace gives a template that came from another author a new id each time, so a repeat could add a second one.
+> `email_archive` and `email_delete` count what the mail queue answered for each email (`EmailDeleteTool.tell`): there now
+> (queued, or there before: `RoleMoveAdmission.alreadyThereIds`), refused, or not known (`pendingIds`). Unless all are
+> there, the card says how many are what, under "Not archived", "Archived 2 of 3 emails" or "Archive not confirmed"
+> (`ResponseState.heading`). The assistant is told the same: an email that was there before is in `already_there_ids`, not
+> in `failed_ids`, and doesn't make `success` false. An email in the folder whose Undo still waits for the first move to
+> finish goes back to the inbox, so it isn't counted as there: the card says it was not moved. Known limit: an Undo whose
+> write hasn't run yet, or is just running, isn't seen, so a card accepted in that moment still says archived or deleted.
+> The email then goes back to the inbox, and archiving or deleting it again settles it.
+>
 > Where the note below counts thirteen tools, or lists `contacts_add`, `kb_add`, `kb_del` and `change_setting` as asking
 > nothing, this amendment wins.
 >
