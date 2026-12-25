@@ -24,8 +24,17 @@ actor BackfillAIQueue {
     /// The service an action refine runs on; tests give the queue one with a mock backend.
     private let ai: AIService
 
-    init(ai: AIService = .shared) {
+    /// Runs a chat's notes refine; tests give the queue one with a mock backend.
+    private let kbRefiner: KBRefinementService
+
+    /// Who is signed in to TabMail. An entry is made only while somebody is, carries that account, and goes out only for it.
+    private let signedInUser: @Sendable () -> TabMailAuthService.SignedInUser
+
+    init(ai: AIService = .shared, kbRefiner: KBRefinementService = .shared,
+         signedInUser: @escaping @Sendable () -> TabMailAuthService.SignedInUser = { TabMailAuthService.signedInUser() }) {
         self.ai = ai
+        self.kbRefiner = kbRefiner
+        self.signedInUser = signedInUser
     }
 
     // MARK: - State
@@ -34,8 +43,10 @@ actor BackfillAIQueue {
     private var storage = QueueStorage<String>()
 
     /// Per-dedupKey next-attempt time. Filtered during candidate collection.
-    private var backoff: [String: Date] = [:]
+    private(set) var backoff: [String: Date] = [:]
     private var backoffRetryCount: [String: Int] = [:]
+    /// Per-dedupKey count of the waits that used no try (`waitWithoutRetry`); it only makes them longer.
+    private var waits: [String: Int] = [:]
 
     private var debounceTask: Task<Void, Never>?
     private var connectivityWatchTask: Task<Void, Never>?
@@ -57,6 +68,12 @@ actor BackfillAIQueue {
             BackgroundSyncLogger.logBackfillAI("skip actionRefine dedupKey=\(snapshot.dedupKey) reason=demo-sample")
             return
         }
+        guard case .user(let userId) = signedInUser() else {
+            BackgroundSyncLogger.logBackfillAI("skip actionRefine dedupKey=\(snapshot.dedupKey) reason=not-signed-in")
+            return
+        }
+        var snapshot = snapshot
+        snapshot.tabMailUserId = userId
         let now = Int64(Date().timeIntervalSince1970 * 1000)
         do {
             let row = try PendingAIRefinement.make(snapshot, now: now)
@@ -77,6 +94,12 @@ actor BackfillAIQueue {
     /// Enqueue a KB-refine on session-end. UPSERTs on sessionId so repeated
     /// idle-expiries for the same session collapse into one row.
     func enqueueKBRefine(_ snapshot: KBRefineSnapshot) async {
+        guard case .user(let userId) = signedInUser() else {
+            BackgroundSyncLogger.logBackfillAI("skip kbRefine dedupKey=\(snapshot.dedupKey) reason=not-signed-in")
+            return
+        }
+        var snapshot = snapshot
+        snapshot.tabMailUserId = userId
         let now = Int64(Date().timeIntervalSince1970 * 1000)
         do {
             let row = try PendingAIRefinement.make(snapshot, now: now)
@@ -141,6 +164,12 @@ actor BackfillAIQueue {
         if storage.pendingCount > 0 { scheduleDispatch() }
     }
 
+    /// Sign-out: every waiting entry is taken up again at once, whatever its back-off, and `processOne` drops it.
+    func dropAfterSignOut() async {
+        cancelAllInFlight()
+        await repopulateFromDatabase()
+    }
+
     /// Foreground-return: wipe in-memory state. GRDB rows are preserved —
     /// the next `repopulateFromDatabase` re-loads them.
     func cancelAllInFlight() {
@@ -148,6 +177,7 @@ actor BackfillAIQueue {
         storage.cancelAllInFlight()
         backoff.removeAll()
         backoffRetryCount.removeAll()
+        waits.removeAll()
         debounceTask?.cancel()
         debounceTask = nil
         connectivityWatchTask?.cancel()
@@ -157,12 +187,14 @@ actor BackfillAIQueue {
         }
     }
 
-    /// BGProcessing / tests: wait until truly idle (queue empty + no batch running).
+    /// BGProcessing / tests: wait until nothing is left to do now: no batch runs, and every entry still queued waits for
+    /// its next attempt. The background job's older mail comes after this, so an entry that can't go out must not hold it.
     func awaitDrain() async {
         let t0 = CFAbsoluteTimeGetCurrent()
         var lastHeartbeat = t0
         while true {
-            if storage.isEmpty && activeBatchCount == 0 { break }
+            let waiting = backoff.values.count { $0 > Date() }
+            if storage.count <= waiting && activeBatchCount == 0 { break }
             if Task.isCancelled { break }
             try? await Task.sleep(for: .milliseconds(200))
             let now = CFAbsoluteTimeGetCurrent()
@@ -225,8 +257,8 @@ actor BackfillAIQueue {
             return
         }
 
-        // Network gate.
-        guard NetworkMonitor.checkConnected() else {
+        // Network gate. Signed out, the entries are only dropped, which needs none.
+        guard NetworkMonitor.checkConnected() || signedInUser() == .nobody else {
             if !storage.isEmpty { scheduleDispatchOnReconnect() }
             return
         }
@@ -324,20 +356,25 @@ actor BackfillAIQueue {
                 shouldRetry: false,
                 maxRetries: SyncConfig.maxQueueRetries
             )
-            backoff.removeValue(forKey: dedupKey)
-            backoffRetryCount.removeValue(forKey: dedupKey)
+            forgetWaiting(dedupKey)
             BackgroundSyncLogger.logBackfillAI("skip dedupKey=\(dedupKey) reason=row-missing")
             return
         }
 
         guard let jobType = BackfillAIJobType(rawValue: row.jobType) else {
-            BackgroundSyncLogger.logBackfillAI("drop dedupKey=\(dedupKey) reason=unknown-jobType=\(row.jobType)")
-            await deleteRow(dedupKey: dedupKey)
-            _ = storage.batchItemCompleted(
-                dedupKey,
-                shouldRetry: false,
-                maxRetries: SyncConfig.maxQueueRetries
-            )
+            await drop(dedupKey, reason: "unknown-jobType=\(row.jobType)")
+            return
+        }
+
+        // An entry goes out only for the TabMail account that made it. Signed out, under another account, or with no
+        // account in it (made before it was kept), it is dropped.
+        let user = signedInUser()
+        guard user != .unknown else {
+            waitWithoutRetry(dedupKey, reason: "sign-in unreadable")
+            return
+        }
+        guard let owner = row.tabMailUserId, user == .user(owner) else {
+            await drop(dedupKey, reason: user == .nobody ? "signed-out" : "not-this-account")
             return
         }
 
@@ -345,18 +382,13 @@ actor BackfillAIQueue {
         do {
             try await dispatch(row, jobType: jobType)
         } catch {
-            // Decode error is permanent — drop.
-            BackgroundSyncLogger.logBackfillAI("drop dedupKey=\(dedupKey) reason=decode-error error=\(error)")
-            await deleteRow(dedupKey: dedupKey)
-            _ = storage.batchItemCompleted(
-                dedupKey,
-                shouldRetry: false,
-                maxRetries: SyncConfig.maxQueueRetries
-            )
+            // The request failed, or its answer was cut off: the entry stays and is tried again, within the limits. An
+            // entry that can't be read ends the same way.
+            await handleTransient(dedupKey: dedupKey, error: error)
             return
         }
 
-        // Success path. The existing refinement functions handle their own
+        // Success path. The refinement functions handle their own
         // skip/conflict/merge cases internally and log. We treat any normal
         // return as "done"; delete the row.
         await deleteRow(dedupKey: dedupKey)
@@ -365,27 +397,56 @@ actor BackfillAIQueue {
             shouldRetry: false,
             maxRetries: SyncConfig.maxQueueRetries
         )
-        backoff.removeValue(forKey: dedupKey)
-        backoffRetryCount.removeValue(forKey: dedupKey)
+        forgetWaiting(dedupKey)
         let ms = Int((CFAbsoluteTimeGetCurrent() - t0) * 1000)
         BackgroundSyncLogger.logBackfillAI("success dedupKey=\(dedupKey) latencyMs=\(ms)")
     }
 
+    /// Deletes an entry that will never go out.
+    private func drop(_ dedupKey: String, reason: String) async {
+        BackgroundSyncLogger.logBackfillAI("drop dedupKey=\(dedupKey) reason=\(reason)")
+        await deleteRow(dedupKey: dedupKey)
+        _ = storage.batchItemCompleted(dedupKey, shouldRetry: false, maxRetries: SyncConfig.maxQueueRetries)
+        forgetWaiting(dedupKey)
+    }
+
+    private func forgetWaiting(_ dedupKey: String) {
+        backoff.removeValue(forKey: dedupKey)
+        backoffRetryCount.removeValue(forKey: dedupKey)
+        waits.removeValue(forKey: dedupKey)
+    }
+
+    /// The wait before attempt `n`: it doubles, up to the cap.
+    private static func delay(_ n: Int) -> TimeInterval {
+        min(SyncConfig.backfillAIBackoffInitial * pow(2.0, Double(n)), SyncConfig.backfillAIBackoffCap)
+    }
+
+    /// Leaves an entry waiting for a condition that is not its own failure, so no try is used.
+    private func waitWithoutRetry(_ dedupKey: String, reason: String) {
+        BackgroundSyncLogger.logBackfillAI("wait dedupKey=\(dedupKey) reason=\(reason)")
+        let n = waits[dedupKey] ?? 0
+        waits[dedupKey] = n + 1
+        backoff[dedupKey] = Date().addingTimeInterval(Self.delay(n))
+        storage.releaseInFlightOnly(dedupKey)
+    }
+
     private func handleTransient(dedupKey: String, error: Error) async {
+        // `notConnectedToInternet` is also what a request ends with when its sign-in can't be renewed now
+        // (`BackendClient.refuseWithoutSignIn`).
+        guard NetworkMonitor.checkConnected(), (error as? URLError)?.code != .notConnectedToInternet else {
+            waitWithoutRetry(dedupKey, reason: "no connection or no token now")
+            return
+        }
         let prior = backoffRetryCount[dedupKey] ?? 0
         let next = prior + 1
         if next > SyncConfig.maxQueueRetries {
             BackgroundSyncLogger.logBackfillAI("drop dedupKey=\(dedupKey) reason=retries-exhausted (\(next))")
             await deleteRow(dedupKey: dedupKey)
             storage.removeFromQueue(dedupKey)
-            backoff.removeValue(forKey: dedupKey)
-            backoffRetryCount.removeValue(forKey: dedupKey)
+            forgetWaiting(dedupKey)
             return
         }
-        let delay = min(
-            SyncConfig.backfillAIBackoffInitial * pow(2.0, Double(next)),
-            SyncConfig.backfillAIBackoffCap
-        )
+        let delay = Self.delay(next)
         backoffRetryCount[dedupKey] = next
         backoff[dedupKey] = Date().addingTimeInterval(delay)
         _ = storage.batchItemCompleted(
@@ -413,22 +474,22 @@ actor BackfillAIQueue {
         }
     }
 
-    // MARK: - Dispatchers (call existing refinement functions unchanged)
+    // MARK: - Dispatchers
 
     /// Runs `row`'s job.
-    /// Throws when the row's payload does not decode (permanent: the caller drops the row).
+    /// Throws when its request failed or the row's payload does not decode; the caller tries again, within the limits.
     func dispatch(_ row: PendingAIRefinement, jobType: BackfillAIJobType) async throws {
         switch jobType {
         case .actionRefine:
             let snap = try row.decodeActionRefine()
-            await dispatchActionRefine(snap)
+            try await dispatchActionRefine(snap)
         case .kbRefine:
             let snap = try row.decodeKBRefine()
-            await dispatchKBRefine(snap)
+            try await kbRefiner.refineKB(sessionTurns: snap.toChatTurns())
         }
     }
 
-    func dispatchActionRefine(_ s: ActionRefineSnapshot) async {
+    func dispatchActionRefine(_ s: ActionRefineSnapshot) async throws {
         // DS-AI step 1: the rules read in one brief hold of the prompt store. Skipped while their upgrade is
         // unsaved (DS-UNSAVED-UPGRADE) or while busy: the refine is expendable. The queue only orders the AI
         // calls and holds nothing of the store (DS-REFINE-QUEUE).
@@ -442,7 +503,7 @@ actor BackfillAIQueue {
         if let key = s.contentKey {
             emailBody = try? await SearchIndex.shared.bodyText(contentKey: ContentKey(rawValue: key))
         }
-        await ai.autoUpdateUserPromptOnTag(
+        try await ai.autoUpdateUserPromptOnTag(
             subject: s.subject,
             from: s.from,
             summaryBlurb: s.summaryBlurb,
@@ -453,10 +514,6 @@ actor BackfillAIQueue {
             actionCapture: actionCapture,
             emailBody: emailBody
         )
-    }
-
-    private func dispatchKBRefine(_ s: KBRefineSnapshot) async {
-        await KBRefinementService.shared.refineKB(sessionTurns: s.toChatTurns())
     }
 
     // MARK: - Drain-time safety net

@@ -174,14 +174,14 @@ struct PrivacySingleShotCallerTests {
         let http = Self.echoing { _ in ["refined_kb": "- Door code [CODE_zz9zzq4r7t]"] }
         defer { http.close() }
         let before = store.rawKB
-        await withAIOn {
+        try await withAIOn {
             let service = KBRefinementService(backendClient: BackendClient(llmSession: http.session, isAIOff: { false }))
             func turn(_ role: String) -> ChatTurn {
                 ChatTurn(id: ChatTurn.generateId(), timestamp: Date().timeIntervalSince1970 * 1000, role: role,
                          content: Shot.codeText, userMessage: role == "user" ? Shot.codeText : nil, type: "normal", chars: 4,
                          renderedContent: nil, sessionId: nil, remindersSnapshot: nil, emailContextJSON: nil, thinkingContent: nil, privacyValues: role == "user" ? nil : "[]")
             }
-            await service.refineKB(sessionTurns: [turn("user"), turn("assistant"), turn("user"), turn("assistant"), turn("user"), turn("assistant")])
+            try await service.refineKB(sessionTurns: [turn("user"), turn("assistant"), turn("user"), turn("assistant"), turn("user"), turn("assistant")])
         }
         #expect(http.recordedCalls().count == 1)
         #expect(!Self.sentText(http).contains(Shot.code), "the code leaves in the clear")
@@ -244,6 +244,8 @@ struct PrivacySingleShotCallerTests {
         let restore = AITestSetting.save()
         defer { restore() }
         AITestSetting.set(aiOff: true)
+        SignedInUserForTesting.set(.user("user-a"))
+        defer { SignedInUserForTesting.set(nil) }
         await AccountManager.shared.applyManualTag(email, tag: .delete)
         for _ in 0..<400 where !queued.withLock({ $0.contains { $0.messageStableId == email.stableId } }) {
             try await Task.sleep(for: .milliseconds(5))
@@ -342,9 +344,9 @@ struct PrivacySingleShotCallerTests {
         let before = store.rawKB
         let http = Self.echoing { p in ["refined_kb": before + "\n- \(tag) door code \(p)\n"] }
         defer { http.close() }
-        await withAIOn {
+        try await withAIOn {
             let service = KBRefinementService(backendClient: BackendClient(llmSession: http.session, isAIOff: { false }))
-            await service.refineKB(sessionTurns: drained)
+            try await service.refineKB(sessionTurns: drained)
         }
         #expect(http.recordedCalls().count == 1)
         let sent = Self.sentText(http)

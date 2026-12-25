@@ -37,6 +37,20 @@ final class ChatPillState {
     @ObservationIgnored
     var aiService: AIService = .shared
 
+    /// When this process last saw a TabMail sign-out.
+    @ObservationIgnored
+    private var signedOutAt: Date?
+
+    /// The chats stay, but what they held is not learned from any more: it belongs to the account that left.
+    func noteSignedOut(at date: Date = Date()) { signedOutAt = date }
+
+    /// The part of a chat the AI may still learn from: from the first question asked after the last sign-out.
+    func turnsToLearnFrom(_ turns: [ChatTurn]) -> [ChatTurn] {
+        guard let signedOutAt else { return turns }
+        let cut = signedOutAt.timeIntervalSince1970 * 1000
+        return Array(turns.drop { $0.role != "user" || $0.timestamp < cut })
+    }
+
     func session(for key: String) -> Session {
         if let existing = sessions[key] { return existing }
         let new = Session(storesTurns: !ChatNewEmailField.isSessionKey(key))

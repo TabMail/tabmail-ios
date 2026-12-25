@@ -664,7 +664,7 @@ struct DynamicIslandChat: View {
                     // `KBRefinementService.buildChatHistory` which reads `userMessage`
                     // for user turns and `content` for assistant turns). For user turns,
                     // raw `content` is the template name "chat_converse" (not human text).
-                    let expiringTurns = sessionTurns
+                    let expiringTurns = ChatPillState.shared.turnsToLearnFrom(sessionTurns)
                     let expiringSid = currentSessionId
                     // Demo sessions never refine the user's KB — a demo chat
                     // feeding kb refinement would pollute the real KB (and the

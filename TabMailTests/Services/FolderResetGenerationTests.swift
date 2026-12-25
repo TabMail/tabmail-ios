@@ -525,6 +525,8 @@ struct FolderResetGenerationTests {
     func queuedTagAcrossAResetNeverTagsTheReplacement(stampedBeforeReset: Bool, tagWriteFails: Bool) async throws {
         let failure = tagWriteFails ? OneShotWriteFailure() : nil
         let env = try makeEnv(accountId: "frg-tag-\(stampedBeforeReset)-\(tagWriteFails)", writeFailure: failure)
+        SignedInUserForTesting.set(.user("user-a"))
+        defer { SignedInUserForTesting.set(nil) }
         clearOverlay()
         let preResetStamp = FolderResetGeneration.current()
         try await runReset(env)

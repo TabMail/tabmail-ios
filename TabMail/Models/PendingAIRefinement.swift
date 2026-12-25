@@ -42,6 +42,8 @@ struct ActionRefineSnapshot: Codable, Sendable {
     /// The email's `privacyValues` at the gesture: the entries for the tokens its stored summary holds. The drain
     /// sends the summary with them, so the tokens are carried. Nil in a snapshot queued before it was kept.
     var privacyValues: String? = nil
+    /// The TabMail account signed in at the gesture, set by `BackfillAIQueue`: the entry goes out only for it.
+    var tabMailUserId: String? = nil
 
     /// Dedup key for the `pendingAIRefinement` PK.
     /// Collapses re-teaches of the same (message, tag) into one row via UPSERT.
@@ -93,6 +95,8 @@ struct KBRefineSnapshot: Codable, Sendable {
     let sessionId: String
     let enqueuedAt: Int64        // unix millis
     let turns: [Turn]
+    /// The TabMail account signed in at the session's end, set by `BackfillAIQueue`: the entry goes out only for it.
+    var tabMailUserId: String? = nil
 
     struct Turn: Codable, Sendable {
         let role: String         // "user" | "assistant"
@@ -215,6 +219,12 @@ struct PendingAIRefinement: Codable, FetchableRecord, PersistableRecord, Sendabl
     }
 
     // MARK: - Decode
+
+    /// The TabMail account that made this entry. Nil in one stored before the account was kept.
+    var tabMailUserId: String? {
+        struct Owner: Decodable { let tabMailUserId: String? }
+        return (try? JSONDecoder().decode(Owner.self, from: Data(payloadJSON.utf8)))?.tabMailUserId
+    }
 
     /// Decode the payload back to an `ActionRefineSnapshot`. Throws on malformed JSON.
     func decodeActionRefine() throws -> ActionRefineSnapshot {

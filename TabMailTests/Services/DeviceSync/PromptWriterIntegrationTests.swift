@@ -55,7 +55,7 @@ struct PromptWriterIntegrationTests {
     }
 
     private func refine(_ service: AIService, _ capture: PromptCapture) async {
-        await service.autoUpdateUserPromptOnTag(subject: "Quarterly planning", from: "Sender", summaryBlurb: "Planning notes.",
+        try? await service.autoUpdateUserPromptOnTag(subject: "Quarterly planning", from: "Sender", summaryBlurb: "Planning notes.",
                                                 summaryTodos: nil, summaryValues: .empty, originalAction: "archive", userManualTag: "delete",
                                                 actionCapture: capture, emailBody: nil)
     }
@@ -149,7 +149,7 @@ struct PromptWriterIntegrationTests {
                          content: "text", userMessage: role == "user" ? "text" : nil, type: "normal", chars: 4,
                          renderedContent: nil, sessionId: nil, remindersSnapshot: nil, emailContextJSON: nil, thinkingContent: nil, privacyValues: role == "user" ? nil : "[]")
             }
-            await service.refineKB(sessionTurns: [turn("user"), turn("assistant"), turn("user"), turn("assistant"), turn("user"), turn("assistant")])
+            try? await service.refineKB(sessionTurns: [turn("user"), turn("assistant"), turn("user"), turn("assistant"), turn("user"), turn("assistant")])
             #expect(persisted(.kb).contains("\(tag) refined fact"))
             #expect(store.shown(.knowledgeBase).contains { $0.text.contains(tag) })
             await PromptStoreTestCleanup.remove(tag: tag, from: store)

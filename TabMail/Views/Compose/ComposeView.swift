@@ -2544,6 +2544,11 @@ struct ComposeView: View {
     /// In a reply only to the people chosen (`onlyToChosen`) the new reply is written for the
     /// card's people and stored nowhere (`recomputedReplyForChosen`).
     private func recomputeReply() {
+        // Signed out, nothing is asked: the chat panel opens, whose bar says to sign in.
+        guard !ChatPillState.shared.aiService.isSignedOut else {
+            withAnimation(.spring(response: 0.45, dampingFraction: 0.82)) { chatExpanded = true }
+            return
+        }
         guard let reply = aiReplyEmail, let account = resolvedAccount, agentSendFence.beginAgent() else { return }
         isRecomputing = true
 
