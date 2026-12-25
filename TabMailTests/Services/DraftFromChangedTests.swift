@@ -443,6 +443,46 @@ struct DraftFromChangedTests {
         try await expectRemoval(f, ofCopy: 1)
     }
 
+    /// Both ways into the queued draft removal, one after the other: the move takes the first account's
+    /// copy, the Delete the second account's when there is one.
+    @Test("A draft moved to another account, sent from there and deleted from the chat after the send failed: each server copy is removed once",
+          arguments: Kind.allCases, [false, true])
+    func movedThenDeletedUnsent(_ kind: Kind, uploadedAgain: Bool) async throws {
+        let f = try await makeFixture(kind)
+        defer { finish(f) }
+        let draftId = "draft-\(UUID().uuidString)", cursor = newCursor()
+        try await uploadedDraft(f, draftId: draftId, cursor: cursor)
+        try await write(f.pool, draftId, from: f.second, body: "Second words", cursor: cursor)
+        if uploadedAgain {
+            let mock = MockEmailProvider(saveDraftResult: .created(kind.created(2)))
+            try #require(try await upload(f, draftId, account: f.second, to: mock) == .completed)
+        }
+        let before = try await row(f, draftId)
+        #expect((before.serverDraftId != nil) == uploadedAgain, "control: whether the second account's server has a copy")
+        let replaced = ComposeDraftGuards.serverCopyReplacedBySend(before, sendingAccountId: f.second)
+        let queuedSend = try await AccountManager.persistQueuedSend(
+            draft: DraftMessage(to: ["recipient@example.com"], subject: "Quarterly plan", body: "Second words"),
+            accountId: f.second, replyToHeaderId: nil, isForward: false,
+            serverDraftId: replaced?.serverDraftId, draftUidValidity: replaced?.serverDraftUidValidity,
+            draftServerFolderPath: replaced?.serverDraftFolderPath,
+            draftId: draftId, instanceEpoch: cursor.newEpoch)
+
+        let deleted = try await f.pool.write { db in
+            try db.execute(sql: "UPDATE outboxMessage SET status = 'failed' WHERE id = ?", arguments: [queuedSend.outboxId])
+            return try AccountManager.deleteHeldOutboxRowAndDraft(
+                db: db, messageId: queuedSend.outboxId, draftKinds: [f.second: kind.runtimeKind]).cancel.deleted
+        }
+
+        #expect(deleted)
+        #expect(try await f.pool.read { db in try Draft.fetchCount(db) + OutboxMessage.fetchCount(db) } == 0)
+        // Gmail names a draft it deletes by the draft's own id, and the copy a move left by its message's.
+        let second = kind == .gmail ? "resource-2" : kind.copyId(2)
+        let removals = try await queued(f, .deleteDraft)
+        let removed = Set(removals.map { "\($0.accountId) \($0.messageIds)" })
+        #expect(removals.count == (uploadedAgain ? 2 : 1), "each copy once")
+        #expect(removed == Set(["\(f.first) \([kind.copyId(1)])"] + (uploadedAgain ? ["\(f.second) \([second])"] : [])))
+    }
+
     @Test("Send works from an account without a Drafts folder: the email is in the Outbox, and the first account's copy goes")
     func sentFromAnAccountWithoutADraftsFolder() async throws {
         let f = try await makeFixture(.imap, secondHasDrafts: false)

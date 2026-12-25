@@ -945,8 +945,8 @@ same AI result, kept as long as the email itself is shown.
    not one of the chat's emails yet, shows as
    the user's bubble at the bottom (`ChatUnsentReply.fetch`, one `ValueObservation` per open chat
    keyed by the chat's Message-ID set, `ChatUnsentReply.changes`): "Not sent" with the red mark,
-   Retry and Delete when the row has failed (the Outbox's own `retryOutboxMessage` and
-   `discardOutboxMessageConfirmed`), "Sending" otherwise. Its text is the summary made at Send (the
+   Retry and Delete when the row has failed (`retryOutboxMessage` and
+   `deleteUnsentMessage`), "Sending" otherwise. Its text is the summary made at Send (the
    AI cache under the row's `sentMessageId` in its Sent folder), "Summarizing" until then. Once the
    provider takes the email the send stamps `sentAt`, then writes the optimistic Sent copy
    (`insertOptimisticSentHeader`) under the row's Message-ID, then may delete the row once the
