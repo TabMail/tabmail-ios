@@ -153,10 +153,17 @@ struct CalendarEventUnderWayTests {
     @Test("all-day events lead the day, then those under way, then by the clock", arguments: Tool.allCases, zones)
     func order(tool: Tool, zone: String) async throws {
         let c = try Clock(zone)
-        let output = try await answer(tool, c, [
-            try c.timed("late", 0, 18, 0, 19), try c.timed("under-way", -2, 23, 1, 9), try c.timed("early", 0, 8, 0, 9), try c.allDay("a", -2, 0),
-        ])
-        #expect(rows(output).dropFirst().map { $0.components(separatedBy: "Trip ").last } == ["a", "under-way", "early", "late"], "\(output)")
+        let events = [
+            try c.timed("late", 0, 18, 0, 19), try c.timed("under-way", -2, 23, 1, 9), try c.timed("early", 0, 8, 0, 9),
+            try c.allDay("today", 0, 0), try c.allDay("a", -2, 0),
+        ]
+        let expected = ["a", "today", "under-way", "early", "late"]
+        let output = try await answer(tool, c, events)
+        #expect(rows(output).dropFirst().map { $0.components(separatedBy: "Trip ").last } == expected, "\(output)")
+        // The fetch hands its events over by their start; the listing puts them in order whatever order it gets.
+        let listed = CalendarToolHelpers.formatGroupedSummary(
+            events.map { (event: $0, accountId: "a", calendarId: "c", accessRole: nil) }, timeZone: c.zone, from: try c.at(0))
+        #expect(rows(listed).dropFirst().map { $0.components(separatedBy: "Trip ").last } == expected, "\(listed)")
     }
 
     @Test("a range that starts at a time of day places events by its day", arguments: Tool.allCases, zones)
