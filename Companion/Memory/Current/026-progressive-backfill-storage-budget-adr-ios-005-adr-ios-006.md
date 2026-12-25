@@ -7,6 +7,8 @@
 > the call's deadline (#1007) is outdated. Detail and the known gap:
 > ADR-IOS-006's current note of 2026-12-24. Tests: `BackfillStopInsideFolderTests`.
 
+> **Current note (2026-12-24, #2121, #1112):** the prune takes the oldest batch over ALL folders and accounts (`SyncEngine.pruneOldestFirst`, by the middle date of each folder's next 50 rows), inside a folder still in its sync order, and every folder keeps at least its newest 50 rows (50 to 99, a batch is taken only when the floor stays whole). Detail: ADR-IOS-006's current note of 2026-12-24. Tests: `StoragePruneOrderTests`.
+
 > **Note (2026-11-20, #1064).** The "Power-aware backfill" entry below says the gates hold back the walk
 > only. Since #1064 the same gates also hold older-mail body downloads (`BackfillBodyQueue`); new mail
 > (`ActiveBodyQueue`), opened messages and scans are not held. In the background processing job the walk

@@ -70,11 +70,11 @@ extension SyncEngine {
 
     /// One body-pass page: the next `limit` rows of a folder after the cursor, in
     /// the prune order with ties in `rowid` order, as a seek on the order's index
-    /// (#1402). Arguments: `pruneArguments`.
+    /// (#1402), with their dates (`pruneBatchDate`). Arguments: `pruneArguments`.
     nonisolated static func prunePageSQL(_ mode: StaleWindowMode, afterCursor: Bool) -> String {
         let key = pruneKeySQL(mode)
         return """
-            SELECT rowid AS pruneRowId, id, \(key) AS pruneKey FROM messageHeader
+            SELECT rowid AS pruneRowId, id, date, \(key) AS pruneKey FROM messageHeader
             WHERE folderId = ?\(pruneCursorPredicate(mode, afterCursor: afterCursor))
             ORDER BY \(key), rowid LIMIT ?
             """
@@ -117,75 +117,222 @@ extension SyncEngine {
         return counted > floor
     }
 
-    /// One folder's body pass: deletes the cached bodies of its rows oldest first
-    /// in the prune order, a page of `chunkSize` rows at a time, while more than
-    /// `floor` rows lie after the last page (`pruneRowsBeyondFloor`) and, asked
-    /// after that, `aboveTarget()` holds. Returns how many bodies it deleted.
-    /// After each page's write, outside it, it calls `afterEachBatch` (the run's
-    /// checkpoint, `runPruneIfOverBudget`'s).
+    /// A folder the storage prune still takes batches from.
+    struct PruneFolder: Sendable {
+        let id: String
+        let mode: StaleWindowMode
+        /// Where the body pass reached in it. The header pass deletes the rows it
+        /// reads, so its next batch is always the folder's first and it has none.
+        var cursor: PruneCursor?
+        /// The date of its next batch (`pruneBatchDate`) when it was last looked at;
+        /// until then the distant past, so every folder is looked at before anything
+        /// is deleted.
+        var nextDate = Date.distantPast
+    }
+
+    /// The date a batch is judged by against the other folders' batches: the middle
+    /// one of its rows' dates. An email's date is its sender's word, so one dated
+    /// years ahead or back must not decide for the batch: judged by its newest date, a
+    /// folder with such an email among its oldest would keep all the rest.
+    nonisolated static func pruneBatchDate(_ dates: [Date]) -> Date? {
+        dates.isEmpty ? nil : dates.sorted()[dates.count / 2]
+    }
+
+    /// The storage prune's order across folders and accounts (#2121): the next batch
+    /// deleted is the one with the oldest date of every folder's next batch, one batch
+    /// at a time, while `aboveTarget()` holds and a folder has a batch left. Inside a
+    /// folder the order is its account's own (`pruneOrderSQL`), so which rows a folder
+    /// loses, and an IMAP folder's cutoff (`CatchUpPruneCutoff`), do not depend on dates.
+    ///
+    /// `next` reads a folder's next batch and its date, nil when the folder is at its
+    /// floor or the read fails; `delete` deletes it, false when the folder is done for
+    /// this run. A batch is deleted right after it was read: a folder whose batch turns
+    /// out newer than another folder's last known one only has its date noted, and is
+    /// read again when its turn comes.
+    ///
+    /// *Superseded (#2121):* each pass emptied one folder down to its floor before it
+    /// went on to the next, in the order the folders were read, so recent mail of one
+    /// folder went while another kept its oldest.
+    nonisolated static func pruneOldestFirst<Batch>(
+        _ folders: [PruneFolder], aboveTarget: () async -> Bool,
+        next: (PruneFolder) -> (batch: Batch, date: Date)?,
+        delete: (inout PruneFolder, Batch) async -> Bool
+    ) async {
+        var folders = folders
+        while let index = folders.indices.min(by: { folders[$0].nextDate < folders[$1].nextDate }),
+              await aboveTarget() {
+            guard let (batch, date) = next(folders[index]) else {
+                folders.remove(at: index)
+                continue
+            }
+            folders[index].nextDate = date
+            guard folders.allSatisfy({ $0.nextDate >= date }) else { continue }
+            if await !delete(&folders[index], batch) { folders.remove(at: index) }
+        }
+    }
+
+    /// The body pass: deletes the cached bodies of the folders' rows, oldest first
+    /// across the folders (`pruneOldestFirst`), a page of `chunkSize` rows at a time.
+    /// Returns how many bodies it deleted. After each page's write, outside it, it
+    /// calls `afterEachBatch` (the run's checkpoint, `runPruneIfOverBudget`'s).
     /// `aboveTarget` is the pass's storage check (`runPruneIfOverBudget`); a test
-    /// passes its own to stop after a given number of pages. Until #1437 it was
-    /// `StorageEstimator.isOverBudget`, the size of the files in Application
-    /// Support, which a delete never shrinks.
+    /// passes its own to stop after a given number of pages.
     ///
-    /// A page is the next `chunkSize` rows after a cursor (`prunePageSQL`), a seek
-    /// on the order's index, so it costs the same wherever it lies in the folder,
-    /// and a pass reads each row once (#1402). Until #1402 the page was
-    /// `LIMIT chunkSize OFFSET n` after a full count of the folder: each page
-    /// stepped over every row before it, so a folder of n rows read about
-    /// n² / (2 · chunkSize) index entries. In a folder no other writer changes during
-    /// the pass, the pages, their order and the stops are the same: the rows after
-    /// the cursor are the folder's count less the offset, so "more than `floor` of
-    /// them" is exactly the former `offset < count - floor`, and rows that share a
-    /// key come in `rowid` order, as the index returned them. When sync writes the
-    /// folder meanwhile, the check counts the rows after the cursor as they are then,
-    /// where the former walk kept its start-of-pass count and offset: a row deleted
-    /// before the cursor no longer makes the walk skip rows or run into the floor, a
-    /// row deleted after it stops the pass earlier, a row inserted before it is no
-    /// longer re-read, and a row inserted after it can let the pass prune up to that
-    /// many more older bodies, rounded to pages, each outside the floor when checked.
-    /// A row deleted between a check and its page can still put that page inside the
-    /// floor, as the last page may be; the former walk had the whole pass for that.
-    /// As before, the last page is a whole page even when fewer rows are left above
-    /// the floor, so it can delete the bodies of rows inside the floor.
+    /// A page is the next `chunkSize` rows after the folder's cursor (`prunePageSQL`),
+    /// a seek on the order's index, so it costs the same wherever it lies in the folder
+    /// (#1402). It is taken only while `floor` rows lie after it, asked in the same
+    /// read (`pruneRowsBeyondFloor`), so a page never reaches into the folder's newest
+    /// `floor` rows (#1112). A row inserted after the cursor during the pass can let it
+    /// prune older bodies than the folder had room for at the start, each outside the
+    /// floor when read.
     ///
-    /// A read that fails ends the folder's pass, as a failed count or page did.
-    nonisolated static func pruneFolderBodies(
-        dbPool: PrioritizedDatabase, folderId: String, mode: StaleWindowMode,
+    /// *Superseded (#1112):* a page was taken while more than `floor` rows lay after the
+    /// last one, so the last page could delete the bodies of rows inside the floor.
+    ///
+    /// A read that fails ends the folder's pass.
+    nonisolated static func pruneBodies(
+        dbPool: PrioritizedDatabase, folders: [PruneFolder],
         floor: Int, chunkSize: Int, aboveTarget: () async -> Bool,
         afterEachBatch: () async -> Void
     ) async -> Int {
         var removed = 0
-        var cursor: PruneCursor?
-        while (try? passThroughRead(dbPool, { db in
-            try pruneRowsBeyondFloor(db, folderId: folderId, mode: mode, after: cursor, floor: floor)
-        })) ?? false, await aboveTarget() {
-            let page: [(id: String, cursor: PruneCursor)] = (try? passThroughRead(dbPool) { db in
-                try Row.fetchAll(
-                    db, sql: prunePageSQL(mode, afterCursor: cursor != nil),
-                    arguments: pruneArguments(mode, folderId: folderId, cursor: cursor, limit: chunkSize)
-                ).map { row -> (id: String, cursor: PruneCursor) in
-                    let key: DatabaseValue = row["pruneKey"]
-                    let rowId: Int64 = row["pruneRowId"]
-                    return (id: row["id"], cursor: PruneCursor(key: key, rowId: rowId))
-                }
-            }) ?? []
-            guard let last = page.last else { break }
-            let headerIds = page.map(\.id)
+        await pruneOldestFirst(folders, aboveTarget: aboveTarget, next: { folder -> (batch: (ids: [String], last: PruneCursor), date: Date)? in
+            try? passThroughRead(dbPool) { db in
+                guard try pruneRowsBeyondFloor(
+                    db, folderId: folder.id, mode: folder.mode, after: folder.cursor, floor: floor + chunkSize - 1)
+                else { return nil }
+                let page = try Row.fetchAll(
+                    db, sql: prunePageSQL(folder.mode, afterCursor: folder.cursor != nil),
+                    arguments: pruneArguments(folder.mode, folderId: folder.id, cursor: folder.cursor, limit: chunkSize))
+                guard let last = page.last,
+                      let date = pruneBatchDate(try page.map { try $0.decode(Date.self, forColumn: "date") }) else { return nil }
+                return ((ids: page.map { $0["id"] }, last: PruneCursor(key: last["pruneKey"], rowId: last["pruneRowId"])), date)
+            }
+        }, delete: { folder, page in
             let deleted = (try? passThroughWrite(dbPool) { db in
-                try MessageBody.filter(headerIds.contains(Column("id"))).deleteAll(db)
+                try MessageBody.filter(page.ids.contains(Column("id"))).deleteAll(db)
             }) ?? 0
             removed += deleted
-            cursor = last.cursor
+            folder.cursor = page.last
             await afterEachBatch()
-        }
+            return true
+        })
         return removed
     }
 
+    /// The header pass: deletes the folders' rows, oldest first across the folders
+    /// (`pruneOldestFirst`), a batch of `chunkSize` at a time. Returns how many it
+    /// deleted. A batch is taken only while the folder keeps `floor` rows after it, so
+    /// a folder ends with `floor` to `floor + chunkSize - 1` rows, never fewer than
+    /// `floor` (#1112; until then the last batch could cut it below). A read or a write
+    /// that fails ends the folder's pass. After each batch's write and its release,
+    /// outside both, it calls `afterEachBatch`.
+    nonisolated static func pruneHeaders(
+        dbPool: PrioritizedDatabase, folders: [PruneFolder],
+        floor: Int, chunkSize: Int, aboveTarget: () async -> Bool,
+        afterEachBatch: () async -> Void
+    ) async -> Int {
+        var removed = 0
+        await pruneOldestFirst(folders, aboveTarget: aboveTarget, next: { folder -> (batch: [MessageHeader], date: Date)? in
+            try? passThroughRead(dbPool) { db in
+                // At most `floor + chunkSize` index entries, not a count of the whole
+                // folder before every batch (#1402).
+                guard try pruneRowsBeyondFloor(
+                    db, folderId: folder.id, mode: folder.mode, after: nil, floor: floor + chunkSize - 1)
+                else { return nil }
+                let batch = try MessageHeader
+                    .filter(Column("folderId") == folder.id)
+                    .order(sql: pruneOrderSQL(folder.mode))
+                    .limit(chunkSize)
+                    .fetchAll(db)
+                return pruneBatchDate(batch.map(\.date)).map { (batch, $0) }
+            }
+        }, delete: { folder, batch in
+            guard let deleted = await pruneHeaderBatch(dbPool: dbPool, folder: folder, batch: batch) else { return false }
+            removed += deleted
+            await afterEachBatch()
+            return true
+        })
+        return removed
+    }
+
+    /// Deletes one batch of a folder's headers in one transaction, then releases their
+    /// search entries and bodies. Returns how many rows it was given, nil when the write
+    /// failed: a failed write rolls the whole batch back and ends the folder's pass, as
+    /// the same batch would be selected again, and a write that keeps failing would
+    /// repeat it for as long as the space used stays above the target. Nothing is
+    /// measured inside the write (#1437).
+    private nonisolated static func pruneHeaderBatch(
+        dbPool: PrioritizedDatabase, folder: PruneFolder, batch: [MessageHeader]
+    ) async -> Int? {
+        do {
+            try passThroughWrite(dbPool) { db in
+                // A folder pruned lowest UID first records where the prune reached, with the
+                // folder's epoch, in this same transaction (`CatchUpPruneCutoff`, #1062): under a
+                // storage limit the catch-up loads nothing at or below it, even after another path
+                // caches a lower row. Only rows THIS transaction deleted count, re-read here (the
+                // batch was selected before it): still in this folder under the same UID, and
+                // stamped with the folder's epoch both when selected and now, so a row a reset or a
+                // turnover removed meanwhile, a row an optimistic move brought in under its source
+                // UID (stamp cleared), or a row of another numbering never moves it. An unknown
+                // epoch records nothing, so no cutoff outlives an epoch change (ADR-IOS-061).
+                var cutoffEpoch: Int?
+                if folder.mode == .uid {
+                    cutoffEpoch = Self.knownUidValidity(try Int.fetchOne(
+                        db, sql: "SELECT lastKnownUidValidity FROM folder WHERE id = ?",
+                        arguments: [folder.id]))
+                }
+                var highestPrunedUid: Int?
+                for msg in batch {
+                    var current: MessageHeader?
+                    if cutoffEpoch != nil { current = try MessageHeader.fetchOne(db, key: msg.id) }
+                    let deleted = try msg.delete(db)
+                    if deleted, let cutoffEpoch, let current,
+                       current.folderId == folder.id, current.messageId == msg.messageId,
+                       current.observedUidValidity == cutoffEpoch, msg.observedUidValidity == cutoffEpoch,
+                       let uid = Int(current.messageId) {
+                        highestPrunedUid = max(highestPrunedUid ?? uid, uid)
+                    }
+                }
+                if let cutoffEpoch, let highestPrunedUid {
+                    try Self.recordCatchUpPruneCutoff(
+                        folderId: folder.id, highest: highestPrunedUid, epoch: cutoffEpoch, db: db)
+                }
+            }
+        } catch {
+            BackgroundSyncLogger.logDebug("[Prune] Delete failed: \(error)")
+            return nil
+        }
+        // Routed through `MessageContentStore`. The headers were deleted in the write transaction
+        // just above, so this release counts owners in the post-delete world. Awaited (#1437): the
+        // next storage check has to see the search entries and bodies this batch freed, or the
+        // prune would delete more headers for space already on its way back.
+        //
+        // `.body` joins `.searchIndex` from Stage D and MATTERS MOST here: this whole function
+        // exists to reclaim disk when the user is over their storage budget, and without it the
+        // bodies — the bulk of the bytes — would stay: since #1433 `runEvictStaleBodies` reads only
+        // bodies whose header exists.
+        //
+        // ⚠️ `.medium`, NOT `.utility` — ADR-IOS-031's floor for any background task that touches
+        // GRDB. `releaseUnowned` runs on the MAIN pool (`dbPool`/`syncPool`/`backgroundPool` all
+        // wrap the same `rawPool`; `PrioritizedDatabase.priority` is the DB write-queue TIER, not a
+        // `TaskPriority`), so at QoS 17 it contended both with MainActor reads at `.userInitiated`
+        // (25) and with this function's own delete loop. Scheduling priority is the only change;
+        // the work, its ordering and its failure handling are untouched.
+        let keys = batch.map { ContentKey(rawValue: $0.id) }
+        await Task.detached(priority: .medium) { () -> Void in
+            await MessageContentStore.releaseUnowned(
+                keys, stores: [.searchIndex, .body], pool: dbPool)
+        }.value
+        return batch.count
+    }
+
     /// Nonisolated prune — runs entirely off the main thread. `pruneOrder` is each
-    /// account's sync order (`pruneOrderByAccount`); bodies and headers are both
-    /// pruned in it. An account with no resolved order (no registered provider)
-    /// is pruned oldest date first, as before #1062.
+    /// account's sync order (`pruneOrderByAccount`), in which each folder loses its rows;
+    /// which folder loses the next batch goes by date, across all folders and accounts
+    /// (`pruneOldestFirst`, #2121). Bodies go first, then headers, both in this order. An
+    /// account with no resolved order (no registered provider) is pruned oldest date
+    /// first, as before #1062.
     /// *Superseded (#1062):* every folder was pruned oldest DATE first, which on
     /// IMAP left pruned holes throughout the UID range (UID and date are
     /// decorrelated, ADR-IOS-042) that every catch-up listing downloaded again.
@@ -194,7 +341,8 @@ extension SyncEngine {
     /// counts (`StorageEstimator.SpaceMeter`: the space Settings reports, with the
     /// email and search databases counted by the data they hold) reaches the gate's
     /// start percentage of the limit; it then deletes until that space is at or below
-    /// `SyncConfig.storagePruneTargetPercent` of it, or every folder is at its floor.
+    /// `SyncConfig.storagePruneTargetPercent` of it, or no folder has a whole batch
+    /// left above its newest `StorageEstimator.floorPerFolder` rows.
     /// The limit is read once, as its first step: a limit changed while it runs
     /// applies to the next prune. The storage folder is walked once, at the start,
     /// outside any write; each later check re-reads only the databases' page totals.
@@ -238,155 +386,31 @@ extension SyncEngine {
             return Double(used) > targetBytes
         }
 
-        let floor = StorageEstimator.floorPerFolder
-
         let accounts = (try? passThroughRead(dbPool) { db in try Account.fetchAll(db) }) ?? []
-        let pruneChunkSize = SyncConfig.pruneChunkSize
 
-        // Fetch all folders once — reused for both body and header pruning
-        var foldersByAccount: [String: [Folder]] = [:]
-        for account in accounts {
-            foldersByAccount[account.id] = (try? passThroughRead(dbPool) { db in
-                try Folder.filter(Column("accountId") == account.id).fetchAll(db)
-            }) ?? []
-        }
-
-        var bodiesRemoved = 0
+        // Every folder of every account, for both passes.
+        var folders: [PruneFolder] = []
         for account in accounts {
             // An account with no registered provider (it failed to register,
             // e.g. missing credentials) is still pruned, oldest date first as
             // before #1062: no catch-up of it runs to reload what is pruned.
             let mode = pruneOrder[account.id] ?? .date
-            let folders = foldersByAccount[account.id] ?? []
-            for folder in folders {
-                guard await aboveTarget() else { break }
-                bodiesRemoved += await pruneFolderBodies(
-                    dbPool: dbPool, folderId: folder.id, mode: mode,
-                    floor: floor, chunkSize: pruneChunkSize, aboveTarget: aboveTarget,
-                    afterEachBatch: afterEachBatch)
-            }
+            let own = (try? passThroughRead(dbPool) { db in
+                try Folder.filter(Column("accountId") == account.id).fetchAll(db)
+            }) ?? []
+            folders += own.map { PruneFolder(id: $0.id, mode: mode) }
         }
+
+        let bodiesRemoved = await pruneBodies(
+            dbPool: dbPool, folders: folders, floor: StorageEstimator.floorPerFolder,
+            chunkSize: SyncConfig.pruneChunkSize, aboveTarget: aboveTarget, afterEachBatch: afterEachBatch)
         if bodiesRemoved > 0 {
             BackgroundSyncLogger.logDebug("[Prune] Removed \(bodiesRemoved) message bodies")
         }
 
-        var headersRemoved = 0
-        for account in accounts {
-            // An account with no registered provider (it failed to register,
-            // e.g. missing credentials) is still pruned, oldest date first as
-            // before #1062: no catch-up of it runs to reload what is pruned.
-            let mode = pruneOrder[account.id] ?? .date
-            let orderSQL = pruneOrderSQL(mode)
-            let folders = foldersByAccount[account.id] ?? []
-            for folder in folders {
-                guard await aboveTarget() else { break }
-                while await aboveTarget() {
-                    // At most `floor + 1` index entries, not a count of the whole
-                    // folder before every chunk (#1402). A failed read stops the
-                    // folder, as the count's `?? 0` did.
-                    let beyondFloor = (try? passThroughRead(dbPool) { db in
-                        try pruneRowsBeyondFloor(db, folderId: folder.id, mode: mode, after: nil, floor: floor)
-                    }) ?? false
-                    guard beyondFloor else { break }
-                    let batch: [MessageHeader] = (try? passThroughRead(dbPool) { db in
-                        try MessageHeader
-                            .filter(Column("folderId") == folder.id)
-                            .order(sql: orderSQL)
-                            .limit(pruneChunkSize)
-                            .fetchAll(db)
-                    }) ?? []
-                    guard !batch.isEmpty else { break }
-
-                    // The batch's ids, once its transaction commits. A failed write
-                    // rolls the whole batch back and stops the folder: the same batch
-                    // would be selected again, and a write that keeps failing would
-                    // repeat it for as long as the space used stays above the target. Until
-                    // #1437 a failed write kept the ids collected before it failed and
-                    // released them, and the write checked
-                    // `StorageEstimator.isOverBudget` (a walk of the files) before
-                    // every row; nothing is measured inside the write now.
-                    let chunkIds: [String]
-                    do {
-                        chunkIds = try passThroughWrite(dbPool) { db -> [String] in
-                            // A folder pruned lowest UID first records where the
-                            // prune reached, with the folder's epoch, in this same
-                            // transaction (`CatchUpPruneCutoff`, #1062): under a
-                            // storage limit the catch-up loads nothing at or below
-                            // it, even after another path caches a lower row. Only
-                            // rows THIS transaction deleted count, re-read here
-                            // (the batch was selected before it): still in this
-                            // folder under the same UID, and stamped with the
-                            // folder's epoch both when selected and now, so a row
-                            // a reset or a turnover removed meanwhile, a row an
-                            // optimistic move brought in under its source UID
-                            // (stamp cleared), or a row of another numbering never
-                            // moves it. An unknown epoch records nothing, so no
-                            // cutoff outlives an epoch change (ADR-IOS-061).
-                            var cutoffEpoch: Int?
-                            if pruneOrder[account.id] == .uid {
-                                cutoffEpoch = Self.knownUidValidity(try Int.fetchOne(
-                                    db, sql: "SELECT lastKnownUidValidity FROM folder WHERE id = ?",
-                                    arguments: [folder.id]))
-                            }
-                            var highestPrunedUid: Int?
-                            var ids: [String] = []
-                            for msg in batch {
-                                ids.append(msg.id)
-                                var current: MessageHeader?
-                                if cutoffEpoch != nil { current = try MessageHeader.fetchOne(db, key: msg.id) }
-                                let deleted = try msg.delete(db)
-                                if deleted, let cutoffEpoch, let current,
-                                   current.folderId == folder.id, current.messageId == msg.messageId,
-                                   current.observedUidValidity == cutoffEpoch, msg.observedUidValidity == cutoffEpoch,
-                                   let uid = Int(current.messageId) {
-                                    highestPrunedUid = max(highestPrunedUid ?? uid, uid)
-                                }
-                            }
-                            if let cutoffEpoch, let highestPrunedUid {
-                                try Self.recordCatchUpPruneCutoff(
-                                    folderId: folder.id, highest: highestPrunedUid, epoch: cutoffEpoch, db: db)
-                            }
-                            return ids
-                        }
-                    } catch {
-                        BackgroundSyncLogger.logDebug("[Prune] Delete failed: \(error)")
-                        break
-                    }
-                    headersRemoved += chunkIds.count
-                    if !chunkIds.isEmpty {
-                        // Routed through `MessageContentStore`. The headers were
-                        // deleted in the write transaction just above, so this
-                        // release counts owners in the post-delete world. Awaited
-                        // (#1437): the next storage check has to see the search
-                        // entries and bodies this batch freed, or the prune would
-                        // delete more headers for space already on its way back.
-                        //
-                        // `.body` joins `.searchIndex` from Stage D and MATTERS MOST
-                        // here: this whole function exists to reclaim disk when the
-                        // user is over their storage budget, and without it the
-                        // bodies — the bulk of the bytes — would stay: since #1433
-                        // `runEvictStaleBodies` reads only bodies whose header exists.
-                        //
-                        // ⚠️ `.medium`, NOT `.utility` — ADR-IOS-031's floor for any
-                        // background task that touches GRDB. `releaseUnowned` runs on
-                        // the MAIN pool (`dbPool`/`syncPool`/`backgroundPool` all wrap
-                        // the same `rawPool`; `PrioritizedDatabase.priority` is the DB
-                        // write-queue TIER, not a `TaskPriority`), so at QoS 17 it
-                        // contended both with MainActor reads at `.userInitiated` (25)
-                        // and with this function's own delete loop. Scheduling priority
-                        // is the only change; the work, its ordering and its failure
-                        // handling are untouched.
-                        let keys = chunkIds.map(ContentKey.init(rawValue:))
-                        await Task.detached(priority: .medium) { () -> Void in
-                            await MessageContentStore.releaseUnowned(
-                                keys, stores: [.searchIndex, .body], pool: dbPool)
-                        }.value
-                    }
-                    // After the batch's write and its release, outside both.
-                    await afterEachBatch()
-                }
-            }
-        }
+        let headersRemoved = await pruneHeaders(
+            dbPool: dbPool, folders: folders, floor: StorageEstimator.floorPerFolder,
+            chunkSize: SyncConfig.pruneChunkSize, aboveTarget: aboveTarget, afterEachBatch: afterEachBatch)
         if headersRemoved > 0 {
             BackgroundSyncLogger.logDebug("[Prune] Removed \(headersRemoved) message headers")
         }

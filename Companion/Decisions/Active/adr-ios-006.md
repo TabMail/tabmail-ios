@@ -1,4 +1,29 @@
 <!-- COMPANION-CURRENT-NOTE-BEGIN -->
+**Current note (2026-12-24, #2121, #1112): the oldest mail goes first, across every folder and account.** Both passes
+of `SyncEngine.runPruneIfOverBudget` (bodies, then headers) take one batch of `SyncConfig.pruneChunkSize` (50) at a time
+from the folder whose next batch is the oldest, over all accounts together (`SyncEngine.pruneOldestFirst`), until the
+space used is at the 80% target. Until then each pass emptied one folder down to its floor before the next, in the order
+the folders were read, so recent mail of one folder went while another kept mail years older.
+- **Inside a folder nothing changed:** its rows still go in its sync order (#1062: lowest UID first on IMAP, oldest date
+  first on Gmail and Exchange), so an IMAP folder keeps one contiguous top range of UIDs and its `CatchUpPruneCutoff` is
+  exact as before.
+- **A batch is judged by the middle one of its rows' dates** (`pruneBatchDate`). A date is the sender's word; one email
+  dated years ahead or back must not decide for its batch.
+- **The floor is exact (#1112).** A batch is taken only while the folder keeps `StorageEstimator.floorPerFolder` (50)
+  rows after it, so a folder ends with 50 to 99 rows, bodies and headers alike. Until then the last batch could take it
+  below 50.
+- **Nothing is deleted from an old reading.** A folder's batch is read right before it is deleted; when folders take
+  turns a folder is read once more, about 1.5 reads for each batch. No new index, no stored marker, no migration.
+- **Trade-off:** batches interleave between folders, so mail goes in date order to within one batch per folder, and an
+  IMAP Archive still goes by UID: an old message archived lately stays longer than its date alone would give it.
+- **Cost (accepted 2026-12-25):** while a clean-up runs, another write can wait up to about 0.03 s longer than before.
+  Measured with the app's code in the iOS simulator on a Mac, 525,000 emails, 10 runs each: the longest wait while whole
+  emails go is 216 ms (206 to 242), before 184 ms (166 to 193); a middle step is 25.6 ms, before 25.3 ms, and for saved
+  bodies 1.3 ms, before 1.0 ms. The wait is the WAL checkpoint: the oldest mail lies in several folders, so a checkpoint
+  has more pages to write. No PRAGMA or checkpoint interval was changed for it. Not measured on a phone. A clean-up runs
+  only under a limit, from 90% overnight or 95% with the app open, down to 80%.
+Tests: `StoragePruneOrderTests`, `StoragePrunePagingTests`, `StoragePrunePassReadTests`.
+
 **Amended after this fragment was pinned (moved into this note on 2026-12-08).** Later notes written into the pinned body below are moved here verbatim and the body is restored byte for byte. Where the text below and these notes differ, these notes are current.
 
 Where the body below reads:

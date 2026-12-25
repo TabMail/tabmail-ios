@@ -12,12 +12,13 @@ import Testing
 /// folder with `LIMIT 50 OFFSET n` after counting the whole folder, so each page
 /// stepped over every row before it; the header pass counted the whole folder
 /// before every chunk of 50 headers it deleted. The body pass now pages after a
-/// cursor in (prune key, `rowid`) order, and both passes ask only whether more than
-/// the floor's rows are left, reading at most `floor + 1` index entries.
+/// cursor in (prune key, `rowid`) order, and both passes ask only whether a whole
+/// batch and the floor's rows are left, reading at most `floor + chunk` index entries.
 ///
 /// Pinned here:
-/// - the same pages, in the same order, and the same stops as the former walk,
-///   compared against that walk run on the same rows (ties in the prune key across
+/// - the same pages, in the same order, and the same stops as the former walk held to
+///   whole pages above the floor (#1112; the former walk's last page could reach into
+///   it), compared against that walk run on the same rows (ties in the prune key across
 ///   page boundaries, both orders, the storage check stopping after each page);
 /// - the check's answer is a count of the rows after the cursor, for every cursor;
 /// - every read seeks its order's index and never sorts, in the three statistics
@@ -28,7 +29,7 @@ import Testing
 ///   cost test first shows the meter sees the former statement's cost grow.
 ///
 /// The pass itself, `SyncEngine.runPruneIfOverBudget`, is pinned on its reads by
-/// `StoragePrunePassReadTests`.
+/// `StoragePrunePassReadTests`, and on the order across folders by `StoragePruneOrderTests`.
 @Suite("Storage prune paging: the former pages and stops, each read bounded", .timeLimit(.minutes(2)))
 struct StoragePrunePagingTests {
     private typealias Hold = StaleBodyEvictWriterHoldTests
@@ -186,12 +187,16 @@ struct StoragePrunePagingTests {
     /// Writes one header per row, in the order given, so `rowid` follows that
     /// order. Every other column is copied from one helper-written header, which
     /// is removed afterwards.
-    static func seedHeaders(_ fixture: Fixture, path: String, rows: [(messageId: String, date: DatabaseValue)]) throws {
+    static func seedHeaders(
+        _ fixture: Fixture, accountId: String? = nil, path: String, rows: [(messageId: String, date: DatabaseValue)]
+    ) throws {
+        let accountId = accountId ?? fixture.accountId
         try fixture.pool.write { db in
             let template = MessageHeader(
                 messageId: "template", subject: "s", from: "sender@example.com",
                 fromAddress: "sender@example.com", to: "user@example.com", date: Date(), snippet: "",
-                folderId: fixture.folderId(path), accountId: fixture.accountId, folderPath: path,
+                folderId: MessageIdentity.folderId(accountId: accountId, folderPath: path),
+                accountId: accountId, folderPath: path,
                 isInInbox: path == "INBOX")
             try template.insert(db)
             let columns = try db.columns(in: MessageHeader.databaseTableName).map(\.name)
@@ -203,7 +208,7 @@ struct StoragePrunePagingTests {
                 """)
             for (index, row) in rows.enumerated() {
                 try insert.execute(arguments: [
-                    "id": "\(path)-\(index)-\(row.messageId)", "messageId": row.messageId,
+                    "id": "\(accountId)-\(path)-\(index)-\(row.messageId)", "messageId": row.messageId,
                     "date": row.date, "template": template.id,
                 ])
             }
@@ -279,13 +284,16 @@ struct StoragePrunePagingTests {
             return [
                 Shape(mode: .uid, count: 0, ties: [], pages: 0),
                 Shape(mode: .uid, count: floor, ties: [], pages: 0),
-                // One page: the last page is whole, inside the floor.
-                Shape(mode: .uid, count: floor + 1, ties: [], pages: 1),
-                Shape(mode: .date, count: floor + 1, ties: [], pages: 1),
-                Shape(mode: .uid, count: 3 * chunk + 17, ties: [(chunk - 4)..<(chunk + 3), (2 * chunk - 2)..<(2 * chunk + 3)], pages: 3),
-                Shape(mode: .date, count: 3 * chunk + 17, ties: [(chunk - 4)..<(chunk + 3), (2 * chunk - 5)..<(2 * chunk + 6)], pages: 3),
+                // No whole page above the floor's rows: none is taken (#1112).
+                Shape(mode: .uid, count: floor + 1, ties: [], pages: 0),
+                Shape(mode: .date, count: floor + chunk - 1, ties: [], pages: 0),
+                // Exactly one.
+                Shape(mode: .uid, count: floor + chunk, ties: [], pages: 1),
+                Shape(mode: .date, count: floor + chunk, ties: [], pages: 1),
+                Shape(mode: .uid, count: 3 * chunk + 17, ties: [(chunk - 4)..<(chunk + 3), (2 * chunk - 2)..<(2 * chunk + 3)], pages: 2),
+                Shape(mode: .date, count: 3 * chunk + 17, ties: [(chunk - 4)..<(chunk + 3), (2 * chunk - 5)..<(2 * chunk + 6)], pages: 2),
                 // Every row shares one date: every page boundary is inside the tie.
-                Shape(mode: .date, count: 3 * chunk + 1, ties: [0..<(3 * chunk + 1)], pages: 3),
+                Shape(mode: .date, count: 3 * chunk + 1, ties: [0..<(3 * chunk + 1)], pages: 2),
             ]
         }()
     }
@@ -304,17 +312,17 @@ struct StoragePrunePagingTests {
     }
 
     /// The body pass as it was before #1402, reading only: the pages it deleted the
-    /// bodies of, in order. It deleted bodies alone, never headers, so its reads
-    /// never depended on its own deletes.
+    /// bodies of, in order, but only the whole pages above the floor's rows (#1112), and
+    /// asking the storage check before it looks for a page. It deleted bodies alone,
+    /// never headers, so its reads never depended on its own deletes.
     static func formerPages(
         _ db: Database, folderId: String, mode: StaleWindowMode, isOverBudget: () -> Bool
     ) throws -> [[String]] {
-        let total = try MessageHeader.filter(Column("folderId") == folderId).fetchCount(db)
-        guard total > floor else { return [] }
-        let pruneCount = total - floor
+        let pruneCount = try MessageHeader.filter(Column("folderId") == folderId).fetchCount(db) - floor
         var offset = 0
         var pages: [[String]] = []
-        while offset < pruneCount, isOverBudget() {
+        while isOverBudget() {
+            guard offset + chunk <= pruneCount else { break }
             let ids = try String.fetchAll(db,
                 MessageHeader
                     .select(Column("id"))
@@ -372,8 +380,8 @@ struct StoragePrunePagingTests {
             let expectedDeleted = before.intersection(pages.flatMap { $0 })
 
             let budget = ScriptedBudget(allowed: allowed)
-            let removed = await SyncEngine.pruneFolderBodies(
-                dbPool: fixture.database, folderId: folderId, mode: shape.mode,
+            let removed = await SyncEngine.pruneBodies(
+                dbPool: fixture.database, folders: [SyncEngine.PruneFolder(id: folderId, mode: shape.mode)],
                 floor: Self.floor, chunkSize: Self.chunk, aboveTarget: { budget.isOverBudget() },
                 afterEachBatch: {})
             let after = try Self.bodyIds(fixture)
@@ -472,7 +480,7 @@ struct StoragePrunePagingTests {
                 let pageArguments = SyncEngine.pruneArguments(
                     mode, folderId: folderId, cursor: afterCursor ? cursor : nil, limit: Self.chunk)
                 let checkArguments = SyncEngine.pruneArguments(
-                    mode, folderId: folderId, cursor: afterCursor ? cursor : nil, limit: Self.floor + 1)
+                    mode, folderId: folderId, cursor: afterCursor ? cursor : nil, limit: Self.floor + Self.chunk)
                 let label = afterCursor ? "after the cursor" : "first"
                 plans.append(("page, \(label)", try Self.planLines(
                     db, sql: SyncEngine.prunePageSQL(mode, afterCursor: afterCursor), arguments: pageArguments)))
@@ -528,7 +536,7 @@ struct StoragePrunePagingTests {
             try fixture.meter.headerReads {
                 try fixture.pool.read { db in
                     try SyncEngine.pruneRowsBeyondFloor(
-                        db, folderId: fixture.folderId("INBOX"), mode: mode, after: nil, floor: Self.floor)
+                        db, folderId: fixture.folderId("INBOX"), mode: mode, after: nil, floor: Self.floor + Self.chunk - 1)
                 }
             }
         }
@@ -558,14 +566,14 @@ struct StoragePrunePagingTests {
                 "setup: the meter does not see the former page grow: \(formerFirst) pages at the folder's start, \(formerLast) at its end")
 
         let run = await fixture.meter.asyncHeaderReads {
-            await SyncEngine.pruneFolderBodies(
-                dbPool: fixture.database, folderId: fixture.folderId("Archive"), mode: mode,
+            await SyncEngine.pruneBodies(
+                dbPool: fixture.database, folders: [SyncEngine.PruneFolder(id: fixture.folderId("Archive"), mode: mode)],
                 floor: Self.floor, chunkSize: Self.chunk, aboveTarget: { true }, afterEachBatch: {})
         }
         let pages = run.reads.filter { !$0.isCount }.map(\.pages)
         let checks = run.reads.filter(\.isCount).map(\.pages)
 
-        let expectedPages = (Self.largeFolder - Self.floor + Self.chunk - 1) / Self.chunk
+        let expectedPages = (Self.largeFolder - Self.floor) / Self.chunk
         #expect(smallCheck.result && smallCheck.reads.count == 1, "setup: the small folder's check: \(smallCheck)")
         #expect(pages.count == expectedPages, "the pass read \(pages.count) pages, not \(expectedPages)")
         guard pages.count >= 20 else { return }
@@ -594,7 +602,7 @@ struct StoragePrunePagingTests {
             let measured = try fixture.meter.headerReads {
                 try fixture.pool.read { db in
                     try SyncEngine.pruneRowsBeyondFloor(
-                        db, folderId: fixture.folderId(path), mode: mode, after: nil, floor: Self.floor)
+                        db, folderId: fixture.folderId(path), mode: mode, after: nil, floor: Self.floor + Self.chunk - 1)
                 }
             }
             return (measured.result, measured.reads.map(\.pages).reduce(0, +), measured.reads.count)
