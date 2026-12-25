@@ -571,6 +571,10 @@ protocol EmailProvider: Sendable {
     /// - Returns: `true` if the message was appended (or confirmed already present).
     func appendToSentFolder(draft: DraftMessage, sentFolderPath: String?, messageId: String) async throws -> Bool
 
+    /// Whether the server's Sent folder holds the message with exactly this Message-ID: a send whose answer was
+    /// lost went out if its server filed a copy.
+    func isInSentFolder(messageId: String, sentFolderPath: String) async throws -> Bool
+
     /// Save a draft using only typed provider-native prior authority.
     func saveDraft(
         _ draft: DraftMessage,
@@ -870,6 +874,9 @@ extension EmailProvider {
 
     /// No server total by default: progress counts stored rows.
     func progressTotal(crawling: Bool) async -> ProgressTotal { .none }
+
+    /// No look by default: the message counts as not there and goes out again.
+    func isInSentFolder(messageId: String, sentFolderPath: String) async throws -> Bool { false }
 
     /// The folder list, with no progress total of its own by default.
     func fetchFullSyncFolders() async throws -> [FolderInfo] { try await fetchFolders() }

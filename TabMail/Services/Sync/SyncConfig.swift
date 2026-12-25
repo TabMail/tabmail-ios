@@ -838,6 +838,11 @@ enum SyncConfig {
     /// itself. A send has no limit as a whole (#2167): a big message, or a server slow to answer, must not hold
     /// up the other messages, or the sync passes that wait for the round.
     static let outboxSendWaitSeconds: TimeInterval = 30
+    /// A send whose answer was lost (`OutboxStatus.lookThenSend`) goes out again when it isn't in Sent: this long
+    /// after the first lost answer, long enough for the server to file its copy.
+    static let outboxFirstLookGapSeconds: TimeInterval = 10
+    /// The gap after the second lost answer; every later one doubles it (`OutboxTries.waitForAnotherSend`).
+    static let outboxLostAnswerGapSeconds: TimeInterval = 30 * 60
 
     /// Hard cap on recipient count (To + Cc + Bcc total) in a single compose.
     /// Below every major provider's per-message recipient cap.

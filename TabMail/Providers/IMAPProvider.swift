@@ -6624,6 +6624,12 @@ actor IMAPProvider: EmailProvider, MessageExistenceProbe {
         }
     }
 
+    func isInSentFolder(messageId: String, sentFolderPath: String) async throws -> Bool {
+        try await withActionConnection(folder: sentFolderPath) { server in
+            try await !self.searchByMessageId(messageId, server: server, scope: .anyUID).isEmpty
+        }
+    }
+
     /// Name of the folder created when the server has no Sent folder.
     static let createdSentFolderName = "Sent"
 

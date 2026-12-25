@@ -108,14 +108,12 @@ struct OutboxForegroundRecoveryTests {
     /// The stranded state (`.sending`, `sentAt == nil`) is invisible to
     /// `drainOutbox` — it selects `.queued` — and `OutboxView` offers no gesture
     /// for it, so before the foreground trigger existed the ONLY escape was a full
-    /// process launch. The assertion is not "reconcile ran": it is that the real
-    /// `atomicClaim` REFUSES the row before the trigger and ADMITS it after, i.e.
-    /// the message that could not be sent can now be sent.
+    /// process launch. After the trigger the rounds own it again.
     ///
     /// The `sentAt`-bearing companion is the non-vacuity control in the opposite
     /// direction: a recovery that simply requeued every `.sending` row would pass
     /// the first half and fail here.
-    @Test("A stranded `.sending`/no-`sentAt` row becomes claimable on foreground — no relaunch — while a `sentAt` row stays refused")
+    @Test("A stranded `.sending`/no-`sentAt` row is live again on foreground — no relaunch — while a `sentAt` row stays refused")
     func strandedRowRecoversInSessionAndSentRowDoesNot() async throws {
         let (pool, dir, previous) = try makeTestDB()
         defer { restore(pool: pool, dir: dir, previous: previous) }
@@ -132,12 +130,11 @@ struct OutboxForegroundRecoveryTests {
 
         await AccountManager.shared.reconcileOutboxOnForeground()
 
-        // The stranded intention is live again — durable state first, then the
-        // gate that decides whether the provider is actually called.
+        // The stranded intention is live again: the next rounds look for it in Sent and
+        // send it when it isn't there (`OutboxLostAnswerTests.closedWhileSending`).
         let recovered = try #require(try fetch(pool, "stranded"))
-        #expect(recovered.outboxStatus == .queued)
+        #expect(recovered.outboxStatus == .lookThenSend)
         #expect(recovered.sentAt == nil)
-        #expect(await AccountManager.shared.atomicClaimForTesting(recovered) == true)
 
         // 🚨 The double-send firewall: the already-sent row was NOT requeued and is
         // still refused by the send gate.
@@ -176,7 +173,7 @@ struct OutboxForegroundRecoveryTests {
         }
 
         let stranded = try #require(try fetch(pool, "stranded"))
-        #expect(stranded.outboxStatus == .queued)
+        #expect(stranded.outboxStatus == .lookThenSend)
     }
 
     // MARK: - IOS-OUTBOX-002

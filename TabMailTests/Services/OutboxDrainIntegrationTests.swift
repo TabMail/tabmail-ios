@@ -335,46 +335,7 @@ struct OutboxDrainIntegrationTests {
         #expect(afterRetry[0].errorMessage == nil)
     }
 
-    // MARK: - 7. Reconcile: .sending messages reset to .queued on launch (crash recovery)
-
-    @Test("Reconcile: sending messages with no sentAt are reset to queued (crash mid-send)")
-    func reconcileSendingWithoutSentAtResetsToQueued() throws {
-        let db = try TestDatabase.make()
-        try TestDatabase.insertAccount(db)
-
-        var msg1 = makeOutboxMessage(subject: "Was sending")
-        msg1.status = OutboxStatus.sending.rawValue
-        // sentAt is nil — send was in progress when crash happened
-
-        let msg2 = makeOutboxMessage(subject: "Still queued")
-        // msg2 stays queued — should not be touched
-
-        try db.write { dbConn in
-            try msg1.insert(dbConn)
-            try msg2.insert(dbConn)
-        }
-
-        // Simulate reconcileOutbox: reset sending (no sentAt) back to queued
-        try db.write { dbConn in
-            let stale = try OutboxMessage
-                .filter(Column("status") == OutboxStatus.sending.rawValue)
-                .fetchAll(dbConn)
-            for msg in stale {
-                if msg.sentAt == nil {
-                    try dbConn.execute(
-                        sql: "UPDATE outboxMessage SET status = ? WHERE id = ?",
-                        arguments: [OutboxStatus.queued.rawValue, msg.id]
-                    )
-                }
-            }
-        }
-
-        let all = try db.read { try OutboxMessage.fetchAll($0) }
-        #expect(all.count == 2)
-        for msg in all {
-            #expect(msg.outboxStatus == .queued)
-        }
-    }
+    // MARK: - 7. Reconcile on launch (crash recovery)
 
     @Test("Reconcile: sending messages WITH sentAt + appendedToSent are deleted (completed)")
     func reconcileSentAndAppendedDeleted() throws {

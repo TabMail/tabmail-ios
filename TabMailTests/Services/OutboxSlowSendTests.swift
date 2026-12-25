@@ -39,6 +39,14 @@ struct OutboxSlowSendTests {
             try pool.unsafeRead { try OutboxMessage.fetchOne($0, key: id) }
         }
 
+        func addSentFolders() throws {
+            try pool.writeWithoutTransaction { db in
+                for account in [first, second] {
+                    try Folder(name: "Sent", path: "Sent", role: .sent, accountId: account.id).insert(db)
+                }
+            }
+        }
+
         func expectEventually(
             _ comment: Comment, sourceLocation: SourceLocation = #_sourceLocation, _ condition: () async throws -> Bool
         ) async throws {
@@ -195,6 +203,78 @@ struct OutboxSlowSendTests {
         }
     }
 
+    @Test("An answer lost after the round went on: looked for in Sent, then sent again by the timer alone")
+    func answerLostAfterTheRound() async throws {
+        try await Self.withAccounts { fixture in
+            try fixture.addSentFolders()
+            let answer = OneShotGate(), onTheWire = OneShotGate()
+            await fixture.mail.setSendHook(Self.holdFirstCall(until: answer, reached: onTheWire))
+            await fixture.mail.setSendThrows(SMTPSendError(phase: .content, acceptance: .ambiguous, reason: .connectionLost))
+            defer { answer.open() }
+            let big = try fixture.queue("Big", on: fixture.first, age: 30)
+            await AccountManager.shared.drainOutbox()
+            #expect(await !AccountManager.shared.isDrainingOutbox)
+            #expect(try fixture.row(big)?.outboxStatus == .sending, "precondition: the send ended within its round")
+
+            answer.open()
+            try await fixture.expectEventually("not in time") { try fixture.row(big)?.outboxStatus == .lookThenSend }
+            await fixture.mail.setSendThrows(nil)
+            // From here on nothing in this test starts a round.
+            try await fixture.expectEventually("nobody looked for it") { await !fixture.mail.lookedForInSent.isEmpty }
+            let waitEnds = try #require(try fixture.row(big)?.holdUntil)
+            try await fixture.expectEventually("it never went out again") { try fixture.row(big) == nil }
+            #expect(Date() >= waitEnds, "it went out again before its wait was over")
+            #expect(await fixture.mail.sentDrafts.count == 2)
+            #expect(await Set(fixture.mail.sentDrafts.map(\.messageId)).count == 1, "both tries carry one Message-ID")
+        }
+    }
+
+    @Test("One look at a time per account; a slow one holds up no other account, and the next message has its turn")
+    func oneLookAtATimePerAccount() async throws {
+        try await Self.withAccounts { fixture in
+            try fixture.addSentFolders()
+            let answer = OneShotGate(), looking = OneShotGate(), looksForStuck = CallCounter()
+            defer { answer.open() }
+            let stuck = try fixture.queue("Stuck", on: fixture.first, age: 30)
+            let same = try fixture.queue("Same", on: fixture.first, age: 20)
+            let other = try fixture.queue("Other", on: fixture.second, age: 10)
+            try await fixture.pool.writeWithoutTransaction { db in
+                for id in [stuck, same, other] {
+                    try db.execute(
+                        sql: "UPDATE outboxMessage SET status = ?, sentMessageId = ? WHERE id = ?",
+                        arguments: [OutboxStatus.lookThenSend.rawValue, "\(id)@example.com", id])
+                }
+                // Looked for first, and still waiting, so that only a second look can find it.
+                try db.execute(
+                    sql: "UPDATE outboxMessage SET holdUntil = ? WHERE id = ?", arguments: [Date().addingTimeInterval(1800), stuck])
+            }
+            await fixture.mail.setInSent { messageId in
+                guard messageId.contains(stuck) else { return false }
+                guard looksForStuck.next() == 1 else { return true }
+                looking.open()
+                await answer.wait()
+                return false
+            }
+            let round = Task { await AccountManager.shared.drainOutbox() }
+            await looking.wait()
+            try await fixture.expectEventually("another account waited for this one's look") { try fixture.row(other) == nil }
+            // The round that sent Other holds the Outbox for the gap after it; one asked for meanwhile would do nothing.
+            try await fixture.expectEventually("the round never ended") { await !AccountManager.shared.isDrainingOutbox }
+            // Asks for another look at Stuck, which must not come before Same's first.
+            await AccountManager.shared.drainOutbox()
+            #expect(await fixture.mail.lookedForInSent == ["\(stuck)@example.com in Sent"], "two looks at a time on one account")
+            #expect(try fixture.row(same)?.outboxStatus == .lookThenSend)
+            answer.open()
+            try await fixture.expectEventually("the slow look's account was never finished") {
+                try fixture.row(stuck) == nil && fixture.row(same) == nil
+            }
+            #expect(await fixture.mail.lookedForInSent.prefix(2) == ["\(stuck)@example.com in Sent", "\(same)@example.com in Sent"])
+            #expect(await fixture.mail.sentDrafts.map(\.subject) == ["Same"], "a message found in Sent went out again")
+            #expect(await fixture.otherMail.sentDrafts.map(\.subject) == ["Other"])
+            await round.value
+        }
+    }
+
     @Test("A round that is cancelled ends at once; the send it started goes on")
     func cancelledRoundLeavesTheSend() async throws {
         try await Self.withAccounts { fixture in
@@ -250,7 +330,7 @@ struct OutboxSlowSendTests {
         }
     }
 
-    @Test("A frozen send whose result could not be saved goes out on this return, though its round is still open")
+    @Test("A frozen send whose result could not be saved is looked for on this return, though its round is still open")
     func freezeRefusesTheResult() async throws {
         try await Self.withAccounts(suspends: true) { fixture in
             let resume = { NotificationCenter.default.post(name: Database.resumeNotification, object: nil) }
@@ -276,10 +356,11 @@ struct OutboxSlowSendTests {
                 #expect(await AccountManager.shared.isDrainingOutbox, "precondition: the round ended before the return")
                 await AccountManager.shared.reconcileOutboxOnForeground()
                 await round.value
+                // Nothing says how far it got, so Sent is looked at before it goes out again.
                 try await fixture.expectEventually("it stays at Sending until the next return") {
-                    try fixture.row(big)?.sentAt != nil
+                    try fixture.row(big)?.outboxStatus == .lookThenSend
                 }
-                #expect(sessions.next() == 3, "one send before the freeze, one after")
+                #expect(sessions.next() == 2, "it went out again without a look")
             }
         }
     }

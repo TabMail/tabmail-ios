@@ -1873,8 +1873,9 @@ stays queued, a server that goes silent in the TLS handshake, which is a strike 
 the wait), and a Retry, which has three tries again.
 `IMAPSendTimeLimitTests` holds an answer for 31 seconds, longer than any limit on a whole send used to be: it is sent. `OutboxSlowSendTests` holds a
 send (and, in one case, the filing of its Sent copy) open past the round's wait: the messages behind it go out on its account and on
-another, repeated returns to the app neither send nor file it again, a cancelled round leaves it running, a freeze of the app ends it and the return sends it again (also when the database refused its result and the round was still open at the return), a return during a round repairs a message nothing sends once the round ends and leaves a running send alone, and one that fails later goes
-out with the next round. A server that offers
+another, repeated returns to the app neither send nor file it again, a cancelled round leaves it running, a freeze of the app ends it and the return sends it again (also when the database refused its result and the round was still open at the return), a return during a round repairs a message nothing sends once the round ends and leaves a running send alone, one that fails later goes
+out with the next round, one whose answer is lost after its round is looked for and sent again by the timer alone, and a look in Sent that hangs holds up no other
+message that waits for one. A server that offers
 `starttls` in lower case is asked for STARTTLS. The stored error text is checked word for word, and
 `FakeSMTPServer.bytesAfterSTARTTLS` shows that after every accepted STARTTLS the client sent only a TLS
 handshake record, never a plain-text AUTH or MAIL FROM. `startTLSUpgradeFailureClassification` pins
@@ -1883,6 +1884,9 @@ upgrade, which no loopback fake can reach without a certificate, the closed conn
 `IMAPTLSFloorErrorTests`, `belowFloorSTARTTLSIsNamed` maps the below-floor alert in SwiftMail's upgrade-failure
 wording to the TLS-floor error, and `floorTokenOutsideTheHandshakeFailureIsNotRelabelled` shows that the token in a
 host name (STARTTLS and 465), a 454 reply, or a refused greeting leaves the error unchanged. `bytesAfterSTARTTLS(count:within:)` waits, bounded, for the fake to keep each connection's bytes, which it does only when the client hangs up.
+`OutboxLostAnswerTests` covers a send whose answer was lost or that the app's end broke off: looked for in Sent, filed
+when found, sent again by itself when not, the growing gap, refusals counted apart, a hanging look, Move to Drafts;
+a send that ends while connecting or signing in goes out again without a look.
 
 ## Account deletion — the confirmation after sign-out
 

@@ -21,7 +21,7 @@ Added after the line beginning "9. **Auto-retry then escalate** ":
    the message is a strike, a 4yz ("not now") too, so no message stays `queued` for days without a word. The one exception is 421 (the
    server closes the connection), which keeps it `queued` with no strike. The words of the reply are never read for this;
    they are read only for an error without a reply (`AccountManager.isTransientSendError`). A connection lost after the
-   whole message went out has no reply: the message is sent again (rule 4).
+   whole message went out has no reply: see `lookThenSend` below.
    Since #2110 this holds before the message too: a refusal in the server's greeting, of `EHLO` or of `STARTTLS` (a 454
    too) arrives as `SMTPError.unexpectedResponse` with the reply, and is a strike unless it is 421. It is never a refused
    sign-in. A connection that closes or is lost has no reply and keeps the message `queued`. A server that connects and
@@ -35,7 +35,19 @@ Added after the line beginning "9. **Auto-retry then escalate** ":
    messages being sent: anything that resets a `sending` row or files a Sent copy skips them. When iOS is about
    to freeze the app, an SMTP send ends, while connecting too (`IMAPProvider.send`), costs no strike, and the return
    sends the message again. Its result can't be written then, so the return's `reconcileOutbox` does that; when a round
-   still holds the Outbox at the return, it runs as soon as the round ends (`outboxReconcileIsDue`).
+   still holds the Outbox at the return, it runs as soon as the round ends (`outboxReconcileIsDue`). A send that ends while connecting or signing in has sent nothing of the message: it stays
+   `queued` and never goes through the look below.
+   Since #2167 a message that may already be out is `lookThenSend`: its whole text went out and the answer was lost
+   (`SMTPSendError.acceptance == .ambiguous`), or the app ended while sending it (reconcile). Rule 4 holds, with a look
+   first: after each round `AccountManager.startLooksForLostAnswers` searches Sent for its exact Message-ID. Found: it is
+   stamped `sentAt` and finished like any send. Not found once `holdUntil` has passed: it goes out again by itself. The
+   gap counts from the end of the failed try: 10 s after the first lost answer, then 30 minutes, 1 h, 2 h and so on
+   (`OutboxTries.waitForAnotherSend`); it never ends as Failed, and the user is never asked, since nobody knows more
+   than the app does. An end of the app is not counted and waits 10 s. `retryCount` holds both counts: refusals (rule 9)
+   in the units, lost answers in the tens; read it only through `OutboxTries`. The looks run beside
+   the rounds, one at a time per account, so a slow one holds up no send and no other account's look, and sync waits for at
+   most one on the connection they share. A look that fails changes nothing; each step of it has a time limit. Gmail and Outlook accounts have no look yet (#2169): theirs goes out
+   again after the wait.
 <!-- COMPANION-CURRENT-NOTE-END -->
 ## Outbox Reliability Rules
 
