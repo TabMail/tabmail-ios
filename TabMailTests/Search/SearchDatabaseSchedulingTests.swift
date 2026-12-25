@@ -306,7 +306,7 @@ struct SearchDatabaseSchedulingTests {
         let env = try makeEnv()
         defer { finish(env) }
 
-        let results = await SearchView.legacyLocalSearch(
+        let results = try await SearchView.legacyLocalSearch(
             "needle",
             folderIds: [env.inbox.id],
             pool: env.pool
@@ -360,7 +360,7 @@ struct SearchDatabaseSchedulingTests {
         defer { finish(env) }
 
         try await expectResponsiveReaderWait("legacy search", pool: env.pool) {
-            _ = await SearchView.legacyLocalSearch(
+            _ = try await SearchView.legacyLocalSearch(
                 "needle",
                 folderIds: [env.inbox.id],
                 pool: env.pool
@@ -375,7 +375,7 @@ struct SearchDatabaseSchedulingTests {
         let result = ftsResult(for: env.exactHeaders[0])
 
         try await expectResponsiveReaderWait("FTS resolution", pool: env.pool) {
-            _ = await SearchView.localFTSResolution(
+            _ = try await SearchView.localFTSResolution(
                 [result],
                 activeFolderIds: [env.inbox.id],
                 logging: false,

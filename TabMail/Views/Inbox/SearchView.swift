@@ -8,6 +8,8 @@ import GRDB
 struct SearchView: View {
     let folders: [Folder]
     let scopeTitle: String
+    /// The search on this iPhone; a test puts its own here.
+    var searchIndex = SearchIndex.shared
 
     @Environment(\.dismiss) private var dismiss
     @Environment(NavigationStore.self) private var navigationStore
@@ -30,6 +32,10 @@ struct SearchView: View {
     /// True once the user has submitted a remote search for the current query text.
     /// Lets a scope toggle re-run the remote search instead of requiring a re-submit.
     @State private var hasSubmittedRemote = false
+    /// How the server searches of the current submit went. Emptied with the query and by a new submit.
+    @State private var serverOutcome = ServerSearchOutcome()
+    /// Whether the search on this iPhone ran to its end for the current query.
+    @State private var searchedThisDevice = false
     @State private var navigationPath = NavigationPath()
     /// Raised when a tapped LOCAL result's captured content witness no longer
     /// matches the row at its address, so `openResult` navigated nowhere. Without
@@ -168,7 +174,17 @@ struct SearchView: View {
     private var resultsBody: some View {
         if hasSearched && results.isEmpty && !isSearching {
             Spacer()
-            ContentUnavailableView.search(text: query)
+            if let title = serverOutcome.title(accounts: navigationStore.accounts) {
+                ContentUnavailableView {
+                    Label(title, systemImage: "magnifyingglass")
+                } description: {
+                    if let note = serverOutcome.note(searchedThisDevice: searchedThisDevice) {
+                        Text(note)
+                    }
+                }
+            } else {
+                ContentUnavailableView.search(text: query)
+            }
             Spacer()
         } else if !results.isEmpty {
             List {
@@ -211,6 +227,15 @@ struct SearchView: View {
                     }
                     .listRowBackground(Color.clear)
                     .listRowSeparator(.hidden)
+                }
+                if let title = serverOutcome.title(accounts: navigationStore.accounts) {
+                    Text(verbatim: "\(title) on the server.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity)
+                        .multilineTextAlignment(.center)
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
                 }
             }
             .listStyle(.plain)
@@ -747,6 +772,8 @@ struct SearchView: View {
         isLocalPassInFlight = false
         pendingAccounts = 0
         searchGeneration += 1
+        serverOutcome = ServerSearchOutcome()
+        searchedThisDevice = false
 
         guard !trimmed.isEmpty else {
             results = []
@@ -771,12 +798,13 @@ struct SearchView: View {
         debounceTask = Task { @MainActor in
             // Keep the legacy substring pass ahead of the debounce, as before. It
             // now suspends instead of synchronously occupying the typing thread.
-            let legacyResults = await Self.legacyLocalSearch(
+            let legacyAnswer = try? await Self.legacyLocalSearch(
                 trimmed,
                 folderIds: activeFolderIds,
                 pool: AppDatabase.rawPool
             )
             guard !Task.isCancelled else { return }
+            let legacyResults = legacyAnswer ?? []
             isLocalPassInFlight = false
 
             // A scope change can re-submit remote search while this async read is
@@ -793,12 +821,17 @@ struct SearchView: View {
             try? await Task.sleep(for: .milliseconds(150))
             guard !Task.isCancelled else { return }
 
-            let ftsResults = (try? await SearchIndex.shared.keywordSearch(
-                query: trimmed, folderIds: activeFolderIds)) ?? []
+            let ftsAnswer = try? await searchIndex.keywordSearch(
+                query: trimmed, folderIds: activeFolderIds)
+            // An index that couldn't be opened answers with no hits.
+            let isIndexOpen = await searchIndex.isReady
             guard !Task.isCancelled else { return }
+            let ftsResults = ftsAnswer ?? []
 
-            let searchResults = await ftsResultsToSearchResults(ftsResults)
+            let resolvedAnswer = try? await ftsResultsToSearchResults(ftsResults)
             guard !Task.isCancelled else { return }
+            let searchResults = resolvedAnswer ?? []
+            searchedThisDevice = legacyAnswer != nil && ftsAnswer != nil && isIndexOpen && resolvedAnswer != nil
             // Union, don't replace (ADR-IOS-007 graceful degradation): the
             // substring scan can still catch what token-based FTS misses — e.g.
             // a mid-fragment like "marc-sup" inside "dmarc-support", or content
@@ -842,6 +875,7 @@ struct SearchView: View {
         // Invalidate any in-flight wave (re-submit of the same query would otherwise
         // share its generation, letting cancelled children corrupt pendingAccounts).
         searchGeneration += 1
+        serverOutcome = ServerSearchOutcome()
 
         let after = Calendar.current.date(byAdding: .day, value: -initialWindowDays, to: Date())!
         searchAfter = after
@@ -902,7 +936,7 @@ struct SearchView: View {
 
         // Cancelling searchTask (query change, dismiss, new submit) propagates to
         // every per-folder child. Cancelled or failed folder searches resolve as
-        // empty results — whatever completed is merged. Children are unstructured
+        // empty results — whatever completed is merged, and a failure is noted for its account. Children are unstructured
         // Tasks with manual cancellation propagation because the Swift 6
         // region-isolation checker rejects group.addTask closures capturing a
         // SwiftUI view ("pattern that the region-based isolation checker does not
@@ -913,8 +947,11 @@ struct SearchView: View {
                 let account = pair.0
                 let folderPath = pair.1
                 children.append(Task { @MainActor in
-                    let accountResults = await searchAccount(account, folder: folderPath, query: query, after: after, before: before)
-                    guard searchGeneration == generation else { return }
+                    let answer = await searchAccount(account, folder: folderPath, query: query, after: after, before: before)
+                    // Replaced by a newer search, or closed: it says nothing on the page now shown.
+                    guard searchGeneration == generation, !Task.isCancelled else { return }
+                    serverOutcome.record(accountId: account.id, failed: answer.failed)
+                    let accountResults = answer.results
                     if !accountResults.isEmpty {
                         // C-3: the ACCOUNT ID, never the address. Two accounts may
                         // legitimately share one `emailAddress` (same alias, different
@@ -1016,10 +1053,10 @@ struct SearchView: View {
     /// Convert FTS results to SearchResults by looking up headers from the main DB.
     /// Self-healing: if FTS returned a result whose folderId is stale (message moved),
     /// exclude it from results and correct the FTS entry in the background.
-    private func ftsResultsToSearchResults(_ ftsResults: [FTSSearchResult]) async -> [SearchResult] {
+    private func ftsResultsToSearchResults(_ ftsResults: [FTSSearchResult]) async throws -> [SearchResult] {
         let scope = activeFolderIds
         let logging = DebugModeManager.isLoggingEnabled()
-        let resolution = await Self.localFTSResolution(
+        let resolution = try await Self.localFTSResolution(
             ftsResults,
             activeFolderIds: scope,
             logging: logging,
@@ -1030,7 +1067,7 @@ struct SearchView: View {
         if !resolution.staleCorrections.isEmpty {
             Task {
                 for correction in resolution.staleCorrections {
-                    try? await SearchIndex.shared.updateFolderIds(
+                    try? await searchIndex.updateFolderIds(
                         contentKeys: [ContentKey(rawValue: correction.headerId)],
                         newFolderId: correction.correctFolderId)
                 }
@@ -1043,11 +1080,11 @@ struct SearchView: View {
         if !resolution.rekeyHeals.isEmpty {
             let heals = resolution.rekeyHeals
             Task {
-                try? await SearchIndex.shared.rekeyHeaders(
+                try? await searchIndex.rekeyHeaders(
                     heals.map { (oldKey: ContentKey(rawValue: $0.old), newKey: ContentKey(rawValue: $0.new),
                                  newMessageId: $0.newMessageId) })
                 for heal in heals {
-                    try? await SearchIndex.shared.updateFolderIds(
+                    try? await searchIndex.updateFolderIds(
                         contentKeys: [ContentKey(rawValue: heal.new)], newFolderId: heal.newFolderId)
                 }
             }
@@ -1076,16 +1113,16 @@ struct SearchView: View {
         activeFolderIds: [String]?,
         logging: Bool,
         pool: DatabasePool
-    ) async -> LocalFTSResolution {
+    ) async throws -> LocalFTSResolution {
         guard !ftsResults.isEmpty else { return .empty }
-        return (try? await pool.read { db in
+        return try await pool.read { db in
             try Self.localFTSResolution(
                 ftsResults,
                 activeFolderIds: activeFolderIds,
                 logging: logging,
                 db: db
             )
-        }) ?? .empty
+        }
     }
 
     nonisolated static func localFTSResolution(
@@ -1359,10 +1396,10 @@ struct SearchView: View {
         _ query: String,
         folderIds: [String]?,
         pool: DatabasePool
-    ) async -> [SearchResult] {
+    ) async throws -> [SearchResult] {
         // Bounded fetch — most recent page, with optional folder scope. See
         // `recentHeaders` for why the scope is NOT expressed as `folderId IN (…)`.
-        return (try? await pool.read { db in
+        return try await pool.read { db in
             let messages = try Self.recentHeaders(
                 db, folderIds: folderIds, budget: SearchConfig.legacySubstringScanRows
             )
@@ -1397,13 +1434,13 @@ struct SearchView: View {
                         capturedObservedUidValidity: msg.observedUidValidity
                     )
                 }
-        }) ?? []
+        }
     }
 
     // MARK: - Remote Search (per account, with timeout)
 
     @MainActor
-    private func searchAccount(_ account: Account, folder: String, query: String, after: Date?, before: Date?) async -> [SearchResult] {
+    private func searchAccount(_ account: Account, folder: String, query: String, after: Date?, before: Date?) async -> RemoteAnswer {
         let email = account.emailAddress
         // C-3: carry the account's real identity with every result it produces. The
         // address is display-only from here on; it is not a key and two accounts may
@@ -1433,6 +1470,13 @@ struct SearchView: View {
         }
     }
 
+    /// What one server search gave the view.
+    struct RemoteAnswer {
+        let results: [SearchResult]
+        /// It got no answer: an error, or the per-account timeout.
+        let failed: Bool
+    }
+
     /// Everything between "the provider answered" and "the view has results" —
     /// failure handling, the debug census, and the `\Deleted` presentation filter.
     ///
@@ -1445,17 +1489,18 @@ struct SearchView: View {
     /// the fetch injected, a test drives the REAL return path and the filter is
     /// pinned where it runs.
     ///
-    /// ⚑ WHAT REMAINS UNPINNED: that `searchAccount` calls this at all. That hop is
-    /// now a single `return await` with no branch and no second mapping, but it is
-    /// not covered, and calling this seam "wiring coverage" without that caveat would
-    /// repeat the error it was written to correct.
+    /// That `searchAccount` calls this at all is pinned by `SearchFailureShownTests`,
+    /// which searches on the hosted page.
     ///
-    /// Semantics are byte-for-byte the previous behaviour: `CancellationError` and
-    /// any other error both resolve to an empty result set, never a thrown search.
+    /// `CancellationError` and any other error both resolve to an empty result set,
+    /// never a thrown search, and both count as failed: the per-account timeout
+    /// arrives as a `CancellationError` too. A search the user replaced or closed
+    /// is told apart by the caller (`launchRemoteSearch`), whose own task is then
+    /// cancelled.
     nonisolated static func remoteResults(
         accountId: String, accountEmail: String, folderPath: String,
         fetch: @Sendable () async throws -> [MessageHeaderInfo]
-    ) async -> [SearchResult] {
+    ) async -> RemoteAnswer {
         let infos: [MessageHeaderInfo]
         do {
             infos = try await fetch()
@@ -1470,20 +1515,20 @@ struct SearchView: View {
             if DebugModeManager.isLoggingEnabled() {
                 BackgroundSyncLogger.logDebug("[Search] Cancelled/timed out searching \(accountEmail) — treating as empty")
             }
-            return []
+            return RemoteAnswer(results: [], failed: true)
         } catch {
             if DebugModeManager.isLoggingEnabled() {
                 BackgroundSyncLogger.logDebug("[Search] Error searching \(accountEmail): \(error.textFreeSummary)")
             }
-            return []
+            return RemoteAnswer(results: [], failed: true)
         }
 
         if DebugModeManager.isLoggingEnabled() {
             BackgroundSyncLogger.logDebug("[Search] \(accountEmail) \(folderPath.isEmpty ? "account-wide" : "folder=\(folderPath)") returned \(infos.count) results")
         }
 
-        return presentableRemoteResults(
-            from: infos, accountId: accountId, accountEmail: accountEmail, folderPath: folderPath)
+        return RemoteAnswer(results: presentableRemoteResults(
+            from: infos, accountId: accountId, accountEmail: accountEmail, folderPath: folderPath), failed: false)
     }
 
     /// The remote hits this search may SHOW, from what the provider returned.

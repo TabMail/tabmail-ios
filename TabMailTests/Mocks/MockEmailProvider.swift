@@ -259,6 +259,8 @@ actor MockEmailProvider: EmailProvider {
     /// database mid-fetch, which is the only way to exercise a guard that must run AFTER the
     /// network returns but BEFORE the result is rendered or written.
     var fetchMessageHook: (@Sendable () async -> Void)?
+    /// Answers `search(query, folder)` in place of `searchResult` and `searchThrows`.
+    var searchHook: (@Sendable (String, String) async throws -> [MessageHeaderInfo])?
     /// Awaited from INSIDE `fetchMessageHeaders(ids:)`, after the call is logged and before
     /// it answers: lets a test read the database state at the moment of the read.
     var fetchMessageHeadersHook: (@Sendable () async -> Void)?
@@ -343,6 +345,7 @@ actor MockEmailProvider: EmailProvider {
 
     func search(query: String, folder: String, after: Date?, before: Date?, from: String?, to: String?) async throws -> [MessageHeaderInfo] {
         callLog.append("search(query:\(query))")
+        if let searchHook { return try await searchHook(query, folder) }
         if let error = searchThrows { throw error }
         return searchResult
     }
@@ -552,6 +555,10 @@ actor MockEmailProvider: EmailProvider {
 
     func setSaveDraftHook(_ hook: (@Sendable () async -> Void)?) {
         saveDraftHook = hook
+    }
+
+    func setSearchHook(_ hook: (@Sendable (String, String) async throws -> [MessageHeaderInfo])?) {
+        searchHook = hook
     }
 
     func setFetchMessageHook(_ hook: (@Sendable () async -> Void)?) {

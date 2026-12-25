@@ -603,24 +603,12 @@ actor GmailProvider: EmailProvider {
 
         guard let messageRefs = listResponse.messages else { return [] }
 
-        // Fetch headers concurrently — same pattern as fetchMessages. Sequential
-        // gets (20 × ~400ms) approached the search UI's per-account timeout.
-        let headers: [MessageHeaderInfo] = try await withThrowingTaskGroup(of: MessageHeaderInfo?.self) { group in
-            for ref in messageRefs {
-                group.addTask {
-                    let msgData = try await self.request(path: "/messages/\(ref.id)\(GmailAPI.metadataQuery)")
-                    let msg = try JSONDecoder().decode(GmailMessage.self, from: msgData)
-                    return await self.parseGmailMessage(msg)
-                }
-            }
-            var result: [MessageHeaderInfo] = []
-            for try await header in group {
-                if let header { result.append(header) }
-            }
-            return result
-        }
-
-        return headers
+        // All hits at once: one at a time (20 × ~400ms) approached the search UI's per-account
+        // timeout, and in rounds the later hits would wait behind a running sync's requests.
+        let batch = try await fetchMessageDetails(ids: messageRefs.map(\.id), atOnce: messageRefs.count)
+        // Gmail found emails and gave none of them: that isn't "nothing found" (#1030).
+        if batch.details.isEmpty, !batch.unreadable.isEmpty { throw ProviderError.messageNotFound }
+        return batch.details.map(\.header)
     }
 
     /// THE PER-MEMBER BOUNDARY for every Gmail label mutation, and it settles
@@ -1581,10 +1569,14 @@ actor GmailProvider: EmailProvider {
     /// large delta's whole batch ahead of any later request on this account.
     /// A throw ends the call; the gets still running are cancelled. Results
     /// are in no particular order, as the callers pass a set's ids.
-    func fetchMessageDetails(ids: [String]) async throws -> GmailDetailBatch {
+    ///
+    /// `search` reads its hits here too, all `atOnce`: the user waits for them, and there are 20 at most.
+    func fetchMessageDetails(
+        ids: [String], atOnce: Int = GmailAPI.maxConcurrentRequests
+    ) async throws -> GmailDetailBatch {
         try await withThrowingTaskGroup(of: DetailAnswer.self) { group in
             var pending = ids.makeIterator()
-            for _ in 0..<GmailAPI.maxConcurrentRequests {
+            for _ in 0..<atOnce {
                 guard let id = pending.next() else { break }
                 group.addTask { try await self.detailAnswer(id: id) }
             }

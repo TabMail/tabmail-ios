@@ -83,7 +83,7 @@ enum ChatNewDraft {
     }
 
     /// "Maria", "Maria and Sam", "Maria, Sam and Alex"; nil for no one.
-    private static func joinedNames(_ names: [String]) -> String? {
+    static func joinedNames(_ names: [String]) -> String? {
         guard let last = names.last else { return nil }
         return names.count == 1 ? last : names.dropLast().joined(separator: ", ") + " and " + last
     }

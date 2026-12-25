@@ -69,6 +69,49 @@ struct GmailOlderPageFailureTests {
         }
     }
 
+    /// A search reads its hits by the same rule (ios#523): one that can't be read must not hide the others.
+    @Test("A search keeps its other hits when some can't be read")
+    func unreadableHitsDoNotFailTheSearch() async throws {
+        let scenario = Self.scenario(ids: ["ok-1", "gone-1", "down-1", "body-1", "ok-2"], responses: [
+            "gone-1": .status(404),
+            "down-1": .status(503),
+            "body-1": .json(raw: "not a message"),
+        ])
+        defer { scenario.close() }
+
+        let hits = try await Self.provider(scenario).search(query: "picnic", folder: "")
+
+        #expect(Set(hits.map(\.messageId)) == ["ok-1", "ok-2"])
+    }
+
+    /// A record without a date, which the parser refuses.
+    private static let undated = FakeHTTP.CannedResponse.json(raw: DeltaDetailFetchFailureTests.gmailMessageJSON(id: "hit-0", dated: false))
+
+    @Test("A search that could read none of its hits fails, unless they are all gone",
+          arguments: [([.status(404)], false), ([.status(404), .status(410)], false), ([.status(503)], true),
+                      ([.status(404), .status(503)], true), ([Self.undated], true)] as [([FakeHTTP.CannedResponse], Bool)])
+    func noReadableHit(answers: [FakeHTTP.CannedResponse], fails: Bool) async throws {
+        let ids = answers.indices.map { "hit-\($0)" }
+        let scenario = Self.scenario(ids: ids, responses: Dictionary(uniqueKeysWithValues: zip(ids, answers)))
+        defer { scenario.close() }
+        let provider = Self.provider(scenario)
+
+        let hits = try? await provider.search(query: "picnic", folder: "").map(\.messageId)
+
+        #expect(hits == (fails ? nil : []))
+    }
+
+    @Test("A search still fails when a hit's read lost the connection or the sign-in was refused",
+          arguments: [FakeHTTP.CannedResponse.status(401), .transportError(.networkConnectionLost)])
+    func aNonAnswerFailsTheSearch(failure: FakeHTTP.CannedResponse) async throws {
+        let scenario = Self.scenario(ids: ["ok-1", "stuck-1"], responses: ["stuck-1": failure])
+        defer { scenario.close() }
+
+        await #expect(throws: (any Error).self) {
+            _ = try await Self.provider(scenario).search(query: "picnic", folder: "")
+        }
+    }
+
     /// A page cancelled while a message fetch waits out Gmail's rate-limit
     /// backoff is not a page: it must fail, not report the messages it never
     /// read as named but not loaded.

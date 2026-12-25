@@ -429,7 +429,7 @@ struct SearchRemotePathWiringTests {
     private static func results(_ infos: [MessageHeaderInfo]) async -> [SearchResult] {
         await SearchView.remoteResults(
             accountId: "acc-wiring", accountEmail: "user@example.com", folderPath: "INBOX",
-            fetch: { infos })
+            fetch: { infos }).results
     }
 
     @Test("A residue the server still returns never reaches the view through the real return path")
@@ -466,19 +466,22 @@ struct SearchRemotePathWiringTests {
                 "a remote open's durable mark-read is unwitnessed unless the witness travels this path")
     }
 
-    @Test("A cancelled search resolves as empty results, never as a thrown search")
+    /// The per-account timeout cancels only the fetch, so it arrives as this error too.
+    @Test("A cancelled search resolves as a failed one without results, never as a thrown search")
     func cancellationResolvesEmpty() async {
         let presented = await SearchView.remoteResults(
             accountId: "acc-wiring", accountEmail: "user@example.com", folderPath: "INBOX",
             fetch: { throw CancellationError() })
-        #expect(presented.isEmpty, "a query change or dismiss must degrade to no results, never propagate out of the search")
+        #expect(presented.results.isEmpty, "a query change or dismiss must degrade to no results, never propagate out of the search")
+        #expect(presented.failed, "a search that ran out of time counted as answered with nothing")
     }
 
-    @Test("A failed search resolves as empty results rather than propagating")
+    @Test("A failed search resolves as a failed one without results rather than propagating")
     func failureResolvesEmpty() async {
         let presented = await SearchView.remoteResults(
             accountId: "acc-wiring", accountEmail: "user@example.com", folderPath: "INBOX",
             fetch: { throw FetchFailure() })
-        #expect(presented.isEmpty)
+        #expect(presented.results.isEmpty)
+        #expect(presented.failed, "a failed search counted as answered with nothing")
     }
 }

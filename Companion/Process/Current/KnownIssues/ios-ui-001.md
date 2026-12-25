@@ -16,3 +16,7 @@ UI error surface; BYOK model catalog; contacts container; user-label menu; Agent
 ## Full detail
 
 **ENUMERATED SITES.** `TabMailSettingsView.loadModelCatalog` leaves the existing “Loading models…” placeholder when its fetch fails; `ContactContainerPickerView` leaves the container list empty; `UserLabelMenuModel` can leave labels empty/stale; `DynamicIslandChatButton.loadSessionHistory` leaves only the new-session page; provider-side remote search catches and returns `[]`; and `CalendarPickerView.grantCalendarAccess` logs a failed Gmail/Outlook re-authentication while leaving the existing “Calendar Access Required” state/button in place. Each owning feature has a direct retry — close/reopen, repeat search, or press the same re-auth button — and none of these paths commits a provider mutation before failure. This row is an error-visibility census, not permission to hide failures on send, move, delete, purchase, attachment preparation, or any other user-authored mutation.
+<!-- KNOWN-ISSUES-AMENDMENT-BEGIN -->
+
+> **Remote search left this list (2026-12-25, issues #1030 and #523):** a server search that fails is named on the search page (memory topic 170), so it no longer shows as "No Results".
+<!-- KNOWN-ISSUES-AMENDMENT-END -->

@@ -115,7 +115,7 @@ residue, but nothing asserted `searchAccount` **calls** it — the filter sat on
 the call would have left the suite green. Closed by `SearchView.remoteResults(accountId:
 accountEmail:folderPath:fetch:)`, which injects the fetch so the real return path is
 exercised. The residual hop (`searchAccount` calls `remoteResults`) is a single `return
-await` with no branch, and is **still unpinned** — recorded here rather than glossed.
+await` with no branch; `SearchFailureShownTests` pins it on the hosted page (tabmail-ios #1030).
 
 ---
 
