@@ -500,6 +500,50 @@ struct OutboxLostAnswerTests {
         }
     }
 
+    private final class Flag: Sendable {
+        private let value = Mutex(false)
+        func set(_ isOn: Bool) { value.withLock { $0 = isOn } }
+        var isOn: Bool { value.withLock { $0 } }
+        /// Whether it was on; off from now on.
+        func take() -> Bool { value.withLock { let was = $0; $0 = false; return was } }
+    }
+
+    @Test("A round that reads the Outbox while a look files a message leaves the Sent copy to the look")
+    func roundDuringTheFiling() async throws {
+        let answer = OneShotGate(), isArmed = Flag(), roundEnded = Flag(), filing = DispatchSemaphore(value: 0)
+        // The round has noted which messages are being sent, and reads the rows only once the look has stamped this one.
+        let readsLate: @Sendable (String) -> Void = { sql in
+            guard sql.contains("\"sentAt\" IS NOT NULL"), isArmed.take() else { return }
+            answer.open()
+            _ = filing.wait(timeout: .now() + Self.deadline)
+        }
+        try await Self.withAccount(trace: readsLate) { fixture in
+            let looking = OneShotGate()
+            await fixture.mail.setInSent { _ in
+                looking.open()
+                await answer.wait()
+                return true
+            }
+            await fixture.mail.setAppendHook {
+                filing.signal()
+                // Files until the round is over; not for ever, if the round waits to file a copy too.
+                let end = Date().addingTimeInterval(5)
+                while !roundEnded.isOn, Date() < end { try? await Task.sleep(for: .milliseconds(20)) }
+            }
+            let id = try fixture.queue("Lost", status: .lookThenSend)
+            await AccountManager.shared.drainOutbox()
+            await looking.wait()
+            isArmed.set(true)
+            await AccountManager.shared.drainOutbox()
+            #expect(!isArmed.isOn, "precondition: the round read the rows")
+            #expect(try fixture.row(id)?.sentAt != nil, "precondition: the look still files it")
+            roundEnded.set(true)
+            try await fixture.expectEventually("it was never filed") { try fixture.row(id) == nil }
+            #expect(await fixture.mail.appendedToSent.count == 1, "two copies in Sent")
+            #expect(await fixture.mail.sentDrafts.isEmpty)
+        }
+    }
+
     @Test("Moved to Drafts during the look: it stays there, found or not", arguments: [true, false])
     func movedDuringTheLook(found: Bool) async throws {
         try await Self.withAccount { fixture in
