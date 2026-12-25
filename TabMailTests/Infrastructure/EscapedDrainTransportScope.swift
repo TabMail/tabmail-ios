@@ -347,14 +347,20 @@ enum OutboxDrainLatch {
     static func waitForClear() async -> Bool {
         let deadline = Date().addingTimeInterval(Config.waitSeconds)
         while Date() < deadline, !Task.isCancelled {
-            if await AccountManager.shared.outboxIsIdleForTesting { return true }
+            if await isClear() { return true }
             do {
                 try await Task.sleep(for: .milliseconds(Config.pollIntervalMs))
             } catch {
                 break
             }
         }
-        return await AccountManager.shared.outboxIsIdleForTesting
+        return await isClear()
+    }
+
+    /// A repair the last round still owes (`outboxReconcileIsDue`) is about to start a round of its own.
+    private static func isClear() async -> Bool {
+        let owed = await AccountManager.shared.outboxReconcileIsDue
+        return await AccountManager.shared.outboxIsIdleForTesting && !owed
     }
 
     /// The scope-boundary form: waits for the latch and records an issue if it
