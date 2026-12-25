@@ -595,8 +595,8 @@ final class ChatNewThreadModel: Hashable {
         return await task.value
     }
 
-    /// The app went to the background: saves what the email holds at once, since the app may be ended
-    /// while a photo is still loading, then again once that photo is in, unless the chat was left by
+    /// The app went to the background, or the chat became the sent email's thread: saves what the email
+    /// holds at once, since the app may be ended while a photo is still loading, then again once that photo is in, unless the chat was left by
     /// then (`isLeft`): the user may have left the photo out, or sent the email (#1202).
     func saveInBackground() async -> ChatNewDraftSave.Outcome {
         let outcome = await saveIfNeeded(waitsForPhotos: false)

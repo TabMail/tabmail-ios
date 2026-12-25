@@ -125,8 +125,8 @@ struct DynamicIslandChat: View {
         guard composeContext == nil, let message else { return nil }
         return ChatFieldWords.key(for: message)
     }
-    /// The new email whose words the field took as it started (`ChatNewEmailField.startWords`), by
-    /// its session.
+    /// The new email the field writes, by its session: the first one's own words went into the field
+    /// (`ChatNewEmailField.startWords`), each later one took the words the field held (`startNewEmail`).
     @State private var newEmailSession: String?
     @State private var inputSelection: TextSelection?
     @State private var dictation = Self.makeDictation()

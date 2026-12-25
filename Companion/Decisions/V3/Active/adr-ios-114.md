@@ -3091,6 +3091,12 @@ by `ChatSwipeTests.bubbleSwipeWiring` and `ChatReplyFieldTests.recipientsWiring`
        a new email only (a reply's bubble hands over inside a thread already read).
      - Accepted: a card for another email opened from a new email's chat keeps the toast, which the
        chat's cover hides until it closes.
+     - Known limits of the newer words, accepted 2026-12-25 (#2218); found by reading, not reproduced; no words are lost:
+       - Newer words saved with the current email when the app went to the background are in Drafts twice, there and with
+         the next email, once its card is discarded or saved: an email the user is done with is not written again.
+       - The app going to the background just as a card closes saves the email the card is done with once more.
+       - A save the user declined with "Leave without saving" is tried once more if the Sent copy arrives while the chat closes.
+       - If the app stalls for as long as a sent card takes to close, the sent words stay in the field for the next email.
    Tests: `ChatNewThreadTests` (routing, the pure decisions, the saves against a real database, the
    reopen route, the source wiring, including the camera's cover not closing the screen, which is
    checked only in the source: the simulator has no camera; since 2026-11-25 `fieldDragWiring`, the
@@ -3117,7 +3123,9 @@ by `ChatSwipeTests.bubbleSwipeWiring` and `ChatReplyFieldTests.recipientsWiring`
    Sending bubble, its Undo reopening the compose over the chat, the thread once the Sent copy is
    in), `ChatUndoSendTests` and `ChatUndoSendRoutingTests` (since 2026-11-24 the new email's chat:
    the bubble rule, finding the send by the card's draft, the chat modal stack, the real Send and
-   send again of its card), `ChatNewEmailRequestTests` (every new email: the route, what a link brings and its
+   send again of its card), since 2026-12-25 (#2218) in `ChatNewThreadScreenTests` `newerWordsStayAfterTheCard`,
+   `newerWordsAreSavedWhenTheThreadTakesOver`, `cardEndsBeforeTheThreadTakesOver` and `sentCopyWaitsForTheDictation`
+   (words newer than the sent ones, and what the change to the thread waits for), `ChatNewEmailRequestTests` (every new email: the route, what a link brings and its
    draft, the primary account, the source wiring) and `ChatNewEmailRequestHostedTests` (each screen
    hosted taking a contact pill's or a link's request, or not, compose filled through the email
    screen when the request goes to compose, and the agent's compose waiting for the cover),
