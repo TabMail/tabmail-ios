@@ -1086,7 +1086,7 @@ private struct EventPillPopover: View {
             if let start = detail.startDate {
                 Label {
                     if detail.isAllDay {
-                        Text(start, style: .date)
+                        Text(CalendarEventFormat.time(start: start, end: detail.endDate ?? start, isAllDay: true, timeZone: .current))
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     } else if let end = detail.endDate {

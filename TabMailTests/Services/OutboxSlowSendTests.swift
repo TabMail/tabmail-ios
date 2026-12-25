@@ -299,9 +299,11 @@ struct OutboxSlowSendTests {
                 await answer.wait()
                 return false
             }
-            await AccountManager.shared.drainOutbox()
+            let round = Task { await AccountManager.shared.drainOutbox() }
             await looking.wait()
             try await fixture.expectEventually("another account waited for this one's look") { try fixture.row(other) == nil }
+            // The round that sent Other holds the Outbox for the gap after it; one asked for meanwhile would do nothing.
+            try await fixture.expectEventually("the round never ended") { await !AccountManager.shared.isDrainingOutbox }
             // Asks for another look at Stuck, which must not come before Same's first.
             await AccountManager.shared.drainOutbox()
             #expect(await fixture.mail.lookedForInSent == ["\(stuck)@example.com in Sent"], "two looks at a time on one account")
@@ -313,6 +315,7 @@ struct OutboxSlowSendTests {
             #expect(await fixture.mail.lookedForInSent.prefix(2) == ["\(stuck)@example.com in Sent", "\(same)@example.com in Sent"])
             #expect(await fixture.mail.sentDrafts.map(\.subject) == ["Same"], "a message found in Sent went out again")
             #expect(await fixture.otherMail.sentDrafts.map(\.subject) == ["Other"])
+            await round.value
         }
     }
 
