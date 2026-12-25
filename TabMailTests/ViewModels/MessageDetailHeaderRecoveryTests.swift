@@ -27,7 +27,7 @@ import Testing
 @Suite("MessageDetail header recovery via poll", .processGlobalState)
 struct MessageDetailHeaderRecoveryTests {
 
-    private func makePool() throws -> (pool: DatabasePool, dir: URL, previous: AppDatabase?) {
+    private func makePool(provider: AccountProvider = .imap) throws -> (pool: DatabasePool, dir: URL, previous: AppDatabase?) {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         var config = Configuration()
@@ -39,7 +39,7 @@ struct MessageDetailHeaderRecoveryTests {
         }
         try pool.writeWithoutTransaction { db in
             for id in ["acc1", "acc2"] {
-                var acc = Account(emailAddress: "\(id)@example.com", displayName: id, provider: .imap)
+                var acc = Account(emailAddress: "\(id)@example.com", displayName: id, provider: provider)
                 acc.id = id
                 try acc.insert(db)
             }
@@ -179,7 +179,7 @@ struct MessageDetailHeaderRecoveryTests {
     @MainActor
     @Test("cross-folder provider id resolves the moved durable copy without RFC identity search")
     func crossFolderProviderIdResolvesMovedCopy() async throws {
-        let (pool, dir, previous) = try makePool()
+        let (pool, dir, previous) = try makePool(provider: .gmail)
         defer { cleanup(pool, dir, previous) }
         NSEDataBridge.latestStagedRows.withLock { $0 = [] }
 

@@ -183,6 +183,8 @@ final class MessageDetailViewModel {
         case openResolve, openResolveAfterSync, openReread
         /// `refetchBody`'s header resolve and its post-fetch body read.
         case refetchResolve, refetchReread
+        /// Inside every header resolve, between its database read and its look at the staged rows.
+        case resolveStagedLook
     }
     /// Test seam: awaited at each `DisplayReadPoint`, so a test can hold a reader
     /// between its read and its publish while a newer write and refresh land.
@@ -1176,7 +1178,7 @@ final class MessageDetailViewModel {
             // 2026-07-07). The composite branch only serves the resolved-tap
             // case, where `messageId` IS the staged row's headerId — exact match
             // is sufficient. (`seedAtInit` is exact for the same reason; only
-            // `resolveMessageAsync`'s display-only self-heal keeps the fuzzy arm.)
+            // `resolveMessageAsync`'s display-only self-heal keeps the fuzzy arm, for Gmail and Outlook.)
             seeded = NSEDataBridge.latestStagedRows.withLock { rows in
                 rows.first { $0.headerId == messageId }
             }?.toMessageHeader()
@@ -1376,10 +1378,10 @@ final class MessageDetailViewModel {
     /// shown email, refuses the other email through `openAdmits` as well, except a
     /// row with no Message-ID against a Message-ID witness, which opens with its
     /// mark-read refused, as any witnessed open of such a row does. The same
-    /// check covers pull to refresh's cross-folder fallback: on IMAP the provider id
-    /// is the UID, so a row found under that id in another folder is a different
-    /// email, while a move the view followed re-keyed `message` and re-reads under
-    /// its new id. No shown email, or one with no witness, never refuses.
+    /// check covers pull to refresh's cross-folder fallback, which only Gmail and
+    /// Outlook have: on IMAP the provider id is the UID, which names a different
+    /// email in another folder. A move the view followed re-keyed `message` and
+    /// re-reads under its new id. No shown email, or one with no witness, never refuses.
     private func rereadAdmits(_ header: MessageHeader) -> Bool {
         guard openAdmits(header) else { return false }
         guard let held = message else { return true }
@@ -1548,7 +1550,7 @@ final class MessageDetailViewModel {
     /// message) `seedAtInit`/`seedFromStagedPublish` can't seed either — so
     /// nothing sets `message`, and the detail view's skeleton (gated on the
     /// HEADER) pulses forever (boot_logs 8, +4026513/+4058827). Resolve the
-    /// same way the cancelled `loadBody` would have (PK → cross-folder →
+    /// same way the cancelled `loadBody` would have (PK → cross-folder on Gmail and Outlook →
     /// staged fallback via `resolveMessageAsync`), then seed for
     /// display. Body-only recovery stays `adoptReadyBody`'s job — its
     /// header-untouched contract is load-bearing for `refreshAfterMergeCommit`.
@@ -3452,7 +3454,7 @@ final class MessageDetailViewModel {
 
     /// Multi-strategy local message lookup. Tries:
     /// 1. Direct composite ID lookup (fastest)
-    /// 2. Cross-folder search by messageId + accountId (finds moved messages)
+    /// 2. Gmail and Outlook only: cross-folder search by messageId + accountId (finds moved messages)
     /// ADR-IOS-049: a message that is staged (NSE) but not yet durable in GRDB —
     /// e.g. a notification tapped seconds after the push, or an instant-inserted
     /// inbox row opened before its merge write lands — has no GRDB header yet.
@@ -3468,17 +3470,18 @@ final class MessageDetailViewModel {
     /// `seedAtInit`): the fuzzy arm ignores folderPath, so for a per-folder
     /// IMAP UID it can seed a DIFFERENT folder's same-UID message, which
     /// `markReadOnOpenIfNeeded` would then durably mark read. The fuzzy arm
-    /// stays available (default) for the display-only self-heal in
-    /// `resolveMessageAsync`, which runs only after the durable read missed.
-    private func stagedRowFallback(compositeId: String, exactOnly: Bool = false) -> MessageHeader? {
+    /// serves `resolveMessageThrowing` alone, after the durable read missed and
+    /// only for an account whose ids name one email in every folder.
+    /// `earlier`: staged rows to look in after the current ones.
+    private func stagedRowFallback(
+        compositeId: String, exactOnly: Bool, orIn earlier: [StagedInboxRow] = []
+    ) -> MessageHeader? {
         let parts = compositeId.split(separator: ":", maxSplits: 2)
         let accountId = parts.count == 3 ? String(parts[0]) : nil
         let msgId = parts.count == 3 ? String(parts[2]) : nil
-        return NSEDataBridge.latestStagedRows.withLock { rows in
-            rows.first {
-                $0.headerId == compositeId ||
-                (!exactOnly && accountId != nil && $0.accountId == accountId && $0.messageId == msgId)
-            }
+        return (NSEDataBridge.latestStagedRows.withLock { $0 } + earlier).first {
+            $0.headerId == compositeId ||
+            (!exactOnly && accountId != nil && $0.accountId == accountId && $0.messageId == msgId)
         }?.toMessageHeader()
     }
 
@@ -3496,34 +3499,48 @@ final class MessageDetailViewModel {
     /// caller can tell "nothing found" from "could not read" (#1020).
     private func resolveMessageThrowing(compositeId: String) async throws -> MessageHeader? {
         try Task.checkCancellation()
+        // Taken before the read. A merge stores a staged email and then drops its staged row, so an
+        // email that is in neither place below was most likely stored in between, or its folder was
+        // reset or it was moved, and is in these rows.
+        let stagedBeforeRead = NSEDataBridge.latestStagedRows.withLock { $0 }
         // `dbPool.pool` (raw), NOT `dbPool.read`: same reason as loadBody's header read —
         // `dbPool.read` would block on `mergeIfStagingPending()`. Raw-read the durable copy
         // (PK → cross-folder), then fall through to `stagedRowFallback` below for a
         // not-yet-merged (staged) message. Keeps notif-tap resolution off the merge path;
         // a UID-remap that lands only in the pending merge self-heals via the merge-commit
         // catch-up. `.pool` honors a `_dbPoolOverride` test pool.
-        let dbHit: MessageHeader? = try await dbPool.pool.read { db in
-            if let msg = try MessageHeader.fetchOne(db, key: compositeId) { return msg }
+        let (dbHit, idNamesOneEmail): (MessageHeader?, Bool) = try await dbPool.pool.read { db in
+            if let msg = try MessageHeader.fetchOne(db, key: compositeId) { return (msg, true) }
 
             let parts = compositeId.split(separator: ":", maxSplits: 2)
-            guard parts.count == 3 else { return nil }
+            guard parts.count == 3 else { return (nil, false) }
             let accountId = String(parts[0])
             let msgId = String(parts[2])
+
+            // An IMAP UID counts per folder: the same number in another folder is a different email,
+            // and the caller shows it and marks it read. The account is read here because a tap can
+            // start the app before any account is in memory. No such account: exact id only.
+            guard try Account.fetchOne(db, key: accountId)?.provider.contentKeySpace == .stableProviderId else {
+                return (nil, false)
+            }
 
             if let msg = try MessageHeader
                 .filter(Column("messageId") == msgId && Column("accountId") == accountId && Column("folderId") != "")
                 .fetchOne(db) {
                 if DebugModeManager.isLoggingEnabled() { BackgroundSyncLogger.logDebug("[MoveTrace] resolveMessageAsync — found via cross-folder: \(msg.id)") }
-                return msg
+                return (msg, true)
             }
 
-            return nil
+            return (nil, true)
         }
         if let dbHit { return dbHit }
         // Cancellation is not "not found": don't synthesize from a cancelled read; the
         // caller defers to the poll.
         try Task.checkCancellation()
-        return stagedRowFallback(compositeId: compositeId)
+        #if DEBUG
+        await _displayReadHook?(.resolveStagedLook)
+        #endif
+        return stagedRowFallback(compositeId: compositeId, exactOnly: !idNamesOneEmail, orIn: stagedBeforeRead)
     }
 
     /// Sync the original folder from the composite ID to pick up the message with its new UID.
