@@ -20,7 +20,8 @@
   in a zone of its own (Google: the calendar's; Outlook and CalDAV: UTC), so "17:00 to 23:00" in Vancouver and "8:00 to
   10:00" in Auckland did not get that day's day off back (#2200; Radicale 3.9.4 measured). CalDAV can hold one whose end
   is its start, found only at that one midnight, hence two days and not one.
-- A `to_date` without a time, or none, ends the range at the next midnight, not 24 hours on: on the day the clocks go
+- A `to_date` without a time, or none after a `from_date` that begins a day, ends the range at the next midnight, not
+  24 hours on (a `from_date` at a time with no end covers a day from that time): on the day the clocks go
   forward that took in the next day's all-day events (`resolveDateRange`). The next midnight is that day's first moment
   (`startOfDay`), not one day after 01:00, where a day begins when the clocks go forward at midnight (Santiago, Cairo).
   `parseNaiveISO` reads such a day's date, and its missing 00:00, as 01:00: `FixedDateFormat` sets the formatter's

@@ -148,9 +148,12 @@ enum CalendarToolHelpers {
         var cal = Calendar.current
         cal.timeZone = tz
         let today = cal.startOfDay(for: Date())
-        // The next day's first moment, not 24 hours on: the day the clocks change is an hour shorter or longer,
-        // and where they go forward at midnight it begins at 01:00.
-        func nextDay(_ date: Date) -> Date { cal.date(byAdding: .day, value: 1, to: date).map(cal.startOfDay) ?? date }
+        // A day on, not 24 hours: the day the clocks change is an hour shorter or longer. A whole day ends at the
+        // next one's first moment: where the clocks go forward at midnight it begins at 01:00.
+        func nextDay(_ date: Date) -> Date {
+            let next = cal.date(byAdding: .day, value: 1, to: date) ?? date
+            return cal.startOfDay(for: date) == date ? cal.startOfDay(for: next) : next
+        }
 
         let startDate: Date
         if !fromArg.isEmpty, let parsed = EKEventStoreHelper.parseNaiveISO(fromArg, timeZone: tz) {

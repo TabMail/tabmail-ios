@@ -1037,6 +1037,16 @@ struct CalendarToolHelpersDateRangeTests {
         #expect(lengths == [23, 25], "both changes were tried")
     }
 
+    @Test("A start at a time with no end that can be read covers a day from that time, not only until midnight", arguments: [nil, "tomorrow"])
+    func startAtATimeAlone(to: String?) throws {
+        let zone = try #require(TimeZone(identifier: "Asia/Tokyo"))
+        var arguments: [String: JSONValue] = ["from_date": .string("\(CalendarToolHelpersAllDayDayKeyTests.dayDigits(offset: 1))T22:00:00")]
+        arguments["to_date"] = to.map { .string($0) }
+        let range = CalendarToolHelpers.resolveDateRange(arguments, in: zone)
+        #expect(range.0 == EKEventStoreHelper.parseNaiveISO("\(CalendarToolHelpersAllDayDayKeyTests.dayDigits(offset: 1))T22:00:00", timeZone: zone))
+        #expect(range.1.timeIntervalSince(range.0) == 86_400)
+    }
+
     @Test("No arguments defaults to today start and +1 day")
     func noArguments() throws {
         let args: [String: JSONValue] = [:]
