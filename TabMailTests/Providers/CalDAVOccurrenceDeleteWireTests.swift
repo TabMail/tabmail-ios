@@ -454,6 +454,42 @@ struct CalDAVOccurrenceDeleteWireTests {
                 "expected one PUT of the series and nothing else: \(writes)")
     }
 
+    /// The entity tag a server gives with an event, and whether a delete can be held to it.
+    enum Tag: String, CaseIterable {
+        case strong, weak, none
+    }
+
+    @Test("a whole event read with a strong tag is deleted only while it still has it; with a weak tag or none it is deleted as it is; gone already is not found",
+          arguments: Tag.allCases)
+    func wholeEventDeleteNamesTheVersionRead(_ tag: Tag) async throws {
+        let fixture = try W.make()
+        let store = FakeCalDAVStore(servesETags: tag != .none)
+        func seed() { store.seed(path: W.seriesPath, ics: fixture.ics, etag: tag == .weak ? "W/\"seed\"" : "\"seed\"") }
+        seed()
+        let http = FakeHTTP.Scenario()
+        defer { http.close() }
+        http.register(path: "/cal/", method: "GET") { store.handleGET($0) }
+        http.register(path: "/cal/", method: "DELETE") { store.handleDELETE($0) }
+        let provider = W.makeProvider(http)
+        let version = try await provider.getEvent(calendarId: W.calendarId, eventId: W.seriesPath).storedVersion
+        #expect((version != nil) == (tag == .strong))
+        func delete() async throws {
+            try await provider.deleteEvent(calendarId: W.calendarId, eventId: W.seriesPath, version: version, sendUpdates: "all")
+        }
+
+        // Another device changes the event after it was read.
+        store.replaceOutOfBand(path: W.seriesPath, ics: fixture.ics)
+        if tag == .strong {
+            await #expect("the delete was not refused for good") { try await delete() } throws: { AccountManager.isCalendarUnsupportedError($0) }
+            #expect(store.storedICS(path: W.seriesPath) == fixture.ics)
+            seed()
+        }
+        try await delete()
+        #expect(store.storedICS(path: W.seriesPath) == nil)
+        // The same delete again, as after one whose answer was lost.
+        await #expect("a delete of an event that is gone was not answered as not found") { try await delete() } throws: { AccountManager.isCalendarNotFoundError($0) }
+    }
+
     /// How another client changes the series between the listing and the delete.
     enum LaterChange: String, CaseIterable {
         case secondRule, exRule, ruleRemoved

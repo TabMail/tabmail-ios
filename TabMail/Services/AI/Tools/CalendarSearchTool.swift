@@ -30,12 +30,14 @@ struct CalendarSearchTool: AgentTool, Sendable {
         if let n = arguments["page_index"]?.wholeNumber { pageIndex = max(1, n) }
         else if case .double = arguments["page_index"] { return #"{"error": "page_index must be a whole number"}"# }
 
+        let tz: TimeZone
+        do { tz = try CalendarToolHelpers.resolveTimeZone(arguments) } catch let unknown as CalendarToolHelpers.UnknownReadTimeZone { return unknown.answer }
         let backends = try await CalendarProviderDispatch.resolveAll(for: invocation)
         guard !backends.isEmpty else {
             return CalendarProviderDispatch.notAvailableMessage
         }
 
-        let (startDate, endDate) = CalendarToolHelpers.resolveDateRange(arguments)
+        let (startDate, endDate) = CalendarToolHelpers.resolveDateRange(arguments, in: tz)
         let trimmedQuery = query.trimmingCharacters(in: .whitespaces)
 
         let result = await CalendarToolHelpers.fetchEventsFromAllCalendars(
@@ -66,7 +68,6 @@ struct CalendarSearchTool: AgentTool, Sendable {
             events: result.events, backends: backends
         )
 
-        let tz = CalendarToolHelpers.resolveTimeZone(arguments)
         Task { await CalendarToolHelpers.cacheEventDetailsForPills(result.events, calendarNames: result.calendarNames) }
         // Every page carries the note: each page is its own tool result.
         return CalendarToolHelpers.withUnreadNote(

@@ -28,6 +28,13 @@ actor UIDWalkCursor {
     /// Ranges that failed and need retry. Workers drain these before grabbing new ranges.
     private var retryQueue: [(from: Int, to: Int)] = []
 
+    /// The halves of ranges that timed out or were too large (`failRangeSmaller`), in a walk with an
+    /// end time: served once no new range is left. A message that never loads then costs the walk one
+    /// failed request before it goes on below, not one per halving, which could use up every run's
+    /// time at the same place (#1115). A walk with no end time serves them at once (`retryQueue`).
+    private var halvesForLast: [(from: Int, to: Int)] = []
+    private let servesHalvesLast: Bool
+
     /// The top of the highest range that failed in a way this walk does not
     /// retry. `nextRange` never serves such a range again, but it stays
     /// PENDING: the confirmed cursor stops at this top and the walk cannot
@@ -40,16 +47,18 @@ actor UIDWalkCursor {
     /// top are confirmed. This is the value safe to persist to DB.
     private var confirmedCursor: Int
 
-    var isComplete: Bool { cursor < 1 && inFlight.isEmpty && retryQueue.isEmpty && highestFailedThisWalk == nil }
+    var isComplete: Bool { cursor < 1 && !hasPendingWork }
 
-    init(startCursor: Int, chunkSize: Int) {
+    init(startCursor: Int, chunkSize: Int, servesHalvesLast: Bool = false) {
         self.cursor = startCursor
         self.confirmedCursor = startCursor
         self.chunkSize = chunkSize
         self.defaultChunkSize = chunkSize
+        self.servesHalvesLast = servesHalvesLast
     }
 
-    /// Grab the next UID range to process. Retries are served first, then new ranges.
+    /// Grab the next UID range to process. Retries are served first, then new ranges,
+    /// then the halves a walk with an end time kept for last.
     /// Returns nil only when ALL ranges are processed (no pending, no retry, cursor exhausted).
     func nextRange() -> (from: Int, to: Int)? {
         // Serve retries first
@@ -60,7 +69,10 @@ actor UIDWalkCursor {
         }
         guard cursor >= 1 else {
             // No new ranges — but might still have in-flight ranges being processed
-            return nil
+            guard !halvesForLast.isEmpty else { return nil }
+            let range = halvesForLast.removeFirst()
+            inFlight.append(range)
+            return range
         }
         let to = cursor
         let from = max(1, cursor - chunkSize + 1)
@@ -102,7 +114,8 @@ actor UIDWalkCursor {
     }
 
     /// Return a failed range for retry SMALLER: its two halves, which together
-    /// cover exactly the original range, go back into the retry queue. A range
+    /// cover exactly the original range, go back into the retry queue, or behind
+    /// the new ranges in a walk with an end time (`halvesForLast`). A range
     /// of one UID cannot be split, so it is set aside for this walk instead.
     /// Never serves a failed range again at its own size.
     func failRangeSmaller(from: Int, to: Int) {
@@ -113,8 +126,11 @@ actor UIDWalkCursor {
         inFlight.removeAll { $0.from == from && $0.to == to }
         // Upper half first: the walk runs downward, so the half next to its
         // confirmed cursor goes first.
-        retryQueue.append(halves.upper)
-        retryQueue.append(halves.lower)
+        if servesHalvesLast {
+            halvesForLast += [halves.upper, halves.lower]
+        } else {
+            retryQueue += [halves.upper, halves.lower]
+        }
         consecutiveSuccesses = 0
     }
 
@@ -161,7 +177,9 @@ actor UIDWalkCursor {
     var currentChunkSize: Int { chunkSize }
 
     /// Whether there are still ranges being processed or waiting for retry.
-    var hasPendingWork: Bool { !inFlight.isEmpty || !retryQueue.isEmpty || highestFailedThisWalk != nil }
+    var hasPendingWork: Bool {
+        !inFlight.isEmpty || !retryQueue.isEmpty || !halvesForLast.isEmpty || highestFailedThisWalk != nil
+    }
 
     // MARK: - Private
 
@@ -170,14 +188,14 @@ actor UIDWalkCursor {
     /// (not in-flight, not in retry). If any range is still pending, the cursor stops
     /// above it.
     private func updateConfirmedCursor() {
-        if inFlight.isEmpty && retryQueue.isEmpty && highestFailedThisWalk == nil {
+        if !hasPendingWork {
             // All ranges confirmed — cursor can advance to the speculative position
             confirmedCursor = cursor
         } else {
             // Find the highest unconfirmed range — cursor stops just above it
             var highestPending = Int.min
             for range in inFlight { highestPending = max(highestPending, range.to) }
-            for range in retryQueue { highestPending = max(highestPending, range.to) }
+            for range in retryQueue + halvesForLast { highestPending = max(highestPending, range.to) }
             if let top = highestFailedThisWalk { highestPending = max(highestPending, top) }
             // confirmedCursor = the highest pending range's top (nothing above it is unconfirmed
             // because we walk downward). Actually: everything ABOVE highestPending.to is confirmed.
@@ -213,7 +231,10 @@ extension SyncEngine {
     /// Smart Reindex: reset crawl cursors so backfill re-walks from top.
     /// Anchors oldestSyncedDate to now and clears cursors so IMAP walks from UIDNEXT
     /// and Gmail/Exchange from first page. Existing messages are naturally deduped.
-    func resetCrawlState() async {
+    /// A raised storage limit resets the folders alone (`foldersOnly`,
+    /// `changeStorageLimit`). Returns whether the folders' write landed.
+    @discardableResult
+    func resetCrawlState(foldersOnly: Bool = false) async -> Bool {
         // Increment generation for all accounts before cancelling — prevents
         // stale task defer from clearing a replacement task's dictionary entry.
         for accountId in headerBackfillTasks.keys {
@@ -228,7 +249,7 @@ extension SyncEngine {
         // Cursors = nil → IMAP inits from UIDNEXT-1, Gmail/Exchange from first page.
         let now = Date()
         // Background-tagged: bulk smart-reindex folder/message resets yield to UI work.
-        try? await AppDatabase.backgroundPool.write { db in
+        let foldersReset: Void? = try? await AppDatabase.backgroundPool.write { db in
             _ = try Folder.filter(Column("path") != "")
                 .updateAll(db,
                     Column("backfillComplete").set(to: false),
@@ -238,6 +259,7 @@ extension SyncEngine {
                     Column("backfillPageHeldSince").set(to: nil as Date?)
                 )
         }
+        guard !foldersOnly else { return foldersReset != nil }
         // Reset bodyEmptyConfirmed — gives previously-empty messages a fresh chance,
         // and bodyMetadataOversized so a row whose metadata FETCH overflowed the
         // parser buffer is re-attempted too (the overflow is fragmentation-dependent,
@@ -256,6 +278,43 @@ extension SyncEngine {
                 """)
         }
         BackgroundSyncLogger.logDebug("[SmartReindex] Crawl state reset — backfill will re-walk from top")
+        return foldersReset != nil
+    }
+
+    /// The user chose a new Email Index Limit in Settings. A higher limit, or none,
+    /// brings back the older mail the storage prune removed (#1151): every folder's
+    /// older-mail walk starts again from the top, and mail still on the phone is not
+    /// loaded twice. A lower limit is only stored; the next prune applies it.
+    ///
+    /// The folders are reset first, then the limit is stored: if the app dies in
+    /// between, the folders are walked once for nothing, while the other order could
+    /// leave a higher limit with the removed mail missing for good. A folder reset
+    /// that fails stores nothing and returns false, so the user can choose again.
+    ///
+    /// The workers start afresh after the limit is stored, with nothing awaited in
+    /// between: a sync that lands during the reset can start one that still reads the
+    /// old limit, or that found every folder complete and is about to end.
+    ///
+    /// A storage prune under way keeps the limit it started with and would go on deleting
+    /// behind the new walk, so the maintenance it runs in is ended with the old limit; the
+    /// next foreground poll starts it again. Known limit: the overnight job's prune is a
+    /// task of its own and is not ended. It matters only when the limit is raised while
+    /// that job is still deleting; a Smart Reindex then brings the mail back.
+    func changeStorageLimit(toMB newLimitMB: Int, accounts: [Account]) async -> Bool {
+        guard newLimitMB > StorageEstimator.budgetMB else {
+            StorageEstimator.budgetMB = newLimitMB
+            return true
+        }
+        let foldersReset = await resetCrawlState(foldersOnly: true)
+        if foldersReset {
+            StorageEstimator.budgetMB = newLimitMB
+            cancelMaintenance()
+        }
+        for account in accounts {
+            resetBackfill(accountId: account.id)
+            startBackfill(account: account)
+        }
+        return foldersReset
     }
 
     /// Start persistent background backfill for an account.

@@ -47,9 +47,7 @@ private final class LoopbackRecorder: @unchecked Sendable {
     private var connections: [NWConnection] = []
 
     init(answer: @escaping @Sendable (Int, String) -> LoopbackReply? = { _, _ in nil }) throws {
-        let parameters = NWParameters.tcp
-        parameters.requiredInterfaceType = .loopback
-        listener = try NWListener(using: parameters, on: .any)
+        listener = try .onLoopbackAddress()
         self.answer = answer
     }
 

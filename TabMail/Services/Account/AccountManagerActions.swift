@@ -81,6 +81,10 @@ struct RoleMoveAdmission: Sendable, Equatable {
     /// retry; told "identity changed", it re-reads.
     private(set) var identityRefusedIds: Set<String> = []
 
+    /// Ids that were in the target role folder before the action, so what was asked for holds. Also an annotation:
+    /// these ids are `.terminalStale` too.
+    private(set) var alreadyThereIds: Set<String> = []
+
     static let empty = RoleMoveAdmission()
 
     private static func rank(_ disposition: RoleMoveDisposition) -> Int {
@@ -107,6 +111,7 @@ struct RoleMoveAdmission: Sendable, Equatable {
     mutating func merge(_ other: RoleMoveAdmission) {
         for (id, disposition) in other.perID { set(disposition, id: id) }
         identityRefusedIds.formUnion(other.identityRefusedIds)
+        alreadyThereIds.formUnion(other.alreadyThereIds)
     }
 
     /// Record a refusal by content identity. Sets the disposition AND the
@@ -115,6 +120,14 @@ struct RoleMoveAdmission: Sendable, Equatable {
         for id in ids {
             set(.terminalStale, id: id)
             identityRefusedIds.insert(id)
+        }
+    }
+
+    /// Record ids that already are in the target role folder.
+    mutating func setAlreadyThere(ids: some Sequence<String>) {
+        for id in ids {
+            set(.terminalStale, id: id)
+            alreadyThereIds.insert(id)
         }
     }
 
@@ -1202,6 +1215,13 @@ extension AccountManager {
         }
     }
 
+    /// The key of the move that waits for this email behind in-flight IMAP work, under its own
+    /// header id or one it had before.
+    private func deferredSuccessorKey(for headerId: String) -> String? {
+        ([headerId] + MessageHeaderRekey.predecessorHeaderIds(leadingTo: headerId))
+            .first { deferredMoveSuccessors[$0] != nil }
+    }
+
     /// Apply latest-move-wins to an opposite waiting behind in-flight IMAP
     /// work. Returning to the predecessor destination cancels the opposite;
     /// any other destination retargets it. Neither case waits for the provider.
@@ -1211,11 +1231,7 @@ extension AccountManager {
         var ids: Set<String> = []
         var admission = RoleMoveAdmission()
         for headerId in headerIds {
-            let candidateIds = [headerId]
-                + MessageHeaderRekey.predecessorHeaderIds(leadingTo: headerId)
-            guard let successorHeaderId = candidateIds.first(where: {
-                deferredMoveSuccessors[$0] != nil
-            }),
+            guard let successorHeaderId = deferredSuccessorKey(for: headerId),
                   var successor = deferredMoveSuccessors[successorHeaderId]
             else { continue }
             ids.insert(headerId)
@@ -2086,7 +2102,10 @@ extension AccountManager {
         // OPEN on a read error (it returns every message when its read throws),
         // so an id it DROPS is always a positive in-role match, never an unknown.
         let movableIds = Set(movable.map(\.id))
-        outcome.set(.terminalStale, ids: identityMatched.map(\.id).filter { !movableIds.contains($0) })
+        let inRole = identityMatched.map(\.id).filter { !movableIds.contains($0) }
+        outcome.set(.terminalStale, ids: inRole)
+        // One with a waiting move (an Undo, usually) leaves the folder again, so it isn't called already there.
+        outcome.setAlreadyThere(ids: inRole.filter { deferredSuccessorKey(for: $0) == nil })
         guard !movable.isEmpty else {
             // Observability (audit round 5): callers (agent tools, notification
             // router) used to report success unconditionally after this await — a

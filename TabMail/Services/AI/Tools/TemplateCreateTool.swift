@@ -42,7 +42,7 @@ struct TemplateCreateTool: AgentTool, Sendable {
         }
 
         // Show confirmation card
-        let (confirmed, _) = await AgentToolRouter.ActionConfirmation.awaitConfirmation(
+        let (confirmed, card) = await AgentToolRouter.ActionConfirmation.awaitConfirmation(
             action: .templateCreate,
             templates: [.init(
                 templateId: "",
@@ -74,7 +74,10 @@ struct TemplateCreateTool: AgentTool, Sendable {
         let saved = await MainActor.run {
             PromptStore.shared.addTemplate(newTemplate, since: started)
         }
-        guard saved else { return ToolJSON.string(from: ["error": "Could not save the change; try again."]) }
+        guard saved else {
+            await MainActor.run { card.failureReason = "The template was not saved." }
+            return ToolJSON.string(from: ["error": "Could not save the change; try again."])
+        }
 
         // Register new template in ChatIdTranslator so LLM gets a numeric ID + pill rendering
         let numericId = await ctx.translator.toNumericId(templateId)

@@ -956,12 +956,12 @@ struct CalendarToolHelpersGroupedSummaryTests {
 struct CalendarToolHelpersDateRangeTests {
 
     @Test("Both from_date and to_date provided")
-    func bothDatesProvided() {
+    func bothDatesProvided() throws {
         let args: [String: JSONValue] = [
             "from_date": .string("2024-03-15T00:00:00"),
             "to_date": .string("2024-03-20T00:00:00")
         ]
-        let (start, end) = CalendarToolHelpers.resolveDateRange(args)
+        let (start, end) = try CalendarToolHelpers.resolveDateRange(args, in: CalendarToolHelpers.resolveTimeZone(args))
         let cal = Calendar.current
         let startComps = cal.dateComponents([.year, .month, .day], from: start)
         let endComps = cal.dateComponents([.year, .month, .day], from: end)
@@ -974,12 +974,12 @@ struct CalendarToolHelpersDateRangeTests {
     }
 
     @Test("Date-only to_date is inclusive (+1 day bump so target day's events are visible)")
-    func dateOnlyToDateInclusive() {
+    func dateOnlyToDateInclusive() throws {
         let args: [String: JSONValue] = [
             "from_date": .string("2026-04-28"),
             "to_date": .string("2026-04-30")
         ]
-        let (start, end) = CalendarToolHelpers.resolveDateRange(args)
+        let (start, end) = try CalendarToolHelpers.resolveDateRange(args, in: CalendarToolHelpers.resolveTimeZone(args))
         // Window should span 3 days: April 28 00:00 → May 1 00:00 (so events
         // on April 30 are included since Google's events.list returns rows
         // with start < timeMax).
@@ -988,33 +988,33 @@ struct CalendarToolHelpersDateRangeTests {
     }
 
     @Test("Datetime to_date is verbatim, no +1 day bump")
-    func datetimeToDateVerbatim() {
+    func datetimeToDateVerbatim() throws {
         let args: [String: JSONValue] = [
             "from_date": .string("2026-04-28T00:00:00"),
             "to_date": .string("2026-04-30T15:00:00")
         ]
-        let (start, end) = CalendarToolHelpers.resolveDateRange(args)
+        let (start, end) = try CalendarToolHelpers.resolveDateRange(args, in: CalendarToolHelpers.resolveTimeZone(args))
         // Window is exactly the user-specified range — no +1 day bump.
         let interval = end.timeIntervalSince(start)
         #expect(interval == 86400 * 2 + 3600 * 15)
     }
 
     @Test("Single-day date-only to_date (==from_date) covers that one day")
-    func singleDayInclusive() {
+    func singleDayInclusive() throws {
         let args: [String: JSONValue] = [
             "from_date": .string("2026-04-28"),
             "to_date": .string("2026-04-28")
         ]
-        let (start, end) = CalendarToolHelpers.resolveDateRange(args)
+        let (start, end) = try CalendarToolHelpers.resolveDateRange(args, in: CalendarToolHelpers.resolveTimeZone(args))
         // Should cover April 28 entirely: 24h window, not 0h.
         let interval = end.timeIntervalSince(start)
         #expect(interval == 86400)
     }
 
     @Test("No arguments defaults to today start and +1 day")
-    func noArguments() {
+    func noArguments() throws {
         let args: [String: JSONValue] = [:]
-        let (start, end) = CalendarToolHelpers.resolveDateRange(args)
+        let (start, end) = try CalendarToolHelpers.resolveDateRange(args, in: CalendarToolHelpers.resolveTimeZone(args))
         let expectedStart = Calendar.current.startOfDay(for: Date())
         let expectedEnd = expectedStart.addingTimeInterval(86400)
         #expect(abs(start.timeIntervalSince(expectedStart)) < 1)
@@ -1022,62 +1022,62 @@ struct CalendarToolHelpersDateRangeTests {
     }
 
     @Test("Only from_date provided, to_date defaults to +1 day")
-    func onlyFromDate() {
+    func onlyFromDate() throws {
         let args: [String: JSONValue] = [
             "from_date": .string("2024-06-01T00:00:00")
         ]
-        let (start, end) = CalendarToolHelpers.resolveDateRange(args)
+        let (start, end) = try CalendarToolHelpers.resolveDateRange(args, in: CalendarToolHelpers.resolveTimeZone(args))
         let expectedEnd = start.addingTimeInterval(86400)
         #expect(abs(end.timeIntervalSince(expectedEnd)) < 1)
     }
 
     @Test("Only to_date provided, from_date defaults to today")
-    func onlyToDate() {
+    func onlyToDate() throws {
         let args: [String: JSONValue] = [
             "to_date": .string("2024-12-31T23:59:59")
         ]
-        let (start, _) = CalendarToolHelpers.resolveDateRange(args)
+        let (start, _) = try CalendarToolHelpers.resolveDateRange(args, in: CalendarToolHelpers.resolveTimeZone(args))
         let expectedStart = Calendar.current.startOfDay(for: Date())
         #expect(abs(start.timeIntervalSince(expectedStart)) < 1)
     }
 
     @Test("Invalid from_date falls back to today")
-    func invalidFromDate() {
+    func invalidFromDate() throws {
         let args: [String: JSONValue] = [
             "from_date": .string("not-a-date")
         ]
-        let (start, _) = CalendarToolHelpers.resolveDateRange(args)
+        let (start, _) = try CalendarToolHelpers.resolveDateRange(args, in: CalendarToolHelpers.resolveTimeZone(args))
         let expectedStart = Calendar.current.startOfDay(for: Date())
         #expect(abs(start.timeIntervalSince(expectedStart)) < 1)
     }
 
     @Test("Invalid to_date falls back to from_date +1 day")
-    func invalidToDate() {
+    func invalidToDate() throws {
         let args: [String: JSONValue] = [
             "from_date": .string("2024-03-15T00:00:00"),
             "to_date": .string("garbage")
         ]
-        let (start, end) = CalendarToolHelpers.resolveDateRange(args)
+        let (start, end) = try CalendarToolHelpers.resolveDateRange(args, in: CalendarToolHelpers.resolveTimeZone(args))
         let expectedEnd = start.addingTimeInterval(86400)
         #expect(abs(end.timeIntervalSince(expectedEnd)) < 1)
     }
 
     @Test("Empty string from_date falls back to today")
-    func emptyFromDate() {
+    func emptyFromDate() throws {
         let args: [String: JSONValue] = [
             "from_date": .string("")
         ]
-        let (start, _) = CalendarToolHelpers.resolveDateRange(args)
+        let (start, _) = try CalendarToolHelpers.resolveDateRange(args, in: CalendarToolHelpers.resolveTimeZone(args))
         let expectedStart = Calendar.current.startOfDay(for: Date())
         #expect(abs(start.timeIntervalSince(expectedStart)) < 1)
     }
 
     @Test("Date-only format works for from_date")
-    func dateOnlyFromDate() {
+    func dateOnlyFromDate() throws {
         let args: [String: JSONValue] = [
             "from_date": .string("2024-03-15")
         ]
-        let (start, _) = CalendarToolHelpers.resolveDateRange(args)
+        let (start, _) = try CalendarToolHelpers.resolveDateRange(args, in: CalendarToolHelpers.resolveTimeZone(args))
         let cal = Calendar.current
         let comps = cal.dateComponents([.year, .month, .day], from: start)
         #expect(comps.year == 2024)
@@ -1086,14 +1086,14 @@ struct CalendarToolHelpersDateRangeTests {
     }
 
     @Test("widens default range when query is supplied (~30 days back to ~365 days forward)")
-    func widensDefaultRangeForQuery() {
+    func widensDefaultRangeForQuery() throws {
         // Regression: with `query` set and no dates, the LLM is searching by
         // name and needs to find future occurrences of recurring events. The
         // old default (today+1d) caused the LLM to miss the second half of a
         // split series. With a query, the window must span enough on both
         // sides for recurring events to surface.
         let args: [String: JSONValue] = ["query": .string("Weekly sync")]
-        let (start, end) = CalendarToolHelpers.resolveDateRange(args)
+        let (start, end) = try CalendarToolHelpers.resolveDateRange(args, in: CalendarToolHelpers.resolveTimeZone(args))
         let diffDays = end.timeIntervalSince(start) / 86400
         #expect(diffDays > 300, "expected ~395 days, got \(diffDays)")
         #expect(diffDays < 450, "expected ~395 days, got \(diffDays)")
@@ -1104,9 +1104,9 @@ struct CalendarToolHelpersDateRangeTests {
     }
 
     @Test("keeps tight default range when no query (overview mode)")
-    func tightDefaultRangeNoQuery() {
+    func tightDefaultRangeNoQuery() throws {
         let args: [String: JSONValue] = [:]
-        let (start, end) = CalendarToolHelpers.resolveDateRange(args)
+        let (start, end) = try CalendarToolHelpers.resolveDateRange(args, in: CalendarToolHelpers.resolveTimeZone(args))
         let diffDays = end.timeIntervalSince(start) / 86400
         // 1-day window when no query supplied — keeps overview compact.
         #expect(diffDays > 0.9)
@@ -1433,30 +1433,32 @@ struct CalendarToolHelpersCacheTests {
 struct CalendarToolHelpersTimezoneTests {
 
     @Test("resolveTimeZone returns device timezone when no timezone arg")
-    func resolveTimeZoneDefault() {
+    func resolveTimeZoneDefault() throws {
         let args: [String: JSONValue] = [:]
-        let tz = CalendarToolHelpers.resolveTimeZone(args)
+        let tz = try CalendarToolHelpers.resolveTimeZone(args)
         #expect(tz == .current)
     }
 
     @Test("resolveTimeZone returns specified IANA timezone")
-    func resolveTimeZoneExplicit() {
+    func resolveTimeZoneExplicit() throws {
         let args: [String: JSONValue] = ["timezone": .string("Asia/Tokyo")]
-        let tz = CalendarToolHelpers.resolveTimeZone(args)
+        let tz = try CalendarToolHelpers.resolveTimeZone(args)
         #expect(tz.identifier == "Asia/Tokyo")
     }
 
-    @Test("resolveTimeZone falls back to current for invalid identifier")
-    func resolveTimeZoneInvalid() {
-        let args: [String: JSONValue] = ["timezone": .string("Not/A/Timezone")]
-        let tz = CalendarToolHelpers.resolveTimeZone(args)
-        #expect(tz == .current)
+    @Test("resolveTimeZone refuses a zone it does not know, by its name, never the device's zone", arguments: ["Not/A/Timezone", "NZDT"])
+    func resolveTimeZoneInvalid(_ name: String) {
+        #expect {
+            _ = try CalendarToolHelpers.resolveTimeZone(["timezone": .string(name)])
+        } throws: { error in
+            (error as? CalendarToolHelpers.UnknownReadTimeZone)?.name == name
+        }
     }
 
     @Test("resolveTimeZone reads a Windows zone name as its CLDR zone")
-    func windowsTimeZoneArgument() {
+    func windowsTimeZoneArgument() throws {
         let args: [String: JSONValue] = ["timezone": .string("Pacific Standard Time")]
-        #expect(CalendarToolHelpers.resolveTimeZone(args).identifier == "America/Los_Angeles")
+        #expect(try CalendarToolHelpers.resolveTimeZone(args).identifier == "America/Los_Angeles")
     }
 
     @Test("buildGCalEventInput reads a Windows timezone at that zone's instants and refuses an unknown one")
@@ -1485,14 +1487,14 @@ struct CalendarToolHelpersTimezoneTests {
     }
 
     @Test("resolveTimeZone ignores empty string")
-    func resolveTimeZoneEmpty() {
+    func resolveTimeZoneEmpty() throws {
         let args: [String: JSONValue] = ["timezone": .string("")]
-        let tz = CalendarToolHelpers.resolveTimeZone(args)
+        let tz = try CalendarToolHelpers.resolveTimeZone(args)
         #expect(tz == .current)
     }
 
     @Test("resolveDateRange uses timezone for parsing")
-    func resolveDateRangeWithTimezone() {
+    func resolveDateRangeWithTimezone() throws {
         let argsTokyo: [String: JSONValue] = [
             "from_date": .string("2024-06-15T09:00:00"),
             "timezone": .string("Asia/Tokyo")
@@ -1501,8 +1503,8 @@ struct CalendarToolHelpersTimezoneTests {
             "from_date": .string("2024-06-15T09:00:00"),
             "timezone": .string("America/Los_Angeles")
         ]
-        let (startTokyo, _) = CalendarToolHelpers.resolveDateRange(argsTokyo)
-        let (startLa, _) = CalendarToolHelpers.resolveDateRange(argsLa)
+        let (startTokyo, _) = try CalendarToolHelpers.resolveDateRange(argsTokyo, in: CalendarToolHelpers.resolveTimeZone(argsTokyo))
+        let (startLa, _) = try CalendarToolHelpers.resolveDateRange(argsLa, in: CalendarToolHelpers.resolveTimeZone(argsLa))
         // Same naive time in different timezones = different absolute Date values
         #expect(startTokyo != startLa)
         let diffHours = startLa.timeIntervalSince(startTokyo) / 3600
@@ -1531,13 +1533,13 @@ struct CalendarToolHelpersTimezoneTests {
     }
 
     @Test("resolveDateRange fallback startOfDay uses resolved timezone")
-    func resolveDateRangeFallbackTimezone() {
+    func resolveDateRangeFallbackTimezone() throws {
         // When from_date is omitted but timezone is specified,
         // startOfDay should be computed in the specified timezone
         let args: [String: JSONValue] = [
             "timezone": .string("Asia/Tokyo")
         ]
-        let (start, _) = CalendarToolHelpers.resolveDateRange(args)
+        let (start, _) = try CalendarToolHelpers.resolveDateRange(args, in: CalendarToolHelpers.resolveTimeZone(args))
         // Verify the start is midnight in Tokyo time, not device time
         var cal = Calendar.current
         cal.timeZone = TimeZone(identifier: "Asia/Tokyo")!
