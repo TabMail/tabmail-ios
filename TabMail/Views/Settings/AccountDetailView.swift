@@ -543,15 +543,11 @@ struct AccountDetailView: View {
         guard !password.isEmpty else { return }
         isReauthenticating = true
         Task {
-            do {
-                try await manager.updatePassword(password, for: promptAccount)
-                try await manager.syncAccount(promptAccount)
-            } catch {
-                if DebugModeManager.isLoggingEnabled() { BackgroundSyncLogger.logDebug("[Reauth] Password update failed: \(error)") }
-                if let line = AccountReauthAlert.passwordUpdateLine(for: error, host: promptAccount.imapHost ?? "") {
-                    reauthError = line
-                }
-            }
+            if let line = await AccountReauthAlert.line(
+                signIn: { try await manager.updatePassword(password, for: promptAccount) },
+                sync: { try await manager.syncAccount(promptAccount) },
+                failed: { AccountReauthAlert.passwordUpdateLine(for: $0, host: promptAccount.imapHost ?? "") }
+            ) { reauthError = line }
             isReauthenticating = false
         }
     }
@@ -560,17 +556,15 @@ struct AccountDetailView: View {
         isReauthenticating = true
         sameAccount.signInStarted()
         Task {
-            do {
-                try await manager.reauthenticateOAuth(for: account) { [sameAccount, address = account.emailAddress] in
-                    await sameAccount.ask(account: address, signedInAs: $0)
-                }
-                try await manager.syncAccount(account)
-            } catch {
-                if DebugModeManager.isLoggingEnabled() { BackgroundSyncLogger.logDebug("[Reauth] Re-authentication failed: \(error)") }
-                if let line = AccountReauthAlert.oauthLine(for: error, address: account.emailAddress) {
-                    reauthError = line
-                }
-            }
+            if let line = await AccountReauthAlert.line(
+                signIn: {
+                    try await manager.reauthenticateOAuth(for: account) { [sameAccount, address = account.emailAddress] in
+                        await sameAccount.ask(account: address, signedInAs: $0)
+                    }
+                },
+                sync: { try await manager.syncAccount(account) },
+                failed: { AccountReauthAlert.oauthLine(for: $0, address: account.emailAddress) }
+            ) { reauthError = line }
             isReauthenticating = false
         }
     }
@@ -701,12 +695,28 @@ struct AccountDetailView: View {
 enum AccountReauthAlert {
     /// The server refused the new password.
     static let passwordLine = "The server did not accept the sign-in. Check the password and try again."
-    /// The password was accepted, then a later step (saving it, the sync) failed.
+    /// The password was accepted, then a later step (saving it) failed.
     static let setupLine = "Couldn't finish setting up the account. Try again."
     /// An OAuth re-authentication failed.
     static let oauthLine = "Sign-in did not complete. Please try again."
     /// The account was removed or changed while the password prompt was open.
     static let accountChangedLine = "This account was removed or changed while the password prompt was open. Nothing was saved."
+
+    /// Signs in, then syncs: the line for a sign-in that `failed`, or `nil`. A sync that fails after a
+    /// good sign-in is no failed sign-in: the next pull to refresh shows its own error.
+    @MainActor
+    static func line(
+        signIn: () async throws -> Void, sync: () async throws -> Void, failed: (Error) -> String?
+    ) async -> String? {
+        do { try await signIn() } catch {
+            if DebugModeManager.isLoggingEnabled() { BackgroundSyncLogger.logDebug("[Reauth] Sign-in failed: \(error)") }
+            return failed(error)
+        }
+        do { try await sync() } catch {
+            if DebugModeManager.isLoggingEnabled() { BackgroundSyncLogger.logDebug("[Reauth] The sync after the sign-in failed: \(error)") }
+        }
+        return nil
+    }
 
     /// The server cannot meet TabMail's TLS minimum: the existing fixed copy for
     /// that case, built from the account's own host, not from the error.
@@ -739,10 +749,12 @@ enum AccountReauthAlert {
     }
 
     /// The alert line for a failed OAuth re-authentication of the account with `address`, or `nil`
-    /// (offline, or the user answered `SameAccountQuestion` with Cancel).
+    /// (offline, or the user closed the sign-in page or answered `SameAccountQuestion` with Cancel).
     static func oauthLine(for error: Error, address: String) -> String? {
         if case ReauthenticationError.differentAccount = error { return differentAccountLine(address: address) }
         if case ReauthenticationError.notConfirmed = error { return nil }
+        if error is GmailPermissionMissing { return GmailPermissionMissing.line }
+        if ConnectErrorClassifier.classify(error) == .silentRetry { return nil }
         return SyncEngine.isConnectionError(error) ? nil : oauthLine
     }
 }

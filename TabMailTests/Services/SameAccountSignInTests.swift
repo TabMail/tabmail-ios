@@ -17,16 +17,18 @@ final class SignInAgainServer: Sendable {
     private let opened = Mutex<[URL]>([])
     private let whileAway: @Sendable () async -> Void
 
-    /// `whileAway` runs while the user is at the provider, `whileAsked` while the address is asked for.
+    /// `scope` is the permissions the token endpoint names, `nil` for none at all. `whileAway` runs while the
+    /// user is at the provider, `whileAsked` while the address is asked for.
     init(
-        access: String = "new-access", refresh: String = "new-refresh",
+        access: String = "new-access", refresh: String = "new-refresh", scope: String? = nil,
         profile: FakeHTTP.CannedResponse,
         whileAway: @escaping @Sendable () async -> Void = {},
         whileAsked: (@Sendable () async -> Void)? = nil
     ) {
         self.whileAway = whileAway
+        let named = scope.map { #","scope":"\#($0)""# } ?? ""
         http.register(path: "token", method: "POST", response: .json(
-            raw: #"{"access_token":"\#(access)","refresh_token":"\#(refresh)","expires_in":3600}"#))
+            raw: #"{"access_token":"\#(access)","refresh_token":"\#(refresh)","expires_in":3600\#(named)}"#))
         for path in ["/oauth2/v2/userinfo", "/v1.0/me"] {
             http.register(path: path, method: "GET") { request in
                 guard request.header("Authorization") == "Bearer \(access)" else {
@@ -78,14 +80,19 @@ struct SameAccountSignInTests {
         var hints: [String?]
         /// The account's address in the database afterwards.
         var stored: String?
+        /// Whether "sign in again", up before the sign-in, is still up.
+        var warned: Bool
+        /// Whether the provider was asked whose sign-in it is.
+        var askedForTheAddress: Bool
     }
 
     /// Signs in again to an account stored under `address`. `answer` is what the user says when asked,
     /// `others` are further accounts in the app, `prepare` changes the database before the sign-in.
     private static func signInAgain(
-        outlook: Bool, address: String = own, others: [Account] = [],
+        outlook: Bool, address: String = own, calendarOnly: Bool = false, others: [Account] = [],
         answer: @escaping @Sendable (Account) async -> Bool = { _ in false },
         prepare: @escaping @Sendable (Database) throws -> Void = { _ in },
+        reconnectFailure: (any Error)? = nil,
         server: (Account) -> SignInAgainServer
     ) async throws -> Outcome {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("same-account-" + UUID().uuidString)
@@ -98,7 +105,9 @@ struct SameAccountSignInTests {
             return old
         }
         defer { InstalledTestDatabaseLifetime.finish(previous: previous, pool: pool, directory: directory) }
-        let account = Account(emailAddress: address, displayName: "Sam", provider: outlook ? .outlook : .gmail)
+        var row = Account(emailAddress: address, displayName: "Sam", provider: outlook ? .outlook : .gmail)
+        row.calendarOnly = calendarOnly
+        let account = row
         try await pool.write { db in
             try account.insert(db)
             for other in others { try other.insert(db) }
@@ -110,11 +119,15 @@ struct SameAccountSignInTests {
         try await AccountManager.shared.installOAuthCredentials(accountId: account.id, tokens: OAuthTokens(
             accessToken: "old-access", refreshToken: "old-refresh", expiresAt: nil, idToken: nil))
         let old = try #require(store.activation(accountId: account.id))
+        await AccountManager.shared.markAuthFailed(account.id)
         let server = server(account)
         defer { server.http.close() }
         let service = await server.service(outlook: outlook)
         let reconnects = Mutex(0), asked = Mutex<[String]>([])
-        let reconnect: @Sendable (Account) async throws -> Void = { _ in reconnects.withLock { $0 += 1 } }
+        let reconnect: @Sendable (Account) async throws -> Void = { _ in
+            reconnects.withLock { $0 += 1 }
+            if let reconnectFailure { throw reconnectFailure }
+        }
         let isSameMailbox: AccountManager.SameMailboxCheck = { address in
             asked.withLock { $0.append(address) }
             return await answer(account)
@@ -130,15 +143,20 @@ struct SameAccountSignInTests {
             }
         } catch { thrown = error }
         let stored = try? await pool.read { db in try Account.fetchOne(db, key: account.id)?.emailAddress }
+        let warned = await AccountManager.shared.authFailedAccounts.contains(account.id)
+        await AccountManager.shared.clearAuthFailed(account.id)
+        let addressRequests = server.http.recordedCalls().filter { !$0.url.hasSuffix("token") }
         return Outcome(
             error: thrown, keptTheOld: store.activation(accountId: account.id) == old,
             access: store.current(accountId: account.id)?.accessToken, reconnects: reconnects.withLock { $0 },
-            asked: asked.withLock { $0 }, hints: server.hints, stored: stored)
+            asked: asked.withLock { $0 }, hints: server.hints, stored: stored, warned: warned,
+            askedForTheAddress: !addressRequests.isEmpty)
     }
 
     private static func expectRefused(_ outcome: Outcome, _ what: String = "") {
         #expect(outcome.error != nil, "\(what)")
         #expect(outcome.keptTheOld, "\(what)")
+        #expect(outcome.warned, "\(what): the old sign-in is still the refused one")
         #expect(outcome.access == "old-access", "\(what)")
         #expect(outcome.reconnects == 0, "\(what)")
     }
@@ -171,6 +189,147 @@ struct SameAccountSignInTests {
                 #expect(result.asked.isEmpty, "mail \(mail)")
             }
         }
+    }
+
+    @Test("A new sign-in takes the warning down, also when the reconnect after it fails", arguments: [false, true])
+    func warningGoesWithTheOldSignIn(outlook: Bool) async throws {
+        for failure in [nil, URLError(.timedOut)] {
+            let result = try await Self.signInAgain(outlook: outlook, reconnectFailure: failure) { _ in
+                SignInAgainServer(profile: SignInAgainServer.profile(outlook: outlook, Self.own))
+            }
+            #expect((result.error as? URLError)?.code == failure?.code)
+            #expect(result.access == "new-access")
+            #expect(result.reconnects == 1)
+            #expect(!result.warned, "reconnect failed: \(failure != nil)")
+        }
+    }
+
+    @Test("A sign-in that can't be saved leaves the old one and its warning")
+    func failedInstall() async throws {
+        let account = Account(emailAddress: Self.own, displayName: "Sam", provider: .gmail)
+        let store = ProviderCredentialStore.shared
+        defer { try? store.remove(accountId: account.id) }
+        func tokens(_ access: String) -> OAuthTokens {
+            OAuthTokens(accessToken: access, refreshToken: access + "-refresh", expiresAt: nil, idToken: nil)
+        }
+        try await AccountManager.shared.installOAuthCredentials(accountId: account.id, tokens: tokens("old"))
+        let old = try #require(store.activation(accountId: account.id))
+        await AccountManager.shared.markAuthFailed(account.id)
+        await #expect(throws: (any Error).self) {
+            try await AccountManager.shared.installOAuthCredentials(
+                accountId: account.id, tokens: tokens("new"), expectedGeneration: "another")
+        }
+        let warned = await AccountManager.shared.authFailedAccounts.contains(account.id)
+        await AccountManager.shared.clearAuthFailed(account.id)
+        #expect(warned)
+        #expect(store.activation(accountId: account.id) == old)
+        #expect(store.current(accountId: account.id)?.accessToken == "old")
+    }
+
+    // MARK: - The Gmail permission
+
+    private static let modify = "https://www.googleapis.com/auth/gmail.modify"
+    private static let send = "https://www.googleapis.com/auth/gmail.send"
+    private static let calendar = "https://www.googleapis.com/auth/calendar"
+
+    /// The permissions Google names for a sign-in, and whether an account with mail can use it.
+    static let scopes: [(scope: String?, mail: Bool)] = [
+        ([modify, send, calendar, "openid"].joined(separator: " "), true),
+        ([calendar, modify].joined(separator: " "), true),
+        // Without the calendar, as before.
+        ([modify, send].joined(separator: " "), true),
+        (modify, true),
+        // None named: every one that was asked for (RFC 6749, section 5.1).
+        (nil, true),
+        ([send, calendar, "openid"].joined(separator: " "), false),
+        (calendar, false),
+        ("", false),
+        (modify + ".extra", false),
+        ("https://www.googleapis.com/auth/gmail.readonly", false),
+        ("gmail.modify", false),
+    ]
+
+    @Test("Signing in again without the Gmail permission keeps the old sign-in and its warning, except for a calendar-only account",
+          arguments: Array(scopes.indices), [false, true])
+    func signInAgainNeedsTheGmailPermission(index: Int, calendarOnly: Bool) async throws {
+        let (scope, mail) = Self.scopes[index]
+        // The address is another one: the user must not be asked about a sign-in that can't be used.
+        let result = try await Self.signInAgain(outlook: false, calendarOnly: calendarOnly, answer: { _ in true }) { _ in
+            SignInAgainServer(scope: scope, profile: SignInAgainServer.profile(outlook: false, Self.other))
+        }
+        if mail || calendarOnly {
+            #expect(result.error == nil)
+            #expect(result.access == "new-access")
+            #expect(result.asked == [Self.other])
+            #expect(!result.warned)
+        } else {
+            Self.expectRefused(result, scope ?? "none named")
+            #expect(result.error is GmailPermissionMissing)
+            #expect(result.asked.isEmpty)
+            #expect(!result.askedForTheAddress)
+        }
+    }
+
+    /// What the app already has for the address that is added.
+    enum Known: CaseIterable, Sendable { case nothing, mail, calendarOnly }
+
+    @Test("Adding a Gmail account without the Gmail permission makes no account and changes none",
+          arguments: Array(scopes.indices), Known.allCases)
+    @MainActor
+    func addingNeedsTheGmailPermission(index: Int, known: Known) async throws {
+        let (scope, mail) = Self.scopes[index]
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("add-gmail-" + UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let pool = try DatabasePool(path: directory.appendingPathComponent("test.sqlite").path)
+        let database = try AppDatabase(dbPool: pool)
+        let previous = AppDatabase.shared.withLock { current -> AppDatabase? in
+            let old = current
+            current = database
+            return old
+        }
+        defer { InstalledTestDatabaseLifetime.finish(previous: previous, pool: pool, directory: directory) }
+        var row = Account(emailAddress: Self.own, displayName: "Sam", provider: .gmail)
+        row.calendarOnly = known == .calendarOnly
+        let account = row
+        let store = ProviderCredentialStore.shared
+        defer { try? store.remove(accountId: account.id) }
+        if known != .nothing {
+            try await pool.write { db in try account.insert(db) }
+            try await AccountManager.shared.installOAuthCredentials(accountId: account.id, tokens: OAuthTokens(
+                accessToken: "old-access", refreshToken: "old-refresh", expiresAt: nil, idToken: nil))
+        }
+        let old = store.activation(accountId: account.id)
+        // Google refuses to say whose sign-in it is, so a sign-in that passes the check ends there and
+        // the test never connects to Gmail.
+        let server = SignInAgainServer(profile: .json(raw: #"{"error":{"code":401}}"#, statusCode: 401))
+        defer { server.http.close() }
+        var tokens = OAuthTokens(accessToken: "new-access", refreshToken: "new-refresh", expiresAt: nil, idToken: nil)
+        tokens.scope = scope
+        var thrown: (any Error)?
+        do {
+            _ = try await AccountManager.shared.addGmailAccountWithTokens(tokens, service: server.service(outlook: false))
+        } catch { thrown = error }
+        #expect(thrown != nil)
+        #expect((thrown is GmailPermissionMissing) == !mail)
+        #expect(server.http.recordedCalls().isEmpty == !mail, "only a sign-in with the permission goes on")
+        let rows = try await pool.read { db in try Account.fetchAll(db) }
+        #expect(rows.map(\.id) == (known == .nothing ? [] : [account.id]))
+        #expect(rows.allSatisfy { $0.calendarOnly == (known == .calendarOnly) })
+        #expect(store.activation(accountId: account.id) == old)
+    }
+
+    @Test("Every place that stores a Google sign-in for mail checks the permission, and the screens say what to do")
+    func gmailPermissionPlaces() throws {
+        let sources = try DiagnosticPrintGateTests.appTargetSources().map { DiagnosticPrintGateTests.codeOnly($0.source) }
+        func count(_ code: String) -> Int { sources.reduce(0) { $0 + $1.components(separatedBy: code).count - 1 } }
+        #expect(count("authenticateGoogle(") == 5, "its declaration, adding (two ways), signing in again, and the calendar-only account")
+        #expect(count("GmailPermissionMissing.check(tokens)") == 2, "adding, and signing in again")
+        #expect(count("addGmailAccountWithTokens(") == 3, "its declaration and the two ways to add")
+        #expect(count("installOAuthCredentials(") == 6, "a new caller has to decide whether it needs the check")
+        let line = "TabMail can't get your mail without the Gmail permission. Sign in again with the Gmail box checked."
+        #expect(AccountReauthAlert.oauthLine(for: GmailPermissionMissing(), address: Self.own) == line)
+        #expect(GmailPermissionMissing().userFacingDescription == line)
+        #expect(ConnectErrorClassifier.classify(GmailPermissionMissing()) == .showError(message: line))
     }
 
     // MARK: - Another address
@@ -497,6 +656,26 @@ struct SameAccountSignInTests {
         #expect(screen.lowerBound < signIn.lowerBound)
         #expect(body[signIn.upperBound...].drop { $0.isWhitespace }
             .hasPrefix("await sameAccount.ask(account: address, signedInAs: $0)"))
+        // Both ways to sign in again on that page: they sync after it, and show a failed sign-in.
+        for (function, steps) in [
+            ("private func updatePassword() {", [
+                "signIn: { try await manager.updatePassword(password, for: promptAccount) }",
+                "sync: { try await manager.syncAccount(promptAccount) }",
+                "failed: { AccountReauthAlert.passwordUpdateLine(for: $0, host: promptAccount.imapHost ?? \"\") }",
+                ") { reauthError = line }",
+            ]),
+            ("private func reauthenticateOAuth() {", [
+                "sync: { try await manager.syncAccount(account) }",
+                "failed: { AccountReauthAlert.oauthLine(for: $0, address: account.emailAddress) }",
+                ") { reauthError = line }",
+            ]),
+        ] {
+            var rest = page[try #require(page.range(of: function)).upperBound...]
+            for step in steps {
+                let found = try #require(rest.prefix(900).range(of: step), "\(function) \(step)")
+                rest = rest[found.upperBound...]
+            }
+        }
     }
 
     @Test("Settings names the account to sign in with, never the other one, and says nothing after Cancel")
@@ -507,6 +686,35 @@ struct SameAccountSignInTests {
                 == "You signed in with a different account. Please try again.")
         #expect(AccountReauthAlert.oauthLine(for: OAuthError.noAddress, address: Self.own) == AccountReauthAlert.oauthLine)
         #expect(AccountReauthAlert.oauthLine(for: ReauthenticationError.notConfirmed, address: Self.own) == nil)
+    }
+
+    private static let cancelled = NSError(domain: ConnectErrorClassifier.asWebAuthSessionDomain,
+                                           code: ConnectErrorClassifier.asWebAuthCanceledLoginCode)
+
+    @Test("Settings says nothing when the user closed the sign-in page")
+    func settingsAfterClosingThePage() {
+        #expect(AccountReauthAlert.oauthLine(for: Self.cancelled, address: Self.own) == nil)
+        #expect(AccountReauthAlert.oauthLine(for: CancellationError(), address: Self.own) == nil)
+    }
+
+    @Test("Only a failed sign-in is shown as one: the sync after it runs, and its failure isn't")
+    @MainActor
+    func syncAfterTheSignIn() async {
+        for (signInFails, syncFails) in [(false, false), (false, true), (true, false)] {
+            var steps: [String] = []
+            let line = await AccountReauthAlert.line(
+                signIn: {
+                    steps.append("sign-in")
+                    if signInFails { throw OAuthError.noAddress }
+                },
+                sync: {
+                    steps.append("sync")
+                    if syncFails { throw ProviderError.authenticationFailed }
+                },
+                failed: { AccountReauthAlert.oauthLine(for: $0, address: Self.own) })
+            #expect(line == (signInFails ? AccountReauthAlert.oauthLine : nil), "sync fails: \(syncFails)")
+            #expect(steps == (signInFails ? ["sign-in"] : ["sign-in", "sync"]))
+        }
     }
 
     // MARK: - Grant Access in the calendar settings
@@ -525,13 +733,12 @@ struct SameAccountSignInTests {
         let loads = Mutex(0)
         let model = Self.picker { loads.withLock { $0 += 1 } }
         let account = Account(emailAddress: Self.own, displayName: "Sam", provider: .gmail)
-        let cancelled = NSError(domain: ConnectErrorClassifier.asWebAuthSessionDomain,
-                                code: ConnectErrorClassifier.asWebAuthCanceledLoginCode)
         let cases: [(any Error, String?)] = [
             (ReauthenticationError.differentAccount, AccountReauthAlert.differentAccountLine(address: Self.own)),
             (OAuthError.noAddress, AccountReauthAlert.oauthLine),
+            (GmailPermissionMissing(), GmailPermissionMissing.line),
             (ReauthenticationError.notConfirmed, nil),
-            (cancelled, nil),
+            (Self.cancelled, nil),
         ]
         for (error, line) in cases {
             model.reauthError = nil

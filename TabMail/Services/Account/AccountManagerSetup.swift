@@ -42,8 +42,12 @@ extension AccountManager {
 
     /// Creates a Gmail account using pre-obtained tokens (merged sign-in flow)
     /// or tokens just obtained via OAuth popup.
-    func addGmailAccountWithTokens(_ tokens: OAuthTokens) async throws -> Account {
-        let userInfo = try await oauthService.fetchGoogleUserInfo(accessToken: tokens.accessToken)
+    func addGmailAccountWithTokens(_ tokens: OAuthTokens, service: OAuthService? = nil) async throws -> Account {
+        // First, so that an account already in the app keeps the sign-in it has.
+        try GmailPermissionMissing.check(tokens)
+        let google: OAuthService
+        if let service { google = service } else { google = await oauthService }
+        let userInfo = try await google.fetchGoogleUserInfo(accessToken: tokens.accessToken)
         return try await setupOAuthAccount(
             email: userInfo.email,
             displayName: userInfo.name,
@@ -85,13 +89,16 @@ extension AccountManager {
         }
     }
 
-    /// All mail/calendar installations run on the account lifecycle actor.
+    /// All mail/calendar installations run on the account lifecycle actor. In the same turn the new
+    /// sign-in takes down the account's "sign in again" warning; when the provider's token endpoint refuses
+    /// the new one, the warning comes back.
     func installOAuthCredentials(accountId: String, tokens: OAuthTokens, expectedGeneration: String? = nil) throws {
         guard !isRuntimeRemoved(accountId) else { throw ProviderError.authenticationFailed }
         try ProviderCredentialStore.shared.migrateLegacy(accountId: accountId)
         try ProviderCredentialStore.shared.install(accountId: accountId,
             tokens: .init(accessToken: tokens.accessToken, refreshToken: tokens.refreshToken, expiresAt: tokens.expiresAt),
             expectedGeneration: expectedGeneration)
+        recordSignInOutcome(.accepted, accountId: accountId)
     }
 
     // MARK: - Shared OAuth Account Setup
@@ -988,6 +995,7 @@ extension AccountManager {
         if let service { google = service } else { google = await oauthService }
         try await signInAgain(to: account, isSameMailbox: isSameMailbox, reconnect: reconnect) {
             let tokens = try await google.authenticateGoogle(loginHint: account.emailAddress)
+            if !account.calendarOnly { try GmailPermissionMissing.check(tokens) }
             return (tokens, [try await google.fetchGoogleUserInfo(accessToken: tokens.accessToken).email])
         }
     }

@@ -148,7 +148,7 @@ struct InboxErrorBannerTests {
             for: IMAPTransportSecurityError.tlsFloorNotMet(host: Self.host), host: Self.host)
         #expect(tls == IMAPTransportSecurityError.tlsFloorNotMet(host: Self.host).description)
         #expect(tls != AccountReauthAlert.passwordLine)
-        // The password was accepted, then saving or the sync failed; or the server
+        // The password was accepted, then saving failed; or the server
         // refused for now.
         for error: any Error in [UnknownError(), NSError(domain: "com.example.keychain", code: -25299),
                                  ProviderTemporaryRefusal(underlying: UnknownError())] {

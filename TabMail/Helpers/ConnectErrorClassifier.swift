@@ -45,6 +45,8 @@ enum ConnectErrorClassifier {
             && nsError.code == asWebAuthCanceledLoginCode {
             return .silentRetry
         }
+        // Its own sentence says what to do.
+        if error is GmailPermissionMissing { return .showError(message: GmailPermissionMissing.line) }
         return .showError(message: "Couldn't connect: \(error.localizedDescription). Please try again.")
     }
 }
