@@ -1124,7 +1124,7 @@ extension SyncEngine {
         #endif
         var didWork = false
         let fastSync = await getIsFastSync()
-        let isPastDeadline: () -> Bool = {
+        let isPastDeadline: @Sendable () -> Bool = {
             guard let deadline else { return false }
             return Date() >= deadline
         }
@@ -1215,8 +1215,8 @@ extension SyncEngine {
         //
         // Under an Email Index Limit the walk stops where the storage prune stops
         // (`StorageEstimator.WalkCheck`, #1437): one walk of the storage folder for
-        // this run, here, and each folder pick below re-reads only the databases'
-        // page totals. nil with no limit set.
+        // this run, here, and each folder pick and each IMAP range below re-reads
+        // only the databases' page totals. nil with no limit set.
         let storageCheck = await StorageEstimator.WalkCheck.start(space ?? .app(pool: dbPool))
         while true {
             guard !Task.isCancelled else { return didWork }
@@ -1723,7 +1723,7 @@ extension SyncEngine {
                     // honest shape.
                     let walkWritePremise = premiseEpoch
 
-                    let cursor = UIDWalkCursor(startCursor: cursorValue, chunkSize: limit)
+                    let cursor = UIDWalkCursor(startCursor: cursorValue, chunkSize: limit, servesHalvesLast: deadline != nil)
                     let poolMax = await imapProvider.poolMaxConnections()
                     let workerCount = poolMax < Int.max ? poolMax : SyncConfig.imapMaxConnectionCeiling
                     let folderCaptured = folder
@@ -1816,7 +1816,12 @@ extension SyncEngine {
                                         await self.updateBackfillProgressForAccount(accountCaptured)
                                     }
                                 }
-                                while let range = await cursor.nextRange() {
+                                // Each range is checked before it is taken (#1115): once the
+                                // run's time is up or the storage target is reached, this
+                                // worker stops. The ranges already taken are finished, so none
+                                // is handed back, and the next call goes on from the saved place.
+                                while !isPastDeadline(), await storageCheck?.reached() != true,
+                                      let range = await cursor.nextRange() {
                                     guard !Task.isCancelled else {
                                         // Cancelled — return range for retry next cycle
                                         await cursor.failRange(from: range.from, to: range.to)

@@ -1,4 +1,12 @@
 <!-- COMPANION-CURRENT-NOTE-BEGIN -->
+> **Note (2026-12-24, #1115).** The IMAP walk checks its deadline and the 80% storage target before each UID
+> range, not only at each folder pick, so it stops inside a large folder and goes on from `backfillUidCursor`
+> next time. Under a limit a large folder can therefore stay incomplete. With a deadline, the halves of a range that
+> timed out come after every new range (`servesHalvesLast`), so a message that never loads does not hold the mail below
+> it back every night; without one they come at once, as below. The sentence below that the worker loop does not check
+> the call's deadline (#1007) is outdated. Detail and the known gap:
+> ADR-IOS-006's current note of 2026-12-24. Tests: `BackfillStopInsideFolderTests`.
+
 > **Note (2026-11-20, #1064).** The "Power-aware backfill" entry below says the gates hold back the walk
 > only. Since #1064 the same gates also hold older-mail body downloads (`BackfillBodyQueue`); new mail
 > (`ActiveBodyQueue`), opened messages and scans are not held. In the background processing job the walk

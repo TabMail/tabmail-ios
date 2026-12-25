@@ -28,6 +28,13 @@ actor UIDWalkCursor {
     /// Ranges that failed and need retry. Workers drain these before grabbing new ranges.
     private var retryQueue: [(from: Int, to: Int)] = []
 
+    /// The halves of ranges that timed out or were too large (`failRangeSmaller`), in a walk with an
+    /// end time: served once no new range is left. A message that never loads then costs the walk one
+    /// failed request before it goes on below, not one per halving, which could use up every run's
+    /// time at the same place (#1115). A walk with no end time serves them at once (`retryQueue`).
+    private var halvesForLast: [(from: Int, to: Int)] = []
+    private let servesHalvesLast: Bool
+
     /// The top of the highest range that failed in a way this walk does not
     /// retry. `nextRange` never serves such a range again, but it stays
     /// PENDING: the confirmed cursor stops at this top and the walk cannot
@@ -40,16 +47,18 @@ actor UIDWalkCursor {
     /// top are confirmed. This is the value safe to persist to DB.
     private var confirmedCursor: Int
 
-    var isComplete: Bool { cursor < 1 && inFlight.isEmpty && retryQueue.isEmpty && highestFailedThisWalk == nil }
+    var isComplete: Bool { cursor < 1 && !hasPendingWork }
 
-    init(startCursor: Int, chunkSize: Int) {
+    init(startCursor: Int, chunkSize: Int, servesHalvesLast: Bool = false) {
         self.cursor = startCursor
         self.confirmedCursor = startCursor
         self.chunkSize = chunkSize
         self.defaultChunkSize = chunkSize
+        self.servesHalvesLast = servesHalvesLast
     }
 
-    /// Grab the next UID range to process. Retries are served first, then new ranges.
+    /// Grab the next UID range to process. Retries are served first, then new ranges,
+    /// then the halves a walk with an end time kept for last.
     /// Returns nil only when ALL ranges are processed (no pending, no retry, cursor exhausted).
     func nextRange() -> (from: Int, to: Int)? {
         // Serve retries first
@@ -60,7 +69,10 @@ actor UIDWalkCursor {
         }
         guard cursor >= 1 else {
             // No new ranges — but might still have in-flight ranges being processed
-            return nil
+            guard !halvesForLast.isEmpty else { return nil }
+            let range = halvesForLast.removeFirst()
+            inFlight.append(range)
+            return range
         }
         let to = cursor
         let from = max(1, cursor - chunkSize + 1)
@@ -102,7 +114,8 @@ actor UIDWalkCursor {
     }
 
     /// Return a failed range for retry SMALLER: its two halves, which together
-    /// cover exactly the original range, go back into the retry queue. A range
+    /// cover exactly the original range, go back into the retry queue, or behind
+    /// the new ranges in a walk with an end time (`halvesForLast`). A range
     /// of one UID cannot be split, so it is set aside for this walk instead.
     /// Never serves a failed range again at its own size.
     func failRangeSmaller(from: Int, to: Int) {
@@ -113,8 +126,11 @@ actor UIDWalkCursor {
         inFlight.removeAll { $0.from == from && $0.to == to }
         // Upper half first: the walk runs downward, so the half next to its
         // confirmed cursor goes first.
-        retryQueue.append(halves.upper)
-        retryQueue.append(halves.lower)
+        if servesHalvesLast {
+            halvesForLast += [halves.upper, halves.lower]
+        } else {
+            retryQueue += [halves.upper, halves.lower]
+        }
         consecutiveSuccesses = 0
     }
 
@@ -161,7 +177,9 @@ actor UIDWalkCursor {
     var currentChunkSize: Int { chunkSize }
 
     /// Whether there are still ranges being processed or waiting for retry.
-    var hasPendingWork: Bool { !inFlight.isEmpty || !retryQueue.isEmpty || highestFailedThisWalk != nil }
+    var hasPendingWork: Bool {
+        !inFlight.isEmpty || !retryQueue.isEmpty || !halvesForLast.isEmpty || highestFailedThisWalk != nil
+    }
 
     // MARK: - Private
 
@@ -170,14 +188,14 @@ actor UIDWalkCursor {
     /// (not in-flight, not in retry). If any range is still pending, the cursor stops
     /// above it.
     private func updateConfirmedCursor() {
-        if inFlight.isEmpty && retryQueue.isEmpty && highestFailedThisWalk == nil {
+        if !hasPendingWork {
             // All ranges confirmed — cursor can advance to the speculative position
             confirmedCursor = cursor
         } else {
             // Find the highest unconfirmed range — cursor stops just above it
             var highestPending = Int.min
             for range in inFlight { highestPending = max(highestPending, range.to) }
-            for range in retryQueue { highestPending = max(highestPending, range.to) }
+            for range in retryQueue + halvesForLast { highestPending = max(highestPending, range.to) }
             if let top = highestFailedThisWalk { highestPending = max(highestPending, top) }
             // confirmedCursor = the highest pending range's top (nothing above it is unconfirmed
             // because we walk downward). Actually: everything ABOVE highestPending.to is confirmed.
