@@ -50,7 +50,7 @@ Added after the line beginning "9. **Auto-retry then escalate** ":
    answer is lost (`HTTPAnswerLost`) only when the whole request went out, by the byte count of its own metrics: an
    upload that broke off goes out again at once. Gmail replaces our Message-ID, so a send carries its
    random part, without the domain, in `X-Outgoing-ID` too, and the look reads that line of the messages in Sent since the message was queued; Outlook
-   is searched for the exact Message-ID in the whole mailbox, drafts not counted. A server error (5xx) to the request that
+   is searched for the exact Message-ID in the whole mailbox, on every page of the answer, drafts not counted. A server error (5xx) to the request that
    sends is an `HTTPAnswerLost` too, since the message may be out: Google says of 500, 502, 503 and 504 that the error
    "arises while processing the request". Outlook's 503 is not, because Microsoft says that request can be repeated. Such
    an error keeps the count and the rhythm of a refusal: a look at once, then a look and the next try with each round, at

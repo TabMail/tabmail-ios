@@ -280,20 +280,66 @@ struct WebSendLostAnswerTests {
         }
     }
 
-    @Test("Outlook: the look asks the whole mailbox for exactly this Message-ID; a draft isn't a sent message", arguments: [
-        (#"{"value":[]}"#, SentCopyLook.missing),
-        (#"{"value":[{"id":"d","isDraft":true}]}"#, .missing),
-        (#"{"value":[{"id":"d","isDraft":true},{"id":"s","isDraft":false}]}"#, .found(nil)),
+    private static let draftCopy = #"{"id":"d","isDraft":true}"#
+    private static let sentCopy = #"{"id":"s","isDraft":false}"#
+
+    /// A mailbox that answers a look with these pages; `nil` for a list that never ends.
+    private static func register(pages: [String]?, on http: FakeHTTP.Scenario) {
+        http.register(path: "/me/messages?", method: "GET") { request in
+            let page = URLComponents(url: request.url, resolvingAgainstBaseURL: false)?.queryItems?
+                .first { $0.name == "$skip" }?.value.flatMap(Int.init) ?? 0
+            let isLast = pages.map { page + 1 >= $0.count } ?? false
+            let link = isLast ? "" : #","@odata.nextLink":"https://graph.microsoft.com/v1.0/me/messages?$skip=\#(page + 1)""#
+            return .json(raw: #"{"value":[\#(pages?[page] ?? draftCopy)]\#(link)}"#)
+        }
+    }
+
+    @Test("Outlook: the look asks the whole mailbox for exactly this Message-ID, page by page; a draft isn't a sent message", arguments: [
+        ([""], SentCopyLook.missing, 1), ([WebSendLostAnswerTests.draftCopy], .missing, 1),
+        ([WebSendLostAnswerTests.draftCopy + "," + WebSendLostAnswerTests.sentCopy], .found(nil), 1),
+        ([WebSendLostAnswerTests.draftCopy, WebSendLostAnswerTests.sentCopy], .found(nil), 2),
+        (["", WebSendLostAnswerTests.sentCopy], .found(nil), 2),
+        ([WebSendLostAnswerTests.draftCopy, "", WebSendLostAnswerTests.draftCopy], .missing, 3),
+        ([WebSendLostAnswerTests.sentCopy, WebSendLostAnswerTests.draftCopy], .found(nil), 1),
     ])
-    func outlookLook(answer: String, expected: SentCopyLook) async throws {
+    func outlookLook(pages: [String], expected: SentCopyLook, requests: Int) async throws {
         let http = FakeHTTP.Scenario()
         defer { http.close() }
-        http.register(path: "/me/messages?", method: "GET", response: .json(raw: answer))
+        Self.register(pages: pages, on: http)
         let look = try await Self.outlook(http).lookInSent(
             messageId: "a+b'c@example.com", sentFolderPath: "sent-folder", queuedAt: Date())
         #expect(look == expected)
+        #expect(http.recordedCalls().count == requests)
         let url = try #require(http.recordedCalls().first.flatMap { URLComponents(string: $0.url) })
         #expect(url.queryItems?.first { $0.name == "$filter" }?.value == "internetMessageId eq '<a+b''c@example.com>'")
         #expect(url.percentEncodedQuery?.contains("+") == false, "a server reads a plain + as a space")
+        #expect(url.queryItems?.first { $0.name == "$top" }?.value == String(GraphAPI.sentLookPageSize))
+    }
+
+    @Test("Outlook: a look whose pages never end fails, so nothing is sent again")
+    func outlookEndlessLook() async throws {
+        let http = FakeHTTP.Scenario()
+        defer { http.close() }
+        Self.register(pages: nil, on: http)
+        await #expect(throws: ExchangeProvider.GraphSentLookIncomplete.self) {
+            _ = try await Self.outlook(http).lookInSent(
+                messageId: Self.messageId, sentFolderPath: "sent-folder", queuedAt: Date())
+        }
+        #expect(http.recordedCalls().count == GraphAPI.maxSentLookPages)
+    }
+
+    @Test("Outlook: a look whose second page is refused fails, so nothing is sent again")
+    func outlookRefusedPage() async throws {
+        let http = FakeHTTP.Scenario()
+        defer { http.close() }
+        let firstPage = #"{"value":[\#(Self.draftCopy)],"@odata.nextLink":"https://graph.microsoft.com/v1.0/me/messages?$skip=1"}"#
+        http.register(path: "/me/messages?", method: "GET") { request in
+            request.url.query?.contains("$skip=1") == true ? .status(400) : .json(raw: firstPage)
+        }
+        await #expect(throws: ProviderError.self) {
+            _ = try await Self.outlook(http).lookInSent(
+                messageId: Self.messageId, sentFolderPath: "sent-folder", queuedAt: Date())
+        }
+        #expect(http.recordedCalls().count == 2)
     }
 }

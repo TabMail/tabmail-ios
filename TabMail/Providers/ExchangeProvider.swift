@@ -1147,24 +1147,42 @@ actor ExchangeProvider: EmailProvider {
     }
 
     /// Searches the whole mailbox: Graph answers a send once the message is saved, and moves it to Sent Items
-    /// later. A copy that is still a draft was not sent (a failed `send` moves it to Deleted Items).
+    /// later. A copy that is still a draft was not sent (a failed `send` moves it to Deleted Items). Reads page after
+    /// page, also past an empty one: "missing" sends the email again. A list without an end throws, which sends nothing.
     func lookInSent(messageId: String, sentFolderPath: String, queuedAt: Date) async throws -> SentCopyLook {
         guard let wanted = IMAPProvider.threadingMessageIDs([messageId]).first else { return .missing }
         var components = URLComponents()
         components.queryItems = [
             URLQueryItem(name: "$filter", value: "internetMessageId eq '\(wanted.replacingOccurrences(of: "'", with: "''"))'"),
             URLQueryItem(name: "$select", value: "isDraft"),
+            URLQueryItem(name: "$top", value: String(GraphAPI.sentLookPageSize)),
         ]
         // `URLComponents` leaves "+" as it is, which a server reads as a space.
         let query = (components.percentEncodedQuery ?? "").replacingOccurrences(of: "+", with: "%2B")
-        let copies = try JSONDecoder().decode(GraphSentLook.self, from: await request(path: "/messages?\(query)")).value
-        return copies.contains { !$0.isDraft } ? .found(nil) : .missing
+        var page = try JSONDecoder().decode(GraphSentLook.self, from: await request(path: "/messages?\(query)"))
+        var pages = 1
+        while !page.value.contains(where: { !$0.isDraft }) {
+            guard let link = page.odataNextLink else { return .missing }
+            guard pages < GraphAPI.maxSentLookPages else { throw GraphSentLookIncomplete() }
+            page = try JSONDecoder().decode(GraphSentLook.self, from: await requestAbsolute(url: link))
+            pages += 1
+        }
+        return .found(nil)
     }
 
     private struct GraphSentLook: Decodable {
         struct Copy: Decodable { let isDraft: Bool }
         let value: [Copy]
+        let odataNextLink: String?
+
+        enum CodingKeys: String, CodingKey {
+            case value
+            case odataNextLink = "@odata.nextLink"
+        }
     }
+
+    /// The copies of a sent email did not end within `GraphAPI.maxSentLookPages` pages.
+    struct GraphSentLookIncomplete: Error {}
 
     /// Exchange/Graph API auto-saves sent messages to Sent Items — no explicit append needed.
     func appendToSentFolder(draft: DraftMessage, sentFolderPath: String?, messageId: String) async throws -> Bool {
