@@ -1354,7 +1354,9 @@ extension AccountManager {
                 BackgroundSyncLogger.logDebug("[CalendarQueue] Ended series id=\(eventId) before \(cut)")
                 return (nil, nil)
             }
-            try await provider.deleteEvent(calendarId: calId, eventId: eventId, sendUpdates: "all")
+            try await provider.deleteEvent(
+                calendarId: calId, eventId: eventId,
+                version: CalendarToolHelpers.stringArgOpt(args, CalendarToolHelpers.deleteVersionKey), sendUpdates: "all")
             BackgroundSyncLogger.logDebug("[CalendarQueue] Deleted event id=\(eventId)")
         }
         return (nil, nil)

@@ -42,15 +42,23 @@ enum CalendarToolHelpers {
     // MARK: - Timezone Resolution
 
     /// Resolve the `timezone` argument for a READ (`CalendarTimeZoneResolver`: an IANA or Windows
-    /// name). With no argument, or one the resolver does not recognize, it is the device's zone; every
-    /// read output names the zone its times are in (`timezone:`), so the reading stays consistent.
-    /// A write resolves the argument with `resolveWriteTimeZone` instead.
-    static func resolveTimeZone(_ arguments: [String: JSONValue]) -> TimeZone {
-        if let tzId = stringArgOpt(arguments, "timezone"),
-           let tz = CalendarTimeZoneResolver.zone(named: tzId, in: .none) {
-            return tz
+    /// name), or the device's zone when there is none. A zone the resolver does not recognize is
+    /// refused, naming it, before anything is read: read in the device's zone, the assistant would
+    /// take the times for the zone it asked for (#773). An event whose own stored zone is unknown is
+    /// still read. A write resolves the argument with `resolveWriteTimeZone` instead.
+    static func resolveTimeZone(_ arguments: [String: JSONValue]) throws -> TimeZone {
+        guard let tzId = stringArgOpt(arguments, "timezone"), !tzId.isEmpty else { return .current }
+        guard let tz = CalendarTimeZoneResolver.zone(named: tzId, in: .none) else { throw UnknownReadTimeZone(name: tzId) }
+        return tz
+    }
+
+    /// A read's `timezone` that names no zone (`resolveTimeZone`).
+    struct UnknownReadTimeZone: Error {
+        let name: String
+        /// What the read tool answers.
+        var answer: String {
+            ToolJSON.string(from: ["error": "The time zone \"\(name)\" is not recognized, so nothing was read. Name the zone by its IANA name (e.g. 'America/Los_Angeles') and call the tool again, or leave timezone out for the user's own time zone."])
         }
-        return .current
     }
 
     /// Resolve the `timezone` argument for a WRITE: the zone the argument names, or `deviceZone`
@@ -113,7 +121,7 @@ enum CalendarToolHelpers {
     // MARK: - Date Range Resolution (matching TB's resolveDateRange)
 
     /// Resolve from_date/to_date arguments into a (startDate, endDate) tuple.
-    /// Uses the specified timezone for interpreting naive ISO strings.
+    /// Naive ISO strings are read in `tz`.
     ///
     /// **Date-only `to_date` is inclusive.** If the LLM passes
     /// `to_date=2026-04-30` (no time component), the user means "include
@@ -122,10 +130,10 @@ enum CalendarToolHelpers {
     /// events with `start < timeMax`, so this makes April 30 events visible.
     /// A full datetime `to_date=2026-04-30T15:00:00` is used verbatim.
     /// Mirrors `EmailSearchTool`'s date-only handling.
-    static func resolveDateRange(_ arguments: [String: JSONValue]) -> (Date, Date) {
+    /// `tz` is the zone the tool resolved from the same arguments (`resolveTimeZone`).
+    static func resolveDateRange(_ arguments: [String: JSONValue], in tz: TimeZone) -> (Date, Date) {
         let fromArg = stringArg(arguments, "from_date")
         let toArg = stringArg(arguments, "to_date")
-        let tz = resolveTimeZone(arguments)
         // When the caller supplied a non-empty `query` but no explicit dates,
         // they are searching by name and almost certainly want to find the
         // event regardless of when it occurs. A 1-day window is wrong here:
@@ -1357,6 +1365,10 @@ enum CalendarToolHelpers {
     /// names. Set by the delete tool before its card; the drain ends the series there
     /// (`CalendarProvider.endSeries`) and reads nothing else of the delete.
     static let deleteCutKey = "delete_cut_at"
+
+    /// The queued argument naming the version of the event a delete's card showed
+    /// (`GCalEvent.storedVersion`). Set by the delete tool, sent with the delete (#539).
+    static let deleteVersionKey = "delete_version"
 
     /// The delete card's lines for `event`, read before the card. An occurrence names its series in
     /// `recurringEventId` on every provider (a CalDAV occurrence may also carry the series' rule),

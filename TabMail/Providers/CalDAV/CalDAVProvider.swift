@@ -313,6 +313,8 @@ actor CalDAVProvider: CalendarProvider {
         }
         // What the write decides a change of kind from (`kindChangeResetsChangedOccurrences`).
         event.holdsSeries = Self.holdsSeries(icsText)
+        // A weak ETag never matches `If-Match` (RFC 9110 13.1.1), so it can't guard a delete.
+        event.storedVersion = etag.flatMap { $0.hasPrefix("W/") ? nil : $0 }
         return event
     }
 
@@ -454,11 +456,11 @@ actor CalDAVProvider: CalendarProvider {
         )
     }
 
-    func deleteEvent(
-        calendarId: String,
-        eventId: String,
-        sendUpdates: String
-    ) async throws {
+    func deleteEvent(calendarId: String, eventId: String, sendUpdates: String) async throws {
+        try await deleteEvent(calendarId: calendarId, eventId: eventId, version: nil, sendUpdates: sendUpdates)
+    }
+
+    func deleteEvent(calendarId: String, eventId: String, version: String?, sendUpdates: String) async throws {
         // An occurrence id never reaches a WebDAV DELETE: that removes the whole resource,
         // which holds every occurrence of the series (ADR-IOS-108). One occurrence is removed
         // by an EXDATE written into the series (`deleteOccurrence`).
@@ -468,7 +470,15 @@ actor CalDAVProvider: CalendarProvider {
             return
         }
         let eventURL = try resolveEventURL(eventId, calendarId: calendarId)
-        let (_, _) = try await client.delete(url: eventURL)
+        do {
+            _ = try await client.delete(url: eventURL, ifMatch: version)
+        } catch CalDAVError.preconditionFailed {
+            // Also what a server may answer when nothing is there any more, for instance after a delete
+            // whose answer was lost: this read then throws `notFound`, and the user is told the event is gone.
+            _ = try await client.get(url: eventURL)
+            throw CalendarProviderError.notSupported(
+                "The event was changed after this card was shown, so nothing was deleted. Ask again to delete it as it is now")
+        }
         etagCache.removeValue(forKey: eventId)
         BackgroundSyncLogger.logDebug("[CalDAV] Deleted event \(eventId)")
     }
@@ -1424,8 +1434,8 @@ actor CalDAVProvider: CalendarProvider {
     /// (`seriesSplitResources`, `occurrenceOverrideResource`), so the patch
     /// lands on them exactly as it lands on the series: a split's new part
     /// whose start the edit moves takes its excluded and added dates, its
-    /// UNTIL and its changed occurrences' RECURRENCE-IDs along (their own
-    /// times stay where the user put them). An override is merged without its
+    /// UNTIL and its changed occurrences' RECURRENCE-IDs along (a start of
+    /// their own stays where the user put it). An override is merged without its
     /// RECURRENCE-ID and holds no dates or rule, so it has nothing to move.
     ///
     /// `zones` is the zone context of the stored resource the write started from. Throws the

@@ -400,6 +400,80 @@ struct CalDAVSeriesStartShiftTests {
         #expect(merged.contains("DTSTART;TZID=America/Los_Angeles:20990323T113000\r\nDTEND;TZID=America/Los_Angeles:20990323T123000"))
     }
 
+    /// An occurrence changed only in its title, as different apps write its place and its start.
+    enum RenamedOccurrence: String, CaseIterable {
+        case sameZone, placeInUTC, startInUTC, withDuration, longer
+
+        var lines: [String] {
+            let zone = ";TZID=America/Los_Angeles"
+            let place = "RECURRENCE-ID\(zone):20990323T100000", start = "DTSTART\(zone):20990323T100000"
+            let end = "DTEND\(zone):20990323T110000"
+            switch self {
+            case .sameZone: return [place, start, end]
+            case .placeInUTC: return ["RECURRENCE-ID:20990323T170000Z", start, end]
+            case .startInUTC: return [place, "DTSTART:20990323T170000Z", "DTEND:20990323T180000Z"]
+            case .withDuration: return [place, start, "DURATION:PT1H"]
+            case .longer: return [place, start, "DTEND\(zone):20990323T113000"]
+            }
+        }
+
+        /// Its start and end (or length) after the series moved from 10:00 to 15:00.
+        var moved: [String] {
+            let zone = ";TZID=America/Los_Angeles"
+            switch self {
+            case .sameZone, .placeInUTC: return ["DTSTART\(zone):20990323T150000", "DTEND\(zone):20990323T160000"]
+            case .startInUTC: return ["DTSTART:20990323T220000Z", "DTEND:20990323T230000Z"]
+            case .withDuration: return ["DTSTART\(zone):20990323T150000", "DURATION:PT1H"]
+            case .longer: return ["DTSTART\(zone):20990323T150000", "DTEND\(zone):20990323T163000"]
+            }
+        }
+    }
+
+    @Test("An occurrence changed in its title but not its start moves with the series, and keeps its title and length",
+          arguments: RenamedOccurrence.allCases)
+    func renamedOccurrenceMovesWithTheSeries(_ renamed: RenamedOccurrence) throws {
+        let ics = Self.series(
+            master: ["DTSTART;TZID=America/Los_Angeles:20990302T100000", "DTEND;TZID=America/Los_Angeles:20990302T110000",
+                     "RRULE:FREQ=WEEKLY;UNTIL=20990330T170000Z", "EXDATE;TZID=America/Los_Angeles:20990316T100000"],
+            override: renamed.lines)
+        #expect(try SeriesOracle.states(ics) == Self.shown, "non-vacuity")
+        let merged = try CalDAVProvider.mergePatchIntoICS(
+            ics, patch: Self.timedPatch(start: "2099-03-02T15:00:00-08:00", end: "2099-03-02T16:00:00-08:00"))
+        #expect(try SeriesOracle.states(merged) == Self.shown)
+        let block = try #require(merged.components(separatedBy: "BEGIN:VEVENT").last)
+        for line in renamed.moved + ["SUMMARY:Weekly sync (moved)"] {
+            #expect(block.contains("\r\n\(line)\r\n"), "\(line) is not in \(block)")
+        }
+    }
+
+    @Test("An occurrence given the same clock time in another zone has a start of its own, which stays")
+    func sameClockTimeInAnotherZoneStays() throws {
+        let ics = Self.series(
+            master: ["DTSTART;TZID=America/Los_Angeles:20990302T100000", "DTEND;TZID=America/Los_Angeles:20990302T110000",
+                     "RRULE:FREQ=WEEKLY;UNTIL=20990330T170000Z"],
+            override: ["RECURRENCE-ID;TZID=America/Los_Angeles:20990323T100000",
+                       "DTSTART;TZID=America/New_York:20990323T100000", "DTEND;TZID=America/New_York:20990323T110000"])
+        let merged = try CalDAVProvider.mergePatchIntoICS(
+            ics, patch: Self.timedPatch(start: "2099-03-02T15:00:00-08:00", end: "2099-03-02T16:00:00-08:00"))
+        let block = try #require(merged.components(separatedBy: "BEGIN:VEVENT").last)
+        for line in ["RECURRENCE-ID;TZID=America/Los_Angeles:20990323T150000",
+                     "DTSTART;TZID=America/New_York:20990323T100000", "DTEND;TZID=America/New_York:20990323T110000"] {
+            #expect(block.contains("\r\n\(line)\r\n"), "\(line) is not in \(block)")
+        }
+    }
+
+    @Test("An all-day occurrence changed in its title moves with its series by whole days")
+    func renamedAllDayOccurrenceMovesWithTheSeries() throws {
+        let ics = Self.series(
+            master: ["DTSTART;VALUE=DATE:20990302", "DTEND;VALUE=DATE:20990303", "RRULE:FREQ=WEEKLY;UNTIL=20990330"],
+            override: ["RECURRENCE-ID;VALUE=DATE:20990323", "DTSTART;VALUE=DATE:20990323", "DTEND;VALUE=DATE:20990324"])
+        var patch = GCalEventInput()
+        patch.startDate = "2099-03-03"
+        patch.endDate = "2099-03-04"
+        let merged = try CalDAVProvider.mergePatchIntoICS(ics, patch: patch)
+        #expect(merged.contains("RECURRENCE-ID;VALUE=DATE:20990324\r\nDTSTART;VALUE=DATE:20990324\r\nDTEND;VALUE=DATE:20990325"))
+    }
+
     @Test("An edit that does not move the start leaves every tied value byte for byte")
     func noMoveNoChange() throws {
         let unchangedStart = try CalDAVProvider.mergePatchIntoICS(

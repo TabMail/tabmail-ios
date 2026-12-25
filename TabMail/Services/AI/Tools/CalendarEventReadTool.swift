@@ -80,7 +80,8 @@ struct CalendarEventReadTool: AgentTool, Sendable {
             return #"{"error": "provide either 'event_id' or 'start_iso'"}"#
         }
 
-        let tz = CalendarToolHelpers.resolveTimeZone(arguments)
+        let tz: TimeZone
+        do { tz = try CalendarToolHelpers.resolveTimeZone(arguments) } catch let unknown as CalendarToolHelpers.UnknownReadTimeZone { return unknown.answer }
         guard let targetDate = EKEventStoreHelper.parseNaiveISO(startIso, timeZone: tz) else {
             return ToolJSON.string(from: ["error": "invalid start datetime: \(startIso)"])
         }
@@ -162,6 +163,7 @@ struct CalendarEventReadTool: AgentTool, Sendable {
         }
 
         // If we have accountId + calendarId, do targeted lookup
+        var tried: (accountId: String, calendarId: String)?
         if let accId = accountId, let calId = calendarId {
             let provider = try await CalendarProviderDispatch.provider(accountId: accId, for: invocation, change: false)
             if let provider {
@@ -209,21 +211,23 @@ struct CalendarEventReadTool: AgentTool, Sendable {
                     if !CalendarToolHelpers.isEventNotFoundError(error) {
                         return #"{"error": "Calendar access error. Please check your calendar connection in Settings."}"#
                     }
-                    // Fall through to scan other calendars
+                    // Fall through to scan the other calendars
+                    tried = (accId, calId)
                 }
             }
         }
 
-        // Fallback: scan all accounts/calendars. An account whose calendars could not be
+        // Fallback: scan all accounts/calendars, the id's own account first, leaving out only the
+        // one calendar tried above (#1299). An account whose calendars could not be
         // listed is named in the reply, never taken as one without the event (#1293).
-        let backends = try await CalendarProviderDispatch.resolveAll(for: invocation)
+        let all = try await CalendarProviderDispatch.resolveAll(for: invocation)
+        let backends = all.filter { $0.account.id == accountId } + all.filter { $0.account.id != accountId }
         var unread: [String] = []
         for backend in backends {
             let accId = backend.account.id
-            if accId == accountId { continue } // Already tried above
             do {
                 let calendars = try await backend.provider.listCalendars()
-                for calendar in calendars {
+                for calendar in calendars where !(tried?.accountId == accId && tried?.calendarId == calendar.id) {
                     do {
                         let event = try await backend.provider.getEvent(calendarId: calendar.id, eventId: rawEventId)
                         let isFreeBusy = (calendar.accessRole == CalendarToolHelpers.freeBusyAccessRole)

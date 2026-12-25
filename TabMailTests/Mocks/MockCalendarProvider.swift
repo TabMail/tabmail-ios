@@ -52,6 +52,10 @@ actor MockCalendarProvider: CalendarProvider {
     var eventsById: [String: GCalEvent] = [:]
     func setEvents(_ events: [GCalEvent]) { eventsById = Dictionary(events.compactMap { event in event.id.map { ($0, event) } }) { _, last in last } }
 
+    /// The one calendar holding `eventsById`; a read of one of them in another is a 404. Nil: any calendar.
+    var eventsCalendar: String?
+    func setEvents(_ events: [GCalEvent], onlyIn calendarId: String) { setEvents(events); eventsCalendar = calendarId }
+
     /// What every write answers, and what a read of one event gives: nil is a 404.
     func answer(writes error: Error?, reads event: GCalEvent?, readError: Error? = nil) {
         (createEventThrows, updateEventThrows, deleteEventThrows) = (error, error, error)
@@ -118,7 +122,10 @@ actor MockCalendarProvider: CalendarProvider {
     func getEvent(calendarId: String, eventId: String) async throws -> GCalEvent {
         callLog.append("getEvent(calendarId:\(calendarId),eventId:\(eventId))")
         if let readHook { await readHook() }
-        if let event = eventsById[eventId] { return event }
+        if let event = eventsById[eventId] {
+            guard eventsCalendar == nil || eventsCalendar == calendarId else { throw GoogleCalendarError.httpError(404, nil) }
+            return event
+        }
         if let error = getEventThrows { throw error }
         guard let result = getEventResult else {
             throw NSError(domain: "MockCalendarProvider", code: 404, userInfo: [NSLocalizedDescriptionKey: "Event not found"])

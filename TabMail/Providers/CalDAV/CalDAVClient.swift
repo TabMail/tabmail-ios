@@ -98,9 +98,11 @@ actor CalDAVClient {
         return try await perform(request)
     }
 
-    func delete(url: URL) async throws -> (Data, HTTPURLResponse) {
+    /// With `etag`, `If-Match`: the server deletes only while the resource still matches (else 412).
+    func delete(url: URL, ifMatch etag: String? = nil) async throws -> (Data, HTTPURLResponse) {
         var request = URLRequest(url: url)
         request.httpMethod = "DELETE"
+        if let etag { request.setValue(etag, forHTTPHeaderField: "If-Match") }
         setAuthHeader(&request)
         return try await perform(request)
     }
