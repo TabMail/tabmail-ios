@@ -78,7 +78,7 @@ struct ConfirmedEmptyReplyTests {
         #expect(email.actionTag != nil && email.suggestion == nil, "control: tagged, with no reply stored")
         let writes = !confirmedEmpty
 
-        // The inbox row and the Triage row.
+        // The value the inbox row and the Triage card read (`ChatReplyFieldTests` pins that they do).
         let row = MessageSnapshot(from: email)
         #expect(row.isReplyProcessed == confirmedEmpty)
         let rowShimmers = AIWorkingRule.writesReply(tagged: true, replyProcessed: row.isReplyProcessed, subscribed: true)
@@ -95,15 +95,41 @@ struct ConfirmedEmptyReplyTests {
         #expect(info.anyMemberStillProcessingReply == writes, "a thread's row")
 
         // The email screen.
-        let gate = AISubscriptionGate.shared.isActive
+        let gate = AIGateTestState()
+        defer { gate.restore() }
         AISubscriptionGate.shared.openGate()
-        defer { if !gate { AISubscriptionGate.shared.closeGate() } }
         #expect(MessageViewHelpers.showShimmer(email) == writes, "the email screen")
 
         // The chat's working bubble.
         let bubble = ChatReplyField.suggestionPhase(newest: email, usersTurn: false, onlyTo: nil, sendingAccountId: nil,
                                                     aiSourceEnabled: true, subscribed: true)
         #expect((bubble == .writing) == writes, "the chat")
+    }
+
+    /// A reply that Device Sync brought or the user edited can have no text message, and a filtered email stores an empty
+    /// reply. The chat may still ask for the text message of the first, but no reply is being written for either.
+    @Test("Nothing shows a reply being written for a stored reply without a text message, or for a filtered email",
+          .processGlobalState, arguments: ["Tuesday works.", ""])
+    @MainActor
+    func noShimmerForAStoredReplyWithoutATextMessage(_ reply: String) async throws {
+        let w = try Self.world()
+        let found = try await w.db.read { try MessageHeader.fetchOne($0, key: w.ordinary) }
+        var email = try #require(found)
+        let gate = AIGateTestState()
+        defer { gate.restore() }
+        AISubscriptionGate.shared.openGate()
+        func phase() -> ChatSuggestionPhase? {
+            ChatReplyField.suggestionPhase(newest: email, usersTurn: false, onlyTo: nil, sendingAccountId: nil,
+                                           aiSourceEnabled: true, subscribed: true)
+        }
+        #expect(!MessageSnapshot(from: email).isReplyProcessed && MessageViewHelpers.showShimmer(email) && phase() == .writing,
+                "control: all three show it while no reply is stored")
+
+        email.cachedReply = reply
+        #expect(email.suggestion != nil && email.suggestion?.textMessage == nil, "control: stored, with no text message")
+        #expect(MessageSnapshot(from: email).isReplyProcessed, "the rows")
+        #expect(!MessageViewHelpers.showShimmer(email), "the email screen")
+        #expect(phase() == nil, "the chat")
     }
 
     /// The live query text, explained on the query fence's schemas next to the same text without the
