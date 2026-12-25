@@ -207,8 +207,8 @@ extension ConfirmedCalendarChange {
     }
 
     /// How deletes ended, in their order, never `asks`; and the app's own card, if there was one. The others say
-    /// themselves how it ended.
-    typealias Deleted = (outcomes: [CalendarOpOutcome], card: Confirmation.ResponseState?)
+    /// themselves how it ended. The app's card is about the last `onCard` of them.
+    typealias Deleted = (outcomes: [CalendarOpOutcome], card: Confirmation.ResponseState?, onCard: Int)
 
     static let notTried = "It wasn't tried, because the one before it didn't end."
 
@@ -223,23 +223,60 @@ extension ConfirmedCalendarChange {
             outcomes.append(outcome)
             guard !isStopped else {
                 let rest: CalendarOpOutcome = outcome.isDeclined ? .declined : .permanentFailure(reason: notTried)
-                return (outcomes + Array(repeating: rest, count: deletions.count - outcomes.count), nil)
+                return (outcomes + Array(repeating: rest, count: deletions.count - outcomes.count), nil, 0)
             }
         }
         let left = Array(deletions[outcomes.count...])
-        guard let first = left.first else { return (outcomes, nil) }
+        guard let first = left.first else { return (outcomes, nil, 0) }
         let (confirmed, card) = await Confirmation.awaitConfirmation(
             action: .calendarEventDelete, calendarEvents: left.map(\.card),
             underWay: await underWay(accountId: first.op.accountId), via: invocation.uiSink)
         guard confirmed else {
-            return outcomes.isEmpty ? nil : (outcomes + Array(repeating: .declined, count: left.count), nil)
+            return outcomes.isEmpty ? nil : (outcomes + Array(repeating: .declined, count: left.count), nil, 0)
         }
         let change = ConfirmedCalendarChange(action: .calendarEventDelete, card: card, invocation: invocation)
         let changes = left.map { (op: $0.op, event: $0.card) }
         // What was deleted before is told, also when the rest couldn't be queued.
-        guard !outcomes.isEmpty else { return (try await change.make(changes), card) }
+        guard !outcomes.isEmpty else { return (try await change.make(changes), card, left.count) }
         let made = try? await change.make(changes)
-        return (outcomes + (made ?? Array(repeating: .permanentFailure(reason: nothingChanged), count: left.count)), card)
+        return (outcomes + (made ?? Array(repeating: .permanentFailure(reason: nothingChanged), count: left.count)), card, left.count)
+    }
+
+    /// Says on the app's `card` how its deletes ended where they didn't all end the same way: a count, as on the mail
+    /// cards (`EmailDeleteTool.tell`). A no is no failure. All of them deleted, or none after the user's no: `make` has
+    /// said it.
+    @MainActor
+    static func tell(_ card: Confirmation.ResponseState, _ outcomes: [CalendarOpOutcome]) {
+        let count = outcomes.count
+        let there = outcomes.filter(\.isMade).count, declined = outcomes.filter(\.isDeclined).count
+        var refused = 0
+        // The calendar's own no. Beside a count only this one fits: the other reasons say that nothing was changed.
+        var refusals: [String] = [], reasons: [String] = []
+        for case .permanentFailure(let reason, _, let onCard) in outcomes {
+            refused += 1
+            if let onCard, !refusals.contains(onCard) { refusals.append(onCard) }
+            if !reasons.contains(onCard ?? reason) { reasons.append(onCard ?? reason) }
+        }
+        let open = count - there - declined - refused
+        guard there < count, declined < count else { return }
+        if open == count {
+            // The app looks again later and says how it ended.
+            card.outcome = if case .unknown(let reason)? = outcomes.last { reason } else { AccountManager.cantTellReason }
+            return
+        }
+        if refused == count {
+            card.failureReason = reasons.joined(separator: " ")
+            return
+        }
+        guard there > 0 || open > 0 else {
+            card.end((["The events were not deleted."] + refusals).joined(separator: " "), isMade: false)
+            return
+        }
+        card.heading = there > 0 ? "Deleted \(there) of \(count) events" : "Delete not confirmed"
+        card.outcome = ([EmailDeleteTool.counted(
+            of: count, "events",
+            (there, "was deleted", "were deleted"), (declined + refused, "was not deleted", "were not deleted"),
+            (open, "couldn't be confirmed", "couldn't be confirmed"))] + refusals).joined(separator: " ")
     }
 
     /// Whether Google surely asks about this delete, and the user is there to answer.
@@ -279,10 +316,10 @@ extension ConfirmedCalendarChange {
             case .success:
                 state.end("Google deleted \"\(deletion.card.title)\" without asking you."
                     + (hasGuests ? " Its guests may have been emailed." : ""), isMade: true)
-            case .permanentFailure(let reason, _):
+            case .permanentFailure(let reason, _, let onCard):
                 // A failed card shows its reason only as one that was said yes to.
                 state.accepted = true
-                state.failureReason = reason
+                state.failureReason = onCard ?? reason
             case .unknown(let reason): state.outcome = reason
             case .asks, .declined, .stillQueued, .timedOut: state.outcome = AccountManager.cantTellReason
             }

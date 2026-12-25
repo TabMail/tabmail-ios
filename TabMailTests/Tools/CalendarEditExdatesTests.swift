@@ -110,6 +110,8 @@ private struct Run {
     let failureReasons: [String?]
     /// What each card says when it isn't known whether its change was made.
     let outcomes: [String?]
+    /// Each card as the user reads it: its heading and the text under it.
+    let shown: [[String]]
     let queued: [PendingCalendarOperation]
 }
 
@@ -157,12 +159,13 @@ private func run(
     // A later drain must not write anything either.
     await AccountManager.shared.drainCalendarQueue()
     let queued = try await pool.read { try PendingCalendarOperation.fetchAll($0) }
-    let (actions, cards, reasons, outcomes) = await MainActor.run {
+    let (actions, cards, reasons, outcomes, shown) = await MainActor.run {
         (sink.confirmations.map(\.action),
          sink.confirmations.flatMap(\.calendarEvents),
-         sink.confirmations.map { $0.responseState.failureReason }, sink.confirmations.map { $0.responseState.outcome })
+         sink.confirmations.map { $0.responseState.failureReason }, sink.confirmations.map { $0.responseState.outcome },
+         sink.confirmations.map(AssistantCalendarSwitchTests.shows))
     }
-    return Run(out: out, actions: actions, cards: cards, failureReasons: reasons, outcomes: outcomes, queued: queued)
+    return Run(out: out, actions: actions, cards: cards, failureReasons: reasons, outcomes: outcomes, shown: shown, queued: queued)
 }
 
 /// What a refused call leaves: no card, nothing queued, an answer saying nothing was deleted.
@@ -460,7 +463,7 @@ struct CalendarEditExdatesGoogleTests {
                 "the answer claims a change: \(g.run.out)")
     }
 
-    @Test("an occurrence another client deleted after the card is named as not deleted with its reason, on the card and in the answer; the other is deleted")
+    @Test("an occurrence another client deleted after the card is named as not deleted with its reason in the answer, and counted on the card; the other is deleted")
     func failureAfterTheCardIsNamed() async throws {
         let logURL = FileManager.default.temporaryDirectory.appendingPathComponent("exdates_\(UUID().uuidString).log")
         AppLogStore.fileURLOverride.withLock { $0 = logURL }
@@ -480,8 +483,8 @@ struct CalendarEditExdatesGoogleTests {
         #expect(answerLine(g.run.out, date: kept)?.hasSuffix("): deleted") == true, "\(g.run.out)")
         #expect(answerLine(g.run.out, date: gone)?.contains("): NOT deleted") == true, "\(g.run.out)")
         #expect(!g.run.out.contains("deleted successfully") && !g.run.out.contains(updatedWord), "\(g.run.out)")
-        #expect(g.run.failureReasons.count == 1 && g.run.failureReasons.first??.contains(gone) == true,
-                "the card does not name the date that failed: \(g.run.failureReasons)")
+        #expect(g.run.shown == [["Deleted 1 of 2 events", "1 of 2 events was deleted. 1 was not deleted. The event no longer exists."]])
+        #expect(g.run.failureReasons == [nil], "one of them was deleted")
         let log = AppLogStore.read(channel: .debug)
         #expect(log.contains("Outcomes: found=2 notDeleted=1 notKnown=false"))
         #expect(!log.contains("NOT deleted"), "the refusal's reason, which can quote the server, reached the log")
@@ -615,7 +618,7 @@ struct CalendarEditExdatesOutlookTests {
         #expect(answerLine(o.run.out, date: dates[0])?.contains("): not known: ") == true, "\(o.run.out)")
         #expect(answerLine(o.run.out, date: dates[1])?.contains("): NOT deleted (") == true, "\(o.run.out)")
         #expect(o.run.failureReasons.allSatisfy { $0 == nil }, "the card shows a failure: \(o.run.failureReasons)")
-        #expect(o.run.outcomes == [AccountManager.notShownYetReason])
+        #expect(o.run.shown == [["Delete not confirmed", "1 of 2 events was not deleted. 1 couldn't be confirmed."]])
     }
 
     @Test("deletes refused for a full mailbox are each reported not made, also the ones behind the first, and none is sent later (#865)")
@@ -718,11 +721,12 @@ struct CalendarEditExdatesCalDAVTests {
         }
         await AccountManager.shared.drainCalendarQueue()
         let queued = try await harness.pool.read { try PendingCalendarOperation.fetchAll($0) }
-        let (actions, cards, reasons, outcomes) = await MainActor.run {
+        let (actions, cards, reasons, outcomes, shown) = await MainActor.run {
             (sink.confirmations.map(\.action), sink.confirmations.flatMap(\.calendarEvents),
-             sink.confirmations.map { $0.responseState.failureReason }, sink.confirmations.map { $0.responseState.outcome })
+             sink.confirmations.map { $0.responseState.failureReason }, sink.confirmations.map { $0.responseState.outcome },
+             sink.confirmations.map(AssistantCalendarSwitchTests.shows))
         }
-        return Run(out: out, actions: actions, cards: cards, failureReasons: reasons, outcomes: outcomes, queued: queued)
+        return Run(out: out, actions: actions, cards: cards, failureReasons: reasons, outcomes: outcomes, shown: shown, queued: queued)
     }
 
     private func naive(_ fixture: W, _ week: Int) throws -> String {

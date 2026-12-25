@@ -1002,6 +1002,7 @@ struct ChatComposeRoutingTests {
                     try await Self.tapCardSend(in: screens)
                     try await Self.waitUntil { screens.presented.last is UIAlertController }
                     let alert = try #require(screens.presented.last as? UIAlertController, "control: the card says the Send failed")
+                    #expect(alert.title == "Send Failed")
                     #expect(alert.message?.contains("Failed to save message to outbox") == true, "control: \(String(describing: alert.message))")
                     #expect(try await kept() == [words], "nothing went out: the words are kept")
                     let written = try await AppDatabase.rawPool.read { try String.fetchAll($0, sql: "SELECT words FROM wordsWritten") }

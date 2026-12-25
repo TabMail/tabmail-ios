@@ -23,7 +23,8 @@ enum CalendarOpOutcome: Sendable {
     /// `reason` is a short string we surface to the LLM verbatim so it can
     /// adjust the next call (e.g. fix a missing field). It holds no title: others may have written that.
     /// - `earlierTitle`: of the earlier event or change that is there after all, when that is the reason.
-    case permanentFailure(reason: String, earlierTitle: String? = nil)
+    /// - `onCard`: what the user reads instead, where `reason` is the server's own code (`CalendarFailureKind.cardReason`).
+    case permanentFailure(reason: String, earlierTitle: String? = nil, onCard: String? = nil)
     /// A part of the change is made and the queue makes the rest later
     /// (`PendingCalendarOperation.hasBegun`); also a row an older version queued.
     case stillQueued
@@ -329,7 +330,11 @@ extension AccountManager {
         let retired = await retireCalendarOperation(op, reason: reason, kind: kind)
         let told = signalCalendarOpOutcome(
             opId: op.id,
-            outcome: retired ? Self.outcome(kind: kind, reason: reason, createdRealId: createdRealId, earlierTitle: earlierTitle) : .stillQueued)
+            outcome: retired
+                ? Self.outcome(
+                    kind: kind, reason: reason, createdRealId: createdRealId, earlierTitle: earlierTitle,
+                    onCard: kind.cardReason(isCreate: op.operationType == CalendarOperationType.create.rawValue))
+                : .stillQueued)
         guard retired else { return }
         if told {
             await markCalendarFailureSeen(op.id)

@@ -1370,7 +1370,7 @@ struct AgentToolRouterBlockingComposeTests {
         let reported = text.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }
             .filter { $0.hasPrefix("onAgentOutcome?(") }.sorted()
         #expect(reported == ["onAgentOutcome?(.cancelled)", "onAgentOutcome?(.discarded)", "onAgentOutcome?(.savedDraft)", "onAgentOutcome?(.sent)"])
-        let failure = try #require(text.range(of: "sendError = \"Failed to save message to outbox:"))
+        let failure = try #require(text.range(of: "problem = .notQueued(error)"))
         let handler = try #require(text[failure.upperBound...].range(of: "return\n"))
         let ending = text[failure.lowerBound..<handler.lowerBound]
         #expect(!ending.contains("dismiss()"), "the card stays open: \(ending)")

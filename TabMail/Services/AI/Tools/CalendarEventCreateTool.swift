@@ -211,11 +211,11 @@ struct CalendarEventCreateTool: AgentTool, Sendable {
         // "Missing end time") the agent gets a structured error and can retry with corrected args.
         let outcome = try await confirmed.make([(op, cardEvent)])[0]
         switch outcome {
-        case .permanentFailure(let reason, let earlierTitle):
+        case .permanentFailure(let reason, let earlierTitle, let onCard):
             BackgroundSyncLogger.logDebug("[CalendarEventCreateTool] Permanent failure for op \(op.id) (reason len=\(reason.count))")
             // Flip the confirmation card to its red/⚠ failed state so the user
             // sees the failure inline.
-            await MainActor.run { cardState.failureReason = reason }
+            await MainActor.run { cardState.failureReason = onCard ?? reason }
             // Evict the optimistic cache so the pill popover doesn't keep showing
             // a phantom event.
             await ctx.translator.evictEventDetail(realId: CompoundEventId.make(accountId: accountId, eventId: generatedEventId))

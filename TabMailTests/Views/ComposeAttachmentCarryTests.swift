@@ -259,12 +259,12 @@ struct ComposeAttachmentCarryTests {
         // the compose open with its own message.
         let flat = body.split(whereSeparator: \.isWhitespace).joined(separator: " ")
         let failures = [
-            "case .readFailed: sendError = \"Couldn't save this draft — the database was busy. Try again in a moment.\" return",
-            "case .noDraftsFolder: sendError = ComposeDraftGuards.noDraftsFolderMessage return",
-            "case .attachmentsNotStaged(let reason): sendError = \"Failed to save attachments: \\(reason)\" return",
-            "case .saveFailed(let reason): sendError = \"Failed to save draft: \\(reason)\" return",
-            "case .superseded: sendError = \"Failed to save draft: \\(DraftStore.DraftEpochAdmissionError.staleOrReserved.localizedDescription)\" return",
-            "onAdmissionFailure: { sendError = $0 })",
+            "case .readFailed: problem = .init(.saving, \"Couldn't save this draft — the database was busy. Try again in a moment.\") return",
+            "case .noDraftsFolder: problem = .init(.saving, ComposeDraftGuards.noDraftsFolderMessage) return",
+            "case .attachmentsNotStaged(let reason): problem = .init(.saving, \"Failed to save attachments: \\(reason)\") return",
+            "case .saveFailed(let reason): problem = .init(.saving, \"Failed to save draft: \\(reason)\") return",
+            "case .superseded: problem = .init(.saving, \"Failed to save draft: \\(DraftStore.DraftEpochAdmissionError.staleOrReserved.localizedDescription)\") return",
+            "onAdmissionFailure: { problem = .init(.saving, $0) })",
         ]
         for failure in failures {
             #expect(flat.contains(failure), "compose's Save keeps this failure's message and stop: \(failure)")

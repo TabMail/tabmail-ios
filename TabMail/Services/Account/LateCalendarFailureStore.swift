@@ -54,6 +54,17 @@ enum CalendarFailureKind: String, Sendable, CaseIterable {
         case .made: return "It was made."
         }
     }
+
+    /// What the card says of a change that ended so while its tool was waiting, where the reason is the server's code or
+    /// the app's own word for the assistant. Nil: the reason is said as it is.
+    func cardReason(isCreate: Bool) -> String? {
+        switch self {
+        case .refused: userReason
+        // Nothing is there yet to be gone: the calendar itself wasn't found.
+        case .notFound: isCreate ? Self.refused.userReason : userReason
+        default: nil
+        }
+    }
 }
 
 /// Why a calendar change is still queued, when the user can do something about it: written on the

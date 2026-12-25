@@ -77,7 +77,7 @@ struct CalendarQueueArgumentValidationTests {
         await AccountManager.shared.drainCalendarQueue()
         let result = await outcome
 
-        if case .permanentFailure(let reason, _) = result {
+        if case .permanentFailure(let reason, _, _) = result {
             #expect(reason.contains("recurrence.count must be a whole number of 1 or more"), "reason: \(reason)")
         } else {
             #expect(Bool(false), "the drain reported \(result) for an operation whose recurrence the builder refuses")
@@ -124,7 +124,7 @@ struct CalendarQueueArgumentValidationTests {
         await AccountManager.shared.drainCalendarQueue()
         let result = await outcome
 
-        if case .permanentFailure(let reason, _) = result {
+        if case .permanentFailure(let reason, _, _) = result {
             #expect(reason.contains("This event uses the time zone \"Not/AZone\", which TabMail does not recognize"),
                     "reason: \(reason)")
         } else {

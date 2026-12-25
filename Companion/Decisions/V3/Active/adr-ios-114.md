@@ -2837,7 +2837,7 @@ by `ChatSwipeTests.bubbleSwipeWiring` and `ChatReplyFieldTests.recipientsWiring`
      saving" or "Stay", and a photo that failed while Back waited for it keeps the chat open with
      "Couldn't add" shown. Back waits for loading photos only
      `ChatViewConfig.newEmailPhotoWaitSeconds`, dimmed meanwhile, since the photo library may never
-     answer; then it asks: "Leave without them" saves the draft without those photos and leaves
+     answer; then it asks: "Leave without them" (one photo: "it") saves the draft without those photos and leaves
      (they are not added when they land, `ChatNewThreadModel.leavesOutLoadingPhotos`; words entered
      meanwhile are saved as the chat closes), "Stay" keeps the chat (2026-12-23, #1202). These alerts sit on the screen's container, not on
      the new email: Back stays when the chat becomes the sent email's thread, and must still be able

@@ -88,12 +88,12 @@ extension AccountManager {
 
     /// What a waiting tool hears when the queue ends an operation as `kind`.
     static func outcome(
-        kind: CalendarFailureKind, reason: String, createdRealId: String?, earlierTitle: String? = nil
+        kind: CalendarFailureKind, reason: String, createdRealId: String?, earlierTitle: String? = nil, onCard: String? = nil
     ) -> CalendarOpOutcome {
         switch kind {
         case .made: return .success(createdRealId: createdRealId)
         case .notShown, .unclear: return .unknown(reason: reason)
-        default: return .permanentFailure(reason: reason, earlierTitle: earlierTitle)
+        default: return .permanentFailure(reason: reason, earlierTitle: earlierTitle, onCard: onCard)
         }
     }
 

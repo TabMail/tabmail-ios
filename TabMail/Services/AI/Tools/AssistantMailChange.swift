@@ -78,8 +78,8 @@ struct AssistantMailChange: Sendable {
         case stopped(String)
         /// Nobody knows yet, so no further email's turn comes.
         case unclear
-        /// This email's turn never came either.
-        case notAsked(String?)
+        /// This email's turn never came either. `isSaid`: a card has told the user that nothing was changed.
+        case notAsked(String?, isSaid: Bool)
     }
 
     /// What the assistant hears: our own words, and the numbers it gave the emails itself.
@@ -105,7 +105,7 @@ struct AssistantMailChange: Sendable {
         for (index, email) in emails.enumerated() {
             let step = Confirmation.Step(number: index + 1, count: emails.count)
             let id = email.detail.numericId
-            var ended = true
+            var ended = true, isSaid = false
             var reason: String?
             switch await change(email, step: step) {
             case .changed:
@@ -123,14 +123,16 @@ struct AssistantMailChange: Sendable {
                 report.add(reason: why)
             case .unclear:
                 report.unclear.append(id)
-            case .notAsked(let why):
+            case .notAsked(let why, let said):
                 report.notAsked.append(id)
                 reason = why
+                isSaid = said
                 if let why { report.add(reason: why) }
             }
             if ended {
                 report.notAsked += emails.dropFirst(index + 1).map(\.detail.numericId)
-                await tellNotAsked(report.notAsked.count, reason: reason)
+                // A line about this one email would say the same again.
+                if !(isSaid && emails.count == 1) { await tellNotAsked(report.notAsked.count, reason: reason) }
                 break
             }
         }
@@ -148,8 +150,12 @@ struct AssistantMailChange: Sendable {
     // MARK: - One email
 
     private func change(_ email: Email, step: Confirmation.Step) async -> End {
-        guard let sink, await mayGoOn(sink) else { return .notAsked(nil) }
-        guard let signIn = await signIn(email, in: sink) else { return .notAsked(Self.signInNeeded) }
+        guard let sink, await mayGoOn(sink) else { return .notAsked(nil, isSaid: false) }
+        guard let signIn = await signIn(email, in: sink) else {
+            // The user may have signed in and stopped the request, or left the chat, meanwhile.
+            let isMissing = await email.mail.signIn() == nil
+            return .notAsked(isMissing ? Self.signInNeeded : nil, isSaid: isMissing)
+        }
         if let reason = await obstacle(email, signIn: signIn) {
             await show(email, step: step, in: sink).end(reason, isMade: false)
             return .skipped(reason)
@@ -187,7 +193,7 @@ struct AssistantMailChange: Sendable {
 
         guard await mayGoOn(sink) else {
             await ownCard?.end(Self.nothingChanged, isMade: false)
-            return .notAsked(nil)
+            return .notAsked(nil, isSaid: ownCard != nil)
         }
         await ownCard?.end(Self.asksToo, isMade: nil)
         let (choice, state) = await Confirmation.askGoogle(
@@ -279,6 +285,8 @@ struct AssistantMailChange: Sendable {
             await state.end(Self.nothingChanged, isMade: false)
             return .stopped(Self.nothingChanged)
         case .unclear:
+            // It isn't looked at again.
+            await EmailDeleteTool.tellNotConfirmed(state, count: 1, action: action == .archive ? "Archive" : "Delete")
             return .unclear
         }
     }

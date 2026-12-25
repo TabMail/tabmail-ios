@@ -45,7 +45,8 @@ and the assistant's.
    - A second question to the same call is not shown.
    - The card says which choice was tapped, never on its own that something changed. That comes from the tool
      (`ResponseState.outcome`, `isMade`). Then the first line says how it ended ("Deleted this event", "Not deleted"); while
-     that isn't known, it stays the question.
+     that isn't known, it stays the question. In Gmail nobody looks again after the second look, so the line then says
+     "Archive not confirmed" or "Delete not confirmed".
 
 9. **Archive and delete from the assistant's chat** (`AssistantMailChange`), for an account that has an `AssistantMail`
    (`GoogleAssistantMail`). One card and one tap per email, one after the other. Nothing about the emails is written on

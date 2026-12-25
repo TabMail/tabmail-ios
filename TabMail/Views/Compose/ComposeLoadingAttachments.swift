@@ -13,10 +13,10 @@ enum ComposeLoadingAttachment: Equatable, Sendable {
 }
 
 /// What compose asks when an attachment takes long to load, or never lands (#2125): save the draft
-/// without it, or take it off the email so it can be sent. The attachments of a forwarded email are
+/// without it, or take it off the email so it can be sent. A new email's chat asks it too, on Back. The attachments of a forwarded email are
 /// named, so none is left out without the user knowing which.
 struct ComposeLoadingQuestion: Equatable {
-    enum Purpose { case save, send }
+    enum Purpose { case save, send, leave }
 
     /// How many file names are written out before "and 4 more".
     static let namesShown = 3
@@ -36,17 +36,24 @@ struct ComposeLoadingQuestion: Equatable {
 
     var message: String {
         switch purpose {
-        case .save:
-            guard !names.isEmpty else { return "If you save now, your draft is saved without \(them)." }
-            return "If you save now, your draft is saved without: \(list)."
+        case .save, .leave:
+            let now = purpose == .save ? "save" : "leave"
+            guard !names.isEmpty else { return "If you \(now) now, your draft is saved without \(them)." }
+            return "If you \(now) now, your draft is saved without: \(list)."
         case .send:
             guard !names.isEmpty else { return "You can keep waiting, or remove \(them) from this email." }
             return "You can keep waiting, or remove \(isOne ? "this" : "these") from this email: \(list)."
         }
     }
 
-    var leaveOutLabel: String { purpose == .save ? "Save without \(them)" : "Remove \(them)" }
-    var stayLabel: String { purpose == .save ? "Stay" : "Keep waiting" }
+    var leaveOutLabel: String {
+        switch purpose {
+        case .save: "Save without \(them)"
+        case .send: "Remove \(them)"
+        case .leave: "Leave without \(them)"
+        }
+    }
+    var stayLabel: String { purpose == .send ? "Keep waiting" : "Stay" }
 
     private var them: String { isOne ? "it" : "them" }
 

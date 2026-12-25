@@ -490,6 +490,9 @@ struct AssistantCalendarSwitchTests {
             switch ending {
             case .made: #expect(card.responseState.outcome == nil && !Self.shows(card)[0].hasSuffix("?"), "\(Self.shows(card))")
             case .refused: #expect(card.responseState.failureReason != nil && Self.shows(card)[0].hasPrefix("Failed to "), "\(Self.shows(card))")
+            case .lost where tool == .deleteDates:
+                // The second one isn't sent while nobody knows about the first.
+                #expect(Self.shows(card) == ["Delete not confirmed", "1 of 2 events was not deleted. 1 couldn't be confirmed."])
             case .lost: #expect(Self.shows(card) == [question, AccountManager.cantTellReason], "\(Self.shows(card))")
             }
         }
@@ -656,7 +659,50 @@ struct AssistantCalendarSwitchTests {
             }
             let said = try await Self.run(.deleteDates, f, chat: f.chat)
             #expect(said.contains(": deleted") && said.contains("NOT deleted (the user said no, or gave no answer)"), "\(said)")
+            #expect(Self.shows(try #require(f.chat.cards.first)) == ["Deleted 1 of 2 events", "1 of 2 events was deleted. 1 was not deleted."],
+                    "the user's no is no failure")
         }
+    }
+
+    /// How the deletes of one card ended, in its order.
+    enum End: Sendable {
+        case deleted, declined, refused, gone, fullMailbox, open
+        var outcome: CalendarOpOutcome {
+            switch self {
+            case .deleted: .success(createdRealId: nil)
+            case .declined: .declined
+            case .refused: .permanentFailure(reason: "Exchange Calendar HTTP 400 (ErrorInvalidRequest)", onCard: "The calendar refused the change.")
+            case .gone: .permanentFailure(reason: "event not found on server", onCard: "The event no longer exists.")
+            case .fullMailbox: .permanentFailure(reason: "Nothing was changed. The mailbox is full.")
+            case .open: .unknown(reason: AccountManager.notShownYetReason)
+            }
+        }
+    }
+
+    @Test("The card for several dates counts how its deletes ended, and gives the calendar's own reason once", arguments: [
+        ([End.deleted, .refused, .open], "Deleted 1 of 3 events",
+         "1 of 3 events was deleted. 1 was not deleted. 1 couldn't be confirmed. The calendar refused the change."),
+        ([.deleted, .deleted, .declined], "Deleted 2 of 3 events", "2 of 3 events were deleted. 1 was not deleted."),
+        ([.deleted, .refused, .refused], "Deleted 1 of 3 events",
+         "1 of 3 events was deleted. 2 were not deleted. The calendar refused the change."),
+        ([.deleted, .fullMailbox], "Deleted 1 of 2 events", "1 of 2 events was deleted. 1 was not deleted."),
+        ([.deleted, .open], "Deleted 1 of 2 events", "1 of 2 events was deleted. 1 couldn't be confirmed."),
+        ([.declined, .open, .open], "Delete not confirmed", "1 of 3 events was not deleted. 2 couldn't be confirmed."),
+        ([.declined, .gone], "Not deleted", "The events were not deleted. The event no longer exists."),
+        ([.refused, .refused], "Failed to delete 2 events", "The calendar refused the change."),
+        ([.refused, .gone], "Failed to delete 2 events", "The calendar refused the change. The event no longer exists."),
+        ([.fullMailbox, .fullMailbox], "Failed to delete 2 events", "Nothing was changed. The mailbox is full."),
+        ([.open, .open], "Delete 2 events?", AccountManager.notShownYetReason),
+    ] as [([End], String, String)])
+    func countOnTheCard(ends: [End], heading: String, text: String) async throws {
+        let chat = Chat()
+        chat.onCard = { Self.answer($0, true) }
+        let event = Confirmation.CalendarEventDetail(
+            eventId: "event-1", calendarId: "primary", title: "Planning", startDate: Google.start, endDate: Google.end, isAllDay: false)
+        let (_, state) = await Confirmation.awaitConfirmation(
+            action: .calendarEventDelete, calendarEvents: ends.map { _ in event }, via: chat)
+        ConfirmedCalendarChange.tell(state, ends.map(\.outcome))
+        #expect(Self.shows(try #require(chat.cards.first)) == [heading, text])
     }
 
     enum Interruption: CaseIterable, Sendable { case stopped, signedOut, otherSignIn, removedFromAccount }

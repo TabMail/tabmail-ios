@@ -229,6 +229,7 @@ enum CalendarEventEditExdates {
             ] as [String: Any]))
         }
         let outcomes = deleted.outcomes, card = deleted.card
+        if let card { await ConfirmedCalendarChange.tell(card, Array(outcomes.suffix(deleted.onCard))) }
         if outcomes.allSatisfy(\.isDeclined) { throw ConfirmedCalendarChange.declined }
         // The cached details of the occurrences are evicted, as `calendar_event_delete` evicts its event's.
         for (entry, outcome) in zip(occurrences, outcomes) where !outcome.isDeclined {
@@ -246,7 +247,7 @@ enum CalendarEventEditExdates {
             switch outcome {
             case .success:
                 lines.append("\(named): deleted")
-            case .permanentFailure(let reason, _):
+            case .permanentFailure(let reason, _, _):
                 lines.append("\(named): NOT deleted (\(reason))")
                 failures.append("\(entry.date): \(reason)")
             case .declined, .asks:
@@ -265,11 +266,6 @@ enum CalendarEventEditExdates {
 
         if !failures.isEmpty {
             let failed = failures.joined(separator: "; ")
-            let unclear = notKnown
-            await MainActor.run {
-                // One whose end isn't known may be deleted: the card must not say that all of them failed.
-                if let unclear { card?.outcome = unclear } else { card?.failureReason = failed }
-            }
             return ToolJSON.string(from: [
                 "ok": false,
                 "error": "calendar_event_edit did not delete every occurrence asked for. Failed: \(failed). Do not tell the user those occurrences were deleted; report each date as listed.\n" + lines.joined(separator: "\n"),
@@ -277,7 +273,6 @@ enum CalendarEventEditExdates {
             ] as [String: Any])
         }
         if let notKnown {
-            await MainActor.run { card?.outcome = notKnown }
             return CalendarToolHelpers.notKnown(tool: "calendar_event_edit", reason: notKnown, title: nil) + "\n" + lines.joined(separator: "\n")
         }
         return ([

@@ -103,7 +103,7 @@ struct CalendarNeverWaitsTests {
 
     nonisolated static func reason(_ outcome: CalendarOpOutcome) -> String? {
         switch outcome {
-        case .permanentFailure(let reason, _), .unknown(let reason): reason
+        case .permanentFailure(let reason, _, _), .unknown(let reason): reason
         default: nil
         }
     }
@@ -349,7 +349,7 @@ struct CalendarNeverWaitsTests {
             try await pool.write { [earlier] db in try earlier.insert(db) }
             let outcome = try await Self.make([Self.op(.create, account: account, title: "Lunch")], wait: 5)[0]
             #expect(Self.isFailure(outcome), "\(outcome)")
-            guard case .permanentFailure(let reason, let title) = outcome else { return }
+            guard case .permanentFailure(let reason, let title, _) = outcome else { return }
             #expect(title == "Planning")
             #expect(!reason.contains("Planning") && !reason.contains("Lunch"), "the sentence repeats an event's own text: \(reason)")
             #expect(await mock.writeCount == 0)

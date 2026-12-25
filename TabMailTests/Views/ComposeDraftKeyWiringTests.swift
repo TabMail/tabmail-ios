@@ -79,7 +79,7 @@ struct ComposeDraftKeyWiringTests {
         let branch = String(afterFailed[..<failedBranch.upperBound])
         #expect(branch.contains("draftReadState = .error"), "a failed read leaves the compose unable to save or send")
         #expect(!branch.contains("isHydratingPreparedDraft = false"), "nothing may be typed under a key that was never confirmed")
-        #expect(branch.contains("sendError = \"This draft did not finish loading. Close and reopen it to try again.\""),
+        #expect(branch.contains("problem = .init(.opening, \"This draft did not finish loading. Close and reopen it to try again.\")"),
                 "the person is told why the compose takes no input")
     }
 
