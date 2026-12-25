@@ -539,6 +539,8 @@ final class AgentToolRouter {
 
             /// The user ended the whole request on this card, not only this card's action.
             var stopped = false
+            /// Takes the change back, on the notice about one nobody was asked about. Nil: no Undo button.
+            var undo: (@MainActor () async -> Void)? = nil
             /// Created from any isolation domain — the SwiftUI card observes
             /// it on MainActor, the tool mutates it via `await MainActor.run`.
             nonisolated init() {}
@@ -647,9 +649,12 @@ final class AgentToolRouter {
         static func awaitConfirmation(
             action: ActionType,
             emails: [EmailDetail],
+            step: Step? = nil,
+            underWay: String? = nil,
             via sink: (any AgentUISink)?
         ) async -> (accepted: Bool, state: ResponseState) {
-            await awaitConfirmationInternal(action: action, emails: emails, contacts: [], calendarEvents: [], templates: [], via: sink)
+            await awaitConfirmationInternal(
+                action: action, emails: emails, contacts: [], calendarEvents: [], templates: [], step: step, underWay: underWay, via: sink)
         }
 
         /// Suspends the calling tool until the user accepts or declines (contact actions).
