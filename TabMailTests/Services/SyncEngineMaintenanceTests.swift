@@ -465,13 +465,15 @@ struct SyncEngineMaintenanceTests {
             .sorted()
         let expected = [
             "SyncEngineMaintenance.swift: afterEachBatch: () async -> Void",
+            "SyncEngineMaintenance.swift: afterEachBatch: () async -> Void",
             "SyncEngineMaintenance.swift: afterEachBatch: @Sendable () async -> Void = { await SyncEngine.checkpointWALThrottled() }",
-            "SyncEngineMaintenance.swift: afterEachBatch: afterEachBatch)",
+            "SyncEngineMaintenance.swift: chunkSize: SyncConfig.pruneChunkSize, aboveTarget: aboveTarget, afterEachBatch: afterEachBatch)",
+            "SyncEngineMaintenance.swift: chunkSize: SyncConfig.pruneChunkSize, aboveTarget: aboveTarget, afterEachBatch: afterEachBatch)",
             "SyncEngineMaintenance.swift: await afterEachBatch()",
             "SyncEngineMaintenance.swift: await afterEachBatch()",
         ].sorted()
         #expect(uses == expected,
-                "the prune's parameter with its default, the body pass's, its two calls, and no caller passing another: \(uses)")
+                "the prune's parameter with its default, each pass's own and its one call, and no caller passing another: \(uses)")
     }
 
     /// The storage prune and the older-mail walk walk the storage folder only

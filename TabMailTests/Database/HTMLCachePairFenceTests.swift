@@ -71,7 +71,7 @@ struct HTMLCachePairFenceTests {
             Allowed(count: 3, reason: carries + ", and deletes a duplicate's body"),
         "TabMail/Services/Sync/SyncEngineFullSync.swift\tSyncEngine.replaceStuckRow":
             Allowed(count: 1, reason: "the stuck-row replace (IOS-MOVE-002): " + deletesHTML),
-        "TabMail/Services/Sync/SyncEngineMaintenance.swift\tSyncEngine.pruneFolderBodies": Allowed(count: 1, reason: deletesHTML),
+        "TabMail/Services/Sync/SyncEngineMaintenance.swift\tSyncEngine.pruneBodies": Allowed(count: 1, reason: deletesHTML),
         "TabMail/Services/Sync/SyncEngineMaintenance.swift\tSyncEngine.runEvictStaleBodies":
             Allowed(count: 1, reason: "the evict: deletes each candidate's body; candidates come from HTMLCachePair"),
         "TabMail/Services/Sync/SyncEngineFTS.swift\tSyncEngine.oneTimeBodyCompleteRestore":

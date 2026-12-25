@@ -341,14 +341,14 @@ extension IMAPMissingByUIDTests {
                     """, arguments: [folderId])
             }.compactMap(Int.init).sorted()
 
-            // How many: each folder keeps exactly `floorPerFolder`. The header
-            // pass deletes whole chunks while over the limit and ends below the
-            // floor (tabmail-ios#1112); this fails until that is fixed.
-            withKnownIssue("#1112: the header prune deletes whole chunks and ends below the per-folder floor") {
-                #expect(held == Array((count - floor + 1)...count), "#1062: the IMAP folder keeps exactly its top \(floor) UIDs")
-                #expect(Set(gmailHeld) == Set(newestDated.prefix(floor)), "#1062 control: the Gmail folder keeps its newest-dated \(floor) messages")
-                #expect(bodiesKept == Array((count - floor + 1)...count), "#1062: the top \(floor) UIDs keep their bodies")
-            }
+            // How many (#1112): both passes take whole batches while the floor's rows are
+            // left after one, so a folder keeps its floor and less than a batch more.
+            let chunk = SyncConfig.pruneChunkSize
+            let kept = count - (count - floor) / chunk * chunk
+            try #require(kept >= floor && kept < floor + chunk, "setup: \(kept) of \(count) rows expected to stay")
+            #expect(held == Array((count - kept + 1)...count), "#1062: the IMAP folder keeps exactly its top \(kept) UIDs")
+            #expect(Set(gmailHeld) == Set(newestDated.prefix(kept)), "#1062 control: the Gmail folder keeps its newest-dated \(kept) messages")
+            #expect(bodiesKept == Array((count - kept + 1)...count), "#1062: the top \(kept) UIDs keep their bodies")
 
             // Which, whatever the count: a UID-ordered folder keeps a top run of
             // UIDs (a clean floor), a date-ordered one its newest-dated, and the

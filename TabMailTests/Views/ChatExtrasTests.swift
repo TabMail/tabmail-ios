@@ -284,8 +284,8 @@ struct ChatExtrasTests {
         case .staleEvict:
             await SyncEngine.runEvictStaleBodies(dbPool: database, undoProtectedBodyIds: [], afterEachPage: {})
         case .storagePrune:
-            _ = await SyncEngine.pruneFolderBodies(
-                dbPool: database, folderId: email.folderId, mode: .uid, floor: 0,
+            _ = await SyncEngine.pruneBodies(
+                dbPool: database, folders: [SyncEngine.PruneFolder(id: email.folderId, mode: .uid)], floor: 0,
                 chunkSize: SyncConfig.pruneChunkSize, aboveTarget: { true }, afterEachBatch: {})
         case .attachmentBudgetDrop:
             _ = await BodyAssetMaintenance.dropMessage(contentKey: ContentKey(rawValue: email.id), inlineCount: 1)

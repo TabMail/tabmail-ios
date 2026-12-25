@@ -92,3 +92,14 @@ pass-through write (`ChatFieldWords.purgeOrphans`) over the chats' unsent words,
 per chat with unsent words. **Census:** this row's predicate gains that one `dbPool.write` site; no
 other site is added or removed.
 <!-- KNOWN-ISSUES-AMENDMENT-END -->
+<!-- KNOWN-ISSUES-AMENDMENT-BEGIN -->
+## Amendment 2026-12-24 (#2121, #1112): the storage prune's functions and its check
+
+The body pass is `SyncEngine.pruneBodies` (it was `pruneFolderBodies`) and the header pass `pruneHeaders`, whose batch is
+written in `pruneHeaderBatch`: the prune's two synchronous write sites, bounded per batch as before
+(`SyncConfig.pruneChunkSize`). Both take the oldest batch over every folder (`pruneOldestFirst`). The page's plan is
+unchanged; it also returns the rows' dates. The check before a batch asks whether a whole batch and the floor's rows are
+left, so it reads at most `floorPerFolder + pruneChunkSize` (100) index entries instead of `floorPerFolder + 1`. When
+folders take turns a folder is checked and read once more before its turn, about 1.5 times for each batch; no read grows
+with a folder's size. Tests: `StoragePruneOrderTests`, `StoragePrunePagingTests`, `StoragePrunePassReadTests`.
+<!-- KNOWN-ISSUES-AMENDMENT-END -->
