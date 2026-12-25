@@ -121,7 +121,8 @@ struct WebSendLostAnswerTests {
 
     /// The raw message of a Gmail request body.
     private static func raw(_ body: Data?) throws -> String {
-        let json = try #require(try JSONSerialization.jsonObject(with: try #require(body)) as? [String: Any])
+        let bytes = try #require(body)
+        let json = try #require(try JSONSerialization.jsonObject(with: bytes) as? [String: Any])
         let encoded = try #require((json["raw"] ?? (json["message"] as? [String: Any])?["raw"]) as? String)
         let base64 = encoded.replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
         let padded = base64.padding(toLength: (base64.count + 3) / 4 * 4, withPad: "=", startingAt: 0)

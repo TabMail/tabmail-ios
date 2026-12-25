@@ -974,14 +974,7 @@ extension AccountManager {
         _ message: OutboxMessage, messageId: String, queue: ProviderWorkQueue
     ) async throws -> SentCopyLook {
         let accountId = message.accountId
-        let sentPath = try await dbPool.read { db in
-            try Folder
-                .filter(Column("accountId") == accountId)
-                .filter(Column("role") == FolderRole.sent.rawValue)
-                .fetchOne(db)?
-                .path
-        }
-        guard let sentPath else { return .missing }
+        guard let sentPath = try await sentFolderPath(accountId: accountId) else { return .missing }
         let queuedAt = message.createdAt
         return try await queue.execute(priority: .userAction) {
             try await queue.provider.lookInSent(
@@ -1457,6 +1450,16 @@ extension AccountManager {
 
     // MARK: - Sent Folder Append
 
+    private func sentFolderPath(accountId: String) async throws -> String? {
+        try await dbPool.read { db in
+            try Folder
+                .filter(Column("accountId") == accountId)
+                .filter(Column("role") == FolderRole.sent.rawValue)
+                .fetchOne(db)?
+                .path
+        }
+    }
+
     /// Attempt to append a sent message to the Sent folder. Returns true if successful.
     private func attemptSentAppend(
         provider: any EmailProvider,
@@ -1468,13 +1471,7 @@ extension AccountManager {
         // Look up Sent folder path for this account
         let sentPath: String?
         do {
-            sentPath = try await dbPool.read { db in
-                try Folder
-                    .filter(Column("accountId") == accountId)
-                    .filter(Column("role") == FolderRole.sent.rawValue)
-                    .fetchOne(db)?
-                    .path
-            }
+            sentPath = try await sentFolderPath(accountId: accountId)
         } catch {
             BackgroundSyncLogger.logDebug("[Outbox] WARNING: Could not look up Sent folder for \(accountId): \(error)")
             return false
