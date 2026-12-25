@@ -45,6 +45,8 @@ add-on's `routeSeriesTimeChange`, done in `CalendarSeriesScope.route`:
 - Named from a later occurrence, a new time of day on the date it is on now is the whole series' new
   time: the new start and end are moved back to the first occurrence's date, times of day kept
   (`movedToFirst`), and the edit is written as "all" with the series' id and no `recurrence_id`.
+  The card shows that occurrence, at the time it has now, and the new time on its date (#2195); it used to
+  show the series' first one. The zone the days are counted in: memory 147, "The event's own time zone".
 - Named from a later occurrence, a new date changes that occurrence and the ones after it
   (`this_and_following` at its current start, through the existing split). The earlier ones stay.
 - With no occurrence named and the new start (or, for an end-only edit, the new end) on another date
@@ -430,6 +432,12 @@ stored instances. `drainEdit(..., drains:)` drains once per attempt.
     is 25 hours or more east of the series' (Kiritimati or Tonga against Pago Pago, Niue or Baker
     Island) the named date's occurrence is outside the window and the edit is refused as not found,
     nothing written (#647).
+12. An all-day event's card for one occurrence, with a `timezone` west of the device's, can show the day
+    before as its day. Display only.
+13. The same card, of an all-day event over several days across the autumn clock change, can show its last
+    day one too early: the end is counted in seconds. Display only.
+14. A CalDAV series given a new start and a new length at once moves an occurrence renamed on its own along,
+    and leaves that one its old length.
 
 ## Superseded (rebuilt from main, 2026-11-10)
 

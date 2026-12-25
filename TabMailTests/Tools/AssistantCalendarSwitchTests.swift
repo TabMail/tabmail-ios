@@ -589,6 +589,28 @@ struct AssistantCalendarSwitchTests {
         }
     }
 
+    @Test("A moved event stays in its own time zone, unless another is named", arguments: ["event-1", Self.series], [nil, "America/New_York"])
+    func movedEventKeepsItsZone(_ event: String, named: String?) async throws {
+        let own = "America/Toronto"
+        try await Self.with("own-zone-\(event)-\(named == nil)", answers: { call in
+            guard call.tool == "get_event", case .string(let id)? = call.arguments["eventId"] else { return nil }
+            let whole = id == Self.series ? Google.event(id, more: #","recurrence":["RRULE:FREQ=WEEKLY"]"#) : id == "event-1" ? Google.event() : Self.occurrence(0)
+            return Google.content(whole.replacingOccurrences(of: Google.zone.identifier, with: own))
+        }) { f in
+            Self.confirm(f.chat)
+            let clock = TimeZone(identifier: named ?? Google.zone.identifier)!, moved = Google.start.addingTimeInterval(3_600)
+            var edit: [String: JSONValue] = [
+                "start_iso": .string(EKEventStoreHelper.toNaiveISO(moved, timeZone: clock)), "end_iso": .string(EKEventStoreHelper.toNaiveISO(moved.addingTimeInterval(1_800), timeZone: clock)),
+            ]
+            if let named { edit["timezone"] = .string(named) }
+            if event == Self.series { edit["which_ones"] = .string("every_one") }
+            let said = try await Self.run(.edit, f, chat: f.chat, event: event, edit: edit)
+            let sent = try #require(f.server.sent.first { $0.tool == "update_event" }, "\(said)").arguments
+            #expect(sent["timeZone"] == .string(named ?? own), "\(sent)")
+            #expect(sent["startTime"] == .string(EKEventStoreHelper.toNaiveISO(moved, timeZone: TimeZone(identifier: named ?? own)!)), "\(sent)")
+        }
+    }
+
     @Test("\"Don't allow\" changes nothing, and Google hears it once", arguments: Tool.changes)
     func refused(_ tool: Tool) async throws {
         try await Self.with("deny-\(tool)", asks: true) { f in

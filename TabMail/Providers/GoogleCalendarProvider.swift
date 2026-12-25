@@ -169,6 +169,11 @@ protocol CalendarProvider: Sendable {
     /// The edit's confirmation card says so when it does (#423).
     func editResetsChangedOccurrences(_ event: GCalEvent, edit: GCalEventInput) -> Bool
 
+    /// Whether an edit in `scope` of an event that `repeats`, or not, stays in the time zone it is
+    /// stored in even when the edit names another for its new times. Default: no, the zone named is
+    /// stored.
+    func keepsOwnZone(repeats: Bool, scope: String) -> Bool
+
     /// The card's line for an edit of every occurrence that resets the ones changed one by one
     /// (`editResetsChangedOccurrences`). Default: `note`.
     func resetNote(_ note: String, calendarId: String, seriesId: String, series: GCalEvent) async -> String
@@ -301,6 +306,7 @@ enum CalendarProviderError: Error {
 extension CalendarProvider {
     nonisolated var calendarAppName: String { CalendarSeriesRefusal.unnamedCalendar }
     nonisolated func withoutQuestions() -> any CalendarProvider { self }
+    nonisolated func keepsOwnZone(repeats: Bool, scope: String) -> Bool { false }
     func resetNote(_ note: String, calendarId: String, seriesId: String, series: GCalEvent) async -> String { note }
 
     func updateSeries(calendarId: String, eventId: String, event: GCalEventInput, sendUpdates: String, record: SeriesEditRecorder) async throws -> GCalEvent {

@@ -427,6 +427,9 @@ enum CalendarSeriesScope {
     /// whose zone is not known), and when the rule names its days in a way a move can't carry
     /// (`RecurrenceDayShift.shifted`).
     ///
+    /// The new start's date is read in the zone it is stored in (`dates`), where the turned rule
+    /// repeats: a series put in another zone can start on another day there with its time unchanged.
+    ///
     /// Called before the confirmation card (`CalendarEventEditTool`) and again before the write
     /// (`AccountManagerCalendarQueue`), on every provider, with what `read` returns and the edit as
     /// `route` sent it. A split's move is counted from its occurrence's place in the series
@@ -456,9 +459,10 @@ enum CalendarSeriesScope {
         }
         let unknownZone = CalendarProviderError.notSupported(
             "this repeating event repeats on named days, and it can't be told whether the new start (\(start)) keeps its date, as its own time zone is not known; change just that date (which_ones 'one' with recurrence_id)")
-        guard let now, let current = dates(of: start, and: now, series: series, zone: zone) else { throw unknownZone }
+        let stored = CalendarToolHelpers.keepsOwnZone(args) == false ? zone : nil
+        guard let now, let current = dates(of: start, and: now, series: series, zone: zone, storedIn: stored) else { throw unknownZone }
         guard current.given != current.place else { return nil }
-        guard let slot, let dates = dates(of: start, and: slot, series: series, zone: zone),
+        guard let slot, let dates = dates(of: start, and: slot, series: series, zone: zone, storedIn: stored),
               let fromDay = RecurrenceTail.Day(iso: dates.place),
               let toDay = RecurrenceTail.Day(iso: dates.given) else { throw unknownZone }
         let move = RecurrenceDayShift.Move(from: fromDay, to: toDay)
@@ -478,6 +482,8 @@ enum CalendarSeriesScope {
     /// - An edit `allDayEditRefusal` refuses is thrown as `notSupported`, with `written`'s start
     ///   and, on `this_only`, `occurrenceStartDay`, the day the occurrence starts on now.
     /// - A move to another day of a series whose rule names its days turns them (`dayMove`).
+    /// - An edit that leaves the event in its own zone (`CalendarToolHelpers.keepsOwnZone`) carries
+    ///   the same moments in it (`inOwnZone`).
     static func writeInput(
         _ args: [String: JSONValue], scope: String, named: Named, written: GCalEvent, recurrenceId: String?,
         occurrenceStartDay: String?, zone: TimeZone
@@ -503,6 +509,25 @@ enum CalendarSeriesScope {
         }
         var input = try CalendarToolHelpers.buildGCalEventInput(args, isAllDay: allDay)
         input.ruleDayMove = ruleDayMove
+        return CalendarToolHelpers.keepsOwnZone(args) == true ? inOwnZone(input, of: written) : input
+    }
+
+    /// `input` with its new times, the same moments, in the time zones `event`'s start and end are
+    /// stored in. As given for an all-day event, which has no zone, and where TabMail can't read the
+    /// zone or the event names none.
+    private static func inOwnZone(_ input: GCalEventInput, of event: GCalEvent) -> GCalEventInput {
+        guard event.start?.dateTime != nil else { return input }
+        func own(_ time: String?, _ name: String?) -> (time: String, name: String)? {
+            guard let name, let zone = CalendarTimeZoneResolver.zone(named: name, in: .none),
+                  let at = time.flatMap(Date.fromISO8601) else { return nil }
+            return (at.iso8601String(timeZone: zone), name)
+        }
+        var input = input
+        if let start = own(input.startDateTime, event.seriesZoneName) { (input.startDateTime, input.startTimeZone) = start }
+        let endZone = event.startZoneIsDisplay == true ? event.eventEndZoneName : event.end?.timeZone
+        if let end = own(input.endDateTime, endZone) ?? own(input.endDateTime, event.seriesZoneName) {
+            (input.endDateTime, input.endTimeZone) = end
+        }
         return input
     }
 
@@ -585,16 +610,17 @@ enum CalendarSeriesScope {
         return EKEventStoreHelper.toNaiveISO(instant, timeZone: zone)
     }
 
-    /// The date of `place` and of `given` (a naive start, read in `zone`) in the series' own zone.
+    /// The date of `place` and of `given` (a naive start, read in `zone`) in the series' own zone,
+    /// `given`'s in `storedIn` when the edit puts the series in that one.
     /// Nil when they can't be told: a timed series whose zone is not known, or a start that can't be
     /// read.
-    private static func dates(of given: String, and place: Place, series: GCalEvent, zone: TimeZone)
+    private static func dates(of given: String, and place: Place, series: GCalEvent, zone: TimeZone, storedIn: TimeZone? = nil)
         -> (place: String, given: String)? {
         switch place {
         case .date(let date): return (date, String(given.prefix(10)))
         case .instant(let at):
             guard let own = series.seriesZone, let new = instant(given, zone: zone) else { return nil }
-            return (EKEventStoreHelper.dayKey(at, timeZone: own), EKEventStoreHelper.dayKey(new, timeZone: own))
+            return (EKEventStoreHelper.dayKey(at, timeZone: own), EKEventStoreHelper.dayKey(new, timeZone: storedIn ?? own))
         }
     }
 
@@ -604,7 +630,8 @@ enum CalendarSeriesScope {
     }
 
     /// `args` with `start_iso` and `end_iso` moved back from `occurrence`'s date to `first`'s by
-    /// whole calendar days in the series' own zone, each keeping its time of day there: a new time
+    /// whole calendar days, each keeping its time of day in the zone the series is stored in (its
+    /// own, or the one the edit puts it in), so on `occurrence`'s date it is the time asked: a new time
     /// named from a later occurrence, made the whole series'. Calendar days, never multiples of
     /// 24 hours, so a time of day kept across a change to or from summer time names the series'
     /// own start, which the write then leaves as it is. Nil when the days between can't be counted
@@ -623,6 +650,7 @@ enum CalendarSeriesScope {
             guard let own = series.seriesZone else { return nil }
             calendar.timeZone = own
             days = calendar.dateComponents([.day], from: calendar.startOfDay(for: b), to: calendar.startOfDay(for: a)).day
+            if CalendarToolHelpers.keepsOwnZone(args) == false { calendar.timeZone = zone }
         default:
             return nil
         }

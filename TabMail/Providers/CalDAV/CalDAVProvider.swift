@@ -11,6 +11,9 @@ actor CalDAVProvider: CalendarProvider {
     /// moves its `RDATE` values by the same amount (`shiftSeriesAnchoredValues`, #558, #894).
     static let movesAddedDatesWithSeries = true
 
+    /// One occurrence is written in its series' zone, whatever zone the edit names.
+    nonisolated func keepsOwnZone(repeats: Bool, scope: String) -> Bool { repeats && scope == "this_only" }
+
     /// A CalDAV edit replaces only the master's RRULE line, with the edit's own, and keeps the
     /// rest of the series as stored; so the rule changes when the edit's RRULE differs from the
     /// stored one (`GoogleCalendarProvider.canonicalRRULE`), and an edit with none changes nothing.

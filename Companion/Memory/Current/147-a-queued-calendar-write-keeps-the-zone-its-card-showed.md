@@ -8,7 +8,8 @@ Calendar behaviour, CalDAV floating write, `formatDTLine` `.floating`, `floating
 `mergePatchKeepingLength`, `CalendarWriteZoneSnapshotTests`, `CalendarCardZoneLabelTests`, snapshot
 settings at operation start, floating occurrence match, `CalDAVOccurrences.scopedEdit`, `Frame.floating`,
 `placed`, `CalDAVFloatingOccurrenceMatchTests`, `CalendarEventEditExdates.check(deviceZone:)`, HOURLY
-wrong occurrence, #753, #761.
+wrong occurrence, #753, #761, moved event keeps its own time zone, `stampingOwnZone`, `keepsOwnZone`,
+`keeps_own_timezone`, `inOwnZone`, "Time zone: … → …" card line, #2195.
 
 ## The rule
 
@@ -56,7 +57,31 @@ was written 15:00 London.
 - Limitation (accepted): for a floating series with a zoned or UTC DTEND the occurrence length is still
   measured in the device's zone (rare, non-standard).
 
+## The event's own time zone (#2195)
+
+**A moved event stays in the time zone it is stored in, unless the user named another.** The queued
+`timezone` says how to read the edit's times; it is not where the event belongs. Until #2195 it was stored
+too, so moving a Vancouver meeting from a phone in Toronto put it in Toronto time, and the later meetings
+of a series shifted for everybody else when clocks changed.
+
+- The tool stamps `keeps_own_timezone` into the queued arguments (`stampingOwnZone`): true when no zone was
+  named for a new start, or when the calendar would not store it (`CalendarProvider.keepsOwnZone`: an
+  Outlook series, #719; one occurrence of a CalDAV series). `CalendarSeriesScope.writeInput` then writes the
+  same moments in the event's own zones (`inOwnZone`; an end stored in a zone of its own keeps that).
+- False: the zone named is stored, and the card says "Time zone: America/Vancouver → America/Toronto" when
+  it differs from the event's.
+- As before #2195: an all-day event, one whose zone is missing or unreadable, and a row queued without the
+  stamp (`keepsOwnZone` nil).
+- Outlook's own zone of one event or one occurrence is `originalStartTimeZone` / `originalEndTimeZone`, "the time zone
+  that was set when the event was created" (Graph's event resource, no exception given for an occurrence; not measured
+  on one). Missing, or `tzone://Microsoft/Custom`: written as before.
+- A whole series: the time asked stands on the date of the meeting named. `movedToFirst` counts the calendar
+  days back in the zone the series will be stored in, so the first meeting's moment can differ from the asked
+  time by an hour when clocks changed in between. `dayMove` reads the new start's date there too: a series put
+  in a zone where it falls on another day has its weekday turned, one that keeps its zone does not.
+
 ## Tests
+
 
 `TabMailTests/Tools/CalendarWriteZoneSnapshotTests.swift` drives the real tools with
 `ToolContext(deviceZone:)` set to a zone that is not the host's, drains in the host's zone, and
@@ -65,6 +90,6 @@ turns every non-control case red; the floating case is red with the formatter re
 floating-series cases (this_only, this_and_following, HOURLY) and `CalDAVFloatingOccurrenceMatchTests`
 (#761: series, moved copy, copy without its series, plus a listing control) pin the wall-clock match;
 `CalDAVWholeSeriesEditTests.floatingWholeEventNeedsTheEditsZone` pins the unlabelled-floating refusal
-of `mergePatchIntoICS`. `CalDAVOccurrenceWireTests.splitIsRefusedExactlyAtMovedOccurrencesInEveryFrame`
+of `mergePatchIntoICS`. `MovedEventKeepsItsZoneTests` (same file) pins #2195 on the three calendars. `CalDAVOccurrenceWireTests.splitIsRefusedExactlyAtMovedOccurrencesInEveryFrame`
 names a floating occurrence by its wall clock from every zone (it used to convert the device-zone
 instant, the reading #761 replaced). Mutations are recorded in the plan's mutation ledger.

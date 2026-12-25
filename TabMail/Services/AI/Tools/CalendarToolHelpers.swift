@@ -94,6 +94,24 @@ enum CalendarToolHelpers {
         return stamped
     }
 
+    /// The queued argument saying that an edit leaves the event in its own time zone.
+    static let keepsOwnZoneKey = "keeps_own_timezone"
+
+    /// `arguments` saying whether the edit leaves the event in its own time zone: nobody named one
+    /// for a new start, or its calendar would not store it (`CalendarProvider.keepsOwnZone`). Its new
+    /// times are still read in `timezone`, as its card shows them; `CalendarSeriesScope.writeInput`
+    /// then writes the same moments in the event's own zone, so its other guests, and a series'
+    /// later meetings when clocks change, go on by the clock they had.
+    static func stampingOwnZone(_ arguments: [String: JSONValue], keeps: Bool) -> [String: JSONValue] {
+        var stamped = arguments
+        stamped[keepsOwnZoneKey] = .bool(keeps)
+        return stamped
+    }
+
+    /// Whether an edit leaves the event in its own time zone (`stampingOwnZone`). Nil for one queued
+    /// before that stamp existed, which is written as it was: in the zone of its times.
+    static func keepsOwnZone(_ arguments: [String: JSONValue]) -> Bool? { boolArg(arguments, keepsOwnZoneKey) }
+
     /// The queued argument naming the zone an edit's `recurrence_id` is read in (#794).
     static let recurrenceIdZoneKey = "recurrence_id_timezone"
 

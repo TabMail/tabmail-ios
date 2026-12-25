@@ -176,6 +176,7 @@ struct CalendarEventEditTool: AgentTool, Sendable {
         }
         // The edit names the zone its times are in from here on (`stampingZone`): every check below
         // that reads the arguments, the card, and the queued edit, which the drain reads in it.
+        let namesZone = CalendarToolHelpers.stringArgOpt(arguments, "timezone")?.isEmpty == false && CalendarToolHelpers.stringArgOpt(arguments, "start_iso") != nil
         arguments = CalendarToolHelpers.stampingZone(arguments, tz)
         // Fetch current event details from API for confirmation card: the event, and when it names
         // an occurrence of a series, its series and that occurrence (`CalendarSeriesScope.read`), as
@@ -257,6 +258,11 @@ struct CalendarEventEditTool: AgentTool, Sendable {
         // Queued with the edit, so the drain reads it in the same zone.
         let ridZone = deviceZone
         arguments = CalendarToolHelpers.stampingRecurrenceIdZone(arguments, ridZone)
+        // Queued with the edit too: it stays in its own zone unless one was named for a new
+        // start and is stored.
+        arguments = CalendarToolHelpers.stampingOwnZone(
+            arguments, keeps: !namesZone || provider.keepsOwnZone(
+                repeats: repeats, scope: CalendarToolHelpers.stringArgOpt(arguments, "edit_scope") ?? "all"))
         // The scope drives the card's dates (which occurrence it shows) and its scope line.
         var recurrenceIdArg = CalendarToolHelpers.stringArgOpt(arguments, "recurrence_id")
         var resolvedScope = CalendarToolHelpers.stringArgOpt(arguments, "edit_scope") ?? "all"
@@ -307,7 +313,6 @@ struct CalendarEventEditTool: AgentTool, Sendable {
         // A split named at an occurrence moved past the series' last place (`SplitCarry.Cut.pastEnd`).
         var pastEnd = false
         do {
-            let given = arguments
             // A new date for every occurrence changes when the series repeats, so it never gets
             // to `route`, which would make it a split.
             if try CalendarSeriesScope.movesSeriesToAnotherDate(arguments, scope: resolvedScope, named: named, zone: tz) {
@@ -325,14 +330,6 @@ struct CalendarEventEditTool: AgentTool, Sendable {
             resolvedScope = routed.scope
             recurrenceIdArg = routed.recurrenceId
             queuedEventId = routed.eventId
-            // The card lists the start and end the edit now writes.
-            for (key, label) in [("start_iso", "start"), ("end_iso", "end")] {
-                if let old = CalendarToolHelpers.stringArgOpt(given, key),
-                   let new = CalendarToolHelpers.stringArgOpt(arguments, key), new != old,
-                   let line = changes.firstIndex(of: "\(label) → \(old)") {
-                    changes[line] = "\(label) → \(new)"
-                }
-            }
             // A split named at a moved occurrence cuts where the calendar's write cuts
             // (`splitCut`). Past the series' last place it makes no new part: only the occurrences
             // shown are edited, nothing is reset, and a change of the repeat is refused here, in the
@@ -418,6 +415,13 @@ struct CalendarEventEditTool: AgentTool, Sendable {
         // An edit of one occurrence is read with that occurrence's kind, as the queue reads it: one
         // changed on its own can be of the other kind than its series.
         let kindSource = resolvedScope == "this_only" ? named.occurrence ?? shown : shown
+        // A new start in a zone the user named, that the calendar stores: the card says so when it is
+        // another than the event's own.
+        if CalendarToolHelpers.keepsOwnZone(arguments) == false,
+           kindSource.start?.dateTime != nil, CalendarToolHelpers.boolArg(arguments, "all_day") != true,
+           let own = kindSource.seriesZone, own.identifier != tz.identifier {
+            changes.append("Time zone: \(own.identifier) → \(tz.identifier)")
+        }
         var occurrenceStartDay: String?
         if let rid = recurrenceIdArg,
            CalendarToolHelpers.needsOccurrenceStartDay(arguments, storedStart: kindSource.start, scope: resolvedScope) {
@@ -484,7 +488,9 @@ struct CalendarEventEditTool: AgentTool, Sendable {
         // card must show the TARGET OCCURRENCE — not the series master — otherwise it
         // misleadingly displays the wrong date (e.g. the master on the 14th when the user is
         // editing the occurrence on the 21st). Keyed off `resolvedScope`, NOT raw recurrence_id
-        // presence, so an `all`-scope edit shows the series it writes.
+        // presence. A new time for every occurrence names the one the user means: the card shows it,
+        // with the time it has now, above the time asked, which is on its date. Any other edit of
+        // every occurrence shows the series.
         //
         // A whole-series edit may reset the occurrences the user changed one by one (#423): on
         // Outlook any change of the series' rule, start or end does, but for a new length and a
@@ -572,18 +578,20 @@ struct CalendarEventEditTool: AgentTool, Sendable {
         // For an occurrence-scope edit (this_only / this_and_following),
         // current = the specific occurrence (recurrence_id, the start it has
         // now, + master duration) rather than the master: one time per occurrence.
+        let movesTime = CalendarToolHelpers.stringArgOpt(arguments, "start_iso") != nil || CalendarToolHelpers.stringArgOpt(arguments, "end_iso") != nil
+        let namedByMove = resolvedScope == "all" && movesTime ? named.occurrence : nil
         let cardStart: Date?
         if showsOccurrence, let rid = recurrenceIdArg,
            let occ = EKEventStoreHelper.parseNaiveISO(rid, timeZone: ridZone) {
             cardStart = occ
         } else {
-            cardStart = shown.startDate
+            cardStart = (namedByMove ?? shown).startDate
         }
         let cardEnd: Date?
         if showsOccurrence, let start = cardStart, let dur = masterDuration {
             cardEnd = start.addingTimeInterval(dur)
         } else {
-            cardEnd = shown.endDate
+            cardEnd = (namedByMove ?? shown).endDate
         }
 
         // Resolve event title: prefer argument, then current event state, then fallback
@@ -616,7 +624,7 @@ struct CalendarEventEditTool: AgentTool, Sendable {
             title: currentTitle,
             startDate: cardStart ?? Date(),
             endDate: cardEnd ?? Date(),
-            isAllDay: shown.isAllDay,
+            isAllDay: (namedByMove ?? shown).isAllDay,
             changes: changes,
             attendees: [],
             timeZoneId: tz.identifier,
