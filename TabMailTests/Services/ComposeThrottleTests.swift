@@ -1529,10 +1529,10 @@ private func runReconcileForTest(_ db: DatabaseQueue) throws {
                 }
                 // else: keep for Sent-folder append retry
             } else {
-                // Mid-send crash — reset to queued for retry.
+                // Mid-send crash: looked for in Sent first.
                 try dbConn.execute(
                     sql: "UPDATE outboxMessage SET status = ? WHERE id = ?",
-                    arguments: [OutboxStatus.queued.rawValue, msg.id]
+                    arguments: [OutboxStatus.lookThenSend.rawValue, msg.id]
                 )
             }
         }
@@ -1575,20 +1575,6 @@ struct ReconcileRespectsHeldRowsTests {
 
         let fetched = try db.read { try OutboxMessage.fetchOne($0, key: msg.id) }
         #expect(fetched != nil)
-        #expect(fetched?.status == OutboxStatus.queued.rawValue)
-    }
-
-    @Test(".sending row with sentAt nil is still reset to queued by reconcile (pre-existing behavior)")
-    func sendingMidCrashStillResets() throws {
-        let db = try TestDatabase.make()
-        try TestDatabase.insertAccount(db)
-        let msg = makeMessage(status: .sending)
-        // sentAt stays nil (simulating mid-send crash)
-        try db.write { try msg.insert($0) }
-
-        try runReconcileForTest(db)
-
-        let fetched = try db.read { try OutboxMessage.fetchOne($0, key: msg.id) }
         #expect(fetched?.status == OutboxStatus.queued.rawValue)
     }
 }

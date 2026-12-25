@@ -528,8 +528,6 @@ extension AccountManager {
         // `attempted` isn't in the filter: if a row was attempted and left
         // .queued (transient failure), we don't auto-retry this session — the
         // next natural drain trigger (foreground, sync, queueSend) handles it.
-        Task { await self.lookForLostAnswers() }
-
         let earliest: OutboxMessage?
         do {
             let wakeNow = Date()
@@ -548,6 +546,10 @@ extension AccountManager {
                 await self?.drainOutbox()
             }
         }
+
+        // Last: a wait that ends after the timer's read above is over for the look, and a look that queues its message
+        // finds the Outbox free. Its own task, so a cancelled round starts the looks too.
+        await Task { await self.startLooksForLostAnswers() }.value
     }
 
     /// The waiting row a wake-up timer must be armed for: the EARLIEST row whose
@@ -871,7 +873,7 @@ extension AccountManager {
             }
             NotificationCenter.default.post(name: .backgroundDataDidChange, object: nil)
         } catch {
-            BackgroundSyncLogger.logDebug("[Outbox] CRITICAL: Could not update \(current.id) status — stays as 'sending', will be re-queued on restart")
+            BackgroundSyncLogger.logDebug("[Outbox] CRITICAL: Could not update \(current.id) status — stays as 'sending'; the next reconcile looks for it in Sent")
         }
         if isFatal {
             BackgroundSyncLogger.logDebug("[Outbox] Send failed for \(current.id) (fatal, no retry — requires user action): \(error.textFreeSummary)")
@@ -913,26 +915,30 @@ extension AccountManager {
     /// sent. Not there, and its wait was over when the look began: it goes out again, by itself. A look that fails
     /// changes nothing; the next round looks again.
     ///
-    /// Runs after each round and beside the next ones, so a slow look holds up no send.
-    func lookForLostAnswers() async {
-        guard !isLookingForLostAnswers else {
-            looksForLostAnswersAgain = true
-            return
-        }
-        isLookingForLostAnswers = true
-        var sendsAgain = false
-        repeat {
-            looksForLostAnswersAgain = false
-            let waiting = (try? await dbPool.read { db in
-                try OutboxMessage
-                    .filter(Column("status") == OutboxStatus.lookThenSend.rawValue && Column("sentAt") == nil)
-                    .fetchAll(db)
-            }) ?? []
-            for message in waiting {
-                if await lookForLostAnswer(message) { sendsAgain = true }
+    /// Only starts the looks. Each message has its own, beside the rounds, so a slow one holds up no other message.
+    private func startLooksForLostAnswers() async {
+        let waiting = (try? await dbPool.read { db in
+            try OutboxMessage
+                .filter(Column("status") == OutboxStatus.lookThenSend.rawValue && Column("sentAt") == nil)
+                .fetchAll(db)
+        }) ?? []
+        for message in waiting {
+            if lostAnswerLooks[message.id] != nil {
+                lostAnswerLooks[message.id] = true
+            } else {
+                lostAnswerLooks[message.id] = false
+                Task { await lookUntilSettled(message) }
             }
-        } while looksForLostAnswersAgain
-        isLookingForLostAnswers = false
+        }
+    }
+
+    private func lookUntilSettled(_ message: OutboxMessage) async {
+        var sendsAgain: Bool
+        repeat {
+            lostAnswerLooks[message.id] = false
+            sendsAgain = await lookForLostAnswer(message)
+        } while !sendsAgain && lostAnswerLooks[message.id] == true
+        lostAnswerLooks[message.id] = nil
         if sendsAgain { await drainOutbox() }
     }
 
@@ -2110,8 +2116,7 @@ extension AccountManager {
     /// - Messages with `sentAt != nil` AND `appendedToSent == false` were sent but the
     ///   Sent folder append didn't complete — keep them for drainPendingSentAppends.
     /// - Messages with `sentAt == nil` and status `sending` were mid-send when the app
-    ///   crashed — reset to `queued` for retry (accepts the small double-send risk for
-    ///   the case where send succeeded but sentAt write didn't).
+    ///   crashed — become `lookThenSend`: looked for in Sent, and sent again only when not there.
     /// - Cleans up orphaned attachment directories that have no matching DB row.
     ///
     /// 🚨 THE DRAIN LATCH IS ACQUIRED HERE, IN THE SAME SYNCHRONOUS RUN AS THE

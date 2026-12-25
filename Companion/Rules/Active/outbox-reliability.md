@@ -39,13 +39,13 @@ Added after the line beginning "9. **Auto-retry then escalate** ":
    `queued` and never goes through the look below.
    Since #2167 a message that may already be out is `lookThenSend`: its whole text went out and the answer was lost
    (`SMTPSendError.acceptance == .ambiguous`), or the app ended while sending it (reconcile). Rule 4 holds, with a look
-   first: after each round `AccountManager.lookForLostAnswers` searches Sent for its exact Message-ID. Found: it is
+   first: after each round `AccountManager.startLooksForLostAnswers` searches Sent for its exact Message-ID. Found: it is
    stamped `sentAt` and finished like any send. Not found once `holdUntil` has passed: it goes out again by itself. The
    gap counts from the end of the failed try: 10 s after the first lost answer, then 30 minutes, 1 h, 2 h and so on
    (`OutboxTries.waitForAnotherSend`); it never ends as Failed, and the user is never asked, since nobody knows more
    than the app does. An end of the app is not counted and waits 10 s. `retryCount` holds both counts: refusals (rule 9)
-   in the units, lost answers in the tens; read it only through `OutboxTries`. Looks run beside the rounds and hold up
-   no send. A look that fails changes nothing. Gmail and Outlook accounts have no look yet (#2169): theirs goes out
+   in the units, lost answers in the tens; read it only through `OutboxTries`. Each message has its own look, beside the
+   rounds, so a slow one holds up no send and no other look's message. A look that fails changes nothing. Gmail and Outlook accounts have no look yet (#2169): theirs goes out
    again after the wait.
 <!-- COMPANION-CURRENT-NOTE-END -->
 ## Outbox Reliability Rules

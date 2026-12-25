@@ -269,14 +269,18 @@ struct OutboxLostAnswerTests {
                 return false
             }
             let id = try fixture.queue("Lost", status: .lookThenSend)
-            try fixture.change(id, "holdUntil", Date().addingTimeInterval(600))
+            // Ends during the send gap of the round below.
+            let waitEnds = Date().addingTimeInterval(SyncConfig.outboxMinSendGapSeconds - 0.5)
+            try fixture.change(id, "holdUntil", waitEnds)
             await AccountManager.shared.drainOutbox()
             await looking.wait()
+            #expect(Date() < waitEnds, "precondition: the look began after the wait")
             let other = try fixture.queue("Other")
-            try await fixture.waitIsOver(id)
+            await AccountManager.shared.drainOutbox()
             #expect(try fixture.row(other) == nil, "a new email waited for the look")
+            #expect(Date() > waitEnds, "precondition: the wait outlived the round")
             #expect(try fixture.row(id)?.outboxStatus == .lookThenSend)
-            try await fixture.expectEventually("no second look was asked for") { await AccountManager.shared.looksForLostAnswersAgain }
+            try await fixture.expectEventually("no second look was asked for") { await AccountManager.shared.lostAnswerLooks[id] == true }
             answer.open()
             try await fixture.expectEventually("the wait that ended during the look was forgotten") { try fixture.row(id) == nil }
             #expect(await fixture.mail.sentDrafts.map(\.subject) == ["Other", "Lost"])
