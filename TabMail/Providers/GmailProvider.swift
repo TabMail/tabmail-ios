@@ -832,8 +832,9 @@ actor GmailProvider: EmailProvider {
         _ = try OutgoingRecipients.sendableRecipients(draft.to + draft.cc + draft.bcc)
         let body = buildSendBody(draft: draft, sending: true)
         let jsonData = try JSONSerialization.data(withJSONObject: body)
-        let response = try await request(
-            path: "/messages/send", method: "POST", body: jsonData, reportsLostAnswer: true)
+        let response = try await AuthedHTTP.$sendsEmail.withValue(true) {
+            try await request(path: "/messages/send", method: "POST", body: jsonData, reportsLostAnswer: true)
+        }
         return Self.sentCopyIdentity(fromSendResponse: response)
     }
 

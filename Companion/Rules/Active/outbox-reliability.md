@@ -53,6 +53,9 @@ Added after the line beginning "9. **Auto-retry then escalate** ":
    "arises while processing the request". Outlook's 503 is not, because Microsoft says that request can be repeated. Such
    an error keeps the count and the rhythm of a refusal: a look at once, then a look and the next try with each round, at
    least 10 s after the error and with no timer of its own; the third ends as Failed, when Sent doesn't have it. Gmail's 503 is no strike.
+   The requests that carry an email being sent, or its files (`AuthedHTTP.sendsEmail`), have no limit as a whole either:
+   they end after 180 s without movement (`HTTPConfig.sendIdleTimeoutSeconds`, which says why no sooner). Every other web
+   request keeps 60 s without movement and 300 s as a whole.
 <!-- COMPANION-CURRENT-NOTE-END -->
 ## Outbox Reliability Rules
 

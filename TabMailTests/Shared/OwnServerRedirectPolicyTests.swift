@@ -510,10 +510,12 @@ struct OwnServerRedirectPolicyTests {
 
     // MARK: - Every request that can reach TabMail's servers carries the policy
 
-    @Test("The shared session holds the policy")
+    @Test("The shared sessions hold the policy")
     func sharedSessionHoldsThePolicy() {
-        let holds = sharedEphemeralSession.delegate === OwnServerRedirectPolicy.shared
-        #expect(holds)
+        for session in [sharedEphemeralSession, sendingEphemeralSession] {
+            let holds = session.delegate === OwnServerRedirectPolicy.shared
+            #expect(holds)
+        }
     }
 
     private static func sources(under folders: [String]) throws -> [(path: String, lines: [Substring])] {
@@ -558,7 +560,7 @@ struct OwnServerRedirectPolicyTests {
     /// that carries a token, a refresh token or a signed purchase on a session of its own. A send
     /// rewritten so that it no longer passes the policy lowers its file's count.
     private static let policyUses: [String: Int] = [
-        "Shared/HTTP/HTTPClient.swift": 1,                          // sharedEphemeralSession
+        "Shared/HTTP/HTTPClient.swift": 2,                          // sharedEphemeralSession, withoutTotalLimit
         "TabMail/Services/BackendClient.swift": 3,                  // aiBytes, aiData, requestSyncConnectPass
         "TabMail/Views/Account/PlanPickerView.swift": 1,            // verifyPurchaseWithBackend
         "TabMailNotificationService/BackendNSEClient.swift": 1,     // transport

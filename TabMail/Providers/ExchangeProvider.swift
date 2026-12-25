@@ -1125,11 +1125,16 @@ actor ExchangeProvider: EmailProvider {
     /// returns `nil` and the copy is matched by that Message-ID.
     @discardableResult
     func send(draft: DraftMessage) async throws -> SentCopyIdentity? {
+        try await AuthedHTTP.$sendsEmail.withValue(true) { try await sendRequests(draft) }
+        return nil
+    }
+
+    private func sendRequests(_ draft: DraftMessage) async throws {
         guard !draft.attachments.isEmpty else {
             let message = buildGraphSendPayload(draft: draft, sending: true)
             let jsonData = try JSONSerialization.data(withJSONObject: ["message": message])
             let _ = try await request(path: "/sendMail", method: "POST", body: jsonData, reportsLostAnswer: true)
-            return nil
+            return
         }
         let graphId = try await createDraftWithAttachments(draft, sending: true)
         do {
@@ -1139,7 +1144,6 @@ actor ExchangeProvider: EmailProvider {
             try? await deleteDraft(identity: .outlook(graphId: graphId))
             throw error
         }
-        return nil
     }
 
     /// Searches the whole mailbox: Graph answers a send once the message is saved, and moves it to Sent Items
@@ -1348,7 +1352,7 @@ actor ExchangeProvider: EmailProvider {
             attachment, itemPath: "/messages/\(encodedMessageId)",
             post: { path, body in try await self.request(path: path, method: "POST", body: body) },
             rangeRefused: Self.uploadRangeRefusal,
-            session: testSession ?? sharedEphemeralSession, gate: mailboxGate)
+            session: testSession, gate: mailboxGate)
     }
 
     /// Add one file to the Graph item at `itemPath` (a message, `/messages/{id}`, or an event,
@@ -1358,7 +1362,7 @@ actor ExchangeProvider: EmailProvider {
     /// event takes the same two routes: `attachment: createUploadSession` documents "The item
     /// can be a message or event", and `event: post attachments` the single POST). `post`
     /// sends an authenticated POST under the base URL with the caller's own error mapping;
-    /// the range PUTs go through `session` and the mailbox's `gate`. Any failure throws;
+    /// the range PUTs go through `session` (nil: `sessionForRequest`) and the mailbox's `gate`. Any failure throws;
     /// nothing is deleted on this path. One place for the per-file size rule: an Outlook
     /// draft save, an Outlook send and an Outlook split's new part (#563) all add files here.
     ///
@@ -1376,7 +1380,7 @@ actor ExchangeProvider: EmailProvider {
         inline: GraphInlinePlacement? = nil,
         post: @Sendable (_ path: String, _ body: Data) async throws -> Data,
         rangeRefused: @Sendable (_ status: Int, _ body: Data) -> Error,
-        session: URLSession,
+        session: URLSession?,
         gate: HTTPConcurrencyGate
     ) async throws {
         let total = attachment.data.count
@@ -1404,10 +1408,12 @@ actor ExchangeProvider: EmailProvider {
             put.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
             put.setValue("bytes \(offset)-\(end - 1)/\(total)", forHTTPHeaderField: "Content-Range")
             put.httpBody = attachment.data.subdata(in: offset..<end)
+            let session = sessionForRequest(&put, given: session)
+            let request = put
             let answer: Data
             let response: URLResponse
             do {
-                (answer, response) = try await gate.withSlot { try await session.data(for: put) }
+                (answer, response) = try await gate.withSlot { try await session.data(for: request) }
             } catch let error as URLError {
                 // The session URL carries a pre-authenticated token, and a URLError
                 // carries its failing URL into every log line that prints the error

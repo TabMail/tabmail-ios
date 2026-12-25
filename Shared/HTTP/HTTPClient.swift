@@ -22,6 +22,12 @@ enum HTTPConfig {
     /// (`BackendClient.llmSession`, `SyncConfig.llmResourceTimeoutSeconds`) and
     /// is unaffected.
     static let sharedResourceTimeoutSeconds: TimeInterval = 300
+    /// How long a request that carries an email being sent (`AuthedHTTP.sendsEmail`) may stand still before it ends,
+    /// the same as a send to a mail server. It has no limit as a whole: any limit ends a slow upload that still
+    /// moves, and every new try with it (#2169). Not shorter, because `URLSession` notices an upload's progress only
+    /// about every 2 MB (measured 2026-12-24 against a local server): at 25 kB/s its usual 60 s ended an upload that
+    /// had never stopped.
+    static let sendIdleTimeoutSeconds: TimeInterval = 180
     /// The most one `performHTTPRequestWithRetry` call sleeps across all its
     /// retries, `Retry-After` waits and back-off alike. A retry whose wait would
     /// pass it is not made: the call returns the refusal, and the caller's own
@@ -62,6 +68,25 @@ let sharedEphemeralSession: URLSession = {
     config.timeoutIntervalForResource = HTTPConfig.sharedResourceTimeoutSeconds
     return URLSession(configuration: config, delegate: OwnServerRedirectPolicy.shared, delegateQueue: nil)
 }()
+
+/// `sharedEphemeralSession` without its limit on the whole transfer, for the requests that carry an email being sent.
+let sendingEphemeralSession = withoutTotalLimit(sharedEphemeralSession)
+
+/// A session with `session`'s own settings and the system's limit on the whole transfer (7 days).
+func withoutTotalLimit(_ session: URLSession) -> URLSession {
+    let config = session.configuration
+    config.timeoutIntervalForResource = URLSessionConfiguration.ephemeral.timeoutIntervalForResource
+    return URLSession(configuration: config, delegate: OwnServerRedirectPolicy.shared, delegateQueue: nil)
+}
+
+/// The session for `request`: `given`, else a test's, else the shared one. A request that carries part of an email
+/// being sent also gets the limits of a send. One without a body uploads nothing and keeps the usual limits.
+func sessionForRequest(_ request: inout URLRequest, given: URLSession?) -> URLSession {
+    let given = given ?? AuthedHTTP.sessionOverride
+    guard AuthedHTTP.sendsEmail, request.httpBody != nil else { return given ?? sharedEphemeralSession }
+    request.timeoutInterval = HTTPConfig.sendIdleTimeoutSeconds
+    return given ?? sendingEphemeralSession
+}
 
 /// Result of an HTTP request — success returns data, failure returns nil data + status code.
 struct HTTPRequestResult: Sendable {
@@ -141,7 +166,6 @@ func performHTTPRequest(
     gate: HTTPConcurrencyGate? = nil,
     reportsLostAnswer: Bool = false
 ) async throws -> HTTPRequestResult {
-    let session = session ?? AuthedHTTP.sessionOverride ?? sharedEphemeralSession
     guard let url = URL(string: urlString) else {
         throw HTTPError.invalidURL(urlString)
     }
@@ -159,13 +183,15 @@ func performHTTPRequest(
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
     }
 
+    let session = sessionForRequest(&req, given: session)
+    let request = req
     let progress = reportsLostAnswer ? RequestProgress(bodySize: body?.count ?? 0) : nil
     let data: Data, response: URLResponse
     do {
         (data, response) = if let gate {
-            try await gate.withSlot { try await session.data(for: req, delegate: progress) }
+            try await gate.withSlot { try await session.data(for: request, delegate: progress) }
         } else {
-            try await session.data(for: req, delegate: progress)
+            try await session.data(for: request, delegate: progress)
         }
     } catch {
         guard let progress, progress.wentOut else { throw error }
