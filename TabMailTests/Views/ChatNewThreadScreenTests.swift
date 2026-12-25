@@ -779,7 +779,7 @@ struct ChatNewThreadScreenTests {
         }
     }
 
-    enum BackEnd: CaseIterable { case asksAndStays, leavesInTime, refusedAndStays, refusedAndLeaves }
+    enum BackEnd: CaseIterable { case asksAndStays, asksAndLeaves, leavesInTime, refusedAndStays, refusedAndLeaves }
 
     /// The photo landing lets the card go; under Back's own alert, or as the chat closes, it must not open.
     @Test("A card waiting for a photo does not open under Back's question or a refused save, nor as the chat closes", arguments: BackEnd.allCases)
@@ -798,7 +798,7 @@ struct ChatNewThreadScreenTests {
                         screen.stage.phase = .active
                     } else {
                         #expect(HostedAccessibility.activate(ChatNewThreadView.backId, in: screen.view), "Back takes a tap")
-                        if end == .asksAndStays {
+                        if end != .leavesInTime {
                             try await Self.waitUntil { Self.alert(screen)?.title == ChatNewThreadView.photosLoadingTitle }
                         }
                     }
@@ -817,8 +817,9 @@ struct ChatNewThreadScreenTests {
                         #expect(model.attachments.count == 1, "with the photo")
                         card.presentingViewController?.dismiss(animated: false)
                         try await Self.waitUntil { Self.topPresented(screen) == nil }
-                    case .refusedAndLeaves:
-                        try Self.press("Leave without saving", on: try #require(up))
+                    case .asksAndLeaves, .refusedAndLeaves:
+                        // The photo has landed: only the leaving itself still holds the card.
+                        try Self.press(refuses ? "Leave without saving" : "Leave without them", on: try #require(up))
                         #expect(await !Self.takesACard(for: .seconds(1)), "no card opens as the chat closes")
                         fallthrough
                     case .leavesInTime:
