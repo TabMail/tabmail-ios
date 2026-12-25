@@ -18,7 +18,9 @@ and the assistant's.
    clean-up deletes every grant whose name begins with the account's own and isn't the active one. Removing an account
    removes both.
 4. **Neither sign-in ever stands in for the other.** `GoogleAssistantConnection` is built with the assistant's token only, and
-   an assistant call that has none fails with `signInNeeded`. It doesn't fall back to the normal API.
+   an assistant call that has none fails with `signInNeeded`. It doesn't fall back to the normal API. The assistant's
+   token goes to Google's two servers for assistants and, to sign in, to renew it and to ask which account it belongs to,
+   to Google's sign-in, token and account pages; nowhere else.
 5. **A refusal of the assistant's sign-in is the assistant's alone.** It never marks the account "sign in again" and never
    ends a waiting calendar change: `GoogleAssistantError` matches none of the predicates that do.
 6. **Never ended at Google.** Google ends a project's access to an account as a whole: ending the assistant's sign-in there
@@ -45,6 +47,6 @@ and the assistant's.
      (`ResponseState.outcome`, `isMade`). Then the first line says how it ended ("Deleted this event", "Not deleted"); while
      that isn't known, it stays the question.
 
-**Consequences:** Nothing in the app uses the connection yet, and no screen offers the sign-in. The first change that does
-brings the line that offers it and the settings text: TabMail deletes its sign-in on the device, Google goes on listing the
-access, and removing it at Google also ends TabMail's mail and calendar for that account.
+**Consequences:** ADR-IOS-132 puts the connection to use for the calendar and offers the sign-in. The settings text says:
+TabMail deletes its sign-in on the device, Google goes on listing the access, and removing it at Google also ends TabMail's
+mail and calendar for that account.

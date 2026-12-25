@@ -271,7 +271,7 @@ actor CalDAVProvider: CalendarProvider {
             events = Array(events.prefix(maxResults))
         }
 
-        BackgroundSyncLogger.logDebug("[CalDAV] listEvents: \(events.count) events from \(calendarId)")
+        BackgroundSyncLogger.logDebug("[CalDAV] listEvents: \(events.count) events")
         return events
     }
 

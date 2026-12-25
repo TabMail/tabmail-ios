@@ -58,6 +58,7 @@ actor MockCalendarProvider: CalendarProvider {
         getEventResult = event
         getEventThrows = readError ?? (event == nil ? GoogleCalendarError.httpError(404, nil) : nil)
     }
+    func setCreateResult(_ event: GCalEvent?) { createEventResult = event }
     func setUpdateResult(_ event: GCalEvent?) { updateEventResult = event }
     var writeCount: Int { createdEvents.count + updatedEvents.count + deletedEvents.count }
 

@@ -353,7 +353,8 @@ struct CalendarToolResolvedAccountTests {
             let readsB = await f.mockB.callLog
             #expect(readsB.isEmpty, "a calendar the resolver did not name was used — got \(readsB)")
 
-            #expect(sink.calendarEvents.map(\.title) == ["Quarterly review"],
+            // A delete that names no account can't be made, so nobody is asked about it.
+            #expect(sink.calendarEvents.map(\.title) == (kind == .edit ? ["Quarterly review"] : []),
                     "the card must show the event read through the resolved calendar — got \(sink.calendarEvents.map(\.title)); tool said: \(output)")
 
             #expect(output == CalendarProviderDispatch.notAvailableMessage, "got: \(output)")

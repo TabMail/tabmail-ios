@@ -81,9 +81,9 @@ struct CalendarEventEditTool: AgentTool, Sendable {
         let resolvedAccountId = calInfo?.accountId ?? accountId
         let provider: (any CalendarProvider)?
         if !resolvedAccountId.isEmpty {
-            provider = await AccountManager.shared.calendarProviders[resolvedAccountId]
+            provider = try await CalendarProviderDispatch.provider(accountId: resolvedAccountId, for: invocation, change: true)
         } else {
-            provider = await CalendarProviderDispatch.resolve(db: ctx.db)?.provider
+            provider = try await CalendarProviderDispatch.resolve(for: invocation, change: true, db: ctx.db)?.provider
         }
 
         // A repeat rule can't be set on any calendar: refused before anything is read.
@@ -233,7 +233,7 @@ struct CalendarEventEditTool: AgentTool, Sendable {
                 target: .init(
                     event: fetchedEvent, eventId: eventId, compoundId: compoundId,
                     accountId: resolvedAccountId, lookupCalendarId: lookupCalId,
-                    calendarId: calendarId, calendarName: calendarName),
+                    calendarName: calendarName),
                 provider: provider, translator: ctx.translator, invocation: invocation)
         }
 
@@ -516,12 +516,14 @@ struct CalendarEventEditTool: AgentTool, Sendable {
                   let series = named.series, stated != series.isAllDay,
                   let edit = try? CalendarToolHelpers.buildGCalEventInput(arguments, isAllDay: stated),
                   provider.editResetsChangedOccurrences(series, edit: edit) {
-            changes.append(CalendarToolHelpers.exceptionsResetNote)
+            changes.append(await provider.resetNote(
+                CalendarToolHelpers.exceptionsResetNote, calendarId: lookupCalId, seriesId: named.seriesId, series: series))
         } else if resolvedScope == "all", shown.recurrence?.isEmpty == false,
            let edit = try? CalendarToolHelpers.buildGCalEventInput(
                arguments, isAllDay: CalendarToolHelpers.boolArg(arguments, "all_day") ?? shown.isAllDay),
            provider.editResetsChangedOccurrences(shown, edit: edit) {
-            changes.append(CalendarToolHelpers.ruleChangeResetNote)
+            changes.append(await provider.resetNote(
+                CalendarToolHelpers.ruleChangeResetNote, calendarId: lookupCalId, seriesId: named.seriesId, series: shown))
         }
         // A rule that moves the series' last date earlier removes the meetings after it, on every
         // calendar: the card says how many (#718), counted the same way for each
@@ -605,23 +607,22 @@ struct CalendarEventEditTool: AgentTool, Sendable {
         // used downstream (queue, LLM result string) since it represents
         // the FINAL title; the card itself shows the old title at top.
         let currentTitle: String = (shown.summary?.isEmpty == false ? shown.summary ?? "(Event)" : "(Event)")
-        let (confirmed, cardState) = await AgentToolRouter.ActionConfirmation.awaitConfirmation(
-            action: .calendarEventEdit,
-            calendarEvents: [.init(
-                eventId: eventId,
-                calendarId: calendarName ?? "",
-                title: currentTitle,
-                startDate: cardStart ?? Date(),
-                endDate: cardEnd ?? Date(),
-                isAllDay: shown.isAllDay,
-                changes: changes,
-                attendees: [],
-                timeZoneId: tz.identifier,
-                notes: CalendarToolHelpers.stringArgOpt(arguments, "description"),
-                series: question?.series
-            )],
-            via: invocation.uiSink
+        let cardEvent = AgentToolRouter.ActionConfirmation.CalendarEventDetail(
+            eventId: eventId,
+            calendarId: calendarName ?? "",
+            title: currentTitle,
+            startDate: cardStart ?? Date(),
+            endDate: cardEnd ?? Date(),
+            isAllDay: shown.isAllDay,
+            changes: changes,
+            attendees: [],
+            timeZoneId: tz.identifier,
+            notes: CalendarToolHelpers.stringArgOpt(arguments, "description"),
+            series: question?.series
         )
+        let (confirmed, cardState) = await AgentToolRouter.ActionConfirmation.awaitConfirmation(
+            action: .calendarEventEdit, calendarEvents: [cardEvent],
+            underWay: await ConfirmedCalendarChange.underWay(accountId: resolvedAccountId), via: invocation.uiSink)
 
         guard confirmed else {
             BackgroundSyncLogger.logDebug("[CalendarEventEditTool] User declined edit for event_id=\(eventId)")
@@ -636,20 +637,24 @@ struct CalendarEventEditTool: AgentTool, Sendable {
         }
         // Queued with the id `route` gives: the series' for a new time of every occurrence named from
         // one of them, which the queue reads as a move of the series on its own date.
-        return try await queueCalendarEdit(accountId: resolvedAccountId, calendarId: calendarId, calendarName: calendarName, eventId: eventId, queuedEventId: queuedEventId, compoundId: compoundId, arguments: arguments, resolvedScope: resolvedScope, recurrenceId: recurrenceIdArg, zone: tz, cardState: cardState, eventTitle: proposedTitle, cardTitle: currentTitle, translator: ctx.translator)
+        return try await queueCalendarEdit(accountId: resolvedAccountId, calendarId: calendarId, calendarName: calendarName, eventId: eventId, queuedEventId: queuedEventId, compoundId: compoundId, arguments: arguments, resolvedScope: resolvedScope, recurrenceId: recurrenceIdArg, zone: tz,
+            confirmed: ConfirmedCalendarChange(action: .calendarEventEdit, card: cardState, invocation: invocation), cardEvent: cardEvent,
+            provider: provider, eventTitle: proposedTitle, translator: ctx.translator)
     }
 
     // MARK: - Calendar (Queued)
 
-    private func queueCalendarEdit(accountId: String, calendarId: String?, calendarName: String?, eventId: String, queuedEventId: String, compoundId: String, arguments: [String: JSONValue], resolvedScope: String, recurrenceId: String?, zone resolvedTz: TimeZone, cardState: AgentToolRouter.ActionConfirmation.ResponseState, eventTitle: String, cardTitle: String, translator: any ChatIdTranslating) async throws -> String {
-        let manager = AccountManager.shared
+    private func queueCalendarEdit(accountId: String, calendarId: String?, calendarName: String?, eventId: String, queuedEventId: String, compoundId: String, arguments: [String: JSONValue], resolvedScope: String, recurrenceId: String?, zone resolvedTz: TimeZone,
+        confirmed: ConfirmedCalendarChange, cardEvent: AgentToolRouter.ActionConfirmation.CalendarEventDetail,
+        provider: any CalendarProvider, eventTitle: String, translator: any ChatIdTranslating) async throws -> String {
+        let cardState = confirmed.card
         let op = PendingCalendarOperation(
             operationType: .edit,
             accountId: accountId,
             eventId: queuedEventId,
             calendarId: calendarId,
             arguments: arguments,
-            eventTitle: cardTitle
+            eventTitle: cardEvent.title
         )
 
         // Prefer the LLM's new title when changing it; otherwise the
@@ -662,7 +667,8 @@ struct CalendarEventEditTool: AgentTool, Sendable {
 
         // The change is made now or not at all (ADR-IOS-133), and the LLM hears which. On
         // permanent failure the agent gets a structured error and can retry with corrected args.
-        let outcome = try await manager.makeCalendarChanges([op], timeoutSeconds: CalendarToolHelpers.outcomeWaitSeconds)[0]
+        let outcome = try await confirmed.make([(op, cardEvent)])[0]
+        if outcome.isDeclined { throw ConfirmedCalendarChange.declined }
         if case .permanentFailure(let reason) = outcome {
             BackgroundSyncLogger.logDebug("[CalendarEventEditTool] Permanent failure for op \(op.id) (reason len=\(reason.count))")
             // Flip the confirmation card to its red/⚠ failed state so the user
@@ -711,8 +717,7 @@ struct CalendarEventEditTool: AgentTool, Sendable {
         // For `this_and_following`, also fetch+cache the new series
         // so its first pill render shows real data instead of
         // waiting on a resolveEventDetail miss.
-        if let calId = calendarId,
-           let provider = await AccountManager.shared.calendarProviders[accountId] {
+        if let calId = calendarId {
             let nsIdLocal = newSeriesId
             if let fresh = try? await provider.getEvent(calendarId: calId, eventId: eventId) {
                 await CalendarToolHelpers.cacheEventDetailsForPills(

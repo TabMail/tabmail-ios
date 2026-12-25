@@ -165,6 +165,14 @@ protocol CalendarProvider: Sendable {
     /// The edit's confirmation card says so when it does (#423).
     func editResetsChangedOccurrences(_ event: GCalEvent, edit: GCalEventInput) -> Bool
 
+    /// The card's line for an edit of every occurrence that resets the ones changed one by one
+    /// (`editResetsChangedOccurrences`). Default: `note`.
+    func resetNote(_ note: String, calendarId: String, seriesId: String, series: GCalEvent) async -> String
+
+    /// Whether a list of events may read the series of each repeating one, for its rule. False where every request
+    /// counts against a limit: the list then only marks the event as repeating. Default: true.
+    var readsSeriesForLists: Bool { get }
+
     /// The places (as `GCalEvent.originalStartTime` gives one) of the occurrences of the series
     /// `seriesId` (`series`, as `getEvent` read it on `calendarId`) deleted one by one in a way its
     /// rule lines (`recurrence`'s `EXDATE`) do not already say: Google's cancelled instances,
@@ -286,6 +294,8 @@ enum CalendarProviderError: Error {
 // compiling while letting newly-aware providers override.
 extension CalendarProvider {
     nonisolated var calendarAppName: String { CalendarSeriesRefusal.unnamedCalendar }
+    nonisolated var readsSeriesForLists: Bool { true }
+    func resetNote(_ note: String, calendarId: String, seriesId: String, series: GCalEvent) async -> String { note }
 
     func updateSeries(calendarId: String, eventId: String, event: GCalEventInput, sendUpdates: String, record: SeriesEditRecorder) async throws -> GCalEvent {
         try await updateEvent(calendarId: calendarId, eventId: eventId, event: event, sendUpdates: sendUpdates)
@@ -634,7 +644,7 @@ actor GoogleCalendarProvider: CalendarProvider {
         BackgroundSyncLogger.logDebug("[GoogleCalendar] Listed \(normalized.count) calendars")
         if DebugModeManager.isLoggingEnabled() {
             for cal in normalized {
-                BackgroundSyncLogger.logDebug("[GoogleCalendar]   id=\(cal.id) name len=\(cal.summary?.count ?? 0) primary=\(cal.primary == true) selected=\(cal.selected.map(String.init(describing:)) ?? "nil") accessRole=\(cal.accessRole ?? "?")")
+                BackgroundSyncLogger.logDebug("[GoogleCalendar]   name len=\(cal.summary?.count ?? 0) primary=\(cal.primary == true) selected=\(cal.selected.map(String.init(describing:)) ?? "nil") accessRole=\(cal.accessRole ?? "?")")
             }
         }
         return normalized
@@ -727,7 +737,7 @@ actor GoogleCalendarProvider: CalendarProvider {
         }
 
         let path = "/calendars/\(encodedCalId)/events?\(queryItems.joined(separator: "&"))"
-        BackgroundSyncLogger.logDebug("[GoogleCalendar] listEvents calendarId='\(calendarId)' params=\(queryItems.count) queryLen=\(query?.count ?? 0)")
+        BackgroundSyncLogger.logDebug("[GoogleCalendar] listEvents params=\(queryItems.count) queryLen=\(query?.count ?? 0)")
         let data = try await request(path: path)
         if DebugModeManager.isLoggingEnabled() {
             BackgroundSyncLogger.logDebug("[GoogleCalendar] listEvents response: \(data.count) bytes")
@@ -735,7 +745,7 @@ actor GoogleCalendarProvider: CalendarProvider {
         let response = try JSONDecoder().decode(GCalEventListResponse.self, from: data)
         let raw = response.items ?? []
         let filtered = raw.filter { $0.status != "cancelled" }
-        BackgroundSyncLogger.logDebug("[GoogleCalendar] listEvents calendarId='\(calendarId)' rawCount=\(raw.count) afterCancelFilter=\(filtered.count)")
+        BackgroundSyncLogger.logDebug("[GoogleCalendar] listEvents rawCount=\(raw.count) afterCancelFilter=\(filtered.count)")
         if DebugModeManager.isLoggingEnabled() {
             for ev in filtered {
                 let isEmpty = (ev.summary?.isEmpty ?? true)
@@ -1080,7 +1090,7 @@ actor GoogleCalendarProvider: CalendarProvider {
                 // op stays queued and the next drain re-runs the split, re-proves
                 // the duplicate and retries the read. Nothing has been capped.
                 if DebugModeManager.isLoggingEnabled() {
-                    BackgroundSyncLogger.logDebug("[GoogleCalendar] splitSeries proof-GET for \(newSeriesId) FAILED after a proven duplicate: \(error) — keeping the operation queued")
+                    BackgroundSyncLogger.logDebug("[GoogleCalendar] splitSeries proof-GET for \(newSeriesId) FAILED after a proven duplicate: \(error.textFreeSummary) — keeping the operation queued")
                 }
                 throw GoogleCalendarError.httpError(409, conflictBody)
             }

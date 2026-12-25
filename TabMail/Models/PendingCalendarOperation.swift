@@ -105,6 +105,14 @@ struct PendingCalendarOperation: Codable, FetchableRecord, PersistableRecord, Id
         return false
     }
 
+    /// The reserved key in `argumentsJSON` for a change that went out before anybody was asked, because its calendar
+    /// always asks (ADR-IOS-132): written once with the new row, as `neverWaitsKey`.
+    static let unaskedKey = "_unasked"
+
+    var isUnasked: Bool {
+        if case .bool(true)? = arguments[Self.unaskedKey] { true } else { false }
+    }
+
     /// Whether an attempt already wrote a part of this change: a split's new part, or a series whose
     /// write the calendar confirmed. The rest is then always written: half a change is worse than a
     /// late one. True for a series record this build can't read, with which nothing is sent.
@@ -120,7 +128,7 @@ struct PendingCalendarOperation: Codable, FetchableRecord, PersistableRecord, Id
     var seriesWriteIsOpen: Bool { (try? SeriesEditRecord.stored(arguments))?.write == .sent }
 
     /// The keys only the queue writes. A tool call that carries one has it removed in `init`.
-    static let reservedKeys = [eventTitleKey, failureKindKey, failureSeenKey, waitReasonKey, neverWaitsKey]
+    static let reservedKeys = [eventTitleKey, failureKindKey, failureSeenKey, waitReasonKey, neverWaitsKey, unaskedKey]
 
     /// Set reserved keys in `argumentsJSON`, keeping every other argument.
     mutating func setReservedArguments(_ values: [String: JSONValue]) {
@@ -128,12 +136,13 @@ struct PendingCalendarOperation: Codable, FetchableRecord, PersistableRecord, Id
     }
 
     /// Marks a new row as sent at once or not at all (`neverWaitsKey`), with no record of an attempt.
-    mutating func markAsNew() {
+    mutating func markAsNew(isUnasked: Bool = false) {
         var values = arguments
         for key in [SplitRecord.argumentKey, SplitRecord.partNotFoundSinceKey, SeriesEditRecord.argumentKey] {
             values.removeValue(forKey: key)
         }
         values[Self.neverWaitsKey] = .bool(true)
+        values[Self.unaskedKey] = isUnasked ? .bool(true) : nil
         argumentsJSON = Self.encode(values)
     }
 
