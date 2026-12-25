@@ -152,7 +152,8 @@ struct ComposeDraftKeyWiringTests {
         #expect(keyGate.upperBound <= gateOff.lowerBound, "a load that returns before binding the row leaves the gate on")
         #expect(Self.count("isLoadingSavedDraft = false", in: text) == 2,
                 "its declared start value and the load's end: nothing else turns it off")
-        #expect(Self.count("isLoadingSavedDraft", in: text) == 4, "declared, set at open, read by the pill, cleared by the load")
+        #expect(Self.count("isLoadingSavedDraft", in: text) == 5,
+                "declared, set at open, read by the pill and by Close, cleared by the load")
     }
 
     @Test("The resolver asks whether the compose closed only after the Outbox read returns, on both outcomes")

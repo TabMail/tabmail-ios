@@ -4,6 +4,7 @@
 
 import Foundation
 import GRDB
+import Synchronization
 
 /// Persistent draft for compose sessions. Stores draft state (recipients, subject, body)
 /// and inline edit history so compose chat can resume on reopen.
@@ -1439,6 +1440,9 @@ enum DraftAttachmentStorage {
     static func loadAttachments(dirName: String?, root: URL? = nil) throws -> [DraftAttachment] {
         // nil dirName is the ONLY clean attachment-less case.
         guard let dirName else { return [] }
+        #if DEBUG
+        readHookForTesting.withLock { $0 }?(dirName)
+        #endif
         // A name that escapes the storage root is refused before any read: fail
         // closed rather than load bytes from outside the slot.
         guard let dir = containedDirURL(for: dirName, root: root) else {
@@ -1498,6 +1502,23 @@ enum DraftAttachmentStorage {
             let isAlternative = meta?.dropFirst().first == "true"
             return DraftAttachment(filename: filename, mimeType: mimeType, data: data, isAlternative: isAlternative)
         }
+    }
+
+    #if DEBUG
+    /// Tests: runs as a read of a draft's files begins, on the thread that reads them.
+    static let readHookForTesting = Mutex<(@Sendable (String) -> Void)?>(nil)
+    #endif
+
+    /// `loadAttachments` off the caller's actor: a screen opening a draft must not wait on the main
+    /// thread for its files (#1219). A draft without files returns at once.
+    static func attachments(of draft: Draft) async -> Result<[DraftAttachment], any Error> {
+        guard let dirName = draft.attachmentsDirName else { return .success([]) }
+        return await read(dirName: dirName)
+    }
+
+    @concurrent
+    private nonisolated static func read(dirName: String) async -> Result<[DraftAttachment], any Error> {
+        Result { try loadAttachments(dirName: dirName) }
     }
 
     /// Delete attachments directory for a draft. A name that escapes the storage

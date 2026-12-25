@@ -246,7 +246,7 @@ struct ChatNewEmailRequestTests {
     }
 
     @Test("A reopened draft shows its own subject, Cc and Bcc as a link's are shown")
-    func reopenedCarriesItsOwn() {
+    func reopenedCarriesItsOwn() async {
         let draft = Draft(
             id: Draft.newEmailKey(), accountId: Self.accountId,
             toJSON: Draft.encodeStringArray(["maria@example.com"]),
@@ -257,7 +257,7 @@ struct ChatNewEmailRequestTests {
             rfc822MessageId: nil, attachmentsDirName: nil)
         var account = Account(emailAddress: "me@example.com", displayName: "Me", provider: .imap)
         account.id = Self.accountId
-        let model = ChatNewThreadModel(reopening: draft, account: account)
+        let model = await ChatNewThreadModel.reopened(draft, account: account)
         #expect(model.carried.shownSubject == "Plans")
         #expect(ChatNewDraft.copyLine("Cc", model.carried.cc) == "Cc: Sam Park.")
         #expect(model.carried.bcc == ["alex@example.com"])
@@ -925,11 +925,11 @@ struct ChatNewEmailRequestHostedTests {
             bccJSON: Draft.encodeStringArray(["alex@example.com"]), subject: "Dinner plans", body: "See you there?",
             replyToId: nil, isForward: false, editHistoryJSON: nil, createdAt: now - 60, updatedAt: now - 60,
             serverDraftId: nil, serverPushStatus: nil, rfc822MessageId: nil, attachmentsDirName: nil)
-        try await withScreen { seed in
-            // No account: nothing is shown, and the wait below fails.
-            if let account = seed.account {
-                NavigationStack { ChatNewThreadView(model: ChatNewThreadModel(reopening: draft, account: account)) }
-            }
+        var account = Account(emailAddress: "me@example.com", displayName: "Me", provider: .imap)
+        account.id = ThreadChatTests.accountA
+        let model = await ChatNewThreadModel.reopened(draft, account: account)
+        try await withScreen { _ in
+            NavigationStack { ChatNewThreadView(model: model) }
         } body: { screen in
             try await ThreadChatTests.wait { !Self.labels(of: ChatNewThreadView.ccLineId, in: screen.view).isEmpty }
             #expect(Self.labels(of: ChatNewThreadView.ccLineId, in: screen.view) == ["Cc: Sam Park."], "the draft's Cc: \(ThreadChatTests.labels(screen.view).prefix(16))")

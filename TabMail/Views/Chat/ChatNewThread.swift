@@ -338,11 +338,23 @@ final class ChatNewThreadModel: Hashable {
     }
 
     /// A saved draft, reopened: its words, recipients and attachments, in its own generation, as
-    /// compose reopens a draft. Attachments that cannot be read block saving from here.
-    init(
-        reopening draft: Draft,
+    /// compose reopens a draft. The files are read off the main actor before there is a chat to
+    /// type into, send or save (#1219); files that cannot be read block saving from here.
+    static func reopened(
+        _ draft: Draft,
         account: Account,
         queueDraftSave: @escaping ChatNewDraftSave.QueueDraftSave = ChatNewDraftSave.queueThroughAccounts
+    ) async -> ChatNewThreadModel {
+        ChatNewThreadModel(
+            reopening: draft, files: await DraftAttachmentStorage.attachments(of: draft),
+            account: account, queueDraftSave: queueDraftSave)
+    }
+
+    private init(
+        reopening draft: Draft,
+        files: Result<[DraftAttachment], any Error>,
+        account: Account,
+        queueDraftSave: @escaping ChatNewDraftSave.QueueDraftSave
     ) {
         draftId = draft.id
         self.queueDraftSave = queueDraftSave
@@ -356,9 +368,10 @@ final class ChatNewThreadModel: Hashable {
         authoredTo = to.authored
         var loaded: [DraftAttachment] = []
         var loadFailed = false
-        do {
-            loaded = try DraftAttachmentStorage.loadAttachments(dirName: draft.attachmentsDirName)
-        } catch {
+        switch files {
+        case .success(let read):
+            loaded = read
+        case .failure(let error):
             loadFailed = true
             if DebugModeManager.isLoggingEnabled() {
                 BackgroundSyncLogger.logDebug("[ChatNewDraft] attachment load failed for \(draft.id): \(error)")

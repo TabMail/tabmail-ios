@@ -112,7 +112,7 @@ struct ChatNewThreadScreenTests {
         let fixture = try fixture()
         defer { finish(fixture) }
         let draft = try await savedDraft(fixture, body: "Lunch on Friday?", attachments: [Self.menu])
-        let model = ChatNewThreadModel(reopening: draft, account: fixture.account, queueDraftSave: { _, _ in .queued })
+        let model = await ChatNewThreadModel.reopened(draft, account: fixture.account, queueDraftSave: { _, _ in .queued })
         #expect(model.attachments.map(\.data) == [Self.menu.data], "control: the reopened draft has its file")
         try await withScreen(model) { screen in
             try await Self.waitUntil { Self.fieldText(in: screen.view) == "Lunch on Friday?" }
@@ -456,7 +456,7 @@ struct ChatNewThreadScreenTests {
             let closed = try #require(closedRow, "control: the close saved the words")
             #expect(closed.body == "Old words")
 
-            let reopened = ChatNewThreadModel(reopening: closed, account: fixture.account, queueDraftSave: { recorder.queue($0, $1) })
+            let reopened = await ChatNewThreadModel.reopened(closed, account: fixture.account, queueDraftSave: { recorder.queue($0, $1) })
             reopened.words = "New words"
             let outcome = await reopened.saveIfNeeded()
             #expect(outcome == .saved, "control: the reopened draft is saved")
@@ -1116,7 +1116,7 @@ struct ChatNewThreadScreenTests {
         let fixture = try fixture()
         defer { finish(fixture) }
         let draft = try await savedDraft(fixture, body: "Lunch on Friday?")
-        let model = ChatNewThreadModel(reopening: draft, account: fixture.account, queueDraftSave: { _, _ in .queued })
+        let model = await ChatNewThreadModel.reopened(draft, account: fixture.account, queueDraftSave: { _, _ in .queued })
         let typed = "Lunch on Friday? Bring the menu"
         try await withScreen(model) { screen in
             try await Self.waitUntil { Self.fieldText(in: screen.view) == "Lunch on Friday?" }
@@ -1154,7 +1154,7 @@ struct ChatNewThreadScreenTests {
         let photo = try Self.photo()
         let draft = try await savedDraft(fixture, body: "Pictures from Friday", attachments: [photo, Self.menu])
         let recorder = QueueRecorder()
-        let model = ChatNewThreadModel(reopening: draft, account: fixture.account, queueDraftSave: { recorder.queue($0, $1) })
+        let model = await ChatNewThreadModel.reopened(draft, account: fixture.account, queueDraftSave: { recorder.queue($0, $1) })
         #expect(model.attachments.map(\.filename) == [photo.filename, Self.menu.filename], "control: both reopened, in order")
         let photoLabel = AttachmentFilename.displayLabel(photo.filename)
         let menuLabel = AttachmentFilename.displayLabel(Self.menu.filename)
@@ -2425,7 +2425,7 @@ struct ChatNewThreadScreenTests {
         while service.reopenSnapshot != nil { service.finishReopen() }
         let model: ChatNewThreadModel
         if let draft = try await makeDraft?(fixture) {
-            model = ChatNewThreadModel(reopening: draft, account: fixture.account, queueDraftSave: { _, _ in .queued })
+            model = await ChatNewThreadModel.reopened(draft, account: fixture.account, queueDraftSave: { _, _ in .queued })
         } else if refusingSaves {
             model = ChatNewThreadModel(account: fixture.account, queueDraftSave: { _, _ in .refused })
         } else {
@@ -2839,7 +2839,7 @@ struct ChatNewThreadScreenTests {
         let fixture = try fixture()
         defer { finish(fixture) }
         let draft = try await savedDraft(fixture, body: "Lunch on Friday?", unreadableAttachment: true)
-        let model = ChatNewThreadModel(reopening: draft, account: fixture.account, queueDraftSave: { _, _ in .queued })
+        let model = await ChatNewThreadModel.reopened(draft, account: fixture.account, queueDraftSave: { _, _ in .queued })
         #expect(model.attachmentLoadFailed, "control: the attachments could not be read")
         try await withScreen(model) { screen in
             try await Self.waitUntil { Self.alert(screen)?.title == ChatNewThreadView.attachmentLoadTitle }
@@ -3158,6 +3158,52 @@ struct ChatNewThreadScreenTests {
                 try await Self.waitUntil { !DraftSessionRegistry.shared.isActive(saved.draftId) }
             }
         }
+    }
+
+    @Test("A draft opening as its chat shows no chat until its files are read; left before that, it stays as it was (#1219)",
+          arguments: [true, false])
+    func chatWaitsForItsFiles(leaves: Bool) async throws {
+        #expect(HostedAccessibility.isAvailable, "control: accessibility automation is available")
+        try await HostedAccessibility.withAutomation { try await chatWaitsForItsFilesBody(leaves: leaves) }
+    }
+
+    private func chatWaitsForItsFilesBody(leaves: Bool) async throws {
+        let fixture = try fixture()
+        defer { finish(fixture) }
+        let draft = try await savedDraft(fixture, body: "Lunch on Friday?", attachments: [Self.menu])
+        let held = HeldDraftFileRead(dirName: try #require(draft.attachmentsDirName))
+        defer { held.finish() }
+        let navigationStore = NavigationStore()
+        navigationStore.accounts = [fixture.account]
+        let root = DraftComposePresenter(source: .draftId(draft.id))
+            .environment(\.hasTabMailSession, true)
+            .environment(navigationStore)
+        try await withRegisteredIMAP {
+            try await Self.withChatView(true) {
+                try await withWindow(root) { window in
+                    try await Self.waitUntil { held.hasBegun }
+                    #expect(held.hasBegun, "control: the file is being read")
+                    #expect(!held.ranOnMain, "the screen waits for the draft's file")
+                    try await Self.settle()
+                    let during = Self.screenShown(in: window)
+                    #expect(during == .neither, "a chat without its file could be sent or saved")
+                    if leaves { return }
+                    held.release()
+                    @MainActor func showsFile() -> Bool {
+                        HostedAccessibility.labels(in: window).contains { $0.contains(Self.menu.filename) }
+                    }
+                    try await Self.waitUntil { showsFile() }
+                    #expect(Self.screenShown(in: window) == .chat && showsFile(), "the chat opens with its file")
+                }
+                held.release()
+                try await Self.settle()
+                try await Self.waitUntil { !DraftSessionRegistry.shared.isActive(draft.id) }
+            }
+        }
+        let after = try await row(fixture, draft.id)
+        #expect(after?.body == draft.body && after?.updatedAt == draft.updatedAt, "the draft was written")
+        let kept = try DraftAttachmentStorage.loadAttachments(dirName: after?.attachmentsDirName).map(\.data)
+        #expect(kept == [Self.menu.data], "the draft keeps its file")
     }
 
     private enum Opened: Equatable { case chat, compose, neither }

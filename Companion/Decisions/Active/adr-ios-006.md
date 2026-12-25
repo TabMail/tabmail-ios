@@ -5,7 +5,8 @@ from the folder whose next batch is the oldest, over all accounts together (`Syn
 space used is at the 80% target. Until then each pass emptied one folder down to its floor before the next, in the order
 the folders were read, so recent mail of one folder went while another kept mail years older.
 - **Inside a folder nothing changed:** its rows still go in its sync order (#1062: lowest UID first on IMAP, oldest date
-  first on Gmail and Exchange), so an IMAP folder keeps one contiguous top range of UIDs and its `CatchUpPruneCutoff` is
+  first on Gmail and Exchange), so an IMAP folder keeps one contiguous top range of UIDs once its older-mail walk is
+  complete, and its `CatchUpPruneCutoff` is
   exact as before.
 - **A batch is judged by the middle one of its rows' dates** (`pruneBatchDate`). A date is the sender's word; one email
   dated years ahead or back must not decide for its batch.
@@ -13,7 +14,7 @@ the folders were read, so recent mail of one folder went while another kept mail
   rows after it, so a folder ends with 50 to 99 rows, bodies and headers alike. Until then the last batch could take it
   below 50.
 - **Nothing is deleted from an old reading.** A folder's batch is read right before it is deleted; when folders take
-  turns a folder is read once more, about 1.5 reads for each batch. No new index, no stored marker, no migration.
+  turns a folder is read once more, between 1 and 2 reads for each batch. No new index, no stored marker, no migration.
 - **Trade-off:** batches interleave between folders, so mail goes in date order to within one batch per folder, and an
   IMAP Archive still goes by UID: an old message archived lately stays longer than its date alone would give it.
 - **Cost (accepted 2026-12-25):** while a clean-up runs, another write can wait up to about 0.03 s longer than before.
@@ -52,7 +53,8 @@ run goes on from it, and nothing new is stored. Gmail and Exchange already stopp
   0.1 s. The mail below that then waits until the app is open.
 - **Effect under a limit:** a large folder stays incomplete at the target, as on Gmail and Exchange, and Sync
   Status says so. After each prune the walk loads at most one more range per worker. That mail is older than
-  what the prune just removed, so the next prune takes it first. Each range is asked once, so the walk loads no
+  what the prune just removed from this folder; the next prune takes the oldest batch over all folders (#2121). Each
+  range is asked once, so the walk loads no
   more in total than when it loaded the whole folder at once; only below a message that never loads are ranges
   asked again, and mail pruned there can load again.
 - **Known gap, kept:** the catch-up's one listing after the walk skips UIDs at or below the prune's cutoff

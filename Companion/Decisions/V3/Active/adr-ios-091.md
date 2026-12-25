@@ -944,3 +944,17 @@ Outbox needs, and any draft when the server gave no clear answer. So a removal c
 wrong, the server's copy would be listed again and open from there. Its chat and edit history would be lost.
 
 **Tests:** `DraftsGoneFromServerTests`, `DraftOpenReloadTests` section 2b.
+
+### A draft's files are read off the main thread (#1219, 2026-12-25)
+
+Opening a draft read its files on the main thread, so large ones froze the screen. They are now read by
+`DraftAttachmentStorage.attachments(of:)` off the main thread, in the same waiting step as the draft's row:
+- compose reads them right behind the row, before the row counts as loaded, with `isHydratingPreparedDraft` set, so
+  nothing can be typed, attached, sent or saved, and Close writes nothing. This holds for every open, the Undo Send
+  reopen included, whose fields are otherwise editable while it loads. When an Undo Send could not put its email back
+  in Drafts, no list shows that email, so a tap on Close does nothing until it has loaded; a later tap asks to save it;
+- a draft that opens as its chat gets its files before the chat is made (`ChatNewThreadModel.reopened`), so the opening
+  frame shows until then.
+
+A draft without files reads none and is not locked for them. In compose, files that cannot be read block Send and
+Save, as before.

@@ -2677,6 +2677,234 @@ struct DraftOpenReloadTests {
         }
     }
 
+    /// A draft with two files, opened with a prepared open (`prepared`) or, as after Undo Send,
+    /// straight in compose, or as `screen` shows it; `body` gets the window while the read of its files is held.
+    private func withHeldFiles(
+        prepared: Bool = false, showing screen: ((Draft) -> AnyView)? = nil,
+        _ body: @MainActor (
+            DatabasePool, Draft, HeldDraftFileRead, (_ show: @MainActor (UIWindow) async throws -> Void) async throws -> Void
+        ) async throws -> Void
+    ) async throws {
+        try await withInstalledPool { pool in
+            let files = ["first.txt", "later.txt"].map {
+                DraftAttachment(filename: $0, mimeType: "text/plain", data: Data($0.utf8))
+            }
+            let dir = DraftAttachmentStorage.newStagingDirName()
+            try DraftAttachmentStorage.saveAttachments(files, dirName: dir)
+            defer { DraftAttachmentStorage.deleteAttachments(dirName: dir) }
+            let draft = try await pool.write { db -> Draft in
+                // Unsent edits: the open keeps the local row and reads no server copy.
+                var row = try insertDraft(db, status: "dirty")
+                row.attachmentsDirName = dir
+                try row.update(db)
+                return row
+            }
+            let http = FakeHTTP.Scenario()
+            defer { http.close() }
+            let held = HeldDraftFileRead(dirName: dir)
+            defer { held.finish() }
+            let provider = exchangeProvider(http, copyResponse: .json(raw: Self.copyJSON(body: "unused")))
+            try await withRegisteredProvider(provider) {
+                let account = try #require(try await pool.read { try Account.fetchOne($0, key: Self.accountId) })
+                let root = screen?(draft) ?? (prepared
+                    ? AnyView(DraftComposePresenter(source: .draftId(draft.id)))
+                    : AnyView(ComposeView(account: account, prefillDraftId: draft.id)))
+                try await body(pool, draft, held) { show in
+                    try await withWindow(root, pool: pool) { window in
+                        try await wait { held.hasBegun }
+                        #expect(held.hasBegun, "control: the files are being read")
+                        #expect(!held.ranOnMain, "the screen waits for the draft's files")
+                        try await show(window)
+                    }
+                }
+            }
+        }
+    }
+
+    /// Everything the draft's row holds.
+    private func storedRow(_ pool: DatabasePool, _ id: String) async throws -> [String: DatabaseValue]? {
+        try await pool.read { db in
+            try Row.fetchOne(db, sql: "SELECT * FROM draft WHERE id = ?", arguments: [id])
+                .map { Dictionary(uniqueKeysWithValues: $0.map { ($0.0, $0.1) }) }
+        }
+    }
+
+    /// Long enough for a write that a tap or a late read started to land.
+    private nonisolated static let settleMilliseconds = 500
+
+    /// Whether the control can be used; nil when it isn't there.
+    private func isOn(_ window: UIView, where matches: (NSObject) -> Bool) -> Bool? {
+        HostedAccessibility.elements(under: window).first(where: matches)
+            .map { !$0.accessibilityTraits.contains(.notEnabled) }
+    }
+
+    private func sendIsOn(_ window: UIView) -> Bool? {
+        isOn(window) { HostedAccessibility.identifier(of: $0) == ComposeView.sendButtonId }
+    }
+
+    /// The words of every field that takes typing: a tap in its middle lands in it. A disabled SwiftUI field stays
+    /// `isEditable`; it only takes no tap.
+    private func typableTexts(_ window: UIView) -> [String] {
+        textViews(window).filter { field in
+            let middle = field.convert(CGPoint(x: field.bounds.midX, y: field.bounds.midY), to: window)
+            return field.isEditable && window.hitTest(middle, with: nil)?.isDescendant(of: field) == true
+        }.map(\.text)
+    }
+
+    private func attachIsOn(_ window: UIView) -> Bool? {
+        isOn(window) { $0.accessibilityLabel?.localizedCaseInsensitiveContains("attach") == true }
+    }
+
+    /// The Undo Send reopen as the app shows it: over a screen, so Close can leave it.
+    private struct UndoReopenOverAScreen: View {
+        let snapshot: PendingSendService.ReopenSnapshot
+        @State private var isOpen = false
+
+        var body: some View {
+            Color.clear
+                .onAppear { isOpen = true }
+                .fullScreenCover(isPresented: $isOpen) { UndoReopenCompose(snapshot: snapshot) }
+        }
+    }
+
+    @Test("Close while an undone send's files are read: an email in no Drafts list stays and is asked about, one back in Drafts just closes (#1219)",
+          arguments: [false, true])
+    func closingAnUndoneSendDuringTheFileRead(returnedToDrafts: Bool) async throws {
+        #expect(HostedAccessibility.isAvailable, "control: accessibility automation is available")
+        try await HostedAccessibility.withAutomation {
+            let screen: (Draft) -> AnyView = { draft in
+                AnyView(UndoReopenOverAScreen(snapshot: PendingSendService.ReopenSnapshot(
+                    id: "undone-send",
+                    authority: PendingSendService.RetainedDraftAuthority(
+                        draftId: draft.id, accountId: draft.accountId, instanceEpoch: draft.instanceEpoch ?? ""),
+                    returnedToDrafts: returnedToDrafts, openedOn: nil)))
+            }
+            try await withHeldFiles(showing: screen) { pool, draft, held, open in
+                let before = try await storedRow(pool, draft.id)
+                try await open { window in
+                    @MainActor func card() -> UIViewController? { window.rootViewController?.presentedViewController }
+                    try await wait { card()?.isBeingPresented == false }
+                    let compose = try #require(card()?.view, "control: the undone send is open")
+                    #expect(HostedAccessibility.activate(labelled: "Close", in: compose), "control: Close takes a tap")
+                    if returnedToDrafts {
+                        try await wait { card() == nil }
+                        #expect(card() == nil, "Close leaves an email that is in Drafts")
+                        held.release()
+                    } else {
+                        try await Task.sleep(for: .seconds(2))
+                        let stayed = try #require(card(), "Close dropped an email that no list shows")
+                        #expect(stayed.presentedViewController == nil, "and asks nothing before the email is here")
+                        held.release()
+                        try await wait { HostedAccessibility.labels(in: compose).contains { $0.contains("later.txt") } }
+                        // The files show a moment before the load ends; Close does nothing until then.
+                        try await wait { attachIsOn(compose) == true }
+                        #expect(attachIsOn(compose) == true, "control: the load has ended")
+                        #expect(HostedAccessibility.activate(labelled: "Close", in: compose), "control: Close takes a tap")
+                        try await wait { stayed.presentedViewController is UIAlertController }
+                        #expect((stayed.presentedViewController as? UIAlertController)?.title == "Save Draft?")
+                    }
+                    try await Task.sleep(for: .milliseconds(Self.settleMilliseconds))
+                }
+                let after = try await storedRow(pool, draft.id)
+                #expect(after != nil && after == before)
+                let names = try DraftAttachmentStorage.loadAttachments(dirName: draft.attachmentsDirName).map(\.filename)
+                #expect(names == ["first.txt", "later.txt"])
+            }
+        }
+    }
+
+    @Test("While a draft's files are read, Send and Close change nothing; then the draft shows with every file (#1219)",
+          arguments: [true, false])
+    func openWaitsForItsFiles(prepared: Bool) async throws {
+        #expect(HostedAccessibility.isAvailable, "control: accessibility automation is available")
+        try await HostedAccessibility.withAutomation {
+            try await withHeldFiles(prepared: prepared) { pool, draft, held, open in
+                let before = try await storedRow(pool, draft.id)
+                try await open { window in
+                    _ = HostedAccessibility.activate(ComposeView.sendButtonId, in: window)
+                    #expect(HostedAccessibility.activate(labelled: "Close", in: window), "control: Close takes a tap")
+                    try await Task.sleep(for: .milliseconds(Self.settleMilliseconds))
+                    let during = try await storedRow(pool, draft.id)
+                    #expect(during != nil && during == before, "the saved draft changed before its files were here")
+                    let queued = try await pool.read { try OutboxMessage.fetchCount($0) }
+                    #expect(queued == 0, "the email went out before its files were here")
+                    #expect(window.rootViewController?.presentedViewController == nil, "Close asked about a draft not loaded yet")
+                    // What was typed or attached now would be replaced by the draft.
+                    let typable = typableTexts(window)
+                    #expect(typable.isEmpty, "nothing can be typed yet")
+                    #expect(attachIsOn(window) == false, "nothing can be attached yet")
+
+                    held.release()
+                    @MainActor func shows(_ name: String) -> Bool {
+                        HostedAccessibility.labels(in: window).contains { $0.contains(name) }
+                    }
+                    try await wait { shows("first.txt") && shows("later.txt") }
+                    #expect(shows("first.txt") && shows("later.txt"), "every file is back")
+                    try await wait { typableTexts(window).contains("phone edit") }
+                    let typableNow = typableTexts(window)
+                    #expect(typableNow.contains("phone edit"), "with the draft's words, which can be edited")
+                    try await wait { attachIsOn(window) == true && sendIsOn(window) == true }
+                    #expect(attachIsOn(window) == true && sendIsOn(window) == true, "attached to, and sent")
+                }
+            }
+        }
+    }
+
+    @Test("Leaving a draft while its files are read writes nothing afterwards, and the draft keeps them all (#1219)",
+          arguments: [true, false])
+    func leavingDuringTheFileReadKeepsTheDraft(prepared: Bool) async throws {
+        try await withHeldFiles(prepared: prepared) { pool, draft, held, open in
+            let before = try await storedRow(pool, draft.id)
+            try await open { _ in }
+            held.release()
+            try await Task.sleep(for: .milliseconds(Self.settleMilliseconds))
+            let after = try await storedRow(pool, draft.id)
+            #expect(after != nil && after == before, "a draft left while opening was written")
+            let names = try DraftAttachmentStorage.loadAttachments(dirName: draft.attachmentsDirName).map(\.filename)
+            #expect(names == ["first.txt", "later.txt"])
+        }
+    }
+
+    @Test("A draft whose files cannot be read says so, and Close leaves it as it was (#1219)", arguments: [true, false])
+    func unreadableFilesBlockTheOpen(prepared: Bool) async throws {
+        #expect(HostedAccessibility.isAvailable, "control: accessibility automation is available")
+        try await HostedAccessibility.withAutomation {
+            try await withHeldFiles(prepared: prepared) { pool, draft, held, open in
+                let before = try await storedRow(pool, draft.id)
+                try await open { window in
+                    // The folder goes while the read is held, so the read finds no files.
+                    DraftAttachmentStorage.deleteAttachments(dirName: try #require(draft.attachmentsDirName))
+                    held.release()
+                    @MainActor func alert() -> UIAlertController? {
+                        window.rootViewController?.presentedViewController as? UIAlertController
+                    }
+                    try await wait { alert() != nil }
+                    #expect(alert()?.title == "Can't load the attachments")
+                    window.rootViewController?.dismiss(animated: false)
+                    try await wait { alert() == nil }
+                    #expect(textViews(window).contains { $0.text == "phone edit" }, "control: the rest of the draft is here")
+                    #expect(sendIsOn(window) == false, "the email would go out without its files")
+                    #expect(HostedAccessibility.activate(labelled: "Close", in: window), "control: Close takes a tap")
+                    try await Task.sleep(for: .milliseconds(Self.settleMilliseconds))
+                }
+                let after = try await storedRow(pool, draft.id)
+                #expect(after != nil && after == before)
+            }
+        }
+    }
+
+    @Test("A draft without files reads none and opens in the same step (#1219)")
+    func draftWithoutFilesReadsNothing() async throws {
+        try await withInstalledPool { pool in
+            let draft = try await pool.write { try insertDraft($0, status: "dirty") }
+            let read = Mutex(false)
+            DraftAttachmentStorage.readHookForTesting.withLock { $0 = { _ in read.withLock { $0 = true } } }
+            defer { DraftAttachmentStorage.readHookForTesting.withLock { $0 = nil } }
+            let files = try await DraftAttachmentStorage.attachments(of: draft).get()
+            #expect(files.isEmpty && !read.withLock { $0 })
+        }
+    }
+
     private struct ResolveFailed: Error {}
 
     private func describe(_ outcome: DraftOpenPreparation.Outcome) -> String {

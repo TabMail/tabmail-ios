@@ -631,7 +631,7 @@ struct ChatNewThreadTests {
     func draftOpenWiring() throws {
         let presenter = try Self.source("TabMail/Views/Compose/DraftComposePresenter.swift")
         #expect(Self.count("@State private var opensInChat = ChatViewConfig.opensInChat", in: presenter) == 1)
-        #expect(Self.count("if case .ready(let ready) = prepared, ChatNewThreadRoute.savedDraft(id: ready.draft.id, opensInChat: opensInChat, signedIn: signedIn) == .newThread { newEmail = ChatNewThreadModel(reopening: ready.draft, account: ready.account) } else { newEmail = nil } outcome = prepared", in: presenter) == 1)
+        #expect(Self.count("if case .ready(let ready) = prepared, ChatNewThreadRoute.savedDraft(id: ready.draft.id, opensInChat: opensInChat, signedIn: signedIn) == .newThread { newEmail = await ChatNewThreadModel.reopened(ready.draft, account: ready.account) } else { newEmail = nil } outcome = prepared", in: presenter) == 1)
         #expect(Self.count("private func prepare() async { let signedIn = hasTabMailSession #if DEBUG", in: presenter) == 1,
                 "the session is read as the open starts, before the preparation suspends")
         #expect(Self.count("if let newEmail { newEmailChat(newEmail) } else { ComposeView(", in: presenter) == 1)
@@ -1347,7 +1347,7 @@ struct ChatNewDraftSaveTests {
         let fixture = try fixture()
         defer { finish(fixture) }
         let draft = try await savedDraft(fixture)
-        let model = ChatNewThreadModel(reopening: draft, account: fixture.account)
+        let model = await ChatNewThreadModel.reopened(draft, account: fixture.account)
         let names = model.people.map(\.name)
         let addresses = model.people.map(\.address)
         let files = model.attachments.map(\.filename)
@@ -1360,7 +1360,7 @@ struct ChatNewDraftSaveTests {
         let expectedSavedAt = Date(timeIntervalSince1970: draft.updatedAt)
         #expect(model.attachmentLoadFailed == false)
         #expect(model.savedAt == expectedSavedAt)
-        let again = ChatNewThreadModel(reopening: draft, account: fixture.account)
+        let again = await ChatNewThreadModel.reopened(draft, account: fixture.account)
         #expect(again.draftId == model.draftId, "control: the same draft opened again")
         #expect(again.sessionKey != model.sessionKey, "each opening has its own in-memory session")
     }
@@ -1371,7 +1371,7 @@ struct ChatNewDraftSaveTests {
         defer { finish(fixture) }
         let draft = try await savedDraft(fixture, subject: "Lunch", cc: ["lee@example.com"], bcc: ["sam@example.com"])
         let recorder = QueueRecorder()
-        let sent = ChatNewThreadModel(reopening: draft, account: fixture.account, queueDraftSave: { recorder.queue($0, $1) })
+        let sent = await ChatNewThreadModel.reopened(draft, account: fixture.account, queueDraftSave: { recorder.queue($0, $1) })
         #expect(!sent.attachments.isEmpty && !sent.words.isEmpty, "control: the sent chat had words and a file")
         let next = ChatNewThreadModel(after: sent)
         #expect(next.draftId != sent.draftId, "a draft of its own: the sent chat's was discarded at the send")
@@ -1406,7 +1406,7 @@ struct ChatNewDraftSaveTests {
         defer { finish(fixture) }
         let draft = try await savedDraft(fixture)
         let recorder = QueueRecorder()
-        let model = ChatNewThreadModel(reopening: draft, account: fixture.account, queueDraftSave: { recorder.queue($0, $1) })
+        let model = await ChatNewThreadModel.reopened(draft, account: fixture.account, queueDraftSave: { recorder.queue($0, $1) })
         let outcome = await model.saveIfNeeded()
         let afterRow = try await row(fixture, draft.id)
         let after = try #require(afterRow)
@@ -1421,7 +1421,7 @@ struct ChatNewDraftSaveTests {
         defer { finish(fixture) }
         let draft = try await savedDraft(fixture)
         let recorder = QueueRecorder()
-        let model = ChatNewThreadModel(reopening: draft, account: fixture.account, queueDraftSave: { recorder.queue($0, $1) })
+        let model = await ChatNewThreadModel.reopened(draft, account: fixture.account, queueDraftSave: { recorder.queue($0, $1) })
         model.words = ""
         model.removeAttachment(at: 0)
         let outcome = await model.saveIfNeeded()
@@ -1440,7 +1440,7 @@ struct ChatNewDraftSaveTests {
         let draft = try await savedDraft(
             fixture, subject: "Plans", cc: ["cc@example.com"], bcc: ["bcc@example.com"], attachments: [])
         let recorder = QueueRecorder()
-        let model = ChatNewThreadModel(reopening: draft, account: fixture.account, queueDraftSave: { recorder.queue($0, $1) })
+        let model = await ChatNewThreadModel.reopened(draft, account: fixture.account, queueDraftSave: { recorder.queue($0, $1) })
         model.words = "Lunch on Saturday instead?"
         let outcome = await model.saveIfNeeded()
         let afterRow = try await row(fixture, draft.id)
@@ -1470,7 +1470,7 @@ struct ChatNewDraftSaveTests {
         let saved = try #require(savedRow)
         #expect(saved.toArray == ["\"Lee, Maria\" <maria@example.com>", "sam@example.com"])
         #expect(saved.body == words, "the whole message, never cut")
-        let reopened = ChatNewThreadModel(reopening: saved, account: fixture.account, queueDraftSave: { recorder.queue($0, $1) })
+        let reopened = await ChatNewThreadModel.reopened(saved, account: fixture.account, queueDraftSave: { recorder.queue($0, $1) })
         let names = reopened.people.map(\.name)
         let addresses = reopened.people.map(\.address)
         #expect(names == ["Lee, Maria", "sam"])
@@ -1487,7 +1487,7 @@ struct ChatNewDraftSaveTests {
         defer { finish(fixture) }
         let draft = try await savedDraft(fixture, to: ["Maria Lee <Maria@Example.com>", "not an address"], attachments: [])
         let recorder = QueueRecorder()
-        let model = ChatNewThreadModel(reopening: draft, account: fixture.account, queueDraftSave: { recorder.queue($0, $1) })
+        let model = await ChatNewThreadModel.reopened(draft, account: fixture.account, queueDraftSave: { recorder.queue($0, $1) })
         let addresses = model.people.map(\.address)
         #expect(addresses == ["maria@example.com"], "matched by the address in lower case")
         model.words = "Changed words"
@@ -1504,7 +1504,7 @@ struct ChatNewDraftSaveTests {
         defer { finish(fixture) }
         let draft = try await savedDraft(fixture, readable: false)
         let recorder = QueueRecorder()
-        let model = ChatNewThreadModel(reopening: draft, account: fixture.account, queueDraftSave: { recorder.queue($0, $1) })
+        let model = await ChatNewThreadModel.reopened(draft, account: fixture.account, queueDraftSave: { recorder.queue($0, $1) })
         #expect(model.attachmentLoadFailed)
         model.words = "Changed words"
         let outcome = await model.saveIfNeeded()
@@ -1522,7 +1522,7 @@ struct ChatNewDraftSaveTests {
         defer { finish(fixture) }
         let draft = try await savedDraft(fixture, attachments: [])
         let recorder = QueueRecorder()
-        let model = ChatNewThreadModel(reopening: draft, account: fixture.account, queueDraftSave: { recorder.queue($0, $1) })
+        let model = await ChatNewThreadModel.reopened(draft, account: fixture.account, queueDraftSave: { recorder.queue($0, $1) })
         let id = draft.id
         try await fixture.pool.write { db in
             try db.execute(sql: "UPDATE draft SET instanceEpoch = ?, body = ? WHERE id = ?",
@@ -1555,7 +1555,7 @@ struct ChatNewDraftSaveTests {
         defer { finish(fixture) }
         let draft = try await savedDraft(fixture, attachments: [])
         let recorder = QueueRecorder()
-        let model = ChatNewThreadModel(reopening: draft, account: fixture.account, queueDraftSave: { recorder.queue($0, $1) })
+        let model = await ChatNewThreadModel.reopened(draft, account: fixture.account, queueDraftSave: { recorder.queue($0, $1) })
         let id = draft.id
         // A newer save of the same draft, in this session: the row on disk is later than any
         // snapshot the chat takes now, so the store keeps it and does not apply the chat's.
@@ -1590,7 +1590,7 @@ struct ChatNewDraftSaveTests {
         defer { finish(fixture) }
         let draft = try await savedDraft(fixture, attachments: [])
         let recorder = QueueRecorder()
-        let model = ChatNewThreadModel(reopening: draft, account: fixture.account, queueDraftSave: { recorder.queue($0, $1) })
+        let model = await ChatNewThreadModel.reopened(draft, account: fixture.account, queueDraftSave: { recorder.queue($0, $1) })
         let id = draft.id
         try await fixture.pool.write { db in _ = try Draft.deleteOne(db, key: id) }
         model.words = "Still typing"
@@ -1742,7 +1742,7 @@ struct ChatNewDraftSaveTests {
         let card = try await cardDraft(fixture)
         #expect(Draft.isNewEmailKey(draft.id) && !Draft.isNewEmailKey(card.id), "control: the chat's key and the card's plain id")
         let recorder = QueueRecorder()
-        let sent = ChatNewThreadModel(reopening: draft, account: fixture.account, queueDraftSave: { recorder.queue($0, $1) })
+        let sent = await ChatNewThreadModel.reopened(draft, account: fixture.account, queueDraftSave: { recorder.queue($0, $1) })
         let outcome = await sent.discardSavedDraft()
         let chatRow = try await row(fixture, draft.id)
         let cardRow = try await row(fixture, card.id)
@@ -1782,7 +1782,7 @@ struct ChatNewDraftSaveTests {
                 host: "127.0.0.1", port: server.port, username: server.username, password: server.password,
                 smtpHost: "127.0.0.1", smtpPort: 587, useTLS: false))
         let recorder = QueueRecorder()
-        let sent = ChatNewThreadModel(reopening: pushed, account: fixture.account, queueDraftSave: { recorder.queue($0, $1) })
+        let sent = await ChatNewThreadModel.reopened(pushed, account: fixture.account, queueDraftSave: { recorder.queue($0, $1) })
 
         let outcome = await sent.discardSavedDraft()
         let queued = try await fixture.pool.read { db in try PendingOperation.fetchAll(db) }
@@ -1842,7 +1842,7 @@ struct ChatNewDraftSaveTests {
         defer { finish(fixture) }
         let draft = try await savedDraft(fixture, readable: false)
         let recorder = QueueRecorder()
-        let sent = ChatNewThreadModel(reopening: draft, account: fixture.account, queueDraftSave: { recorder.queue($0, $1) })
+        let sent = await ChatNewThreadModel.reopened(draft, account: fixture.account, queueDraftSave: { recorder.queue($0, $1) })
         #expect(sent.attachmentLoadFailed, "control: its files could not be read")
         let outcome = await sent.discardSavedDraft()
         let afterRow = try await row(fixture, draft.id)

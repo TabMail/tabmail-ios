@@ -100,6 +100,7 @@ written in `pruneHeaderBatch`: the prune's two synchronous write sites, bounded 
 (`SyncConfig.pruneChunkSize`). Both take the oldest batch over every folder (`pruneOldestFirst`). The page's plan is
 unchanged; it also returns the rows' dates. The check before a batch asks whether a whole batch and the floor's rows are
 left, so it reads at most `floorPerFolder + pruneChunkSize` (100) index entries instead of `floorPerFolder + 1`. When
-folders take turns a folder is checked and read once more before its turn, about 1.5 times for each batch; no read grows
+folders take turns a folder is checked and read once more before its turn, between 1 and 2 times for each batch; no read
+grows
 with a folder's size. Tests: `StoragePruneOrderTests`, `StoragePrunePagingTests`, `StoragePrunePassReadTests`.
 <!-- KNOWN-ISSUES-AMENDMENT-END -->

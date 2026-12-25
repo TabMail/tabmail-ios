@@ -49,7 +49,7 @@ struct ChatNewThreadView: View {
     @State private var loadingQuestion: ComposeLoadingQuestion?
     /// That question is on the screen, or still leaving it: a card presented then would not open.
     @State private var loadingQuestionShows = false
-    /// What it asks, about the photos loading when Back gave up waiting.
+    /// What Back asks, about the photos loading when it gave up waiting.
     @State private var photosQuestion = ComposeLoadingQuestion(purpose: .leave, loading: [])
     /// "Leave without saving" was chosen: the screen closes with no further save.
     @State private var leavesWithoutSaving = false
