@@ -157,6 +157,32 @@ struct CalendarToolMailboxFullTests {
         }
     }
 
+    @Test("The calendar's refusal reads as a sentence on the card, and the assistant gets the server's code", arguments: Tool.allCases)
+    func refusalInWords(_ tool: Tool) async throws {
+        let graph = FakeGraphCalendar([GraphFixture.event(id: "ev-1", online: false)])
+        try await Self.withOutlook("tool-refused-\(tool.rawValue)", graph: graph) { _, pool in
+            graph.refuseWrites([tool.refused], status: 400, code: "ErrorInvalidRequest")
+            let sink = ConfirmEveryCard()
+            let out = try await Self.run(tool, account: "tool-refused-\(tool.rawValue)", pool: pool, sink: sink)
+            #expect(out.contains("Exchange Calendar HTTP 400"), "\(out)")
+            let said = await MainActor.run { sink.cards.map { [$0.headerText, $0.confirmation.responseState.failureReason ?? ""] } }
+            #expect(said == [["Failed to \(tool.rawValue) this event", "The calendar refused the change."]])
+        }
+    }
+
+    @Test("An event that is gone, and a calendar that is gone when an event is made, are each told so", arguments: Tool.allCases)
+    func goneInWords(_ tool: Tool) async throws {
+        let graph = FakeGraphCalendar([GraphFixture.event(id: "ev-1", online: false)])
+        try await Self.withOutlook("tool-gone-\(tool.rawValue)", graph: graph) { _, pool in
+            graph.refuseWrites([tool.refused], status: 404, code: "ErrorItemNotFound")
+            let sink = ConfirmEveryCard()
+            let out = try await Self.run(tool, account: "tool-gone-\(tool.rawValue)", pool: pool, sink: sink)
+            #expect(out.contains("not found"), "\(out)")
+            let said = await MainActor.run { sink.cards.map { [$0.headerText, $0.confirmation.responseState.failureReason ?? ""] } }
+            #expect(said == [["Failed to \(tool.rawValue) this event", tool == .create ? "The calendar refused the change." : "The event no longer exists."]])
+        }
+    }
+
     @Test("without a connection a tool says that nothing was changed, before any card or request", arguments: Tool.allCases)
     func offline(_ tool: Tool) async throws {
         let account = "tool-offline-\(tool.rawValue)"

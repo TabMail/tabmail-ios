@@ -109,7 +109,7 @@ struct CalendarQueueOutcomeTests {
         await AccountManager.shared.drainCalendarQueue()
         let result = await outcome
 
-        if case .permanentFailure(let reason, _) = result {
+        if case .permanentFailure(let reason, _, _) = result {
             #expect(!reason.isEmpty, "a permanent failure must carry a reason the agent can act on")
         } else {
             #expect(Bool(false),
@@ -260,7 +260,7 @@ struct CalendarQueueOutcomeTests {
         await AccountManager.shared.drainCalendarQueue()
         let result = await outcome
 
-        if case .permanentFailure(let reason, _) = result {
+        if case .permanentFailure(let reason, _, _) = result {
             #expect(Bool(false), """
                 the drain announced a PERMANENT failure ("\(reason)") over a retirement \
                 that never committed. Its own catch arm says the op retries — so the \

@@ -62,6 +62,7 @@ struct AssistantCalendarDeleteTests {
                 let there = (0..<3).map { "\(Switch.series)_\($0)" }.filter { id in !gone.withLock { $0.contains(id) } }
                 return Google.content(#"{"events":[\#(there.map(event).joined(separator: ","))]}"#)
             case "delete_event":
+                if gone.withLock({ $0.contains(id) }) { return Google.gone }
                 func isDeleted() -> String {
                     _ = gone.withLock { $0.insert(id) }
                     return Google.content("{}")
@@ -266,6 +267,21 @@ struct AssistantCalendarDeleteTests {
         }
     }
 
+    @Test("The app's card speaks only of its own dates, not of those Google deleted before it")
+    func ownCardAfterDeleted() async throws {
+        try await Self.with("own-after", Calendar(.unasked(["\(Switch.series)_1"]))) { f in
+            let tap = f.chat.onCard
+            f.chat.onCard = { card in
+                guard let question = card.question, card.calendarEvents.first?.eventId == "\(Switch.series)_2" else { return tap(card) }
+                card.choose(question.choices[1])
+            }
+            let said = try await Switch.run(.deleteDates, f, chat: f.chat, weeks: 3)
+            #expect(said.components(separatedBy: ": deleted").count == 3 && said.contains("NOT deleted"), "\(said)")
+            #expect(f.chat.cards.map { $0.question != nil } == [true, false, false, true])
+            #expect(f.chat.cards.suffix(2).map(Switch.shows) == [["Not deleted", "Nothing was changed."], ["Not deleted", "Nothing was changed."]])
+        }
+    }
+
     @Test("A lost answer sends nothing again: only the reading says whether it was made", arguments: [true, false])
     func lostAnswer(isGone: Bool) async throws {
         try await Self.with("lost-\(isGone)", Calendar(.lost(isGone: isGone))) { f in
@@ -368,6 +384,23 @@ struct AssistantCalendarDeleteTests {
             for _ in 0..<300 where !stops && f.choices.count < 3 { try await Task.sleep(for: .milliseconds(10)) }
             #expect(f.choices == (stops ? [] : ["DENY_ONCE", "DENY_ONCE", "DENY_ONCE"]))
             #expect(!Self.isNoted(f))
+        }
+    }
+
+    @Test("A date deleted elsewhere while the first one's card is open: its own card says so in words, and the assistant hears the reason")
+    func goneMeanwhile() async throws {
+        let calendar = Calendar()
+        try await Self.with("gone-meanwhile", calendar) { f in
+            let tap = f.chat.onCard
+            f.chat.onCard = { card in
+                if card.step?.number == 1 { _ = calendar.gone.withLock { $0.insert("\(Switch.series)_1") } }
+                tap(card)
+            }
+            let said = try await Switch.run(.deleteDates, f, chat: f.chat)
+            #expect(said.components(separatedBy: ": deleted").count == 2, "\(said)")
+            #expect(said.contains("event not found on server"), "\(said)")
+            #expect(f.chat.cards.map(Switch.shows) == [
+                ["Deleted this event", "The event was deleted."], ["Failed to delete this event", "The event no longer exists."]])
         }
     }
 

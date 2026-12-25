@@ -49,6 +49,8 @@ struct ChatNewThreadView: View {
     @State private var loadingQuestion: ComposeLoadingQuestion?
     /// That question is on the screen, or still leaving it: a card presented then would not open.
     @State private var loadingQuestionShows = false
+    /// What it asks, about the photos loading when Back gave up waiting.
+    @State private var photosQuestion = ComposeLoadingQuestion(purpose: .leave, loading: [])
     /// "Leave without saving" was chosen: the screen closes with no further save.
     @State private var leavesWithoutSaving = false
     /// Between the screen's opening and its closing; the camera's cover does not close it.
@@ -125,8 +127,6 @@ struct ChatNewThreadView: View {
     static let hintId = "chatNewEmailHint"
     static let savedLineId = "chatNewEmailSaved"
     static let backId = "chatNewEmailBack"
-    static let photosLoadingTitle = "Photos are still loading"
-    static let photosLoadingMessage = "If you leave now, your draft is saved without them."
     static let ccLineId = "chatNewEmailCc"
     static let bccLineId = "chatNewEmailBcc"
 
@@ -195,11 +195,11 @@ struct ChatNewThreadView: View {
         } message: {
             Text(saveRefusal ?? "")
         }
-        .alert(Self.photosLoadingTitle, isPresented: $asksToLeavePhotos) {
-            Button("Leave without them", role: .destructive) { leaveWithoutPhotos() }
-            Button("Stay", role: .cancel) {}
+        .alert(photosQuestion.title, isPresented: $asksToLeavePhotos) {
+            Button(photosQuestion.leaveOutLabel, role: .destructive) { leaveWithoutPhotos() }
+            Button(photosQuestion.stayLabel, role: .cancel) {}
         } message: {
-            Text(Self.photosLoadingMessage)
+            Text(photosQuestion.message)
         }
         .modifier(ComposeLoadingQuestionAlert(
             question: $loadingQuestion, outstanding: model.carryGate.outstanding,
@@ -716,6 +716,8 @@ struct ChatNewThreadView: View {
                 isLeaving = false
                 // Another picked item failed meanwhile: that is on screen, and only one alert can be;
                 // the next Back asks.
+                photosQuestion = ComposeLoadingQuestion(
+                    purpose: .leave, loading: Array(repeating: .photo, count: model.carryGate.outstanding))
                 asksToLeavePhotos = model.failedImports.isEmpty
                 return
             }
@@ -731,7 +733,7 @@ struct ChatNewThreadView: View {
         }
     }
 
-    /// "Leave without them": the draft is saved with what the email holds now, then the chat leaves;
+    /// "Leave without them" or "it": the draft is saved with what the email holds now, then the chat leaves;
     /// a photo that lands later is not added to it. Words entered while it was saved are saved as the
     /// chat closes. A refused save keeps the chat open, as Back's does.
     private func leaveWithoutPhotos() {

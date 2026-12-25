@@ -439,7 +439,7 @@ enum ComposeDraftGuards {
     ///
     /// ⚑ NO REFERENCE — INVENTED **shape**; the CONTRACT is the sibling
     /// `sendReplyTarget`'s, and the BEHAVIOUR is `ComposeView.send`'s, which
-    /// already refuses a nil account by surfacing `sendError` and returning
+    /// already refuses a nil account by surfacing a `problem` and returning
     /// **without dismissing**.
     ///
     /// `saveDraftAndDismiss` dismissed instead — before committing the pending
@@ -1289,7 +1289,7 @@ struct ComposeView: View {
     @State private var messageBody = ""
     @State private var showCc = false
     @State private var isSending = false
-    @State private var sendError: String?
+    @State private var problem: ComposeProblem?
     /// Filenames `carryForwardAttachments` could not download, published ONLY once every fetch in
     /// the batch has settled. Non-empty means the user is about to forward a message WITHOUT
     /// attachments they have every reason to think are attached, so this must be surfaced, not
@@ -2151,19 +2151,19 @@ struct ComposeView: View {
                         .transition(.opacity)
                 }
             }
-            .alert("Send Failed", isPresented: Binding(
-                get: { sendError != nil },
-                set: { if !$0 { sendError = nil } }
+            .alert(problem?.about.heading ?? "", isPresented: Binding(
+                get: { problem != nil },
+                set: { if !$0 { problem = nil } }
             )) {
-                Button("OK") { sendError = nil }
+                Button("OK") { problem = nil }
             } message: {
-                Text(sendError ?? "An unknown error occurred.")
+                Text(problem?.message ?? "")
             }
             // The forward carried fewer attachments than the original had — surfaced, never
             // silent. In a `ViewModifier` for the reason `DiscardUnsavedEditsAlert` documents:
             // this body's alert chain is at the type-checker's budget, and adding one more inline
             // `.alert` here fails with "unable to type-check this expression in reasonable time"
-            // (it did — and the compiler blamed the PRE-EXISTING `sendError` binding, not the new
+            // (it did — and the compiler blamed the PRE-EXISTING `problem` binding, not the new
             // alert, which is why the budget has to be respected rather than rediscovered).
             .modifier(AttachmentPreparationFailureAlert(
                 carryFailures: carryForwardFailures,
@@ -3048,7 +3048,7 @@ struct ComposeView: View {
                 // The gate stays on: the key was never confirmed, so nothing may be
                 // typed under it. Close dismisses without writing.
                 draftReadState = .error
-                sendError = "This draft did not finish loading. Close and reopen it to try again."
+                problem = .init(.opening, "This draft did not finish loading. Close and reopen it to try again.")
                 return
             }
         }
@@ -3088,11 +3088,11 @@ struct ComposeView: View {
             break
         case .unsupportedAttachment:
             draftReadState = .error
-            sendError = DraftReadConfig.unsupportedAttachmentMessage
+            problem = .init(.opening, DraftReadConfig.unsupportedAttachmentMessage)
             return
         case .replacedElsewhere:
             draftReadState = .error
-            sendError = "This draft changed while it was opening. Close and reopen it to try again."
+            problem = .init(.opening, "This draft changed while it was opening. Close and reopen it to try again.")
             return
         }
         let readResult: Result<Draft?, Error>
@@ -3110,7 +3110,7 @@ struct ComposeView: View {
         }
         guard case .success(let loaded) = readResult else {
             draftReadState = .error
-            sendError = "This draft did not finish loading. Close and reopen it to try again."
+            problem = .init(.opening, "This draft did not finish loading. Close and reopen it to try again.")
             return
         }
         if let draft = loaded {
@@ -3118,7 +3118,7 @@ struct ComposeView: View {
                 guard retainedDraftAuthority.draftId == draftId,
                       retainedDraftAuthority.matches(draft) else {
                     draftReadState = .error
-                    sendError = "This draft changed while it was opening. Close and reopen it to try again."
+                    problem = .init(.opening, "This draft changed while it was opening. Close and reopen it to try again.")
                     return
                 }
                 // The retained row is the authority on the reply/forward MODE too, and
@@ -3136,7 +3136,7 @@ struct ComposeView: View {
                 // mode the resend is recorded under.
                 guard draft.isForward == isForward, draft.isReplyAll == isReplyAll else {
                     draftReadState = .error
-                    sendError = "This draft did not finish loading. Close and reopen it to try again."
+                    problem = .init(.opening, "This draft did not finish loading. Close and reopen it to try again.")
                     return
                 }
             }
@@ -3146,7 +3146,7 @@ struct ComposeView: View {
                           accountId: openAuthority.accountId),
                       openAuthority.matches(draft, runtimeKind: runtimeKind) else {
                     draftReadState = .error
-                    sendError = "This draft changed while it was opening. Close and reopen it to try again."
+                    problem = .init(.opening, "This draft changed while it was opening. Close and reopen it to try again.")
                     return
                 }
             }
@@ -3170,7 +3170,7 @@ struct ComposeView: View {
                 resolvedAccountId: persistedDraftAccount?.id
             ), let persistedDraftAccount else {
                 draftReadState = .error
-                sendError = "This draft's account couldn't be verified. Close and reopen it to try again."
+                problem = .init(.opening, "This draft's account couldn't be verified. Close and reopen it to try again.")
                 if DebugModeManager.isLoggingEnabled() {
                     BackgroundSyncLogger.logDebug("[ComposeView] ⚠ Persisted-draft account bind FAILED for draftId=\(draftId) accountId=\(draft.accountId.prefix(20)) — failing closed, binding nothing")
                 }
@@ -3203,7 +3203,7 @@ struct ComposeView: View {
                 attachments = try DraftAttachmentStorage.loadAttachments(dirName: draft.attachmentsDirName)
             } catch {
                 attachmentLoadFailed = true
-                sendError = "Some attachments couldn't be loaded, so this draft can't be sent or saved to the server. Close and reopen the draft to retry, or discard it."
+                problem = .init(.attachments, "Some attachments couldn't be loaded, so this draft can't be sent or saved to the server. Close and reopen the draft to retry, or discard it.")
                 if DebugModeManager.isLoggingEnabled() {
                     BackgroundSyncLogger.logDebug("[ComposeView] ⚠ Draft attachment load FAILED for draftId=\(draftId) — blocking Send/save-to-server: \(error)")
                 }
@@ -3254,7 +3254,7 @@ struct ComposeView: View {
             guard ComposeDraftGuards.readState(quoteResult) != .error,
                   case .success(let quote) = quoteResult else {
                 draftReadState = .error
-                sendError = "This draft did not finish loading. Close and reopen it to try again."
+                problem = .init(.opening, "This draft did not finish loading. Close and reopen it to try again.")
                 if DebugModeManager.isLoggingEnabled() {
                     BackgroundSyncLogger.logDebug("[ComposeView] ⚠ Reply-target read THREW for draftId=\(draftId) — retryable, NOT an identity refusal; blocking all mutation until reopen")
                 }
@@ -3278,7 +3278,7 @@ struct ComposeView: View {
                 rowClaimsTarget: draft.isReplyOrForward, resolved: quote?.header)
             persistedReplyTargetClaim = rowClaim
             if rowClaim == .unresolved {
-                sendError = Self.unresolvedReplyTargetMessage
+                problem = .init(.unsendable, Self.unresolvedReplyTargetMessage)
             }
             // #217: a draft adopted from another mail app already carries that
             // app's own quote in its body; adding ours would quote twice. The
@@ -3313,7 +3313,7 @@ struct ComposeView: View {
         // No draft found — normal prepopulate
         if openAuthority != nil || retainedDraftAuthority != nil {
             draftReadState = .error
-            sendError = "This draft changed while it was opening. Close and reopen it to try again."
+            problem = .init(.opening, "This draft changed while it was opening. Close and reopen it to try again.")
             return
         }
         BackgroundSyncLogger.logDebug("[ComposeView] No draft found for draftId=\(draftId), falling back to prepopulate")
@@ -3395,7 +3395,7 @@ struct ComposeView: View {
             return
         }
         guard agentSendFence.claimExclusiveDisposition() else {
-            sendError = "Wait for the draft edit to finish before closing."
+            problem = .init(.closing, "Wait for the draft edit to finish before closing.")
             return
         }
         defer { agentSendFence.releaseExclusiveDisposition() }
@@ -3459,7 +3459,7 @@ struct ComposeView: View {
                 },
                 dismiss: { dismiss() },
                 onDeleteFailure: { error in
-                    sendError = "The draft could not be deleted: \(error.localizedDescription)"
+                    problem = .init(.discarding, "The draft could not be deleted: \(error.localizedDescription)")
                     if DebugModeManager.isLoggingEnabled() {
                         BackgroundSyncLogger.logDebug("[ComposeView] R5: deleteAsync failed on close for draftId=\(draftId): \(error)")
                     }
@@ -3493,11 +3493,11 @@ struct ComposeView: View {
         // read failure into permanent loss. Keep compose open and surface the
         // block; the user can discard, or reopen to retry the load.
         guard !attachmentLoadFailed else {
-            sendError = "Some attachments couldn't be loaded, so this draft can't be saved to the server. Reopen the draft to retry, or discard it."
+            problem = .init(.saving, "Some attachments couldn't be loaded, so this draft can't be saved to the server. Reopen the draft to retry, or discard it.")
             return
         }
         guard draftReadState != .error else {
-            sendError = "This draft did not finish loading. Close and reopen it before saving."
+            problem = .init(.saving, "This draft did not finish loading. Close and reopen it before saving.")
             return
         }
         // S4: a save that cannot resolve an account is a BLOCKED save, not a
@@ -3508,7 +3508,7 @@ struct ComposeView: View {
         let account: Account
         switch ComposeDraftGuards.saveAccount(resolved: resolvedAccount) {
         case .blocked:
-            sendError = Self.noSaveAccountMessage
+            problem = .init(.saving, Self.noSaveAccountMessage)
             return
         case .save(let resolved):
             account = resolved
@@ -3519,7 +3519,7 @@ struct ComposeView: View {
         guard !isSavingDraft else { return }
         guard !isSending else { return }
         guard agentSendFence.claimExclusiveDisposition() else {
-            sendError = "Wait for the draft edit or send to finish before saving."
+            problem = .init(.saving, "Wait for the draft edit or send to finish before saving.")
             return
         }
         defer { agentSendFence.releaseExclusiveDisposition() }
@@ -3569,19 +3569,19 @@ struct ComposeView: View {
                 BackgroundSyncLogger.logDebug("[ComposeView] Saved draft on cancel: id=\(draftId) prevStatus=\(previousPushStatus ?? "nil")")
             }
         case .readFailed:
-            sendError = "Couldn't save this draft — the database was busy. Try again in a moment."
+            problem = .init(.saving, "Couldn't save this draft — the database was busy. Try again in a moment.")
             return
         case .noDraftsFolder:
-            sendError = ComposeDraftGuards.noDraftsFolderMessage
+            problem = .init(.saving, ComposeDraftGuards.noDraftsFolderMessage)
             return
         case .attachmentsNotStaged(let reason):
-            sendError = "Failed to save attachments: \(reason)"
+            problem = .init(.saving, "Failed to save attachments: \(reason)")
             return
         case .saveFailed(let reason):
-            sendError = "Failed to save draft: \(reason)"
+            problem = .init(.saving, "Failed to save draft: \(reason)")
             return
         case .superseded:
-            sendError = "Failed to save draft: \(DraftStore.DraftEpochAdmissionError.staleOrReserved.localizedDescription)"
+            problem = .init(.saving, "Failed to save draft: \(DraftStore.DraftEpochAdmissionError.staleOrReserved.localizedDescription)")
             return
         }
         // POST-COMMIT (outside the staging-cleanup catch). A throw here must NOT
@@ -3610,7 +3610,7 @@ struct ComposeView: View {
                 onAgentOutcome?(.savedDraft)
                 dismiss()
             },
-            onAdmissionFailure: { sendError = $0 })
+            onAdmissionFailure: { problem = .init(.saving, $0) })
     }
 
     private func discardDraftAndDismiss(_ scope: ComposeDraftGuards.DiscardScope) async {
@@ -3621,7 +3621,7 @@ struct ComposeView: View {
         case .ignored:
             break
         case .refused(let message):
-            sendError = message
+            problem = .init(.discarding, message)
         case .dismiss:
             // A chat whose card this is drops what it handed the card (`ChatNewThreadView`); the
             // `.cancelled` that `.onDisappear` reports next is then a no-op (`tryResolve`).
@@ -3651,7 +3651,7 @@ struct ComposeView: View {
                 resolved: resolvedAccount, replyAccountId: replyTo?.accountId, accounts: navigationStore.accounts)
             if selectedAccount == nil, replyTo != nil {
                 asksForFrom = true
-                sendError = Self.replyAccountGoneMessage
+                problem = .init(.account, Self.replyAccountGoneMessage)
             }
         }
 
@@ -3928,7 +3928,7 @@ struct ComposeView: View {
         loadingQuestion = nil
         guard asked.purpose == .save else { return }
         Task {
-            // A Save can fail at once, and "Send Failed" over an alert that is still closing closes
+            // A Save can fail at once, and its alert over an alert that is still closing closes
             // the whole card, and the email with it.
             await ComposeLoadingQuestionAlert.waitUntilOffScreen()
             await saveDraftAndDismiss()
@@ -4053,7 +4053,7 @@ struct ComposeView: View {
             }
             publishAttachmentPreparationFailuresIfSettled()
         case .failure(let error):
-            sendError = "Failed to import files: \(error.localizedDescription)"
+            problem = .init(.files, "Failed to import files: \(error.localizedDescription)")
         }
     }
 
@@ -4118,11 +4118,11 @@ struct ComposeView: View {
         // `attachmentLoadFailed`, but guard the action too so no alternate path
         // (e.g. the empty-body prompt) can send a silent subset of attachments.
         guard !attachmentLoadFailed else {
-            sendError = "Some attachments couldn't be loaded. Reopen the draft to retry, or discard it, before sending."
+            problem = .init(.sending, "Some attachments couldn't be loaded. Reopen the draft to retry, or discard it, before sending.")
             return
         }
         guard draftReadState != .error else {
-            sendError = "This draft did not finish loading. Close and reopen it before sending."
+            problem = .init(.sending, "This draft did not finish loading. Close and reopen it before sending.")
             return
         }
         // The reply/forward PARENT this send threads against. When a persisted
@@ -4137,20 +4137,20 @@ struct ComposeView: View {
         let sendTarget: MessageHeader?
         switch sendReplyTarget {
         case .blocked:
-            sendError = Self.unresolvedReplyTargetMessage
+            problem = .init(.sending, Self.unresolvedReplyTargetMessage)
             return
         case .send(let header):
             sendTarget = header.map { ComposeDraftGuards.sendOriginal($0, rekeys: aiReplyEmailRekeys) }
         }
         guard let account = resolvedAccount else {
-            sendError = "No account available to send from."
+            problem = .init(.sending, "No account available to send from.")
             return
         }
         // Claim before attachment settlement, not after snapshot construction:
         // otherwise an agent edit or another terminal action can overtake the
         // suspended Send and leave its older snapshot to win later.
         guard agentSendFence.claimExclusiveDisposition() else {
-            sendError = "Wait for the draft edit or other draft action to finish before sending."
+            problem = .init(.sending, "Wait for the draft edit or other draft action to finish before sending.")
             return
         }
         var sendWasAdmitted = false
@@ -4174,7 +4174,7 @@ struct ComposeView: View {
         let finalTo: [String], finalCc: [String], finalBcc: [String]
         switch recipients.sendRecipients {
         case .refused(let message):
-            sendError = message
+            problem = .init(.sending, message)
             return
         case .send(let to, let cc, let bcc):
             (finalTo, finalCc, finalBcc) = (to, cc, bcc)
@@ -4251,7 +4251,7 @@ struct ComposeView: View {
             perOp: ComposeDraftGuards.readState(sendReadResult))
         guard sendReadState != .error else {
             isSending = false
-            sendError = "The draft could not be verified before sending."
+            problem = .init(.sending, "The draft could not be verified before sending.")
             return
         }
         let draftRecord: Draft?
@@ -4295,7 +4295,7 @@ struct ComposeView: View {
                 // Nothing durable changed; the live dir is UNTOUCHED.
                 DraftAttachmentStorage.deleteAttachments(dirName: staging)
                 isSending = false
-                sendError = "The draft could not be saved before sending: \(error.localizedDescription)"
+                problem = .init(.sending, "The draft could not be saved before sending: \(error.localizedDescription)")
                 return
             }
             stagingDirName = staging
@@ -4373,7 +4373,7 @@ struct ComposeView: View {
                 DraftAttachmentStorage.deleteAttachments(dirName: dir)
             }
             isSending = false
-            sendError = "The draft could not be saved before sending: \(error.localizedDescription)"
+            problem = .init(.sending, "The draft could not be saved before sending: \(error.localizedDescription)")
             return
         }
 
@@ -4421,7 +4421,7 @@ struct ComposeView: View {
             // user can retry (their last chance to preserve the message; never
             // dismiss on failure — Outbox Reliability Rule 1).
             isSending = false
-            sendError = "Failed to save message to outbox: \(error.localizedDescription)"
+            problem = .notQueued(error)
             // Not the card's outcome: it is still open, and what the user does next is
             // (Send again, Discard, Save or close). The refused write left its words kept.
             return

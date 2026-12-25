@@ -38,6 +38,16 @@ struct ComposeLoadingAttachmentsTests {
         #expect(sendOne.leaveOutLabel == "Remove it")
     }
 
+    @Test("Leaving a new email's chat: the question asks about one photo, or about several")
+    func leaveWords() {
+        let one = ComposeLoadingQuestion(purpose: .leave, loading: [.photo])
+        #expect([one.title, one.message, one.leaveOutLabel, one.stayLabel]
+            == ["A photo is still loading", "If you leave now, your draft is saved without it.", "Leave without it", "Stay"])
+        let two = ComposeLoadingQuestion(purpose: .leave, loading: [.photo, .photo])
+        #expect([two.title, two.message, two.leaveOutLabel, two.stayLabel]
+            == ["Photos are still loading", "If you leave now, your draft is saved without them.", "Leave without them", "Stay"])
+    }
+
     @Test("A forwarded email's attachments are named, three at most")
     func fileWords() {
         let two: [ComposeLoadingAttachment] = [.file("report.pdf"), .file("plan.jpg")]
@@ -355,11 +365,11 @@ struct ComposeLoadingAttachmentsTests {
                     """)
             }
             if landing { card.photo.finish(Data([7])) } else { try Self.press("Save without it", on: asked) }
-            try await Self.waitUntil { card.alert?.title == "Send Failed" }
-            #expect(card.alert?.title == "Send Failed")
+            try await Self.waitUntil { card.alert?.title == "Can't save the draft" }
+            #expect(card.alert?.title == "Can't save the draft")
             try await Task.sleep(for: .seconds(1))
             #expect(card.stage.isOpen, "the email is still there")
-            #expect(card.alert?.title == "Send Failed", "and it still says so")
+            #expect(card.alert?.title == "Can't save the draft", "and it still says so")
             let saved = try await card.draft()
             #expect(saved == nil)
         }

@@ -22,7 +22,8 @@ puts them to use in the chat. What the user does without the assistant doesn't c
    switch the question off, and Google says not to assume either. From the tap on, the app's
    card says "Asking Google…", never that the change was made, until the tool knows how it ended (`underWay`). Then the first
    line of each card says it ("Created this event", "Not created", "Failed to create this event"); where it can't be known,
-   it stays the question. The queue ends a change
+   it stays the question. A card for several dates of which none is known to be deleted and only some are open says "Delete
+   not confirmed". The queue ends a change
    Google asks about with nothing changed (`CalendarOpOutcome.asks`). With the user's tap the change is a new row, and the
    answer stays in memory (`CalendarSend.answer`), so an app that was closed never sends it. Before it is sent, the request
    must still run and the sign-in must be the one from before the question. The answer goes out in a task of its own:

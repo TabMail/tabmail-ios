@@ -38,10 +38,16 @@ struct AssistantMailChangeTests {
         let onAnswer: (@Sendable () async -> Void)?
         /// Runs inside the first request, before the server replies.
         let onRequest: (@Sendable () async -> Void)?
+        /// Runs each time the app looks where the email is, before the server replies.
+        let onPlace: (@Sendable () async -> Void)?
 
-        init(onAnswer: (@Sendable () async -> Void)? = nil, onRequest: (@Sendable () async -> Void)? = nil) {
+        init(
+            onAnswer: (@Sendable () async -> Void)? = nil, onRequest: (@Sendable () async -> Void)? = nil,
+            onPlace: (@Sendable () async -> Void)? = nil
+        ) {
             self.onAnswer = onAnswer
             self.onRequest = onRequest
+            self.onPlace = onPlace
         }
 
         var calls: [Call] { state.withLock { $0.calls } }
@@ -72,7 +78,8 @@ struct AssistantMailChangeTests {
         }
         func markRead(messageId: String) async { state.withLock { $0.calls.append(.markRead(messageId)) } }
         func place(of messageId: String) async -> AssistantMailPlace? {
-            state.withLock { state in
+            await onPlace?()
+            return state.withLock { state in
                 state.calls.append(.place(messageId))
                 guard state.places[messageId]?.isEmpty == false else { return nil }
                 return state.places[messageId]?.removeFirst()
@@ -240,6 +247,9 @@ struct AssistantMailChangeTests {
         var asks: String { action == .archive ? "Archive this email?" : "Delete this email?" }
         var made: String { action == .archive ? "Archived this email" : "Deleted this email" }
         var notMade: String { action == .archive ? "Not archived" : "Not deleted" }
+        /// The card after the second look didn't tell either.
+        var notConfirmed: String { action == .archive ? "Archive not confirmed" : "Delete not confirmed" }
+        static let cantConfirm = "TabMail couldn't confirm that the email was moved."
         var countKey: String { action == .archive ? "archived_count" : "deleted_count" }
         var moved: AssistantMailPlace { action == .archive ? .elsewhere : .trash }
     }
@@ -273,7 +283,7 @@ struct AssistantMailChangeTests {
         try await eventually("one sync per change") { setup.synced.ids == Array(repeating: setup.accountId, count: 3) }
     }
 
-    @Test("The first line names the change that is sent, and how it ended; while that isn't known it stays the question",
+    @Test("The first line names the change that is sent, and how it ended, or that nobody knows",
           arguments: actions)
     func headline(action: AssistantMailAction) async throws {
         let setup = try await Setup(action, emails: 3)
@@ -288,8 +298,8 @@ struct AssistantMailChangeTests {
             #expect(setup.chat.headlines.last == setup.asks, "the tap is not yet a change")
         }
         _ = try await setup.run()
-        #expect(setup.chat.headlines == [setup.made, setup.notMade, setup.asks])
-        #expect(setup.chat.outcomes.last == setup.unclear)
+        #expect(setup.chat.headlines == [setup.made, setup.notMade, setup.notConfirmed])
+        #expect(setup.chat.outcomes.last == Setup.cantConfirm)
     }
 
     @Test("After the yes on our own card its first line stays the question until the request has ended", arguments: actions)
@@ -428,12 +438,30 @@ struct AssistantMailChangeTests {
         let result = try await setup.run()
         #expect(setup.server.requested == ["m1"])
         #expect(setup.server.calls.filter { $0 == .place("m1") }.count == 2)
-        #expect(setup.chat.outcomes == [setup.unclear])
+        #expect(setup.chat.headlines == [setup.notConfirmed])
+        #expect(setup.chat.outcomes == [Setup.cantConfirm], "no \"yet\": nobody looks again")
         #expect(setup.chat.notes == ["2 of 3 emails were not touched."])
         #expect(result["pending_ids"] as? [Int] == [1])
         #expect(result["cancelled"] == nil, "not known is not a no")
         #expect((result["pending_message"] as? String)?.contains("Do not repeat") == true)
         #expect(result[setup.countKey] as? Int == 0)
+    }
+
+    @Test("While Gmail is looked at again the card says that nobody knows yet, and no longer that Google is asked", arguments: actions)
+    func whileItLooks(action: AssistantMailAction) async throws {
+        let chat = Mutex<Chat?>(nil), seen = Mutex<[[String?]]>([])
+        let server = Server(onPlace: {
+            await MainActor.run {
+                guard let chat = chat.withLock({ $0 }) else { return }
+                seen.withLock { $0.append(chat.headlines + chat.outcomes) }
+            }
+        })
+        let setup = try await Setup(action, server: server)
+        chat.withLock { [shown = setup.chat] in $0 = shown }
+        server.state.withLock { $0.afterAllow["m1"] = .unclear }
+        _ = try await setup.run()
+        #expect(seen.withLock { $0 } == [[setup.asks, setup.unclear], [setup.asks, setup.unclear]])
+        #expect(setup.chat.outcomes == [Setup.cantConfirm])
     }
 
     @Test("In the Trash is not archived, and out of the inbox is not deleted", arguments: actions)
@@ -445,7 +473,7 @@ struct AssistantMailChangeTests {
             $0.places["m1"] = [other, other]
         }
         _ = try await setup.run()
-        #expect(setup.chat.outcomes == [setup.unclear])
+        #expect(setup.chat.outcomes == [Setup.cantConfirm])
     }
 
     @Test("Stop right after Allow once: the request runs to its end, the card says it, and nothing more is sent", arguments: actions)
@@ -497,6 +525,7 @@ struct AssistantMailChangeTests {
         let result = try await which == 0 ? setup.run(sink: NoChat()) : setup.run()
         #expect(setup.server.calls.isEmpty)
         #expect(setup.chat.cards.isEmpty)
+        #expect(setup.chat.notes == (which == 0 ? [] : ["Nothing was changed."]))
         #expect(result["cancelled"] as? Bool == true)
         try await setup.expectNothingWritten()
     }
@@ -519,10 +548,18 @@ struct AssistantMailChangeTests {
         setup.server.state.withLock { $0.signIn = nil }
         let result = try await setup.run()
         #expect(setup.server.calls.isEmpty)
-        #expect(setup.chat.notes == ["The assistant isn't connected to Gmail. Nothing was changed."])
+        #expect(setup.chat.notes.isEmpty, "the sign-in's own card has said it")
         #expect(setup.offered.ids == [setup.accountId])
         #expect(result["cancelled"] as? Bool == true)
         try await setup.expectNothingWritten()
+    }
+
+    @Test("Without the sign-in, a request for several emails says how many are untouched, and why", arguments: actions)
+    func notSignedInForSeveral(action: AssistantMailAction) async throws {
+        let setup = try await Setup(action, emails: 3)
+        setup.server.state.withLock { $0.signIn = nil }
+        _ = try await setup.run()
+        #expect(setup.chat.notes == ["The assistant isn't connected to Gmail. 3 of 3 emails were not touched."])
     }
 
     @Test("Stop, or a chat that closes, while the sign-in page is open: nothing is sent, also when the sign-in works",
@@ -539,6 +576,7 @@ struct AssistantMailChangeTests {
         #expect(setup.offered.ids == [setup.accountId])
         #expect(setup.server.calls.isEmpty)
         #expect(setup.chat.cards.isEmpty)
+        #expect(setup.chat.notes == ["Nothing was changed."], "the assistant is connected by now")
     }
 
     @Test("Another sign-in at the tap than at the question: nothing is answered", arguments: actions)
@@ -919,6 +957,7 @@ struct AssistantMailChangeTests {
         #expect(setup.server.calls == [.request(action, "m1", marksRead: true)])
         #expect(setup.chat.outcomes == ["Nothing was changed."])
         #expect(setup.chat.headlines == [setup.notMade])
+        #expect(setup.chat.notes.isEmpty, "the card has said it")
     }
 
     // MARK: - Every other account

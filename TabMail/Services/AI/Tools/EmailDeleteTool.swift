@@ -214,20 +214,29 @@ struct EmailDeleteTool: AgentTool, Sendable {
             card.end(refused == 1 ? "The email was not moved." : "The emails were not moved.", isMade: false)
             return
         }
-        card.heading = there > 0 ? "\(done.capitalized) \(there) of \(ids.count) emails" : "\(action) not confirmed"
         if open == ids.count {
-            card.outcome = "TabMail couldn't confirm that the \(open == 1 ? "email was" : "emails were") moved."
+            tellNotConfirmed(card, count: open, action: action)
             return
         }
-        var groups: [String] = []
-        func add(_ count: Int, _ one: String, _ more: String) {
-            guard count > 0 else { return }
-            groups.append("\(count)\(groups.isEmpty ? " of \(ids.count) emails" : "") \(count == 1 ? one : more).")
-        }
-        add(there, "was \(done)", "were \(done)")
-        add(refused, "was not moved", "were not moved")
-        add(open, "couldn't be confirmed", "couldn't be confirmed")
-        card.outcome = groups.joined(separator: " ")
+        card.heading = there > 0 ? "\(done.capitalized) \(there) of \(ids.count) emails" : "\(action) not confirmed"
+        card.outcome = counted(
+            of: ids.count, "emails",
+            (there, "was \(done)", "were \(done)"), (refused, "was not moved", "were not moved"),
+            (open, "couldn't be confirmed", "couldn't be confirmed"))
+    }
+
+    /// Says on the card that nobody will know whether the emails were moved.
+    @MainActor
+    static func tellNotConfirmed(_ card: AgentToolRouter.ActionConfirmation.ResponseState, count: Int, action: String) {
+        card.heading = "\(action) not confirmed"
+        card.outcome = "TabMail couldn't confirm that the \(count == 1 ? "email was" : "emails were") moved."
+    }
+
+    /// "1 of 3 emails was deleted. 2 were not moved.": each group that has any, the first one with the whole count.
+    static func counted(of all: Int, _ items: String, _ groups: (count: Int, one: String, more: String)...) -> String {
+        groups.filter { $0.count > 0 }.enumerated().map { place, group in
+            "\(group.count)\(place == 0 ? " of \(all) \(items)" : "") \(group.count == 1 ? group.one : group.more)."
+        }.joined(separator: " ")
     }
 
     /// Parse unique_ids from arguments — handles array of ints, strings, or mixed.

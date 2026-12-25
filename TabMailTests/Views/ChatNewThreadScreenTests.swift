@@ -283,17 +283,17 @@ struct ChatNewThreadScreenTests {
                 return (data: Data([7]) as Data?, type: UTType.png as UTType?)
             }
             #expect(HostedAccessibility.activate(ChatNewThreadView.backId, in: screen.view), "Back takes a tap")
-            try await Self.waitUntil { Self.alert(screen)?.title == ChatNewThreadView.photosLoadingTitle }
+            try await Self.waitUntil { Self.alert(screen)?.title == Self.photoLoadingTitle }
             let first = try #require(Self.alert(screen), "Back asks once it has waited")
-            #expect(first.message == ChatNewThreadView.photosLoadingMessage)
+            #expect(first.message == "If you leave now, your draft is saved without it.")
             try Self.press("Stay", on: first)
             try await Self.waitUntil { Self.alert(screen) == nil }
             try await Self.settle()
             #expect(screen.stage.pushed === model && model.words == "Still loading", "Stay keeps the email as it is")
 
             #expect(HostedAccessibility.activate(ChatNewThreadView.backId, in: screen.view), "Back takes a tap again")
-            try await Self.waitUntil { Self.alert(screen)?.title == ChatNewThreadView.photosLoadingTitle }
-            try Self.press("Leave without them", on: try #require(Self.alert(screen), "Back asks again"))
+            try await Self.waitUntil { Self.alert(screen)?.title == Self.photoLoadingTitle }
+            try Self.press("Leave without it", on: try #require(Self.alert(screen), "Back asks again"))
             try await Self.waitUntil { screen.stage.pushed == nil }
             #expect(screen.stage.pushed == nil, "the chat leaves")
             let left = try await row(fixture, model.draftId)
@@ -372,8 +372,8 @@ struct ChatNewThreadScreenTests {
                 try await Self.waitUntil { recorder.calls.count == 1 }
                 screen.stage.phase = .active
                 #expect(HostedAccessibility.activate(ChatNewThreadView.backId, in: screen.view), "Back takes a tap")
-                try await Self.waitUntil { Self.alert(screen)?.title == ChatNewThreadView.photosLoadingTitle }
-                try Self.press("Leave without them", on: try #require(Self.alert(screen), "Back asks"))
+                try await Self.waitUntil { Self.alert(screen)?.title == Self.photoLoadingTitle }
+                try Self.press("Leave without it", on: try #require(Self.alert(screen), "Back asks"))
                 try await Self.waitUntil { screen.stage.pushed == nil }
                 #expect(screen.stage.pushed == nil, "the chat leaves")
                 photo.release()
@@ -407,8 +407,8 @@ struct ChatNewThreadScreenTests {
                 try await Self.waitUntil { model.words == "Early words" }
                 let photo = Self.heldPhoto(Data([7]), on: model)
                 #expect(HostedAccessibility.activate(ChatNewThreadView.backId, in: screen.view), "Back takes a tap")
-                try await Self.waitUntil { Self.alert(screen)?.title == ChatNewThreadView.photosLoadingTitle }
-                try Self.press("Leave without them", on: try #require(Self.alert(screen), "Back asks"))
+                try await Self.waitUntil { Self.alert(screen)?.title == Self.photoLoadingTitle }
+                try Self.press("Leave without it", on: try #require(Self.alert(screen), "Back asks"))
                 try await Self.waitUntil { recorder.calls.count == 1 && Self.alert(screen) == nil }
                 #expect(ThreadChatTests.type("Later words", in: screen.view), "the field still takes words")
                 try await Self.waitUntil { model.words.contains("Later words") }
@@ -533,9 +533,9 @@ struct ChatNewThreadScreenTests {
                 #expect(ThreadChatTests.type("Lunch?", in: screen.view), "control: the field takes words")
                 try await Self.waitUntil { model.words == "Lunch?" }
                 #expect(HostedAccessibility.activate(ChatNewThreadView.backId, in: screen.view), "Back takes a tap")
-                try await Self.waitUntil { Self.alert(screen)?.title == ChatNewThreadView.photosLoadingTitle }
-                try Self.press("Leave without them", on: try #require(Self.alert(screen), "Back asks"))
-                try await Self.waitUntil { Self.alert(screen).map { $0.title != ChatNewThreadView.photosLoadingTitle } ?? false }
+                try await Self.waitUntil { Self.alert(screen)?.title == Self.photoLoadingTitle }
+                try Self.press("Leave without it", on: try #require(Self.alert(screen), "Back asks"))
+                try await Self.waitUntil { Self.alert(screen).map { $0.title != Self.photoLoadingTitle } ?? false }
                 try Self.press("Leave without saving", on: try #require(Self.alert(screen), "the failed save is shown"))
                 try await Self.waitUntil { screen.stage.pushed == nil }
                 #expect(screen.stage.pushed == nil, "control: the chat closed")
@@ -553,7 +553,7 @@ struct ChatNewThreadScreenTests {
     }
 
     /// The chat closes a moment after the choice; its last save must not take the photo along.
-    @Test("A photo landing between \"Leave without them\" and the close stays out of the draft")
+    @Test("A photo landing between \"Leave without it\" and the close stays out of the draft")
     func photoLandingAsTheChatClosesStaysOut() async throws {
         let fixture = try fixture()
         defer { finish(fixture) }
@@ -799,7 +799,7 @@ struct ChatNewThreadScreenTests {
                     } else {
                         #expect(HostedAccessibility.activate(ChatNewThreadView.backId, in: screen.view), "Back takes a tap")
                         if end != .leavesInTime {
-                            try await Self.waitUntil { Self.alert(screen)?.title == ChatNewThreadView.photosLoadingTitle }
+                            try await Self.waitUntil { Self.alert(screen)?.title == Self.photoLoadingTitle }
                         }
                     }
                     let up = Self.alert(screen)
@@ -819,7 +819,7 @@ struct ChatNewThreadScreenTests {
                         try await Self.waitUntil { Self.topPresented(screen) == nil }
                     case .asksAndLeaves, .refusedAndLeaves:
                         // The photo has landed: only the leaving itself still holds the card.
-                        try Self.press(refuses ? "Leave without saving" : "Leave without them", on: try #require(up))
+                        try Self.press(refuses ? "Leave without saving" : "Leave without it", on: try #require(up))
                         #expect(await !Self.takesACard(for: .seconds(1)), "no card opens as the chat closes")
                         fallthrough
                     case .leavesInTime:
@@ -865,8 +865,8 @@ struct ChatNewThreadScreenTests {
                         #expect(HostedAccessibility.activate(ChatNewThreadView.backId, in: screen.view), "Back takes a tap")
                     } else {
                         #expect(HostedAccessibility.activate(ChatNewThreadView.backId, in: screen.view), "Back takes a tap")
-                        try await Self.waitUntil { Self.alert(screen)?.title == ChatNewThreadView.photosLoadingTitle }
-                        try Self.press("Leave without them", on: try #require(Self.alert(screen), "Back asks"))
+                        try await Self.waitUntil { Self.alert(screen)?.title == Self.photoLoadingTitle }
+                        try Self.press("Leave without it", on: try #require(Self.alert(screen), "Back asks"))
                     }
                     try await Self.waitUntil { screen.stage.pushed == nil }
                     #expect(screen.stage.pushed == nil, "and leaves")
@@ -890,8 +890,8 @@ struct ChatNewThreadScreenTests {
                 try await Self.waitUntil { model.words == "Refused" }
                 let photo = Self.heldPhoto(Data([7]), on: model)
                 #expect(HostedAccessibility.activate(ChatNewThreadView.backId, in: screen.view), "Back takes a tap")
-                try await Self.waitUntil { Self.alert(screen)?.title == ChatNewThreadView.photosLoadingTitle }
-                try Self.press("Leave without them", on: try #require(Self.alert(screen), "Back asks"))
+                try await Self.waitUntil { Self.alert(screen)?.title == Self.photoLoadingTitle }
+                try Self.press("Leave without it", on: try #require(Self.alert(screen), "Back asks"))
                 try await Self.waitUntil { Self.alert(screen)?.title == "This draft couldn't be saved" }
                 let refusal = try #require(Self.alert(screen), "the refusal is shown")
                 #expect(refusal.message == ChatNewDraftSave.notQueuedMessage)
@@ -900,8 +900,8 @@ struct ChatNewThreadScreenTests {
                 try await Self.waitUntil { Self.alert(screen) == nil }
                 try await Self.settle()
                 #expect(HostedAccessibility.activate(ChatNewThreadView.backId, in: screen.view), "Back takes a tap again")
-                try await Self.waitUntil { Self.alert(screen)?.title == ChatNewThreadView.photosLoadingTitle }
-                try Self.press("Leave without them", on: try #require(Self.alert(screen), "and asks again"))
+                try await Self.waitUntil { Self.alert(screen)?.title == Self.photoLoadingTitle }
+                try Self.press("Leave without it", on: try #require(Self.alert(screen), "and asks again"))
                 try await Self.waitUntil { Self.alert(screen)?.title == "This draft couldn't be saved" }
                 try Self.press("Leave without saving", on: try #require(Self.alert(screen), "the refusal is shown again"))
                 try await Self.waitUntil { screen.stage.pushed == nil }
@@ -938,7 +938,7 @@ struct ChatNewThreadScreenTests {
                 #expect(Self.alert(screen) == nil && screen.stage.pushed === model, "the chat is as it was")
 
                 #expect(HostedAccessibility.activate(ChatNewThreadView.backId, in: screen.view), "Back takes a tap again")
-                try await Self.waitUntil { Self.alert(screen)?.title == ChatNewThreadView.photosLoadingTitle }
+                try await Self.waitUntil { Self.alert(screen)?.title == Self.photoLoadingTitle }
                 let question = try #require(Self.alert(screen), "and asks about the other photo")
                 second.release()
                 await second.loading?.value
@@ -3544,6 +3544,9 @@ struct ChatNewThreadScreenTests {
         while let next = top?.presentedViewController { top = next }
         return top
     }
+
+    /// What Back asks about one photo.
+    private static let photoLoadingTitle = "A photo is still loading"
 
     private static func alert(_ screen: Screen) -> UIAlertController? {
         topPresented(screen) as? UIAlertController

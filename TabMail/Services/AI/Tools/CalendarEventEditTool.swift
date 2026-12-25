@@ -672,12 +672,12 @@ struct CalendarEventEditTool: AgentTool, Sendable {
         // permanent failure the agent gets a structured error and can retry with corrected args.
         let outcome = try await confirmed.make([(op, cardEvent)])[0]
         if outcome.isDeclined { throw ConfirmedCalendarChange.declined }
-        if case .permanentFailure(let reason, let earlierTitle) = outcome {
+        if case .permanentFailure(let reason, let earlierTitle, let onCard) = outcome {
             BackgroundSyncLogger.logDebug("[CalendarEventEditTool] Permanent failure for op \(op.id) (reason len=\(reason.count))")
             // Flip the confirmation card to its red/⚠ failed state so the user
             // sees the failure inline in chat — not just in the LLM's text
             // follow-up.
-            await MainActor.run { cardState.failureReason = reason }
+            await MainActor.run { cardState.failureReason = onCard ?? reason }
             return CalendarToolHelpers.eventAnswer([
                 "ok": false,
                 "error": "calendar_event_edit failed: \(reason). The event was NOT changed. Do not tell the user the edit succeeded — report the failure and, if the arguments can be corrected, call calendar_event_edit again.",
