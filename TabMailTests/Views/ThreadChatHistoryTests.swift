@@ -26,7 +26,7 @@ extension ThreadChatTests {
     }
 
     /// The thread: an email in account A, and a newer reply to it in account B, so the chat has two keys.
-    private static func twoKeyThread(_ tag: String) -> (older: MessageHeader, newer: MessageHeader) {
+    static func twoKeyThread(_ tag: String) -> (older: MessageHeader, newer: MessageHeader) {
         let older = header("8\(tag)1", from: "Ann Example", rfc: "hist-1\(tag)@example.com", thread: "hist-thread-\(tag)", minutesAgo: 600)
         let newer = header(
             "8\(tag)2", account: accountB, from: "Bea Example", rfc: "hist-2\(tag)@example.com",

@@ -58,17 +58,18 @@ final class ChatPillState {
         return new
     }
 
-    /// The chat view `place` opened the chat `key`, or closed (`key` nil), and showed `previous` before. Several can be
-    /// open at once, one over the other, also on the same chat. A question of Google's doesn't outlive the open chat:
-    /// it ends unanswered when the last view of its chat closes.
-    func chatOpened(_ key: String?, insteadOf previous: String?, in place: UUID) {
-        let opened = key.map { session(for: $0) }
-        opened?.openPlaces.insert(place)
-        // A re-keyed email's chat is the same session under its new key.
-        guard let previous, let closed = sessions[previous], closed !== opened,
-              closed.openPlaces.remove(place) != nil, closed.openPlaces.isEmpty else { return }
-        for card in closed.chatMessages.compactMap(\.actionConfirmation) where card.question != nil {
-            card.stop()
+    /// The chat view `place` shows the chat of `keys` open (a thread's chat can have several, `ThreadChatReader`), or is
+    /// closed (none). Several views can be open at once, one over the other, also on the same chat. A question of
+    /// Google's doesn't outlive the open chat: it ends unanswered when no open view shows its key any more.
+    func chatShows(_ keys: [String], in place: UUID) {
+        let shown = keys.map { session(for: $0) }
+        for session in shown { session.openPlaces.insert(place) }
+        // By the session, not its key: a re-keyed email's chat is the same session under its new key.
+        for closed in sessions.values where !shown.contains(where: { $0 === closed }) {
+            guard closed.openPlaces.remove(place) != nil, closed.openPlaces.isEmpty else { continue }
+            for card in closed.chatMessages.compactMap(\.actionConfirmation) where card.question != nil {
+                card.stop()
+            }
         }
     }
 
@@ -174,7 +175,7 @@ final class ChatPillState {
         init(storesTurns: Bool = true) {
             self.storesTurns = storesTurns
         }
-        /// The chat views that show this chat open (`chatOpened`).
+        /// The chat views that show this chat open (`chatShows`).
         @ObservationIgnored
         fileprivate(set) var openPlaces: Set<UUID> = []
         var chatMessages: [ChatMessage] = []

@@ -39,7 +39,7 @@ puts them to use in the chat. What the user does without the assistant doesn't c
      most one can slip through. The row is marked (`PendingCalendarOperation.unaskedKey`), so this also holds after a lost
      answer or a closed app, once the calendar shows that the event is gone.
    - The request goes out once. After a lost answer or a restart only the calendar is read.
-   - "Stop", the closed chat (`ChatPillState.chatOpened`) or a failure ends the request; the other events aren't tried.
+   - "Stop", the closed chat (`ChatPillState.chatShows`) or a failure ends the request; the other events aren't tried.
 7. **A missing sign-in is asked for in the chat** (`AssistantSignInRequest`), with a tap before Google's page opens. A change
    always asks, before anything is read or shown; for reading, "Not now" counts until the app is closed, and the result
    names the account as not read. Nothing is asked where no chat is open.
