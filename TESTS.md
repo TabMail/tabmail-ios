@@ -1004,7 +1004,7 @@ Tool tests written in the queue's words give them through `WhichOnesArguments`, 
 - `AssistantMailChangeTests`: the loop of the two chat tools with a made-up server. One card and one tap per email, in turn;
   "Don't allow", a refusal, an unclear answer, Stop, a closed chat and a missing or changed sign-in each send nothing more and
   say how many emails were not touched. "Nothing was changed" is said only when that is proven; an unclear answer is looked
-  up, and what stays open is said to be open. The user's own change to the same email wins. No case writes a queue row.
+  up, and what stays open is said to be open. The user's own change to the same email wins, and an email moved by hand counts as in the folder it is in now. No case writes a queue row.
   The card's first line names what is really sent, before and after.
 - `CoordinatedToolActionTests`: a request with emails of both kinds of account changes each its own way after its own yes.
 - `AssistantMailRouteTests`: only the two tools start a change and only the notice's button takes one back; which accounts
