@@ -73,7 +73,7 @@ final class OAuthService: NSObject {
 
     var currentSession: ASWebAuthenticationSession?
 
-    /// Sends the token-endpoint requests (code exchange and refresh). The app
+    /// Sends the token-endpoint requests (code exchange and refresh) and the question whose sign-in it is. The app
     /// uses the shared session; a test passes one backed by a fake transport.
     let tokenSession: URLSession
 
@@ -369,13 +369,14 @@ final class OAuthService: NSObject {
     // MARK: - Google User Info
 
     /// `id` is Google's own number for the account: the same for every sign-in with it, also under
-    /// another of its addresses.
+    /// another of its addresses. Throws when Google names no address, so `email` is never empty.
     func fetchGoogleUserInfo(accessToken: String) async throws -> (email: String, name: String, id: String?) {
         var request = URLRequest(url: URL(string: "https://www.googleapis.com/oauth2/v2/userinfo")!)
         request.setValue("Bearer \(accessToken)", forHTTPHeaderField: "Authorization")
 
         let (data, _) = try await tokenSession.data(for: request)
         let info = try JSONDecoder().decode(GoogleUserInfo.self, from: data)
+        guard !info.email.isEmpty else { throw OAuthError.noAddress }
         return (info.email, info.name ?? info.email, info.id)
     }
 
@@ -509,6 +510,8 @@ enum OAuthError: Error {
     case noSecureRandomBytes
     case tokenExchangeFailed(String)
     case consentFailed(String)
+    /// The sign-in worked, but the provider didn't say which address it is for.
+    case noAddress
 }
 
 // MARK: - Presentation Context

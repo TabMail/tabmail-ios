@@ -132,14 +132,20 @@ extension OAuthService {
 
     // MARK: - Microsoft User Info
 
-    func fetchMicrosoftUserInfo(accessToken: String) async throws -> (email: String, name: String) {
+    /// `addresses` holds every address Microsoft gives for the account, `email` the first of them: the
+    /// mailbox's address, then the sign-in name. Throws when the request is refused or names none, so
+    /// `email` is never empty.
+    func fetchMicrosoftUserInfo(accessToken: String) async throws -> (email: String, name: String, addresses: [String]) {
         var request = URLRequest(url: URL(string: "https://graph.microsoft.com/v1.0/me")!)
         request.setValue("Bearer \(accessToken)", forHTTPHeaderField: "Authorization")
 
-        let (data, _) = try await sharedEphemeralSession.data(for: request)
+        let (data, response) = try await tokenSession.data(for: request)
+        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        guard (200..<300).contains(status) else { throw OAuthError.noAddress }
         let info = try JSONDecoder().decode(MicrosoftUserInfo.self, from: data)
-        let email = info.mail ?? info.userPrincipalName ?? ""
-        return (email, info.displayName ?? email)
+        let addresses = [info.mail, info.userPrincipalName].compactMap { $0 }.filter { !$0.isEmpty }
+        guard let email = addresses.first else { throw OAuthError.noAddress }
+        return (email, info.displayName ?? email, addresses)
     }
 
     // MARK: - Microsoft Metadata-Scope Consent (web-hosted)

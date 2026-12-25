@@ -272,12 +272,16 @@ struct RevokedMailGrantSignalTests {
 
             // The user signs in again from the warning.
             try await AuthedHTTP.$sessionOverride.withValue(http.session) {
+                let provider = SignInAgainServer(
+                    profile: SignInAgainServer.profile(outlook: kind == .outlook, f.account.emailAddress))
+                defer { provider.http.close() }
+                let service = await provider.service(outlook: kind == .outlook)
                 if kind == .outlook {
                     try await AccountManager.shared.reauthenticateMicrosoft(
-                        for: f.account, authenticate: { Self.newSignIn() })
+                        for: f.account, isSameMailbox: { _ in false }, service: service)
                 } else {
                     try await AccountManager.shared.reauthenticateGmail(
-                        for: f.account, authenticate: { Self.newSignIn() })
+                        for: f.account, isSameMailbox: { _ in false }, service: service)
                 }
                 #expect(await warningReaches(false, for: f.account.id),
                         "\(kind): the warning stayed after signing in again")

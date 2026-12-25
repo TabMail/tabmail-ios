@@ -962,10 +962,11 @@ extension AccountManager {
     /// Re-authenticate an account that signs in with OAuth and reconnect it.
     /// Throws `ReauthenticationError.signInMethodMismatch` for an account that
     /// signs in with a password (`updatePassword` is its path).
-    func reauthenticateOAuth(for account: Account) async throws {
+    /// `isSameMailbox` asks the user; see `signInAgain`.
+    func reauthenticateOAuth(for account: Account, isSameMailbox: @escaping SameMailboxCheck) async throws {
         switch account.provider {
-        case .gmail: try await reauthenticateGmail(for: account)
-        case .outlook: try await reauthenticateMicrosoft(for: account)
+        case .gmail: try await reauthenticateGmail(for: account, isSameMailbox: isSameMailbox)
+        case .outlook: try await reauthenticateMicrosoft(for: account, isSameMailbox: isSameMailbox)
         case .imap, .icloud, .caldav: throw ReauthenticationError.signInMethodMismatch
         }
     }
@@ -973,45 +974,65 @@ extension AccountManager {
     /// Re-authenticate Gmail via OAuth and reconnect.
     func reauthenticateGmail(
         for account: Account,
-        authenticate: (@Sendable () async throws -> OAuthTokens)? = nil,
+        isSameMailbox: @escaping SameMailboxCheck,
+        service: OAuthService? = nil,
         reconnect: (@Sendable (Account) async throws -> Void)? = nil
     ) async throws {
         guard account.provider == .gmail else { return }
-
-        guard !isRuntimeRemoved(account.id) else { throw ProviderError.authenticationFailed }
-        try ProviderCredentialStore.shared.migrateLegacy(accountId: account.id)
-        let generation = ProviderCredentialStore.shared.activation(accountId: account.id)?.generation
-        let tokens: OAuthTokens
-        if let authenticate { tokens = try await authenticate() }
-        else { tokens = try await oauthService.authenticateGoogle() }
-        guard !isRuntimeRemoved(account.id),
-              ProviderCredentialStore.shared.activation(accountId: account.id)?.generation == generation else {
-            throw ProviderError.authenticationFailed
-        }
-        try installOAuthCredentials(accountId: account.id, tokens: tokens, expectedGeneration: generation)
-
-        // Reconnect with fresh tokens
-        if let reconnect { try await reconnect(account) }
-        else {
-            await disconnectAccount(account)
-            try await connectAccount(account)
+        let google: OAuthService
+        if let service { google = service } else { google = await oauthService }
+        try await signInAgain(to: account, isSameMailbox: isSameMailbox, reconnect: reconnect) {
+            let tokens = try await google.authenticateGoogle(loginHint: account.emailAddress)
+            return (tokens, [try await google.fetchGoogleUserInfo(accessToken: tokens.accessToken).email])
         }
     }
 
     /// Re-authenticate Outlook via OAuth and reconnect.
     func reauthenticateMicrosoft(
         for account: Account,
-        authenticate: (@Sendable () async throws -> OAuthTokens)? = nil,
+        isSameMailbox: @escaping SameMailboxCheck,
+        service: OAuthService? = nil,
         reconnect: (@Sendable (Account) async throws -> Void)? = nil
     ) async throws {
         guard account.provider == .outlook else { return }
+        let microsoft: OAuthService
+        if let service { microsoft = service } else { microsoft = await oauthService }
+        try await signInAgain(to: account, isSameMailbox: isSameMailbox, reconnect: reconnect) {
+            let tokens = try await microsoft.authenticateMicrosoft(loginHint: account.emailAddress)
+            return (tokens, try await microsoft.fetchMicrosoftUserInfo(accessToken: tokens.accessToken).addresses)
+        }
+    }
 
+    /// Asks the user whether the mailbox of the address they signed in with is this account's.
+    typealias SameMailboxCheck = @MainActor @Sendable (_ signedInAs: String) async -> Bool
+
+    /// Installs what `signIn` returns, a new sign-in and the addresses the provider gives for it (never
+    /// none), and reconnects. When none of those addresses is the account's own, one that belongs to
+    /// another account in the app is refused, and for any other the user is asked: the stored address can
+    /// be edited in Settings and changed at the provider. Until then the installed sign-in stays, and the
+    /// stored address stays in any case.
+    private func signInAgain(
+        to account: Account,
+        isSameMailbox: SameMailboxCheck,
+        reconnect: (@Sendable (Account) async throws -> Void)?,
+        signIn: @Sendable () async throws -> (tokens: OAuthTokens, addresses: [String])
+    ) async throws {
         guard !isRuntimeRemoved(account.id) else { throw ProviderError.authenticationFailed }
         try ProviderCredentialStore.shared.migrateLegacy(accountId: account.id)
         let generation = ProviderCredentialStore.shared.activation(accountId: account.id)?.generation
-        let tokens: OAuthTokens
-        if let authenticate { tokens = try await authenticate() }
-        else { tokens = try await oauthService.authenticateMicrosoft() }
+        let (tokens, addresses) = try await signIn()
+        guard let signedInAs = addresses.first else { throw OAuthError.noAddress }
+        if !addresses.contains(where: { Account.isSameAddress($0, account.emailAddress) }) {
+            for address in addresses {
+                if let known = try await existingAccount(forEmail: address, provider: account.provider),
+                   known.id != account.id {
+                    throw ReauthenticationError.differentAccount
+                }
+            }
+            guard await isSameMailbox(signedInAs) else { throw ReauthenticationError.notConfirmed }
+        }
+        // No suspension from here to the install: the account may have been removed, or signed in
+        // elsewhere in the app, during the sign-in or the question.
         guard !isRuntimeRemoved(account.id),
               ProviderCredentialStore.shared.activation(accountId: account.id)?.generation == generation else {
             throw ProviderError.authenticationFailed
@@ -1035,6 +1056,10 @@ enum ReauthenticationError: Error, Equatable {
     /// The account was removed, or now signs in differently, since the password
     /// prompt opened.
     case accountChanged
+    /// The user signed in with another account that is in the app too.
+    case differentAccount
+    /// The user did not say that the address they signed in with is this account's mailbox.
+    case notConfirmed
 }
 
 /// What a password probe's own sign-in reporter recorded. Local to one

@@ -17,6 +17,7 @@ struct AccountDetailView: View {
     @State private var newPassword = ""
     @State private var isReauthenticating = false
     @State private var reauthError: String?
+    @State private var sameAccount = SameAccountQuestion()
     @State private var showResetConfirmation = false
     @State private var isResetting = false
     @State private var resetError: String?
@@ -417,6 +418,7 @@ struct AccountDetailView: View {
         } message: {
             Text(reauthError ?? "")
         }
+        .asks(sameAccount)
     }
 
     // MARK: - GRDB Helpers
@@ -549,13 +551,16 @@ struct AccountDetailView: View {
 
     private func reauthenticateOAuth() {
         isReauthenticating = true
+        sameAccount.signInStarted()
         Task {
             do {
-                try await manager.reauthenticateOAuth(for: account)
+                try await manager.reauthenticateOAuth(for: account) { [sameAccount, address = account.emailAddress] in
+                    await sameAccount.ask(account: address, signedInAs: $0)
+                }
                 try await manager.syncAccount(account)
             } catch {
                 if DebugModeManager.isLoggingEnabled() { BackgroundSyncLogger.logDebug("[Reauth] Re-authentication failed: \(error)") }
-                if let line = AccountReauthAlert.oauthLine(for: error) {
+                if let line = AccountReauthAlert.oauthLine(for: error, address: account.emailAddress) {
                     reauthError = line
                 }
             }
@@ -719,9 +724,19 @@ enum AccountReauthAlert {
         return setupLine
     }
 
-    /// The alert line for a failed OAuth re-authentication, or `nil` (offline).
-    static func oauthLine(for error: Error) -> String? {
-        SyncEngine.isConnectionError(error) ? nil : oauthLine
+    /// The user signed in with another account of the app. Built from the account's own address (empty
+    /// when the user cleared it), never from the one they signed in with.
+    static func differentAccountLine(address: String) -> String {
+        "You signed in with a different account. "
+            + (address.isEmpty ? "Please try again." : "Please sign in with \(address).")
+    }
+
+    /// The alert line for a failed OAuth re-authentication of the account with `address`, or `nil`
+    /// (offline, or the user answered `SameAccountQuestion` with Cancel).
+    static func oauthLine(for error: Error, address: String) -> String? {
+        if case ReauthenticationError.differentAccount = error { return differentAccountLine(address: address) }
+        if case ReauthenticationError.notConfirmed = error { return nil }
+        return SyncEngine.isConnectionError(error) ? nil : oauthLine
     }
 }
 
