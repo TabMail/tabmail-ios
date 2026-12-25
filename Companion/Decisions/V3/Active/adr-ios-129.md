@@ -26,7 +26,7 @@ and the assistant's.
 6. **Never ended at Google.** Google ends a project's access to an account as a whole: ending the assistant's sign-in there
    ended the account's own as well (measured). The app only forgets it on the device. A test reads the shipped sources for
    the address.
-7. **The connection** (`GoogleAssistantConnection`) sends to two fixed addresses and knows eight tools; follows no redirect;
+7. **The connection** (`GoogleAssistantConnection`) sends to two fixed addresses and knows nine tools; follows no redirect;
    keeps no cache and no cookies; sends a call once, except after a 401, which comes before Google looks at the call. Errors
    carry a kind and a number, never Google's text, which can quote an event or an email.
 8. **Google's own question goes to the user, in the app's card.** Google answers some calls with a question
@@ -46,6 +46,25 @@ and the assistant's.
    - The card says which choice was tapped, never on its own that something changed. That comes from the tool
      (`ResponseState.outcome`, `isMade`). Then the first line says how it ended ("Deleted this event", "Not deleted"); while
      that isn't known, it stays the question.
+
+9. **Archive and delete from the assistant's chat** (`AssistantMailChange`), for an account that has an `AssistantMail`
+   (`GoogleAssistantMail`). One card and one tap per email, one after the other. Nothing about the emails is written on
+   the device and nothing enters the mail queue: one ordinary sync of the account (`foregroundSyncOne`) follows each change
+   and takes the email out of its list. What the user does goes the account's normal way, always.
+   - **The way is the account's** (`AccountManager.assistantMail(for:)`, `assistantUsesOwnServer`), not its connected mail provider's: an account
+     that isn't connected right now must not fall back to the mail queue.
+   - **Checked before the first request and again at the tap:** the same sign-in, the email still in its place, no change of
+     the user's own waiting for it. Only an email in the inbox is archived: the call may take away `INBOX` and `UNREAD` and
+     nothing else. The chat is open and the app active before each email; closing the chat ends Google's question, while the app's own card waits.
+   - **Without the assistant's sign-in** the chat offers it (`AssistantSignInRequest`); without a yes nothing is sent, on no way.
+     An account that can't be read ends the request the same way.
+   - **"Nothing was changed" needs proof:** the request never left the device, or the server refused it. Anything else is
+     looked up with `get_message` (labels only), and what stays open is said to be open. A change is never sent twice.
+   - **At the phone's own limit** (ADR-IOS-134) no new change starts, and the card says why. Looking a change up and marking
+     a deleted email as read still go out from its reserve (`finishing`). Without the reading the change stays "can't tell yet".
+   - **Every request runs in a task of its own,** so Stop ends the emails after it, never the request halfway.
+   - **A change made without a question** is told in the chat with an Undo, which only the user can tap and which goes the
+     account's normal way: an archive back to the inbox, a delete back to its folder. From then on the app's own card asks first on that account (`AssistantAsksFirst`).
 
 **Consequences:** ADR-IOS-132 puts the connection to use for the calendar and offers the sign-in. The settings text says:
 TabMail deletes its sign-in on the device, Google goes on listing the access, and removing it at Google also ends TabMail's

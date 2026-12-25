@@ -590,8 +590,8 @@ extension AccountManager {
     ///
     /// 🚨 AN ALREADY-ELAPSED DEADLINE MEANS "DRAIN NOW", NEVER "DO NOTHING".
     /// The selection and this re-check read the clock at two different instants
-    /// with an `await dbPool.read` between them, and the query's predicate is
-    /// `holdUntil > now`. A row that was future when the query ran can therefore
+    /// with an `await dbPool.read` and the start of the looks in Sent between
+    /// them, and the query's predicate is `holdUntil > now`. A row that was future when the query ran can therefore
     /// be past by the time the caller re-checks — and the drain loop above has
     /// already finished. A `hold > Date()` guard that simply fell through in
     /// that case armed NO timer at all and left the row `.queued` until some
