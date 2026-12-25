@@ -1208,6 +1208,7 @@ actor SyncEngine {
 
             // The change premise, before the page read (#755).
             let changePremise = try await dbPool.read { db in try Self.changeInsertPremise(db, folderId: folder.id) }
+            let readStartedAt = CatchUpWallClock.now()
             let pageLimit = SyncConfig.infiniteScrollFetchLimit
             let fetched: (headers: [MessageHeaderInfo], observedEpoch: UInt32?, coverage: FetchCoverage)
             do {
@@ -1270,6 +1271,14 @@ actor SyncEngine {
                 guard try Self.fromServerInsertAllowed(db, folderId: folder.id, premise: changePremise) else {
                     return ([], [], true)
                 }
+                // The user's own move, archive or delete wins (#2114), queued or gone through since
+                // the page was read: its row left this folder under the key the page would insert.
+                // Read in this write, so that a move queued while the page was on its way counts.
+                let leaving = PendingOperationSnapshot(ops: try PendingOperation
+                    .filter(Column("accountId") == folder.accountId)
+                    .fetchAll(db)
+                    .filter { $0.folderPath == folder.path }).destructive
+                let recentlyCompleted = AccountManager.shared.liveRecentlyCompleted()
                 var inserted: [MessageHeader] = []
                 for info in headers {
                     // IOS-IMAP-001 / D3 — a message the server reports with `\Deleted`
@@ -1284,6 +1293,10 @@ actor SyncEngine {
                     // insert-prevention only, so an existing row is left for the merge's
                     // stale channel rather than deleted as a side effect of paging.
                     if info.isDeletedOnServer { continue }
+                    if leaving.containsAnyKey(messageId: info.messageId, rfc822MessageId: info.rfc822MessageId)
+                        || Self.catchUpReadPredatesAction(
+                            accountId: folder.accountId, messageId: info.messageId, rfc822MessageId: info.rfc822MessageId,
+                            readStartedAt: readStartedAt, recentlyCompleted: recentlyCompleted) { continue }
                     let exists = try MessageHeader
                         .filter(Column("messageId") == info.messageId && Column("folderId") == folder.id)
                         .fetchCount(db) > 0
