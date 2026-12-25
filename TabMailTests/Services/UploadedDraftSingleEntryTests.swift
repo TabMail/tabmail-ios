@@ -183,7 +183,7 @@ struct UploadedDraftSingleEntryTests {
     ) async throws -> DraftStore.PushDisposition {
         let epoch = try #require(try await row(fixture, draftId).instanceEpoch)
         return try await DraftStore.shared.pushDraftToServer(
-            draftId: draftId, expectedInstanceEpoch: epoch, provider: mock,
+            draftId: draftId, accountId: fixture.accountId, expectedInstanceEpoch: epoch, provider: mock,
             runtimeKind: fixture.kind.runtimeKind, draftsFolderPath: Self.draftsPath)
     }
 

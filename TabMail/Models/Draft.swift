@@ -21,7 +21,8 @@ struct Draft: Codable, FetchableRecord, PersistableRecord, Sendable {
     static let databaseTableName = "draft"
 
     let id: String              // draftKey
-    let accountId: String
+    /// The account the draft is saved in: the From of its last save (`DraftStore.applySave`).
+    var accountId: String
     var toJSON: String          // JSON array of recipient emails
     var ccJSON: String
     var bccJSON: String

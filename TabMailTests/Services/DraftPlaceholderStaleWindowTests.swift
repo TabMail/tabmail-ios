@@ -61,11 +61,11 @@ struct DraftPlaceholderStaleWindowTests {
     /// Lands the queued save the way the drain does: the push its `.saveDraft`
     /// arm makes, answered by Gmail with the draft resource and no message id,
     /// then the op's retirement.
-    private func landSave(draftId: String, instanceEpoch: String, pool: DatabasePool) async throws {
+    private func landSave(draftId: String, accountId: String, instanceEpoch: String, pool: DatabasePool) async throws {
         let provider = MockEmailProvider(
             saveDraftResult: .created(.gmail(resourceId: Self.resourceId, containedMessageId: nil)))
         let disposition = try await DraftStore.shared.pushDraftToServer(
-            draftId: draftId, expectedInstanceEpoch: instanceEpoch, provider: provider,
+            draftId: draftId, accountId: accountId, expectedInstanceEpoch: instanceEpoch, provider: provider,
             runtimeKind: .gmail, draftsFolderPath: Self.draftsPath)
         #expect(disposition == .completed, "precondition: the save reached the server")
         try await pool.write { db in _ = try PendingOperation.deleteAll(db) }
@@ -118,7 +118,7 @@ struct DraftPlaceholderStaleWindowTests {
 
         // That save landed with no message id: the draft has its server id, its
         // op is gone and the placeholder row stays.
-        try await landSave(draftId: draftId, instanceEpoch: instanceEpoch, pool: pool)
+        try await landSave(draftId: draftId, accountId: accountId, instanceEpoch: instanceEpoch, pool: pool)
 
         // The user edits the draft an hour ago, through the compose save.
         draft.body = "Draft body, edited"
@@ -127,7 +127,7 @@ struct DraftPlaceholderStaleWindowTests {
         try await pool.write { db in _ = try DraftStore.applySave(secondVersion, db: db) }
         #expect(await AccountManager.shared.queueDraftSave(draftId: draftId, accountId: accountId) == .queued)
         if !keepLatestSaveQueued {
-            try await landSave(draftId: draftId, instanceEpoch: instanceEpoch, pool: pool)
+            try await landSave(draftId: draftId, accountId: accountId, instanceEpoch: instanceEpoch, pool: pool)
         }
 
         let placeholderMessageId = PendingOperation.draftPlaceholderMessageId(
@@ -213,7 +213,7 @@ struct DraftPlaceholderStaleWindowTests {
                 """)
 
             // The save lands with no message id.
-            try await landSave(draftId: scene.draftId, instanceEpoch: scene.instanceEpoch, pool: scene.pool)
+            try await landSave(draftId: scene.draftId, accountId: scene.folder.accountId, instanceEpoch: scene.instanceEpoch, pool: scene.pool)
             try await syncDrafts(scene)
             #expect(try await placeholderCount(scene) == 0, "once the save has landed, the next sync removes the placeholder")
         }

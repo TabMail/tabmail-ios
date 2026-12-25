@@ -37,8 +37,8 @@ enum ComposeDraftSave {
     enum Outcome: Equatable {
         /// The save committed and this snapshot was adopted. `previousPushStatus` is the row's
         /// server push status before it (nil for a first save). `accountId` is the account the row
-        /// is saved under, which its push is queued to: a row already written keeps its own
-        /// (`ComposeDraftGuards.draftToSave`), whichever From is picked now (ios#1890).
+        /// is saved under, which its push is queued to: the From picked now, to which the save moved
+        /// a row already written (`DraftStore.admitSave`, ios#2134).
         case committed(previousPushStatus: String?, accountId: String)
         /// The row read threw: nothing was written.
         case readFailed

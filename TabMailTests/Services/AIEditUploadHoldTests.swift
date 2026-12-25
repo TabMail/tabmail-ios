@@ -460,9 +460,8 @@ struct AIEditUploadHoldTests {
         return inserted
     }
 
-    /// Every state of the row until the send is finished off, and a row under another account than the
-    /// queued upload's. Send refuses to queue a saved draft from another account today
-    /// (`OutboxAdmissionError.draftOwnerMismatch`), so nothing writes that last one yet.
+    /// Every state of the row until the send is finished off, and a draft sent from another account
+    /// than the queued upload's: Send's save moved it there (ios#2134).
     enum InOutbox: String, CaseIterable, Sendable { case queued, sending, sentNotFinalized, otherFrom }
 
     @Test("A sent draft never reaches the server's Drafts, also when the app ended before it went out",
@@ -476,10 +475,11 @@ struct AIEditUploadHoldTests {
         await aiEdit(draftId, body: "Edited by the AI")
         await settle()
         if state == .otherFrom {
-            // The send's own account check needs the draft under that account.
-            try await f.pool.write { db in
-                try db.execute(sql: "UPDATE draft SET accountId = ? WHERE id = ?", arguments: [otherAccount, draftId])
-            }
+            var moved = try #require(try await f.pool.read { db in try Draft.fetchOne(db, key: draftId) })
+            let epoch = try #require(moved.instanceEpoch)
+            moved.accountId = otherAccount
+            moved.updatedAt += 1
+            #expect(try await DraftStore.shared.saveAsync(moved, epoch: epoch, expectedPredecessor: epoch) == .applied)
         }
         let entry = try await entry(f, draftId)
         let row = try await send(
@@ -493,10 +493,10 @@ struct AIEditUploadHoldTests {
         await settle()
         try await expectWaiting(f, draftId, body: "Edited by the AI")
 
-        try await expectListed(f, entry)
+        // The move took the first account's entry with it; the other account has no Drafts folder.
+        try await expectListed(f, entry, state != .otherFrom)
         try await completeSend(f, row)
-        // The entry is the first account's; nothing moves it with the draft yet (above).
-        try await expectListed(f, entry, state == .otherFrom)
+        try await expectListed(f, entry, false)
         await settle()
         #expect(try await queued(f, draftId).isEmpty)
         #expect(uploads(f) == 0)

@@ -536,7 +536,7 @@ struct PlaceholderActionAdmissionTests {
         await AccountManager.shared.registerProviderForTesting(accountId: f.accountId, provider: mock)
 
         let result = try await DraftStore.shared.pushDraftToServer(
-            draftId: saved.draftId, expectedInstanceEpoch: "E1", provider: mock,
+            draftId: saved.draftId, accountId: f.accountId, expectedInstanceEpoch: "E1", provider: mock,
             runtimeKind: kind.runtimeKind, draftsFolderPath: Self.draftsPath)
         #expect(result == .completed)
 
@@ -593,7 +593,7 @@ struct PlaceholderActionAdmissionTests {
         await AccountManager.shared.registerProviderForTesting(accountId: f.accountId, provider: mock)
 
         let result = try await DraftStore.shared.pushDraftToServer(
-            draftId: saved.draftId, expectedInstanceEpoch: "E1", provider: mock,
+            draftId: saved.draftId, accountId: f.accountId, expectedInstanceEpoch: "E1", provider: mock,
             runtimeKind: .gmail, draftsFolderPath: Self.draftsPath)
         #expect(result == .completed)
         let draft = try await f.pool.read { db in try Draft.fetchOne(db, key: saved.draftId) }
@@ -654,7 +654,7 @@ struct PlaceholderActionAdmissionTests {
         let mock = MockEmailProvider(saveDraftResult: .created(.outlook(graphId: realId)))
         await AccountManager.shared.registerProviderForTesting(accountId: f.accountId, provider: mock)
         let result = try await DraftStore.shared.pushDraftToServer(
-            draftId: saved.draftId, expectedInstanceEpoch: "E2", provider: mock,
+            draftId: saved.draftId, accountId: f.accountId, expectedInstanceEpoch: "E2", provider: mock,
             runtimeKind: .outlook, draftsFolderPath: Self.draftsPath)
         #expect(result == .completed)
 
@@ -706,7 +706,7 @@ struct PlaceholderActionAdmissionTests {
         }
         await #expect(throws: (any Error).self) {
             _ = try await DraftStore.shared.pushDraftToServer(
-                draftId: saved.draftId, expectedInstanceEpoch: "E1", provider: mock,
+                draftId: saved.draftId, accountId: f.accountId, expectedInstanceEpoch: "E1", provider: mock,
                 runtimeKind: .outlook, draftsFolderPath: Self.draftsPath)
         }
 
@@ -723,7 +723,7 @@ struct PlaceholderActionAdmissionTests {
 
         try await f.pool.write { db in try db.execute(sql: "DROP TRIGGER refuse_rekey") }
         let retry = try await DraftStore.shared.pushDraftToServer(
-            draftId: saved.draftId, expectedInstanceEpoch: "E1", provider: mock,
+            draftId: saved.draftId, accountId: f.accountId, expectedInstanceEpoch: "E1", provider: mock,
             runtimeKind: .outlook, draftsFolderPath: Self.draftsPath)
         #expect(retry == .completed)
         let realHeaderId = MessageIdentity.headerId(
@@ -828,7 +828,7 @@ struct PlaceholderActionAdmissionTests {
         let saved = try seedUnsavedDraft(f)
 
         let result = try await DraftStore.shared.pushDraftToServer(
-            draftId: saved.draftId, expectedInstanceEpoch: "E1", provider: demo,
+            draftId: saved.draftId, accountId: f.accountId, expectedInstanceEpoch: "E1", provider: demo,
             runtimeKind: .demo, draftsFolderPath: Self.draftsPath)
         #expect(result == .completed)
         let (draft, placeholderLeft) = try await f.pool.read { db in

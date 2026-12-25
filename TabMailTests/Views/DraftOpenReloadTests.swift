@@ -725,7 +725,7 @@ struct DraftOpenReloadTests {
             await provider.setDraftCopy(.failure(URLError(.badServerResponse)))
 
             let outcome = try await DraftStore.shared.pushDraftToServer(
-                draftId: draft.id, expectedInstanceEpoch: "E1", provider: provider,
+                draftId: draft.id, accountId: draft.accountId, expectedInstanceEpoch: "E1", provider: provider,
                 runtimeKind: .outlook, draftsFolderPath: "Drafts")
 
             #expect(outcome == .completed)
@@ -884,7 +884,7 @@ struct DraftOpenReloadTests {
             let provider = ExchangeProvider(
                 userEmail: "owner@example.com", accessToken: { _ in "token" }, session: http.session)
             #expect(try await DraftStore.shared.pushDraftToServer(
-                draftId: draft.id, expectedInstanceEpoch: "E1", provider: provider,
+                draftId: draft.id, accountId: draft.accountId, expectedInstanceEpoch: "E1", provider: provider,
                 runtimeKind: .outlook, draftsFolderPath: "Drafts") == .completed)
             #expect(model.bodyType.withLock { $0 } == "text", "a draft uploads as the text the user typed")
 
@@ -948,7 +948,7 @@ struct DraftOpenReloadTests {
             let provider = GmailProvider(
                 userEmail: "owner@example.com", accessToken: { _ in "token" }, session: http.session)
             #expect(try await DraftStore.shared.pushDraftToServer(
-                draftId: draft.id, expectedInstanceEpoch: "E1", provider: provider,
+                draftId: draft.id, accountId: draft.accountId, expectedInstanceEpoch: "E1", provider: provider,
                 runtimeKind: .gmail, draftsFolderPath: "DRAFT") == .completed)
 
             try await withRegisteredProvider(provider) {
@@ -1089,7 +1089,7 @@ struct DraftOpenReloadTests {
             let provider = ExchangeProvider(
                 userEmail: "owner@example.com", accessToken: { _ in "token" }, session: http.session)
             let outcome = try await DraftStore.shared.pushDraftToServer(
-                draftId: draft.id, expectedInstanceEpoch: "E1", provider: provider,
+                draftId: draft.id, accountId: draft.accountId, expectedInstanceEpoch: "E1", provider: provider,
                 runtimeKind: .outlook, draftsFolderPath: "Drafts")
             #expect(outcome == .completed, "fixture: the edit uploaded")
             #expect(model.body.withLock { $0 } == "phone edit", "fixture: the PATCH reached the fake server")
@@ -1158,7 +1158,7 @@ struct DraftOpenReloadTests {
                     try DraftStore.applySave(edited, db: db)
                 }
                 #expect(try await DraftStore.shared.pushDraftToServer(
-                    draftId: row.id, expectedInstanceEpoch: "E1", provider: provider,
+                    draftId: row.id, accountId: row.accountId, expectedInstanceEpoch: "E1", provider: provider,
                     runtimeKind: .outlook, draftsFolderPath: "Drafts") == .completed)
                 #expect(model.body.withLock { $0 } == "user edits the body only", "precondition: the save uploaded")
                 #expect(model.attachments.withLock { $0.map(\.id) } == ["f1", "f2"],
@@ -1199,7 +1199,7 @@ struct DraftOpenReloadTests {
                     try DraftStore.applySave(edited, db: db)
                 }
                 let outcome = try? await DraftStore.shared.pushDraftToServer(
-                    draftId: row.id, expectedInstanceEpoch: "E1", provider: provider,
+                    draftId: row.id, accountId: row.accountId, expectedInstanceEpoch: "E1", provider: provider,
                     runtimeKind: .outlook, draftsFolderPath: "Drafts")
                 #expect(outcome != .completed, "a save acted on an incomplete attachment list")
                 #expect(!http.recordedCalls().contains { $0.method == "DELETE" }, "a save deleted from an incomplete list")
@@ -1270,7 +1270,7 @@ struct DraftOpenReloadTests {
             let provider = ExchangeProvider(
                 userEmail: "owner@example.com", accessToken: { _ in "token" }, session: http.session)
             #expect(try await DraftStore.shared.pushDraftToServer(
-                draftId: draft.id, expectedInstanceEpoch: "E1", provider: provider,
+                draftId: draft.id, accountId: draft.accountId, expectedInstanceEpoch: "E1", provider: provider,
                 runtimeKind: .outlook, draftsFolderPath: "Drafts") == .completed)
             #expect(model.body.withLock { $0 } == typed, "precondition: the upload carried the exact text")
             try await withRegisteredProvider(provider) {
@@ -1322,7 +1322,7 @@ struct DraftOpenReloadTests {
                     try DraftStore.applySave(edited, db: db)
                 }
                 #expect(try await DraftStore.shared.pushDraftToServer(
-                    draftId: row.id, expectedInstanceEpoch: try #require(row.instanceEpoch), provider: provider,
+                    draftId: row.id, accountId: row.accountId, expectedInstanceEpoch: try #require(row.instanceEpoch), provider: provider,
                     runtimeKind: .outlook, draftsFolderPath: "Drafts") == .completed)
                 let patch = try #require(http.recordedCalls().first { $0.method == "PATCH" }?.body)
                 let payload = try #require(try JSONSerialization.jsonObject(with: patch) as? [String: Any])
@@ -1365,11 +1365,11 @@ struct DraftOpenReloadTests {
             let provider = ExchangeProvider(
                 userEmail: "owner@example.com", accessToken: { _ in "token" }, session: http.session)
             let first = try await DraftStore.shared.pushDraftToServer(
-                draftId: draft.id, expectedInstanceEpoch: "E1", provider: provider,
+                draftId: draft.id, accountId: draft.accountId, expectedInstanceEpoch: "E1", provider: provider,
                 runtimeKind: .outlook, draftsFolderPath: "Drafts")
             #expect(first == .notApplied, "fixture: the newer save won the completion CAS")
             let second = try await DraftStore.shared.pushDraftToServer(
-                draftId: draft.id, expectedInstanceEpoch: "E1", provider: provider,
+                draftId: draft.id, accountId: draft.accountId, expectedInstanceEpoch: "E1", provider: provider,
                 runtimeKind: .outlook, draftsFolderPath: "Drafts")
             #expect(second == .completed)
             #expect(model.body.withLock { $0 } == "second edit", "the newer save never reached the server")
@@ -1437,7 +1437,7 @@ struct DraftOpenReloadTests {
                 #expect(saved == .applied)
                 let epoch = try #require(row.instanceEpoch)
                 #expect(try await DraftStore.shared.pushDraftToServer(
-                    draftId: row.id, expectedInstanceEpoch: epoch, provider: provider,
+                    draftId: row.id, accountId: row.accountId, expectedInstanceEpoch: epoch, provider: provider,
                     runtimeKind: .gmail, draftsFolderPath: "DRAFT") == .completed)
                 let put = try #require(http.recordedCalls().first { $0.method == "PUT" })
                 let putBody = try #require(put.body)
@@ -1630,7 +1630,7 @@ struct DraftOpenReloadTests {
                 return draft
             }
             let provider = DemoProvider(accountId: Self.accountId)
-            let outcome = try await DraftStore.shared.pushDraftToServer(draftId: draft.id, expectedInstanceEpoch: "E1",
+            let outcome = try await DraftStore.shared.pushDraftToServer(draftId: draft.id, accountId: draft.accountId, expectedInstanceEpoch: "E1",
                 provider: provider, runtimeKind: .demo, draftsFolderPath: "Drafts")
             #expect(outcome == .completed, "fixture: the demo draft's first save succeeded")
             try await pool.write { db in
@@ -1639,7 +1639,7 @@ struct DraftOpenReloadTests {
                 row.serverPushStatus = "dirty"
                 try row.update(db)
             }
-            let second = try await DraftStore.shared.pushDraftToServer(draftId: draft.id, expectedInstanceEpoch: "E1",
+            let second = try await DraftStore.shared.pushDraftToServer(draftId: draft.id, accountId: draft.accountId, expectedInstanceEpoch: "E1",
                 provider: provider, runtimeKind: .demo, draftsFolderPath: "Drafts")
             #expect(second == .completed, "a demo draft's second save must complete")
             let before = try #require(try await pool.read { try Draft.fetchOne($0, key: draft.id) })
@@ -1739,7 +1739,7 @@ struct DraftOpenReloadTests {
                 userEmail: "owner@example.com", accessToken: { _ in "token" }, session: http.session)
 
             #expect(try await DraftStore.shared.pushDraftToServer(
-                draftId: draft.id, expectedInstanceEpoch: "E1", provider: provider,
+                draftId: draft.id, accountId: draft.accountId, expectedInstanceEpoch: "E1", provider: provider,
                 runtimeKind: .outlook, draftsFolderPath: "Drafts") == .completed)
 
             #expect(model.attachments.withLock { $0.map(\.id) } == ["f1", "e1", "r1", "u1"],

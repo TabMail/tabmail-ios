@@ -275,7 +275,7 @@ struct DraftCopyIntegrityTests {
         http.register(path: "/drafts", method: "POST", response: .json(raw: includeContainedMessageId ? #"{"id":"r1","message":{"id":"m-old"}}"# : #"{"id":"r1"}"#))
         let provider = GmailProvider(userEmail: "owner@example.com", accessToken: { _ in "token" }, session: http.session)
         let saved = try await DraftStore.shared.pushDraftToServer(
-            draftId: draftId, expectedInstanceEpoch: "tabmail-E1", provider: provider,
+            draftId: draftId, accountId: Self.accountId, expectedInstanceEpoch: "tabmail-E1", provider: provider,
             runtimeKind: .gmail, draftsFolderPath: "DRAFT")
         try #require(saved == .completed, "precondition: the upload made a clean Gmail draft")
         let upload = try #require(http.recordedCalls().last { $0.method == "POST" && $0.url.hasSuffix("/drafts") })
@@ -415,7 +415,7 @@ struct DraftCopyIntegrityTests {
                 return parent.id
             }
             let saved = try await DraftStore.shared.pushDraftToServer(
-                draftId: draftId, expectedInstanceEpoch: "cross-account-E1",
+                draftId: draftId, accountId: Self.accountId, expectedInstanceEpoch: "cross-account-E1",
                 provider: MockEmailProvider(saveDraftResult: .created(.gmail(resourceId: "r1", containedMessageId: "m-old"))),
                 runtimeKind: .gmail, draftsFolderPath: "DRAFT")
             try #require(saved == .completed, "precondition: the push made a clean Gmail draft")

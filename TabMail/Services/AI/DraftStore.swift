@@ -100,8 +100,64 @@ actor DraftStore {
             try db.execute(
                 sql: "UPDATE draft SET instanceEpoch = ? WHERE id = ?",
                 arguments: [newEpoch, draft.id])
+            if draft.accountId != observed.accountId {
+                try moveBetweenDrafts(from: observed, to: draft.accountId, db: db)
+            }
         }
         return result
+    }
+
+    /// The rest of a save under another account than the row's, a changed From (ios#2134), in the
+    /// save's own write: the draft leaves the first account's Drafts, its copy on that server
+    /// included, and enters the new account's. `left` is the row as it was before the save.
+    ///
+    /// The server copy is removed only at an address proved to be this draft's
+    /// (`AccountManager.provedServerDraftAddress`); one that can't be proved stays as an ordinary
+    /// draft. A new account without a Drafts folder gets no entry and no upload; Save says so when it
+    /// queues its own (`AccountManager.queueDraftSave`).
+    private static func moveBetweenDrafts(from left: Draft, to accountId: String, db: Database) throws {
+        let draftsPath = try AccountManager.draftsFolderPath(db: db, accountId: left.accountId)
+        if let draftsPath {
+            try removeDraftsEntry(PendingOperation.draftPlaceholderHeaderPK(
+                accountId: left.accountId, draftsFolderPath: draftsPath,
+                draftId: left.id, instanceEpoch: left.instanceEpoch), db: db)
+        }
+        if let copyPath = left.serverDraftFolderPath ?? draftsPath,
+           let copy = try AccountManager.provedServerDraftAddress(
+               for: left, accountId: left.accountId, folderPath: copyPath, db: db) {
+            try removeDraftsEntry("\(left.accountId):\(copyPath):\(copy.encodedId)", db: db)
+            try AccountManager.admitServerDraftRemoval(
+                db: db, address: copy, accountId: left.accountId, folderPath: copyPath,
+                draftId: left.id, instanceEpoch: left.instanceEpoch)
+        }
+        let admission: AccountManager.DraftsAdmission?
+        do {
+            admission = try AccountManager.admitDraftToDrafts(db: db, draftId: left.id, accountId: accountId)
+        } catch is AccountManager.NoDraftsFolder {
+            admission = nil
+        }
+        db.afterNextTransaction { _ in
+            Task {
+                if let admission {
+                    await AccountManager.shared.finishDraftsAdmission(admission)
+                } else {
+                    NotificationCenter.default.post(name: .inboxDataDidChange, object: nil)
+                    await AccountManager.shared.drainPendingQueue()
+                }
+            }
+        }
+    }
+
+    /// Remove one entry of the Drafts list with its body, inside the caller's write, and its search
+    /// copy once that has committed: search is a database of its own, and a sync clears it only for
+    /// entries it removes itself.
+    private static func removeDraftsEntry(_ headerId: String, db: Database) throws {
+        guard try MessageHeader.deleteOne(db, key: headerId) else { return }
+        let contentKey = ContentKey(rawValue: headerId)
+        _ = try MessageBody.deleteOne(db, key: contentKey)
+        db.afterNextTransaction { _ in
+            Task { await MessageContentStore.releaseUnowned([contentKey], stores: [.searchIndex]) }
+        }
     }
 
     @discardableResult
@@ -194,6 +250,18 @@ actor DraftStore {
             || current.serverPushStatus == "unconfirmed" {
             merged.serverPushStatus = "dirty"
         }
+        // The draft follows the From it is saved with (ios#2134). Its address on the first account's
+        // server names nothing on the new one, and on IMAP could name another draft there.
+        if draft.accountId != current.accountId {
+            merged.accountId = draft.accountId
+            merged.serverDraftId = nil
+            merged.serverDraftMessageId = nil
+            merged.serverDraftUidValidity = nil
+            merged.serverDraftFolderPath = nil
+            merged.rfc822MessageId = nil
+            merged.serverCopyNamesParent = false
+            merged.serverPushStatus = "dirty"
+        }
         try merged.update(db)
         return .applied
     }
@@ -269,17 +337,9 @@ actor DraftStore {
         // sent or discarded before its upload has only this one, and no sync is sure to remove it:
         // a partial IMAP listing judges no entry without a UID (ADR-IOS-126).
         if let folderPath = try AccountManager.draftsFolderPath(db: db, accountId: current.accountId) {
-            let entry = PendingOperation.draftPlaceholderHeaderPK(
+            try removeDraftsEntry(PendingOperation.draftPlaceholderHeaderPK(
                 accountId: current.accountId, draftsFolderPath: folderPath,
-                draftId: current.id, instanceEpoch: current.instanceEpoch)
-            if try MessageHeader.deleteOne(db, key: entry) {
-                let contentKey = ContentKey(rawValue: entry)
-                _ = try MessageBody.deleteOne(db, key: contentKey)
-                // Search is a database of its own, and a sync clears it only for entries it removes itself.
-                db.afterNextTransaction { _ in
-                    Task { await MessageContentStore.releaseUnowned([contentKey], stores: [.searchIndex]) }
-                }
-            }
+                draftId: current.id, instanceEpoch: current.instanceEpoch), db: db)
         }
         let sessionIds = ["compose:\(id)", "demo:compose:\(id)"]
         _ = try ChatTurn.filter(sessionIds.contains(Column("sessionId"))).deleteAll(db)
@@ -480,7 +540,14 @@ actor DraftStore {
         draftsFolderPath: String,
         db: Database
     ) throws -> PushCompletion {
-        guard var draft = try Draft.fetchOne(db, key: context.draftId),
+        let current = try Draft.fetchOne(db, key: context.draftId)
+        if let current, current.accountId != context.accountId, case .created(let address) = outcome {
+            // The draft moved to another account while this upload ran (`moveBetweenDrafts`): the
+            // copy it just made is no row's, so it goes too.
+            try removeCopyLeftBehind(
+                address, context: context, draftsFolderPath: draftsFolderPath, db: db)
+        }
+        guard var draft = current,
               draft.accountId == context.accountId,
               draft.instanceEpoch == context.instanceEpoch,
               draft.pushAttemptVersion == context.postAPushAttemptVersion,
@@ -601,6 +668,25 @@ actor DraftStore {
                     newMessageId: realMessageId,
                     observedUidValidity: addressEpoch))
         }
+    }
+
+    /// Queue the removal of the copy an upload made for a draft that has moved to another account.
+    private static func removeCopyLeftBehind(
+        _ created: DraftCreatedAddress, context: StageAContext, draftsFolderPath: String, db: Database
+    ) throws {
+        let identity: DraftDeleteIdentity = switch created {
+        case .imap(let folder, let uidValidity, let uid): .imap(folder: folder, uidValidity: uidValidity, uid: uid)
+        case .gmail(let resourceId, let messageId):
+            messageId.map { .gmailContainedMessage(messageId: $0) } ?? .gmail(resourceId: resourceId)
+        case .outlook(let graphId): .outlook(graphId: graphId)
+        case .demo(let localId): .demo(localId: localId)
+        }
+        guard let address = try? AccountManager.validatedDraftAddress(
+            identity, accountId: context.accountId, folderPath: draftsFolderPath, db: db) else { return }
+        try AccountManager.admitServerDraftRemoval(
+            db: db, address: address, accountId: context.accountId, folderPath: draftsFolderPath,
+            draftId: context.draftId, instanceEpoch: context.instanceEpoch)
+        db.afterNextTransaction { _ in Task { await AccountManager.shared.drainPendingQueue() } }
     }
 
     /// 🚨 A THROWN PROVIDER SAVE IS AN **UNKNOWN**, AND UNKNOWN IS RETRYABLE.
@@ -724,8 +810,13 @@ actor DraftStore {
     /// PORT — exact pre-A initialDraft/payload + StageAContext shape. Stage A
     /// revalidates generation/version/status before provider I/O; Stage B applies
     /// only the exact post-A version/status/generation/fresh-RFC completion.
+    ///
+    /// `accountId` is the account the upload was queued for, whose server `provider` is. A draft that
+    /// has moved to another account since (`moveBetweenDrafts`) has its own upload queued there, so
+    /// this one ends without a request.
     func pushDraftToServer(
         draftId: String,
+        accountId: String,
         expectedInstanceEpoch: String,
         provider: any EmailProvider,
         runtimeKind: DraftRuntimeIdentityKind,
@@ -865,8 +956,10 @@ actor DraftStore {
         }
 
         // The remaining cases ARE exit 3: `"pushed"` (this producer's work is
-        // already done), or a status a newer authored edit has since moved on from.
-        guard initialDraft.serverPushStatus == nil
+        // already done), a status a newer authored edit has since moved on from, or
+        // a draft that is another account's now.
+        guard initialDraft.accountId == accountId,
+              initialDraft.serverPushStatus == nil
                 || initialDraft.serverPushStatus == "dirty" else {
             return .notApplied
         }

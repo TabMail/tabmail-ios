@@ -404,6 +404,10 @@ struct UndoSendReturnsToDraftsTests {
         edited.body = "Words, edited."
         #expect(Self.close(current: edited, loadedIsUnsaved: false) == .promptSave)
         #expect(Self.close(current: edited, loadedIsUnsaved: true) == .promptSave)
+        // Another account picked in From is a change too: the save moves the draft there (ios#2134).
+        var fromPicked = Self.loadedFields
+        fromPicked.fromAccountId = "picked"
+        #expect(Self.close(current: fromPicked, loadedIsUnsaved: false) == .promptSave)
         #expect(Self.close(current: Self.loadedFields, loadedIsUnsaved: false, hasUnsettledWork: true) == .promptSave)
         #expect(Self.close(current: Self.loadedFields, loadedIsUnsaved: true, readState: .error) == .promptDiscardEdits)
         #expect(Self.close(current: Self.loadedFields, loadedIsUnsaved: false, readState: .error) == .dismiss)
@@ -454,6 +458,7 @@ struct UndoSendReturnsToDraftsTests {
         let recordBody = source[record.upperBound...].prefix(200)
         #expect(recordBody.contains("loadedBaseline = currentBaseline()"),
                 "snapshotInitialState() must record the loaded fields")
+        #expect(source.contains("fromAccountId: selectedAccount?.id"), "the fields must hold the account picked in From")
     }
 
     // MARK: - The decision Close reads, after the real Undo

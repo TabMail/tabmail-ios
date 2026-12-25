@@ -3142,9 +3142,10 @@ by `ChatSwipeTests.bubbleSwipeWiring` and `ChatReplyFieldTests.recipientsWiring`
      that account removed the card says so and its From asks, also with one account left; Send and Save
      refuse until the user picks. The card shows no AI Suggestion, not even the one the chat handed it: that
      text is signed as the removed account. A new email with no account given still opens on the first.
-   - *The draft.* A draft is pushed to the account its row is saved under (`ComposeDraftSave.Outcome.committed`
-     names it), so a From change after the first save keeps the saved draft's account, as compose does.
-     Reopening it shows the account it was saved under.
+   - *The draft (amended 2026-12-24, ios#2134).* A draft follows From: a save after a From change moves it to
+     the picked account's Drafts, here as in compose (ADR-IOS-126 decision 6). A pick alone counts as a change
+     (`ChatNewDraft.Content.fromAccountId`), so leaving the chat saves it. Its push goes to the account the row is
+     saved under (`ComposeDraftSave.Outcome.committed` names it), and reopening it shows that account.
    - *Left as they are (each recovers by reopening, and nothing is lost):*
      - an account removed or added while a chat stays open is not re-read: a card bound to a removed
        account fails as it opens, and an account added after a new email's chat opened is refused at Send
