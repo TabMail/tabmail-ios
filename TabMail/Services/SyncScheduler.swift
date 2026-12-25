@@ -913,9 +913,10 @@ final class SyncScheduler {
             for account in accounts {
                 // A refused password never turns IDLE on (#1349): IDLE would sign
                 // in with it again. The password update starts the account's IDLE
-                // (`AccountManager.liveProviderConnected`).
+                // (`AccountManager.liveProviderConnected`), and so does the next
+                // accepted sign-in (`AccountManager.recordSignInOutcome`).
                 if await manager.authFailedAccounts.contains(account.id) { continue }
-                await startIdle(for: account)
+                await startIdle(for: account.id)
             }
             if !accounts.isEmpty {
                 BackgroundSyncLogger.logDebug("[SyncScheduler:IDLE] Started IDLE for \(accounts.count) IMAP account(s)")
@@ -927,7 +928,9 @@ final class SyncScheduler {
     /// calls this wherever a connected mail provider becomes the account's live
     /// one (`connectAccount`, the IMAP and iCloud adds, a password update), and
     /// after a `connectAccount` that failed for now (IDLE's launch retry then
-    /// brings it up).
+    /// brings it up). `AccountManager.recordSignInOutcome` calls it too, when an
+    /// accepted sign-in ends an account's "sign in again" warning: the refusal
+    /// stopped that account's IDLE.
     /// While foreground polling is on (the
     /// poll timer is set, from `startForegroundPolling` until `stopPolling`), an
     /// IMAP account's provider starts IDLE now. So a provider that connects after
@@ -940,9 +943,9 @@ final class SyncScheduler {
     /// the hand-off, before any await: a connect made while polling was off is
     /// left to the next start's `startImapIdle`, even if that start lands while
     /// this hand-off is still finding the provider (else both would start it).
-    func accountConnected(_ account: Account) async {
+    func accountConnected(_ accountId: String) async {
         guard timer != nil else { return }
-        await startIdle(for: account)
+        await startIdle(for: accountId)
     }
 
     /// Starts IDLE on the account's provider when it is an IMAP one, only while
@@ -959,13 +962,13 @@ final class SyncScheduler {
     /// made on the main actor at the same priority).
     /// `stopIdle` clears `idleEnabled`, so a launch still connecting is refused
     /// at its claim (`IMAPProvider.claimIdleServerSlot`).
-    private func startIdle(for account: Account) async {
-        guard let provider = await manager.provider(for: account) as? IMAPProvider else { return }
+    private func startIdle(for accountId: String) async {
+        guard let provider = await manager.provider(accountId: accountId) as? IMAPProvider else { return }
         #if DEBUG
         if let idleProviderFoundHook { await idleProviderFoundHook() }
         #endif
         guard timer != nil else { return }
-        guard !testTakes("IDLE \(account.id)") else { return }
+        guard !testTakes("IDLE \(accountId)") else { return }
         // Sync trigger: an IDLE event's read gives an account another pass
         // holds a follow-up flag, never a wait. Siblings: silent push, the
         // open-app push, pull to refresh, the poll, a return (the sync

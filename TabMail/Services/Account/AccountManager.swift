@@ -1600,6 +1600,10 @@ actor AccountManager {
         case .accepted:
             guard authFailedAccounts.contains(accountId) else { return }
             authFailedAccounts.remove(accountId)
+            // The refusal stopped the account's IDLE, or a return to the app skipped
+            // it; while the app is open it starts again now. Not awaited, as in
+            // `liveProviderConnected`. An account whose removal took its provider gets none.
+            Task { @MainActor in await SyncScheduler.shared.accountConnected(accountId) }
         }
     }
 
@@ -1693,7 +1697,7 @@ actor AccountManager {
     /// Both body queues look once for the same reason (#1174): a queue that looked before the account had
     /// its provider passed over the account's emails, and nothing else makes it look again.
     func liveProviderConnected(_ account: Account) {
-        Task { @MainActor in await SyncScheduler.shared.accountConnected(account) }
+        Task { @MainActor in await SyncScheduler.shared.accountConnected(account.id) }
         Task {
             await ActiveBodyQueue.shared.accountConnected()
             await BackfillBodyQueue.shared.accountConnected()
@@ -1840,8 +1844,8 @@ actor AccountManager {
             // hands nothing off:
             // `authFailedAccounts` holds both the typed refusal above and an IMAP
             // password refusal, which the provider's sign-in reporter records before
-            // it throws. A server that wrongly refuses the sign-in at a cold launch
-            // gets IDLE at the next return.
+            // it throws. After a refusal the server made wrongly, the next accepted
+            // sign-in starts IDLE (`recordSignInOutcome`).
             if !authFailedAccounts.contains(account.id), !isRuntimeRemoved(account.id) {
                 liveProviderConnected(account)
             }

@@ -3755,10 +3755,12 @@ actor IMAPProvider: EmailProvider, MessageExistenceProbe {
                 // every 10 s while the app is open, so IDLE stops here: `stopIdle`
                 // clears the wish, so nothing relaunches it. A password update
                 // makes a new provider live and hands it to the scheduler, which
-                // starts its IDLE; a return to the app skips the account while its
-                // sign-in stays refused (`SyncScheduler.startImapIdle`). A network
+                // starts its IDLE, and so does the next accepted sign-in
+                // (`AccountManager.recordSignInOutcome`); a return to the app skips
+                // the account while its sign-in stays refused
+                // (`SyncScheduler.startImapIdle`). A network
                 // error and a dropped stream keep the retry below too.
-                if DebugModeManager.isLoggingEnabled() { BackgroundSyncLogger.logDebug("[IMAP:IDLE] Sign-in refused — IDLE stops until the password is updated") }
+                if DebugModeManager.isLoggingEnabled() { BackgroundSyncLogger.logDebug("[IMAP:IDLE] Sign-in refused — IDLE stops until a sign-in is accepted") }
                 await self.stopIdle()
             } catch {
                 if let claimed {
