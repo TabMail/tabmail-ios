@@ -265,7 +265,7 @@ These tests read what each provider sent, or what the fake server ends up holdin
   on its occurrence again once (a same-name replacement and an inline logo included, the series' copies
   not doubled), after a lost answer too; a linked file or an item of its own is refused at the card and
   at the drain with nothing written, a series item is not; a file too large retires the operation with
-  its name and date and keeps its bytes; a file not read back keeps it queued, and the retry attaches
+  its date (not its name) and keeps its bytes; a file not read back keeps it queued, and the retry attaches
   it; one that never reads back is added on `putBackUnconfirmedAttempts` attempts at most, then retires
   the operation with it kept; an occurrence changed elsewhere is counted and still gets its files; a stale etag is read again,
   and `putBackConflictReads` refusals keep the operation queued; a deleted occurrence releases its
