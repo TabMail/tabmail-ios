@@ -76,6 +76,8 @@ struct CalendarAllDayInHoursTests {
         var duration: String? = nil
         /// CalDAV only: the first day of a weekly series this event is the second meeting of, moved to its dates.
         var movedInSeries: String? = nil
+        /// CalDAV only: the first day of a weekly series whose second meeting this event is, where the rule puts it.
+        var secondInSeries: String? = nil
 
         /// Whether a calendar that places dates in `zone` finds it from `from` to `to`.
         func isFound(from: Date, to: Date, datesIn zone: TimeZone) -> Bool {
@@ -88,7 +90,7 @@ struct CalendarAllDayInHoursTests {
     }
 
     /// The all-day events only CalDAV can hold that cover `day(0)`: one with no length, and ones stored with a length.
-    private static let calDAVOnly = ["length", "length-last", "moved", "point", "week"]
+    private static let calDAVOnly = ["length", "length-last", "moved", "point", "second", "week"]
 
     private static func stored(_ clock: Clock, _ service: Service) throws -> [Stored] {
         func off(_ title: String, _ first: Int, _ end: Int) throws -> Stored {
@@ -104,12 +106,17 @@ struct CalendarAllDayInHoursTests {
         // Google and Outlook keep no all-day event without a length.
         if service == .calDAV {
             all += [try off("point-before", -1, -1), try off("point", 0, 0), try off("point-after", 1, 1)]
-            func lasting(_ title: String, _ first: Int, _ days: Int, _ duration: String, movedInSeries: String? = nil) throws -> Stored {
-                Stored(title: title, dates: (try clock.text(first), try clock.text(first + days)), times: nil, duration: duration, movedInSeries: movedInSeries)
+            func lasting(
+                _ title: String, _ first: Int, _ days: Int, _ duration: String, movedInSeries: String? = nil, secondInSeries: String? = nil
+            ) throws -> Stored {
+                Stored(title: title, dates: (try clock.text(first), try clock.text(first + days)), times: nil, duration: duration,
+                       movedInSeries: movedInSeries, secondInSeries: secondInSeries)
             }
             all += [
                 try lasting("length-before", -3, 3, "P3D"), try lasting("length", -1, 3, "P3D"), try lasting("length-last", -2, 3, "P3D"),
                 try lasting("length-after", 1, 3, "P3D"), try lasting("week-before", -7, 7, "P1W"), try lasting("week", -6, 7, "P1W"),
+                try lasting("second", -1, 3, "P3D", secondInSeries: try clock.text(-8)),
+                try lasting("second-before", -3, 3, "P3D", secondInSeries: try clock.text(-10)),
                 try lasting("moved", -1, 3, "P3D", movedInSeries: try clock.text(-30)),
                 try lasting("moved-before", -3, 3, "P3D", movedInSeries: try clock.text(-30)),
             ]
@@ -196,7 +203,8 @@ struct CalendarAllDayInHoursTests {
                         lines += head + ["SUMMARY:Trip series", "DTSTART\(date(first))", "DURATION:P1D", "RRULE:FREQ=WEEKLY;COUNT=2", "END:VEVENT"]
                         place = ["RECURRENCE-ID\(date(firstDay.adding(days: 7).description))"]
                     }
-                    lines += head + place + ["SUMMARY:Trip \(event.title)", "DTSTART\(start)", event.duration.map { "DURATION:\($0)" } ?? "DTEND\(end)"]
+                    let rule = event.secondInSeries == nil ? [] : ["RRULE:FREQ=WEEKLY;COUNT=2"]
+                    lines += head + place + rule + ["SUMMARY:Trip \(event.title)", "DTSTART\(event.secondInSeries.map(date) ?? start)", event.duration.map { "DURATION:\($0)" } ?? "DTEND\(end)"]
                     let ics = (lines + ["END:VEVENT", "END:VCALENDAR", ""]).joined(separator: "\r\n")
                     return """
                         <d:response><d:href>/cal/\(event.title).ics</d:href><d:propstat><d:prop><d:getetag>"1"</d:getetag>
@@ -272,7 +280,7 @@ struct CalendarAllDayInHoursTests {
                     arguments: ["from_date": .string(day), "to_date": .string(day), "timezone": .string(zone)])
                 #expect(Self.titles(read) == (["away", "early", "late", "off"] + (service == .calDAV ? Self.calDAVOnly : [])).sorted(), "\(read)")
                 guard service == .calDAV else { return }
-                for title in ["length", "moved"] {
+                for title in ["length", "moved", "second"] {
                     #expect(read.contains("All day, \(try clock.text(-1)) to \(try clock.text(1)): Trip \(title)"), "\(read)")
                 }
             }

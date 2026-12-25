@@ -21,7 +21,10 @@
   10:00" in Auckland did not get that day's day off back (#2200; Radicale 3.9.4 measured). CalDAV can hold one whose end
   is its start, found only at that one midnight, hence two days and not one.
 - A `to_date` without a time, or none, ends the range at the next midnight, not 24 hours on: on the day the clocks go
-  forward that took in the next day's all-day events (`resolveDateRange`).
+  forward that took in the next day's all-day events (`resolveDateRange`). The next midnight is that day's first moment
+  (`startOfDay`), not one day after 01:00, where a day begins when the clocks go forward at midnight (Santiago, Cairo).
+  `parseNaiveISO` reads such a day's date, and its missing 00:00, as 01:00: `FixedDateFormat` sets the formatter's
+  calendar. A `DateFormatter` without one, or set strict by hand, gives nil there.
 - `calendar_event_read` by `start_iso` compares an all-day event's own date in that same zone, not on the device.
 - The limit on the number of events (`maxResults`) counts the wider range, so opening by start asks for 2,500 too.
 - A repeating event whose occurrences the calendar could not work out (`occurrencesNotListed`) keeps its own first

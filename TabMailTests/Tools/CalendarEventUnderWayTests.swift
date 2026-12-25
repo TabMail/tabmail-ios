@@ -38,7 +38,7 @@ struct CalendarEventUnderWayTests {
 
         func at(_ offset: Int, _ hour: Int = 0) throws -> Date {
             let day = try #require(calendar.date(byAdding: .day, value: offset, to: today))
-            return try #require(calendar.date(byAdding: .hour, value: hour, to: day))
+            return try #require(calendar.date(bySettingHour: hour, minute: 0, second: 0, of: day))
         }
         func text(_ date: Date, _ format: String) -> String {
             let formatter = DateFormatter()

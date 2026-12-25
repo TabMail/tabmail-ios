@@ -1012,7 +1012,7 @@ struct CalendarToolHelpersDateRangeTests {
     }
 
     @Test("A day ends at the next midnight, also on the days the clocks change",
-          arguments: ["America/Los_Angeles", "America/St_Johns", "Pacific/Auckland"])
+          arguments: ["America/Los_Angeles", "America/St_Johns", "Pacific/Auckland", "America/Santiago", "Africa/Cairo"])
     func clockChangeDays(zone id: String) throws {
         let zone = try #require(TimeZone(identifier: id))
         var calendar = Calendar(identifier: .gregorian)
@@ -1022,12 +1022,14 @@ struct CalendarToolHelpersDateRangeTests {
         for _ in 0..<2 {
             change = try #require(zone.nextDaylightSavingTimeTransition(after: change))
             let midnight = calendar.startOfDay(for: change)
-            let next = try #require(calendar.date(byAdding: .day, value: 1, to: midnight))
+            // In Santiago and Cairo the clocks go forward at midnight: that day begins at 01:00, the next at 00:00.
+            let next = calendar.startOfDay(for: try #require(calendar.date(byAdding: .hour, value: 36, to: midnight)))
             let parts = calendar.dateComponents([.year, .month, .day], from: midnight)
             let day = String(format: "%04d-%02d-%02d", try #require(parts.year), try #require(parts.month), try #require(parts.day))
             let both = CalendarToolHelpers.resolveDateRange(["from_date": .string(day), "to_date": .string(day)], in: zone)
             let fromOnly = CalendarToolHelpers.resolveDateRange(["from_date": .string(day)], in: zone)
             #expect(both.0 == midnight)
+            #expect(EKEventStoreHelper.parseNaiveISO("\(day)T00:00:00", timeZone: zone) == midnight)
             #expect(both.1 == next)
             #expect(fromOnly.1 == next)
             lengths.insert(next.timeIntervalSince(midnight) / 3600)
