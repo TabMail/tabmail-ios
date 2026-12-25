@@ -49,6 +49,8 @@ dropped silently, and the card did not list the days.
   `first`) by both the reader and `sameRule`. Pinned by `OutlookRuleRoundTripTests` (every pattern, range and
   first day: read, accepted, encoded back the same). The tool's `recurrence` arguments have no `bySetPos` field,
   and an unknown key is ignored, not refused (open finding).
+  **Superseded 2026-12-24 (#685):** a key that is not one of the tools' fields, with a value, is refused by
+  name in `recurrenceFreq`, which lists the fields; a null one is ignored.
 - **A Google rule write keeps the series' EXDATE and RDATE lines**
   (`GoogleCalendarProvider.recurrence(_:withRuleFrom:)`, applied by `updateEvent` and by a split's
   new part in `mergeMasterAndPatch`), as CalDAV's `mergePatchIntoICS` does. Google replaces the whole
@@ -85,6 +87,12 @@ only changed occurrences, which carries no rule. Do not key it on the rule being
 a given rule read the same; a stored UTC `UNTIL` is shown as its day in the device's zone. A stored
 `BYMONTH` out of range is left out (`recurrenceDaysText` used to index past the month list, which
 validated arguments never reached).
+
+**Superseded in part 2026-12-24 (#704):** `storedRecurrenceSummary` takes the series and words what
+`CalendarRecurrenceFormat.fields` reads, the rule as the read tools show it, so the card and the assistant agree:
+`BYDAY=TU;BYSETPOS=2` is "monthly on the second Tuesday", and the end is the last occurrence's day in the device's
+zone. The card has no `Repeats` line when the fields have `other` parts (a further rule, BYYEARDAY, an hourly rule, a
+month out of range, an end that can't be placed) or the series has RDATE dates. Do not add a second stored-rule parser.
 
 **One frequency phrase (2026-11-10, #639 follow-up):** the chat's event popover and both cards
 (edit and delete) word a rule's frequency and interval with ONE function,

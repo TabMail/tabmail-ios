@@ -855,7 +855,7 @@ struct ActionConfirmationCard: View {
     /// (the device's zone as the card is shown): like Google Calendar, the card names a zone
     /// only when it is not the user's own (#753).
     nonisolated static func eventTimezoneLabel(_ event: AgentToolRouter.ActionConfirmation.CalendarEventDetail, deviceZone: TimeZone) -> String? {
-        CalendarEventFormat.timeZoneLabel(eventZone(event), deviceZone: deviceZone)
+        CalendarEventFormat.timeZoneLabel(eventZone(event), deviceZone: deviceZone, at: event.startDate)
     }
 
     private func formatEventTime(_ event: AgentToolRouter.ActionConfirmation.CalendarEventDetail) -> String {
