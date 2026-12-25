@@ -2983,8 +2983,8 @@ by `ChatSwipeTests.bubbleSwipeWiring` and `ChatReplyFieldTests.recipientsWiring`
      agent's one presenter (`composeView(account:onOutcome:)`), and its send is not this chat's.
      Closed with compose's Discard (`ComposeOutcome.discarded`, amended 2026-12-12 from the 2.0.0 build 407
      smoke), the chat goes on as the next new email in the same way as after a Send (below), with nothing
-     left to save, so the system back swipes go back and Back saves nothing; the field's words go as the
-     card reports it. Before, a Discard gave the words back like any unsent close, the swipes stayed, and
+     of that email left to save, so with nothing typed since, the system back swipes go back and Back saves
+     nothing; the words sent to the card go as the card reports it. Before, a Discard gave the words back like any unsent close, the swipes stayed, and
      Back saved the discarded words as a draft. A chat draft saved earlier is kept as saved, as compose's
      Discard keeps a saved draft (`discardDisposition`, #254). Closed with compose's Save
      (`ComposeOutcome.savedDraft`, amended 2026-12-12), the chat goes on the same way: the email is in the
@@ -3052,7 +3052,7 @@ by `ChatSwipeTests.bubbleSwipeWiring` and `ChatReplyFieldTests.recipientsWiring`
        email's chat presents the reopened compose and the "Couldn't undo" notice over itself
        (`reopen(presentedBy:)`, `undoFailureMessage(presentedBy:)`), and RootView presents only while
        none is open (`topLevelReopen`). That compose closed unsent returns to the new email's chat,
-       to the same people, with an empty field.
+       to the same people, with only words typed since the send in its field.
      - Once the email's copy is in its account's Sent folder (the optimistic copy the send writes,
        or the server's, read by folder and Message-ID through `messageHeader_rfc822MessageId`), the
        chat is that email's thread for good (`ChatThreadView(opened:)` on the Sent copy): later
@@ -3060,7 +3060,11 @@ by `ChatSwipeTests.bubbleSwipeWiring` and `ChatReplyFieldTests.recipientsWiring`
        over the new email (a card, a picker, "Add recipient", and since 2026-11-25 the TabMail panel,
        which the field's drag opens at will), which it would take down; it happens as the last of
        them closes. It also waits while the next email is being written or its card waits for a photo
-       (`chatWorking`, 2026-12-25, #2181): only this chat's pill can take that card. The panel
+       (`chatWorking`, 2026-12-25, #2181): only this chat's pill can take that card. And it waits until a card
+       sent, discarded or saved has closed and the chat has gone on to the next email (`cardClosed`,
+       2026-12-25, #2218): in between, the save at the change would write the email the card is done with. And it waits
+       as long as the field shows a dictation (`fieldDictating`, #2218), whose words would be thrown away with the
+       field: they are in the field as the wait ends. The panel
        is not part of `newEmailCovered`, which also decides whether a compose card may present (the
        panel's own cards present over it). The new email and the thread share one container (a `ZStack`, never a `Group`: a Group gives its
        modifiers to each child, so the change would run the screen's close and open and take down

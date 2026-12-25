@@ -545,7 +545,7 @@ final class ChatNewThreadModel: Hashable {
     /// Leaving would write something, or waits for a write: Back saves first, so a refused save
     /// shows and the user chooses (`ChatNewThreadView.leave`). With nothing to write, leaving is a
     /// plain close, so the system's back swipes may make it too (`ChatBackSwipeGate`), as after a
-    /// send, when the chat is the next email, empty.
+    /// send, when the chat is the next email with nothing typed since.
     var savesBeforeLeaving: Bool {
         carryGate.outstanding > 0 || inFlight != nil || pushPending
             || ChatNewDraft.needsSave(current: content, saved: saved, opened: openedContent)
