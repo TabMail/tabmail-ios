@@ -164,6 +164,20 @@ struct AssistantMailChangeTests {
             await translator.seed(number, realId: header.id)
         }
 
+        /// A move by hand as Gmail's rows keep it until a listing names the email: another folder, the same id.
+        func moveByHand(_ headerId: String, to folder: String) throws {
+            let folderId = "\(accountId):\(folder)"
+            if try db.read({ try Folder.fetchOne($0, key: folderId) }) == nil {
+                try TestDatabase.insertFolder(db, name: folder, path: folder, role: .custom, accountId: accountId)
+            }
+            try db.write { db in
+                let changed = try MessageHeader.filter(key: headerId).updateAll(
+                    db, Column("folderId").set(to: folderId), Column("folderPath").set(to: folder),
+                    Column("isInInbox").set(to: folder == "INBOX"))
+                #expect(changed == 1)
+            }
+        }
+
         func headerId(_ number: Int) -> String {
             MessageIdentity.headerId(accountId: accountId, folderPath: "INBOX", messageId: "m\(number)")
         }
@@ -619,17 +633,49 @@ struct AssistantMailChangeTests {
         }
     }
 
-    @Test("The email left its place while the card was open: nothing is answered", arguments: actions)
-    func movedWhileOpen(action: AssistantMailAction) async throws {
+    @Test("An email moved into the inbox by hand is archived and deleted while its row still has its old folder's id",
+          arguments: actions)
+    func movedInByHand(action: AssistantMailAction) async throws {
+        let setup = try await Setup(action)
+        try await setup.add(2, folder: "LABEL")
+        let id = MessageIdentity.headerId(accountId: setup.accountId, folderPath: "LABEL", messageId: "m2")
+        try setup.moveByHand(id, to: "INBOX")
+        _ = try await setup.run([2])
+        #expect(setup.server.answered == ["m2"])
+        #expect(setup.chat.outcomes == [setup.done])
+    }
+
+    @Test("An email moved out of the inbox by hand has nothing to archive, though its row still has the inbox's id")
+    func movedOutByHand() async throws {
+        let setup = try await Setup(.archive)
+        try setup.moveByHand(setup.headerId(1), to: "LABEL")
+        _ = try await setup.run([1])
+        #expect(setup.server.calls.isEmpty)
+        #expect(setup.chat.outcomes == ["This email isn't in the inbox, so there is nothing to archive."])
+    }
+
+    enum Departure: CaseIterable { case gone, movedByHand }
+
+    @Test("The email left its place while the card was open: nothing is answered", arguments: actions, Departure.allCases)
+    func movedWhileOpen(action: AssistantMailAction, departure: Departure) async throws {
         let setup = try await Setup(action)
         let id = setup.headerId(1)
         setup.chat.onCard = { card, _ in
-            #expect(throws: Never.self) { try setup.db.write { _ = try MessageHeader.deleteOne($0, key: id) } }
+            #expect(throws: Never.self) {
+                switch departure {
+                case .gone: _ = try setup.db.write { try MessageHeader.deleteOne($0, key: id) }
+                case .movedByHand: try setup.moveByHand(id, to: "LABEL")
+                }
+            }
             Chat.allow(card)
         }
         _ = try await setup.run([1])
+        #expect(setup.server.requested == ["m1"])
         #expect(setup.server.answered.isEmpty)
         #expect(setup.synced.ids.isEmpty)
+        #expect(setup.chat.outcomes == [action == .archive
+            ? "This email isn't in the inbox, so there is nothing to archive."
+            : "This email was moved in the meantime. Nothing was changed."])
     }
 
     @Test("The device's own data can't be read at the tap: nothing is answered", arguments: actions)

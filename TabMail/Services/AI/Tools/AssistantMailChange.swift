@@ -231,11 +231,14 @@ struct AssistantMailChange: Sendable {
         let header = email.header
         let inboxId = MessageIdentity.headerId(
             accountId: header.accountId, folderPath: email.mail.inboxPath, messageId: header.messageId)
-        let place = action == .archive ? inboxId : header.id
+        // The folder a row is in decides, not its id: a row moved by hand keeps the id of the folder it came from
+        // until a listing renames it. An email found under a label can be in the inbox too, in a row of its own.
+        let (ids, folderPath) = action == .archive
+            ? ([header.id, inboxId], email.mail.inboxPath) : ([header.id], header.folderPath)
         // The overlay first: a change leaves it only after its row is in the queue.
         guard !AssistantMailSupport.isInOverlay([header.id, inboxId]) else { return Self.userChangeWaits }
         let row = try? await context.db.read { db in
-            (isThere: try MessageHeader.fetchOne(db, key: place) != nil,
+            (isThere: try MessageHeader.fetchAll(db, keys: ids).contains { $0.folderPath == folderPath },
              waits: try PendingOperationSnapshot.load(accountId: header.accountId, db: db).all.contains(header.messageId))
         }
         guard let row else { return Self.nothingChanged }

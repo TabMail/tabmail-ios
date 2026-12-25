@@ -54,7 +54,7 @@ and the assistant's.
    - **The way is the account's** (`AccountManager.assistantMail(for:)`, `assistantUsesOwnServer`), not its connected mail provider's: an account
      that isn't connected right now must not fall back to the mail queue.
    - **Checked before the first request and again at the tap:** the same sign-in, the email still in its place, no change of
-     the user's own waiting for it. Only an email in the inbox is archived: the call may take away `INBOX` and `UNREAD` and
+     the user's own waiting for it. The folder its row is in decides, not the row's id, which stays the old one after a move by hand. Only an email in the inbox is archived: the call may take away `INBOX` and `UNREAD` and
      nothing else. The chat is open and the app active before each email; closing the chat ends Google's question, while the app's own card waits.
    - **Without the assistant's sign-in** the chat offers it (`AssistantSignInRequest`); without a yes nothing is sent, on no way.
      An account that can't be read ends the request the same way.
