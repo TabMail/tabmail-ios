@@ -573,7 +573,7 @@ struct SearchLocalResultIdentityTests {
     /// the app's own, not a copy in this harness.
     @MainActor
     private func productionLocalResults(for h: MessageHeader, env: Env) async throws -> [SearchResult] {
-        let legacy = await SearchView.legacyLocalSearch(h.subject, folderIds: [env.inbox.id], pool: env.pool)
+        let legacy = try await SearchView.legacyLocalSearch(h.subject, folderIds: [env.inbox.id], pool: env.pool)
             .filter { $0.headerId == h.id }
         let fts = try await env.pool.read { db in
             try SearchView.localFTSResolution(

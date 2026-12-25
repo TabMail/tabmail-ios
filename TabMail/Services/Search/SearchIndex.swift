@@ -2441,7 +2441,7 @@ actor SearchIndex {
                 // ⚠️ It must NOT throw here, and the reason is the CONSUMER's direction,
                 // not this function's. The only production caller of `keywordSearch` is
                 // `SearchView`'s debounced typing path, and it reads
-                // `(try? await …keywordSearch(…)) ?? []` — so a throw would not surface,
+                // `try? await …keywordSearch(…)` as no hits — so a throw would not surface,
                 // would not log, and would silently discard the WHOLE ranked result set
                 // for that keystroke. That turns a cosmetic one-row defect into an
                 // invisible zero-results one. The row itself is still correct: the match

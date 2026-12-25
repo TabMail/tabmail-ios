@@ -602,6 +602,43 @@ struct DeltaDetailFetchFailureTests {
         #expect(Set(details.map(\.header.messageId)) == Set(ids))
     }
 
+    /// The search is the other way round: the user waits for it, so its hits all stand in line before a request
+    /// that comes later, and a running sync can't push the later ones past the search's time limit.
+    @Test("A Gmail search's hits are all asked for before a request that comes later")
+    func gmailSearchAsksForAllItsHitsAtOnce() async throws {
+        let scenario = FakeHTTP.Scenario()
+        defer { scenario.close() }
+        let width = GmailAPI.maxConcurrentRequests
+        let ids = (0..<(width * 2)).map { String(format: "found-%03d", $0) }
+        let release = DispatchSemaphore(value: 0)
+        Self.registerHeldGmailMessages(ids, on: scenario, release: release)
+        let refs = ids.map { #"{ "id": "\#($0)", "threadId": "t" }"# }.joined(separator: ", ")
+        scenario.register(path: "/messages?", method: "GET", response: .json(raw: #"{ "messages": [ \#(refs) ] }"#))
+        scenario.register(path: "/profile", method: "GET",
+                          response: .json(raw: #"{"emailAddress": "gmail-search-order@example.com", "historyId": "42"}"#))
+        let provider = GmailProvider(
+            userEmail: "gmail-search-order@example.com", accessToken: { _ in "fake-access-token" }, session: scenario.session)
+
+        let search = Task { try await provider.search(query: "picnic", folder: "") }
+        let firstHeld = await Self.waitUntil { scenario.recordedCalls().count > width }
+        try await Task.sleep(for: .milliseconds(Self.admissionSettleMilliseconds))
+        let entered = Mutex(false)
+        let other = Task {
+            try await Self.currentHistoryIdOnceEntered(on: provider) { entered.withLock { $0 = true } }
+        }
+        let otherQueued = await Self.waitUntil { entered.withLock { $0 } }
+        for _ in ids { release.signal() }
+        let historyId = try await other.value
+        let hits = try await search.value
+        let sequence = scenario.servedCallSequence()
+
+        #expect(firstHeld, "control: the first hits are being read")
+        #expect(otherQueued, "control: the later request is on the provider")
+        #expect(historyId == "42")
+        #expect(Set(hits.map(\.messageId)) == Set(ids))
+        #expect(sequence.last == "GET /gmail/v1/users/me/profile", "the later request went ahead of a hit: \(sequence)")
+    }
+
     /// A cancelled detail fetch is not a complete one: a delta handed a
     /// partial list would save it and move its cursor past the changes it
     /// never read. Cancelled after a successful get was replaced in the window
