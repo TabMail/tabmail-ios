@@ -389,7 +389,7 @@ struct CalDAVOccurrenceFrameTests {
                 "a DATE has no zone; shifting it by an offset moves the override onto the adjacent day's occurrence")
     }
 
-    @Test("an unrecognized master TZID refuses, naming the zone, rather than falling back to the raw digits")
+    @Test("an unrecognized master TZID refuses rather than falling back to the raw digits")
     func unknownMasterZoneFailsClosed() {
         // Falling back to the raw digits IS the pre-fix defect: it writes a plausible-looking
         // RECURRENCE-ID for a wall clock we never established.
@@ -398,7 +398,7 @@ struct CalDAVOccurrenceFrameTests {
                 "2099-05-20T09:00:00", declaredZone: vancouver, kind: .zoned("Customized Time Zone"), zones: .none)
         } throws: { error in
             guard case CalendarProviderError.notSupported(let reason) = error else { return false }
-            return reason.contains("\"Customized Time Zone\"")
+            return reason.contains("This event uses a time zone TabMail does not recognize")
         }
     }
 

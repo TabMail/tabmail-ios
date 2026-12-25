@@ -34,6 +34,7 @@ struct QueryCostNoteFenceTests {
         ("TabMail/Services/Search/MemoryIndex.swift", "private func createSchema("),
         ("TabMail/Services/Sync/SyncEngineMaintenance.swift", "nonisolated static let deferredIndexes"),
         ("TabMail/Services/HTMLCachePair.swift", "static let indexSQL"),
+        ("TabMail/Services/Sync/BodyQueueAdmission.swift", "enum BodyQueueAdmission {"),
     ]
 
     /// The app's source folders: the app, the code it shares with the notification extension, and the extension.

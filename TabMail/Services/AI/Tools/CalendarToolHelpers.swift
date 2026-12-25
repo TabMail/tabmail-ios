@@ -10,12 +10,33 @@ enum CalendarToolHelpers {
 
     // MARK: - Queued Changes
 
-    /// The line a calendar tool's "queued" result adds when the account's calendar queue waits for a
-    /// reason the user can act on, such as a full Outlook mailbox (#865), so the model can tell the
-    /// user. It is the reason of the account's first queued change, which every later one waits behind
-    /// (`AccountManager.calendarWaitReason(accountId:)`). Nil when there is none.
-    static func waitLine(accountId: String) async -> String? {
-        await AccountManager.shared.calendarWaitReason(accountId: accountId).map { "This change is \($0.toolClause)." }
+    /// How long a calendar tool waits for the change it queued before it reads the calendar.
+    static let outcomeWaitSeconds: Double = 10
+
+    /// What `tool` answers without a connection, before any lookup and without a card; nil with one.
+    static func notConnected(tool: String) -> String? {
+        guard !NetworkMonitor.checkConnected() else { return nil }
+        return ToolJSON.string(from: [
+            "ok": false,
+            "error": "\(tool) failed: \(AccountManager.notConnectedReason) Tell the user that nothing was changed.",
+        ] as [String: Any])
+    }
+
+    /// What a calendar tool answers when it isn't known whether its change was made.
+    static func notKnown(tool: String, reason: String, title: String?) -> String {
+        eventAnswer([
+            "ok": false,
+            "not_confirmed": true,
+            "message": "\(reason) Tell the user exactly that: not that it was made, and not that it failed. Don't call \(tool) again for it unless the user asks.",
+        ], titles: title)
+    }
+
+    /// What a tool that changes an event answers when the answer names it. Others may have written the event's title, so
+    /// it stands only in `event_text`, one line for each event: the backend puts the source line on that field, and on
+    /// no other (`readableEventAnswer`). `event_id` and `new_series_event_id` are the event of the first line.
+    static func eventAnswer(_ own: [String: Any], titles: String?...) -> String {
+        let lines = titles.compactMap { $0?.split(whereSeparator: \.isNewline).joined(separator: " ") }.filter { !$0.isEmpty }
+        return ToolJSON.string(from: lines.isEmpty ? own : own.merging(["event_text": lines.joined(separator: "\n")]) { $1 })
     }
 
     // MARK: - Timezone Resolution
@@ -46,8 +67,8 @@ enum CalendarToolHelpers {
     static func resolveWriteTimeZone(_ arguments: [String: JSONValue], deviceZone: TimeZone = .current, consequence: String, remedy: String? = nil) throws -> TimeZone {
         guard let tzId = stringArgOpt(arguments, "timezone"), !tzId.isEmpty else { return deviceZone }
         guard let tz = CalendarTimeZoneResolver.zone(named: tzId, in: .none) else {
-            if let remedy { throw CalendarProviderError.unrecognizedTimeZone(tzId, consequence: consequence, remedy: remedy) }
-            throw CalendarProviderError.unrecognizedTimeZone(tzId, consequence: consequence)
+            if let remedy { throw CalendarProviderError.unrecognizedTimeZone(given: tzId, consequence: consequence, remedy: remedy) }
+            throw CalendarProviderError.unrecognizedTimeZone(given: tzId, consequence: consequence)
         }
         return tz
     }
@@ -84,7 +105,7 @@ enum CalendarToolHelpers {
     static func recurrenceIdZone(_ arguments: [String: JSONValue], editZone: TimeZone) throws -> TimeZone {
         guard let id = stringArgOpt(arguments, recurrenceIdZoneKey), !id.isEmpty else { return editZone }
         guard let zone = CalendarTimeZoneResolver.zone(named: id, in: .none) else {
-            throw CalendarProviderError.unrecognizedTimeZone(id, consequence: "it did not change the event")
+            throw CalendarProviderError.unrecognizedTimeZone(consequence: "it did not change the event")
         }
         return zone
     }
@@ -203,10 +224,11 @@ enum CalendarToolHelpers {
                     BackgroundSyncLogger.logDebug("[CalendarToolHelpers] account=\(accountId) provider=\(type(of: provider)) listCalendars starting")
                     do {
                         let allCalendars = try await provider.listCalendars()
+                        // No calendar's id in a log: the main one's is the account's address.
                         BackgroundSyncLogger.logDebug("[CalendarToolHelpers] account=\(accountId) listCalendars returned \(allCalendars.count)")
                         if DebugModeManager.isLoggingEnabled() {
                             for cal in allCalendars {
-                                BackgroundSyncLogger.logDebug("[CalendarToolHelpers]   account=\(accountId) cal id='\(cal.id)' name len=\(cal.summary?.count ?? 0) primary=\(cal.primary == true) selected=\(cal.selected.map(String.init(describing:)) ?? "nil") accessRole=\(cal.accessRole ?? "?")")
+                                BackgroundSyncLogger.logDebug("[CalendarToolHelpers]   account=\(accountId) cal name len=\(cal.summary?.count ?? 0) primary=\(cal.primary == true) selected=\(cal.selected.map(String.init(describing:)) ?? "nil") accessRole=\(cal.accessRole ?? "?")")
                             }
                         }
                         // Resolve visibility per calendar: user override (from
@@ -218,7 +240,7 @@ enum CalendarToolHelpers {
                             if !CalendarVisibilityStore.isVisible(cal, accountId: accountId) {
                                 if DebugModeManager.isLoggingEnabled() {
                                     let why = CalendarVisibilityStore.reason(cal, accountId: accountId).rawValue
-                                    BackgroundSyncLogger.logDebug("[CalendarToolHelpers] SKIP calendar id='\(cal.id)' name len=\(cal.summary?.count ?? 0) acct=\(accountId) reason=\(why)")
+                                    BackgroundSyncLogger.logDebug("[CalendarToolHelpers] SKIP calendar name len=\(cal.summary?.count ?? 0) acct=\(accountId) reason=\(why)")
                                 }
                                 return false
                             }
@@ -240,22 +262,22 @@ enum CalendarToolHelpers {
                                 )
                                 if DebugModeManager.isLoggingEnabled() {
                                     let emptyCount = calEvents.filter { ($0.summary?.isEmpty ?? true) }.count
-                                    BackgroundSyncLogger.logDebug("[CalendarToolHelpers] account=\(accountId) calendar id=\(calendar.id) (name len=\(calendar.summary?.count ?? 0)) → \(calEvents.count) events (\(emptyCount) empty-title)")
+                                    BackgroundSyncLogger.logDebug("[CalendarToolHelpers] account=\(accountId) calendar main=\(calendar.primary == true) (name len=\(calendar.summary?.count ?? 0)) → \(calEvents.count) events (\(emptyCount) empty-title)")
                                 }
                                 for event in calEvents {
                                     if (event.summary?.isEmpty ?? true) {
-                                        BackgroundSyncLogger.logDebug("[CalendarToolHelpers]   EMPTY id=\(event.id ?? "?") on calendar id=\(calendar.id) accessRole=\(calendar.accessRole ?? "?") attendees=\(event.attendees?.count ?? 0) locLen=\(event.location?.count ?? 0) status=\(event.status ?? "?") eventType=\(event.eventType ?? "?") iCalUID=\(event.iCalUID ?? "?") visibility=\(event.visibility ?? "?")")
+                                        BackgroundSyncLogger.logDebug("[CalendarToolHelpers]   EMPTY id=\(event.id ?? "?") on calendar main=\(calendar.primary == true) accessRole=\(calendar.accessRole ?? "?") attendees=\(event.attendees?.count ?? 0) locLen=\(event.location?.count ?? 0) status=\(event.status ?? "?") eventType=\(event.eventType ?? "?") iCalUID=\(event.iCalUID ?? "?") visibility=\(event.visibility ?? "?")")
                                     }
-                                    events.append((event: event, accountId: accountId, calendarId: calendar.id, accessRole: calendar.accessRole))
+                                    events.append((event: event, accountId: accountId, calendarId: calendar.id, accessRole: event.calendarAccessRole ?? calendar.accessRole))
                                 }
                             } catch {
-                                BackgroundSyncLogger.logDebug("[CalendarToolHelpers] listEvents FAILED for calendar '\(calendar.id)' acct=\(accountId): \(error.textFreeSummary)")
-                                unread.append(Self.unreadCalendarLabel(calendar, accountEmail: accountEmail))
+                                BackgroundSyncLogger.logDebug("[CalendarToolHelpers] listEvents FAILED for calendar main=\(calendar.primary == true) acct=\(accountId): \(error.textFreeSummary)")
+                                unread.append(Self.unreadCalendarLabel(calendar, accountEmail: accountEmail) + Self.reason(error))
                             }
                         }
                     } catch {
-                        BackgroundSyncLogger.logDebug("[CalendarToolHelpers] listCalendars FAILED for account=\(accountId): \(error)")
-                        unread.append(Self.unreadAccountLabel(accountEmail))
+                        BackgroundSyncLogger.logDebug("[CalendarToolHelpers] listCalendars FAILED for account=\(accountId): \(error.textFreeSummary)")
+                        unread.append(Self.unreadAccountLabel(accountEmail, because: error))
                     }
                     return (events, names, unread)
                 }
@@ -281,8 +303,22 @@ enum CalendarToolHelpers {
     }
 
     /// How an account whose calendars could not be listed is named in a tool's result.
-    static func unreadAccountLabel(_ accountEmail: String) -> String {
-        "every calendar of \(accountEmail)"
+    static func unreadAccountLabel(_ accountEmail: String, because error: (any Error)? = nil) -> String {
+        "every calendar of \(accountEmail)" + reason(error)
+    }
+
+    /// Why the assistant's own Google calendar couldn't be read: the user can often do something about it.
+    private static func reason(_ error: (any Error)?) -> String {
+        (error as? GoogleAssistantError)?.errorDescription.map { " (\($0))" } ?? ""
+    }
+
+    /// What a tool answers when it can't read the event it was to change. The assistant's own Google calendar often says
+    /// why, and looking the event up once more wouldn't help then.
+    static func eventNotRead(tool: String, eventId: String, because error: (any Error)?) -> String {
+        if let error = error as? GoogleAssistantError, error != .toolFailed, let reason = error.errorDescription {
+            return "\(tool) failed: nothing was changed, because \(reason). Tell the user that."
+        }
+        return "\(tool) failed: could not find event with id '\(eventId)'. The id may be wrong or the event may have been deleted. Call calendar_event_read or calendar_search to look up the correct event, then retry."
     }
 
     /// `output`, followed by the calendars that could not be read when there are any,
@@ -294,71 +330,75 @@ enum CalendarToolHelpers {
             + ". Tell the user they could not be read; do not say they have no events."
     }
 
-    /// For each unique `recurringEventId` referenced by the supplied events,
-    /// fetch the master via the matching provider (deduped) and return a map
-    /// `recurringEventId → master` for each master that has an RRULE (its rule,
-    /// and the start and zone its `until` is read against,
-    /// `CalendarRecurrenceFormat.fields`). This is the enrichment that
-    /// makes `formatGroupedSummary` parity-with-TB for Google's
-    /// `singleEvents=true` path: expanded instances arrive with an empty
-    /// `recurrence` array, but the LLM needs the rule (UNTIL/COUNT) to
-    /// distinguish a capped predecessor series from an open-ended successor.
+    /// How many series of one account are read at once for a list. Outlook allows four requests at a time for one
+    /// mailbox (ADR-IOS-103).
+    static let seriesReadsAtOnce = 4
+
+    /// The series of the repeating events in a list, by id, each with its rule, start and zone (its `until` is read
+    /// against them, `CalendarRecurrenceFormat.fields`). Google and Outlook list single dates without the rule, and
+    /// the assistant needs it to tell a weekly event from a monthly one and a series that ends from its successor.
     ///
-    /// Returns an empty map if no events reference a recurring master.
-    /// Fetches are concurrent (one per unique master) and best-effort —
-    /// any individual failure logs a warning and is silently omitted.
+    /// One read for each series, `seriesReadsAtOnce` at a time for each account. A series that can't be read, or
+    /// has no rule, is left out: its rows then only say that the event repeats.
     static func resolveMasterRecurrence(
         events: [(event: GCalEvent, accountId: String, calendarId: String, accessRole: String?)],
         backends: [(provider: any CalendarProvider, account: Account)]
     ) async -> [String: GCalEvent] {
-        // Index providers by account id for O(1) lookup.
-        let providerByAccount = Dictionary(uniqueKeysWithValues: backends.map { ($0.account.id, $0.provider) })
-
-        // Collect (account, calendar, masterId) triples — deduped on masterId
-        // alone is wrong (the same id could nominally exist in two accounts),
-        // so we key on (account, masterId). Calendar id is needed to address
-        // the master via `getEvent(calendarId:eventId:)`.
-        struct Key: Hashable { let accountId: String; let masterId: String }
-        var keyToCalendarId: [Key: String] = [:]
+        // By account, each series with a calendar that shows it.
+        var wanted: [String: [String: String]] = [:]
         for entry in events {
-            guard let masterId = entry.event.recurringEventId, !masterId.isEmpty else { continue }
-            // An occurrence that already carries its series' rule (CalDAV lists
-            // them that way, ADR-IOS-108) needs no read of the series: the
-            // summary shows the row's own rule first.
-            if entry.event.recurrence?.contains(where: { $0.uppercased().hasPrefix("RRULE:") }) == true { continue }
-            let key = Key(accountId: entry.accountId, masterId: masterId)
-            // First-seen wins. Different occurrences of the same master always
-            // share the same calendar, so any one occurrence's calendar id is
-            // sufficient.
-            if keyToCalendarId[key] == nil {
-                keyToCalendarId[key] = entry.calendarId
-            }
+            guard let seriesId = entry.event.recurringEventId, !seriesId.isEmpty else { continue }
+            // A row that carries its series' rule (CalDAV, ADR-IOS-108) shows that one, and a busy time shows none.
+            if entry.accessRole == freeBusyAccessRole { continue }
+            if entry.event.recurrence?.contains(where: CalendarRecurrenceFormat.isRuleLine) == true { continue }
+            wanted[entry.accountId, default: [:]][seriesId] = wanted[entry.accountId]?[seriesId] ?? entry.calendarId
         }
-        if keyToCalendarId.isEmpty { return [:] }
-
-        let pairs = keyToCalendarId.map { ($0.key, $0.value) }
-        var out: [String: GCalEvent] = [:]
-
-        await withTaskGroup(of: (String, GCalEvent?).self) { group in
-            for (key, calendarId) in pairs {
-                guard let provider = providerByAccount[key.accountId] else { continue }
-                group.addTask {
-                    do {
-                        let master = try await provider.getEvent(calendarId: calendarId, eventId: key.masterId)
-                        let hasRule = master.recurrence?.contains(where: CalendarRecurrenceFormat.isRuleLine) == true
-                        return (key.masterId, hasRule ? master : nil)
-                    } catch {
-                        BackgroundSyncLogger.logDebug("[CalendarToolHelpers] resolveMasterRecurrence: getEvent failed acct=\(key.accountId) master=\(key.masterId): \(error)")
-                        return (key.masterId, nil)
-                    }
-                }
+        let found = await withTaskGroup(of: [String: GCalEvent].self) { accounts in
+            for backend in backends {
+                guard let series = wanted[backend.account.id] else { continue }
+                accounts.addTask { await readSeries(series, provider: backend.provider) }
             }
-            for await (masterId, master) in group {
-                if let master { out[masterId] = master }
-            }
+            return await accounts.reduce(into: [String: GCalEvent]()) { $0.merge($1) { first, _ in first } }
         }
-        BackgroundSyncLogger.logDebug("[CalendarToolHelpers] resolveMasterRecurrence: enriched \(out.count) master(s) from \(keyToCalendarId.count) unique reference(s)")
-        return out
+        BackgroundSyncLogger.logDebug("[CalendarToolHelpers] resolveMasterRecurrence: \(found.count) of \(wanted.values.map(\.count).reduce(0, +)) series have a rule")
+        return found
+    }
+
+    /// Reads one account's `series` (the calendar of each by its id), `seriesReadsAtOnce` at a time. After Stop no other
+    /// one starts: a call would be counted (`GoogleAssistantCalls`) that never goes out.
+    private static func readSeries(_ series: [String: String], provider: any CalendarProvider) async -> [String: GCalEvent] {
+        await withTaskGroup(of: (id: String, series: GCalEvent?).self) { group in
+            var waiting = series.makeIterator()
+            func readNext() {
+                guard let next = waiting.next() else { return }
+                _ = group.addTaskUnlessCancelled { (next.key, await readSeries(next.key, calendarId: next.value, provider: provider)) }
+            }
+            for _ in 0..<seriesReadsAtOnce { readNext() }
+            var found: [String: GCalEvent] = [:]
+            for await read in group {
+                if read.series?.recurrence?.contains(where: CalendarRecurrenceFormat.isRuleLine) == true { found[read.id] = read.series }
+                readNext()
+            }
+            return found
+        }
+    }
+
+    /// One series, read for its rule only, or nil. A list can hold many of them, so a calendar that would ask the
+    /// user first isn't read.
+    private static func readSeries(_ id: String, calendarId: String, provider: any CalendarProvider) async -> GCalEvent? {
+        do {
+            return try await provider.withoutQuestions().getEvent(calendarId: calendarId, eventId: id)
+        } catch {
+            BackgroundSyncLogger.logDebug("[CalendarToolHelpers] series \(id) not read: \(error.textFreeSummary)")
+            return nil
+        }
+    }
+
+    /// The series of an opened event that doesn't carry its rule. A series that can't be read is the event itself: it
+    /// repeats, and how often isn't known. Nil for any other event.
+    static func seriesOfOpened(_ event: GCalEvent, calendarId: String, provider: any CalendarProvider) async -> GCalEvent? {
+        guard event.recurrence?.isEmpty != false, let seriesId = event.recurringEventId, !seriesId.isEmpty else { return nil }
+        return await readSeries(seriesId, calendarId: calendarId, provider: provider) ?? event
     }
 
     // MARK: - GCalEvent Formatting (Google Calendar API)
@@ -448,8 +488,8 @@ enum CalendarToolHelpers {
             //      master directly (e.g. singleEvents=false), or on a CalDAV
             //      occurrence row, which carries its series' rule.
             //   2. `seriesById[recurringEventId]` — populated by the caller
-            //      via `resolveMasterRecurrence` for instances Google expanded
-            //      out of a recurring master. Without this, every line for the
+            //      via `resolveMasterRecurrence` for instances Google or Outlook
+            //      expanded out of a recurring master. Without this, every line for the
             //      "Weekly sync" series would carry only `(↻)` — no UNTIL info.
             // Match TB parity: TB's bridge always has access to the master's rule
             // because Lightning's recurrenceInfo lives on the parent item.
@@ -602,7 +642,8 @@ enum CalendarToolHelpers {
     /// suppresses the title-only and details lines that don't exist for those
     /// events. `timeZone` controls which timezone the start_iso/end_iso are
     /// formatted in (nil = device).
-    static func formatDetailedEvent(_ event: GCalEvent, accountId: String = "", calendarId: String = "", accessRole: String? = nil, calendarName: String? = nil, timeZone: TimeZone? = nil) -> String {
+    /// `series`: what `seriesOfOpened` found, for a date of a series that doesn't carry its rule.
+    static func formatDetailedEvent(_ event: GCalEvent, series: GCalEvent? = nil, accountId: String = "", calendarId: String = "", accessRole: String? = nil, calendarName: String? = nil, timeZone: TimeZone? = nil) -> String {
         let tz = timeZone ?? .current
         var lines: [String] = []
         let eventIdOutput = accountId.isEmpty ? (event.id ?? "") : CompoundEventId.make(accountId: accountId, eventId: event.id ?? "")
@@ -714,9 +755,10 @@ enum CalendarToolHelpers {
         if !isFreeBusy {
             // The rule in the fields the create and edit tools take (#552); the series' excluded
             // and added dates, which a rule write keeps, each on its own line as stored.
-            if let recurrence = event.recurrence, !recurrence.isEmpty {
+            if let series = event.recurrence?.isEmpty == false ? event : series {
+                let recurrence = series.recurrence ?? []
                 lines.append("recurring: yes")
-                if let rule = CalendarRecurrenceFormat.fields(recurrence, series: event, zone: tz) {
+                if let rule = CalendarRecurrenceFormat.fields(recurrence, series: series, zone: tz) {
                     lines.append(CalendarRecurrenceFormat.readLine(rule))
                 }
                 lines.append(contentsOf: recurrence.filter { !CalendarRecurrenceFormat.isRuleLine($0) })
@@ -921,7 +963,8 @@ enum CalendarToolHelpers {
     /// Build a `GCalEventInput` from tool arguments.
     ///
     /// Throws `CalendarProviderError.notSupported` when a recurrence `interval` or `count` is
-    /// present but is not a whole number of 1 or more (see `recurrenceNumber`).
+    /// present but is not a whole number of 1 or more (see `recurrenceNumber`), and when a start or
+    /// end can't be read (`unreadableTime`): a calendar would leave it out or refuse it.
     static func buildGCalEventInput(_ arguments: [String: JSONValue], isAllDay: Bool?) throws -> GCalEventInput {
         let resolvedTz = try resolveWriteTimeZone(arguments, consequence: "it did not write the event")
         let tz = resolvedTz.identifier
@@ -936,6 +979,9 @@ enum CalendarToolHelpers {
             input.transparency = transparency.lowercased() == "free" ? "transparent" : "opaque"
         }
 
+        if let reason = unreadableTime(arguments, in: resolvedTz, allDay: isAllDay == true) {
+            throw CalendarProviderError.notSupported(reason)
+        }
         // Start
         if let startIso = stringArgOpt(arguments, "start_iso") {
             if isAllDay == true {
@@ -1764,11 +1810,10 @@ enum CalendarToolHelpers {
     /// A tool start or end as RFC 3339 in `timeZone`: the instant `toolInstant` reads, spelled with
     /// `timeZone`'s offset, so the wall time before the offset is the wall time in the zone the
     /// value is labelled with. Every later reader (the Graph write, the end of a start-only move,
-    /// a weekly rule's weekday, the CalDAV lines) then reads the same instant. A value in no form
-    /// `toolInstant` reads is passed on as given.
-    private static func toRFC3339(_ iso: String, timeZone: TimeZone) -> String {
-        guard let date = toolInstant(iso, timeZone: timeZone) else { return iso }
-        return date.iso8601String(timeZone: timeZone)
+    /// a weekly rule's weekday, the CalDAV lines) then reads the same instant. nil for a value in no
+    /// form `toolInstant` reads, which the builder refuses (`unreadableTime`).
+    private static func toRFC3339(_ iso: String, timeZone: TimeZone) -> String? {
+        toolInstant(iso, timeZone: timeZone)?.iso8601String(timeZone: timeZone)
     }
 
     /// The instant a calendar tool's `start_iso` or `end_iso` names. The tools ask for a wall time
@@ -1795,21 +1840,34 @@ enum CalendarToolHelpers {
     /// ten characters of a date-time, whatever offset follows.
     static func toolAllDayDate(_ iso: String) -> String { String(iso.prefix(10)) }
 
-    /// The offset-free forms `toolInstant` reads in the label's zone, longest first.
+    /// `arguments` without an empty start, end or availability, nor an empty one of `more`: an assistant
+    /// fills a field it has nothing for with "". An empty location or description clears it and stays.
+    static func leavingOutEmpty(_ arguments: [String: JSONValue], _ more: String...) -> [String: JSONValue] {
+        arguments.filter { !(["start_iso", "end_iso", "transparency"] + more).contains($0.key) || stringArgOpt(arguments, $0.key) != "" }
+    }
+
+    /// Why a `start_iso` or `end_iso` given can't be written, or nil: `toolInstant` reads no date in it
+    /// for an all-day event, or no time for a timed one. The value is not repeated.
+    static func unreadableTime(_ arguments: [String: JSONValue], in zone: TimeZone, allDay: Bool) -> String? {
+        let unread = ["start_iso", "end_iso"].first { key in
+            stringArgOpt(arguments, key).map { toolInstant($0, timeZone: zone, allDay: allDay) == nil } ?? false
+        }
+        return unread.map { "\($0) is not a \(allDay ? "date" : "time") TabMail can read (give it as \(allDay ? "yyyy-MM-dd" : "yyyy-MM-ddTHH:mm:ss"))" }
+    }
+
     /// Why a timed `start_iso` or `end_iso` can't be written: it names no instant in `zone`
     /// (`toolInstant` reads none of the forms the tools take); nil when each one given names an
     /// instant, or the edit is stated all-day (a date has no time). A wall time a clock change
     /// skips is read (Foundation reads it as the instant an hour on), so it is not refused here.
+    /// Asked before the event is read, so only of a value with a time part: whether any other is a
+    /// date or a time depends on the event's kind, and the builder refuses it before the card.
     static func unreadableWallTime(_ arguments: [String: JSONValue], in zone: TimeZone) -> String? {
         if case .bool(true) = arguments["all_day"] { return nil }
-        for key in ["start_iso", "end_iso"] {
-            guard let value = stringArgOpt(arguments, key), value.contains("T"),
-                  toolInstant(value, timeZone: zone) == nil else { continue }
-            return "\(key) '\(value)' is not a time TabMail can read (give it as yyyy-MM-ddTHH:mm:ss)."
-        }
-        return nil
+        let withTime = arguments.filter { stringArg(arguments, $0.key).contains("T") }
+        return unreadableTime(withTime, in: zone, allDay: false).map { "\($0)." }
     }
 
+    /// The offset-free forms `toolInstant` reads in the label's zone, longest first.
     private static let toolWallTimeFormats = ["yyyy-MM-dd'T'HH:mm:ss", "yyyy-MM-dd'T'HH:mm", "yyyy-MM-dd"]
 
     // MARK: - Attendee Delta (calendar_event_edit-v1.5.21)

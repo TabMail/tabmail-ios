@@ -67,22 +67,6 @@ enum PendingCalendarOperationQueries {
         }
     }
 
-    /// `waitingRows(_:)` of one account.
-    ///
-    /// Reads: pendingCalendarOperation, the whole table with a sort (no index on accountId or status).
-    /// Cost: BOUNDED: queued + undismissed failed calendar ops
-    /// Runs: in a read, when a calendar tool's change is still queued.
-    /// Warning: none
-    static func waitingRowsOfAccount(_ db: Database, accountId: String) throws -> [PendingCalendarOperation] {
-        try QueryTiming.measure(Self.self, #function) {
-            try PendingCalendarOperation
-                .filter(Column("accountId") == accountId)
-                .filter([PendingStatus.queued.rawValue, PendingStatus.inFlight.rawValue].contains(Column("status")))
-                .order(Column("createdAt").asc)
-                .fetchAll(db)
-        }
-    }
-
     /// Every operation of one account, whatever its status.
     ///
     /// Reads: pendingCalendarOperation, the whole table (no index on accountId).
@@ -166,24 +150,12 @@ enum PendingCalendarOperationQueries {
         }
     }
 
-    /// Stores every column of one operation, adding the row when it is gone.
-    ///
-    /// Writes: pendingCalendarOperation, one row by primary key.
-    /// Cost: SEEK
-    /// Runs: inside a write, before each queued operation runs.
-    /// Warning: it brings back a row deleted since `row` was read.
-    static func saveRow(_ db: Database, _ row: PendingCalendarOperation) throws {
-        try QueryTiming.measure(Self.self, #function) {
-            _ = try row.save(db)
-        }
-    }
-
     /// Stores every column of one operation; throws when the row is gone.
     ///
     /// Writes: pendingCalendarOperation, one row by primary key.
     /// Cost: SEEK
-    /// Runs: inside the write that read the row.
-    /// Warning: it overwrites every column, so `row` must come from the same write.
+    /// Runs: inside the write that read the row, and before each queued operation runs.
+    /// Warning: it overwrites every column, so `row` must be current.
     static func updateRow(_ db: Database, _ row: PendingCalendarOperation) throws {
         try QueryTiming.measure(Self.self, #function) {
             try row.update(db)

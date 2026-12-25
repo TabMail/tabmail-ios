@@ -1,5 +1,10 @@
 # An Outlook calendar change refused for a full mailbox stays queued (#865)
 
+> **Since ADR-IOS-133 (2026-12-23) this holds only for a change of which a part is already written
+> (`PendingCalendarOperation.hasBegun`) and for rows an older version queued.** Any other change refused for a full
+> mailbox ends at once: nothing is changed, and the chat says that the mailbox is full. The tools no longer read
+> `calendarWaitReason(accountId:)` or add `waitLine`; both are deleted.
+
 **Keywords:** Outlook; Microsoft Graph; 403; `ErrorQuotaExceeded`; mailbox full; quota; storage quota;
 `ExchangeCalendarError.mailboxFull`; `missingScope`; `GraphAPI.isMailboxFull`; `GraphAPI.errorCodes`;
 `innerError`; upload session; range PUT; `ExchangeProvider.addFileAttachment` `rangeRefused`;

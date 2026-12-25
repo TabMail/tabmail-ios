@@ -69,7 +69,7 @@ struct CalendarConflictDispositionTests {
     /// Insert one `.create` against a mock whose `createEvent` behaves as
     /// configured, drain once, and report how many durable rows are left.
     ///
-    /// The row is inserted DIRECTLY rather than through `queueCalendarOperation`,
+    /// The row is inserted DIRECTLY rather than through `queueCalendarOperations`,
     /// which fires its own `Task { await drainCalendarQueue() }`: that background
     /// drain wins the `!isDrainingCalendar` guard, the test's explicit drain
     /// returns immediately ("Skipped drain — already draining"), and the durable
@@ -603,7 +603,7 @@ struct CalendarSplitConflictDispositionTests {
                 "the new part was created again: \(result.wire)")
         #expect(result.row?.status == PendingStatus.failed.rawValue && result.row?.failureReason == Self.refusal,
                 "past the grace the new part counts as deleted and the change is refused: got \(result.row.map { "\($0.status) \($0.failureReason ?? "")" } ?? "gone")")
-        guard case .permanentFailure(let reason) = result.outcome else {
+        guard case .permanentFailure(let reason, _) = result.outcome else {
             Issue.record("the refusal must be announced as terminal, got \(result.outcome)")
             return
         }

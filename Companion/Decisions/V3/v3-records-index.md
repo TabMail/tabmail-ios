@@ -1,4 +1,4 @@
-# v3 records ADR-IOS-068 to ADR-IOS-122: the routing list
+# v3 records ADR-IOS-068 to ADR-IOS-128: the routing list
 
 **Status:** Current routing table · **Moved:** 2026-12-08 `companion-compact` pass · **Source:** `tabmail-ios/DECISIONS.md` at `6359a84a5`, lines 132-184 (71790 B, sha256 `4d176ece3c66baf93e3bbd58e2e55bc96f064cb555e7401d1cac6732e4cae981`)
 
@@ -63,3 +63,14 @@
 ```
 
 <!-- END VERBATIM LINES 132-184 -->
+
+**Moved 2026-12-23** from the same section of `DECISIONS.md`, whole and in order (ADR-IOS-123 to ADR-IOS-128):
+
+```text
+- **[ADR-IOS-123](Companion/Decisions/V3/Active/adr-ios-123.md)** — Active. The hidden-value filter (placeholders for codes, links, passwords, full card numbers and random-looking ids and keys, before an AI request) is built on iOS first as the reference implementation, an exception to ADR-IOS-008 for this module; its contract is a shared config shipped byte for byte and shared vectors recording the config's SHA-256, which every app's port must pass; ids are keyed ids (HMAC under a per-account privacy key in the shared Keychain, shared by Device Sync `privacy_key`, a process key in demo mode) and stored AI text keeps them with `privacyValues` entries (v121).
+- **[ADR-IOS-124](Companion/Decisions/V3/Active/adr-ios-124.md)** — Active. Use Dev Servers signs in at the dev project (`BackendConfig.authProject`, `tabmail.dev` servers); switching, or locking the debug menu, signs out first and is refused when the sign-out cannot clear the session (`DevServersSwitch`); stored under a new key so every install starts on production once; each operation reads the project once at its start.
+- **[ADR-IOS-125](Companion/Decisions/V3/Active/adr-ios-125.md)** — Active. CalDAV calendar servers and `web_read` pages are reached over https only: `CalDAVClient.perform` refuses an http:// address (typed, saved or answered by the server) with `CalDAVError.unencryptedServer`, `EncryptedRedirectPolicy` follows no redirect to http://, and a saved http:// calendar is kept and explained in Settings > Calendar; the 127.0.0.1 invite import is unchanged.
+- **[ADR-IOS-126](Companion/Decisions/V3/Active/adr-ios-126.md)** — Active. An AI edit of an open draft (`autoSaveDraft`) is saved and its `.saveDraft` upload queued at once, but uploads only on Save or the draft's last close (`DraftSessionRegistry.holdUploadWhileOpen`, `preflight` `.notReady`, in memory only, uploaded at the next launch after a kill); a draft with an Outbox row (`draftHeldByOutbox`) uploads only once that row is gone.
+- **[ADR-IOS-127](Companion/Decisions/V3/Active/adr-ios-127.md)** — Active. `attachment_read_pdf` asks first: a confirmation card (`ActionType.attachmentOpen`) names the file and its size, and only the tap on Open downloads it, on every account type and for every call; no tap means the assistant says it has not read the PDF. IMAP lists file sizes from BODYSTRUCTURE (`IMAPFetchMapping.listedSize`), never above the real size.
+- **[ADR-IOS-128](Companion/Decisions/V3/Active/adr-ios-128.md)** — Active. The assistant refuses, on every calendar, a change or delete of a series from one date on, every `recurrence` on an edit and a new date for a whole series: `CalendarSeriesRefusal`, before the card and the queue, "Nothing was changed." in the chat (`deliverNote`); the assistant names the occurrences in `which_ones` (`CalendarWhichOnes`), and not said or unknown is asked, never guessed; a whole series is changed or deleted only after the user answered "Just this one, or all of them, past ones too?" in the chat, also when they already said all (`CalendarSeriesQuestion`, read from the chat's rows, no marker); its card says past ones too; a change an earlier version queued is still finished; protocol 2.0.2.
+```

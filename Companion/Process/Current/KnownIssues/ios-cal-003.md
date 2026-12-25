@@ -15,6 +15,9 @@
 > visible "mailbox full" reason and is made once space is freed. Every other 403 is unchanged and still
 > takes the missing-permission arm here. The residual still holds for an org-policy 403 and for Google.
 > Detail: `Companion/Memory/Current/149-a-full-mailbox-keeps-a-calendar-change-queued.md`.
+>
+> **Since 2026-12-23 (ADR-IOS-133)** the change stays queued only when a part of it is already written, or when an older
+> version queued it. Any other change refused for a full mailbox ends at once, told as "nothing was changed".
 <!-- KNOWN-ISSUES-AMENDMENT-END -->
 <!-- KNOWN-ISSUES-AMENDMENT-BEGIN -->
 

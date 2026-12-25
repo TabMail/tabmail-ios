@@ -17,6 +17,10 @@ struct CalendarEventReadTool: AgentTool, Sendable {
     }
 
     func execute(arguments: [String: JSONValue]) async throws -> String {
+        try await execute(arguments: arguments, invocation: .noninteractive)
+    }
+
+    func execute(arguments: [String: JSONValue], invocation: ToolInvocation) async throws -> String {
         let rawEventId = CalendarToolHelpers.stringArg(arguments, "event_id")
         let startIso = CalendarToolHelpers.stringArg(arguments, "start_iso")
         let titleFilter = CalendarToolHelpers.stringArg(arguments, "title")
@@ -38,7 +42,7 @@ struct CalendarEventReadTool: AgentTool, Sendable {
         // oversight.** These tools' own failure strings interpolate the raw
         // `compoundId` into prose (`CalendarEventEditTool` / `CalendarEventDeleteTool`
         // "could not find event with id '…'"), and `processToolOutputForLLM` only
-        // rewrites ids on a `event_id: <value>` LINE — so a real compound id does
+        // rewrites ids on a `event_id: <value>` LINE or in a changed event's answer — so a real compound id does
         // reach the model untranslated, and echoing it back is a *working recovery
         // path*, not an attack. Refusing it would be the mirror image of the defect:
         // it removes a legitimate path while the hazard it is aimed at lives
@@ -68,7 +72,7 @@ struct CalendarEventReadTool: AgentTool, Sendable {
             // Printed in the device's zone whatever `timezone` is given, as the Thunderbird add-on's
             // read by id prints it: an occurrence's start is what `calendar_event_edit` takes back as
             // `recurrence_id`, and it reads that in the device's zone (#794).
-            return await directLookup(compoundId: compoundId, numericId: numericId, timeZone: ctx.deviceZone)
+            return try await directLookup(compoundId: compoundId, numericId: numericId, timeZone: ctx.deviceZone, invocation: invocation)
         }
 
         // Path 2: Search by start_iso across all calendars
@@ -81,7 +85,7 @@ struct CalendarEventReadTool: AgentTool, Sendable {
             return ToolJSON.string(from: ["error": "invalid start datetime: \(startIso)"])
         }
 
-        let backends = await CalendarProviderDispatch.resolveAll()
+        let backends = try await CalendarProviderDispatch.resolveAll(for: invocation)
         guard !backends.isEmpty else {
             return CalendarProviderDispatch.notAvailableMessage
         }
@@ -114,23 +118,31 @@ struct CalendarEventReadTool: AgentTool, Sendable {
         }
 
         Task { await CalendarToolHelpers.cacheEventDetailsForPills(matches, calendarNames: result.calendarNames, translator: ctx.translator) }
-        let results: [String] = matches.map { entry in
+        var results: [String] = []
+        for entry in matches {
             let calNameKey = CompoundEventId.make(accountId: entry.accountId, eventId: entry.calendarId)
-            return CalendarToolHelpers.formatDetailedEvent(
+            var series: GCalEvent?
+            if let provider = backends.first(where: { $0.account.id == entry.accountId })?.provider {
+                series = await CalendarToolHelpers.seriesOfOpened(entry.event, calendarId: entry.calendarId, provider: provider)
+            }
+            results.append(CalendarToolHelpers.formatDetailedEvent(
                 entry.event,
+                series: series,
                 accountId: entry.accountId,
                 calendarId: entry.calendarId,
                 accessRole: entry.accessRole,
                 calendarName: result.calendarNames[calNameKey],
                 timeZone: tz
-            )
+            ))
         }
         BackgroundSyncLogger.logDebug("[CalendarEventReadTool] \(matches.count) matches for start_iso=\(startIso)")
         return CalendarToolHelpers.withUnreadNote(results.joined(separator: "\n-----\n"), unread: result.unread)
     }
 
     /// Direct lookup: resolve account + calendar from compound ID or cache, then getEvent.
-    private func directLookup(compoundId: String, numericId: Int?, timeZone: TimeZone? = nil) async -> String {
+    private func directLookup(
+        compoundId: String, numericId: Int?, timeZone: TimeZone? = nil, invocation: ToolInvocation
+    ) async throws -> String {
         // Try to extract accountId + rawEventId from compound ID
         var accountId: String?
         var rawEventId: String
@@ -151,7 +163,7 @@ struct CalendarEventReadTool: AgentTool, Sendable {
 
         // If we have accountId + calendarId, do targeted lookup
         if let accId = accountId, let calId = calendarId {
-            let provider = await AccountManager.shared.calendarProviders[accId]
+            let provider = try await CalendarProviderDispatch.provider(accountId: accId, for: invocation, change: false)
             if let provider {
                 do {
                     let event = try await provider.getEvent(calendarId: calId, eventId: rawEventId)
@@ -188,8 +200,12 @@ struct CalendarEventReadTool: AgentTool, Sendable {
                             eventTimeZone: event.start?.timeZone ?? event.end?.timeZone
                         )
                     }
-                    return CalendarToolHelpers.formatDetailedEvent(event, accountId: accId, calendarId: calId, accessRole: accessRole, calendarName: calName, timeZone: timeZone)
+                    let series = await CalendarToolHelpers.seriesOfOpened(event, calendarId: calId, provider: provider)
+                    return CalendarToolHelpers.formatDetailedEvent(event, series: series, accountId: accId, calendarId: calId, accessRole: accessRole, calendarName: calName, timeZone: timeZone)
                 } catch {
+                    if let reason = (error as? GoogleAssistantError)?.errorDescription {
+                        return ToolJSON.string(from: ["error": "The event couldn't be read, because \(reason). Tell the user that."])
+                    }
                     if !CalendarToolHelpers.isEventNotFoundError(error) {
                         return #"{"error": "Calendar access error. Please check your calendar connection in Settings."}"#
                     }
@@ -200,7 +216,7 @@ struct CalendarEventReadTool: AgentTool, Sendable {
 
         // Fallback: scan all accounts/calendars. An account whose calendars could not be
         // listed is named in the reply, never taken as one without the event (#1293).
-        let backends = await CalendarProviderDispatch.resolveAll()
+        let backends = try await CalendarProviderDispatch.resolveAll(for: invocation)
         var unread: [String] = []
         for backend in backends {
             let accId = backend.account.id
@@ -218,7 +234,7 @@ struct CalendarEventReadTool: AgentTool, Sendable {
                             return (event.summary ?? "").isEmpty ? "(No title)" : event.summary!
                         }()
                         let rrule = (event.recurrence ?? []).first(where: { $0.uppercased().hasPrefix("RRULE:") })
-                        BackgroundSyncLogger.logDebug("[CalendarEventReadTool] Fallback found event_id=\(rawEventId) in account=\(accId) calendar=\(calendar.id)")
+                        BackgroundSyncLogger.logDebug("[CalendarEventReadTool] Fallback found event_id=\(rawEventId) in account=\(accId) calendar main=\(calendar.primary == true)")
                         Task {
                             await ctx.translator.cacheEventDetail(
                                 realId: rawEventId, accountId: accId, calendarId: calendar.id, calendarName: calendar.summary,
@@ -233,14 +249,15 @@ struct CalendarEventReadTool: AgentTool, Sendable {
                                 eventTimeZone: event.start?.timeZone ?? event.end?.timeZone
                             )
                         }
-                        return CalendarToolHelpers.formatDetailedEvent(event, accountId: accId, calendarId: calendar.id, accessRole: calendar.accessRole, calendarName: calendar.summary, timeZone: timeZone)
+                        let series = await CalendarToolHelpers.seriesOfOpened(event, calendarId: calendar.id, provider: backend.provider)
+                        return CalendarToolHelpers.formatDetailedEvent(event, series: series, accountId: accId, calendarId: calendar.id, accessRole: calendar.accessRole, calendarName: calendar.summary, timeZone: timeZone)
                     } catch {
                         if CalendarToolHelpers.isEventNotFoundError(error) { continue }
                     }
                 }
             } catch {
-                BackgroundSyncLogger.logDebug("[CalendarEventReadTool] listCalendars failed for account \(accId): \(error)")
-                unread.append(CalendarToolHelpers.unreadAccountLabel(backend.account.emailAddress))
+                BackgroundSyncLogger.logDebug("[CalendarEventReadTool] listCalendars failed for account \(accId): \(error.textFreeSummary)")
+                unread.append(CalendarToolHelpers.unreadAccountLabel(backend.account.emailAddress, because: error))
             }
         }
 

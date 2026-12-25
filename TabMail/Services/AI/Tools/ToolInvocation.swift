@@ -178,12 +178,15 @@ protocol AgentUISink: Sendable {
     @MainActor func deliverSeriesQuestion(_ series: String)
     /// Whether the chat holds the user's answer to that question. Default: no.
     @MainActor func seriesQuestionAnswered(_ series: String) -> Bool
+    /// Whether this chat is open on the screen. Default: no.
+    @MainActor var isOpen: Bool { get }
 }
 
 extension AgentUISink {
     @MainActor func deliverNote(_ text: String) {}
     @MainActor func deliverSeriesQuestion(_ series: String) {}
     @MainActor func seriesQuestionAnswered(_ series: String) -> Bool { false }
+    @MainActor var isOpen: Bool { false }
 }
 
 /// Production `AgentUISink` bound to a `ChatPillState.Session`. Holds the session
@@ -230,4 +233,6 @@ struct SessionUISink: AgentUISink {
     @MainActor func seriesQuestionAnswered(_ series: String) -> Bool {
         CalendarSeriesQuestion.isAnswered(series, in: session.chatMessages)
     }
+
+    @MainActor var isOpen: Bool { !session.openPlaces.isEmpty }
 }

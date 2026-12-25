@@ -169,8 +169,9 @@ struct LateCalendarFailureBannerTests {
         }
     }
 
-    /// The error each terminal arm of the drain claims, as a provider throws it from a delete.
-    private func providerError(for kind: CalendarFailureKind) -> any Error {
+    /// The error each terminal arm of the drain claims, as a provider throws it from a delete. Nil for the
+    /// kinds only a change that never waits ends with (`CalendarNeverWaitsTests`).
+    private func providerError(for kind: CalendarFailureKind) -> (any Error)? {
         switch kind {
         case .notFound: return GoogleCalendarError.eventNotFound
         case .missingPermission: return GoogleCalendarError.missingScope
@@ -178,6 +179,7 @@ struct LateCalendarFailureBannerTests {
         case .unsupported: return CalendarProviderError.notSupported("this provider can't delete this event")
         case .refused: return GoogleCalendarError.httpError(400, nil)
         case .putBackIncomplete: return CalendarProviderError.seriesPutBackIncomplete(Self.putBackOutcome)
+        case .notSent, .busy, .mailboxFull, .notShown, .unclear, .made: return nil
         }
     }
 
@@ -186,8 +188,9 @@ struct LateCalendarFailureBannerTests {
     private static let putBackOutcome = ExchangeCalendarProvider.putBackOutcome(events: 2, files: 1)
 
     @Test("Each kind of failure shows its own plain line, and never the text written for the assistant; a put-back left unfinished shows what it did not restore",
-          arguments: CalendarFailureKind.allCases)
+          arguments: [CalendarFailureKind.notFound, .missingPermission, .signInFailed, .unsupported, .refused, .putBackIncomplete])
     func eachKindShowsItsPlainLine(_ kind: CalendarFailureKind) async throws {
+        let error = try #require(providerError(for: kind))
         let expected: String = switch kind {
         case .notFound: "couldn't be made: Planning. The event no longer exists."
         case .missingPermission: "couldn't be made: Planning. TabMail doesn't have permission to change this calendar."
@@ -195,11 +198,12 @@ struct LateCalendarFailureBannerTests {
         case .unsupported: "couldn't be made: Planning. This calendar can't make this kind of change."
         case .refused: "couldn't be made: Planning. The calendar refused the change."
         case .putBackIncomplete: "wasn't finished: Planning. \(Self.putBackOutcome)"
+        case .notSent, .busy, .mailboxFull, .notShown, .unclear, .made: ""
         }
         let accountId = "late-cal-kind-\(kind.rawValue)"
         let (pool, dir, previous) = try makeTestDB(accountId: accountId)
         let mock = MockCalendarProvider()
-        await mock.setDeleteEventThrows(providerError(for: kind))
+        await mock.setDeleteEventThrows(error)
         await AccountManager.shared.registerCalendarProviderForTesting(accountId: accountId, provider: mock)
         defer {
             Task {
@@ -226,6 +230,18 @@ struct LateCalendarFailureBannerTests {
         // A put-back's outcome is the one reason written for the user.
         #expect(!reason.isEmpty && (kind == .putBackIncomplete) == store.failures.contains { $0.bannerText.contains(reason) },
                 "the banner shows the text written for the assistant (\(reason)): \(store.failures.map(\.bannerText))")
+    }
+
+    @Test("How a change that never waits ended is told in one plain line", arguments: [
+        (CalendarFailureKind.notSent, "A calendar change couldn't be made: Planning. Please ask again."),
+        (.busy, "A calendar change couldn't be made: Planning. The calendar is busy. Please ask again in a few minutes."),
+        (.mailboxFull, "A calendar change couldn't be made: Planning. Your Outlook mailbox is full. Please free up space and ask again."),
+        (.notShown, "Your calendar doesn't show your change to Planning. Please ask again if you still want it."),
+        (.unclear, "TabMail couldn't find out whether your change to Planning was made. Please look in your calendar."),
+        (.made, "Your change to Planning was made.")
+    ])
+    func endsOfAChangeThatNeverWaits(_ kind: CalendarFailureKind, line: String) {
+        #expect(LateCalendarFailure(id: "op", title: "Planning", kind: kind).bannerText == line)
     }
 
     @Test("Dismiss removes the banner for good, also after a reload or a relaunch")

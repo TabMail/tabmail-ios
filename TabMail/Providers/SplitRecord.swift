@@ -274,6 +274,10 @@ struct SeriesEditRecord: Sendable, Equatable {
     /// whole. No terminal arm claims it, so the operation stays queued as it is.
     struct Unreadable: Error, Equatable {}
 
+    /// An earlier attempt's write got no answer, the series doesn't hold it, and it is not sent
+    /// again (`SeriesEditRecorder.isSentOnce`).
+    struct NotShown: Error, Equatable {}
+
     /// The record in a queued operation's arguments: nil when it has none, and throws
     /// `Unreadable` when it has one this build can't read.
     static func stored(_ arguments: [String: JSONValue]) throws -> SeriesEditRecord? {
@@ -369,6 +373,12 @@ struct PutBackFile: Sendable, Equatable, Hashable {
         "The series was changed, but \(held == 1 ? "1 file attached to events you had changed on their own is" : "\(held) files attached to events you had changed on their own are") not restored yet."
     }
 
+    /// What the user is told about `held` files when the calendar doesn't show the change they were saved for: the
+    /// series may have been reset, or not.
+    static func mayBeMissingMessage(_ held: Int) -> String {
+        "\(held == 1 ? "1 file" : "\(held) files") attached to events you had changed on their own may be missing there."
+    }
+
     var jsonObject: [String: Any] {
         var object: [String: Any] = [
             "occurrence": occurrence, "name": name, "content_type": contentType, "is_inline": isInline, "sha256": sha256,
@@ -417,4 +427,8 @@ struct SeriesEditRecorder: Sendable {
 
     /// Where the files the record names are saved.
     let files: SavedFiles
+
+    /// Whether a write an earlier attempt sent is never sent again (ADR-IOS-133): `updateSeries`
+    /// then throws `SeriesEditRecord.NotShown` when the series doesn't hold it.
+    var isSentOnce = false
 }

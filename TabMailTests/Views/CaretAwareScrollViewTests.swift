@@ -474,6 +474,26 @@ struct VisibleAreaAboveKeyboardTests {
         #expect(result == expected)
         CaretAwareScroll.currentKeyboardFrame = .zero
     }
+
+    /// iOS normally adds the keyboard to the scroll view's inset; where it has not, the keyboard still counts (ios#2170).
+    @available(iOS, deprecated: 26.0, message: "Suppression scope for UIWindow.init(frame:) — see WINDOW-DEPRECATION NOTE. Not obsolete.")
+    @Test("The last line is scrolled above the keyboard, whether or not the scroll view's inset holds the keyboard, which counts once",
+          arguments: [0, 200] as [CGFloat])
+    func lastLineComesAboveTheKeyboard(inset: CGFloat) {
+        let (window, scroll) = makeScrollViewInWindow(scrollViewFrame: CGRect(x: 0, y: 0, width: 320, height: 600))
+        scroll.contentInsetAdjustmentBehavior = .never
+        scroll.contentInset.bottom = inset
+        scroll.contentSize = CGSize(width: 320, height: 2000)
+        // Already scrolled down, as at the end of a long email.
+        scroll.contentOffset.y = 1300
+        CaretAwareScroll.install(on: scroll)
+        CaretAwareScroll.currentKeyboardFrame = CGRect(x: 0, y: 400, width: 320, height: 400)
+        defer { CaretAwareScroll.currentKeyboardFrame = .zero }
+
+        scroll.scrollRectToVisible(CGRect(x: 0, y: 1970, width: 2, height: 30), animated: true)
+        #expect(scroll.contentOffset.y == 1600, "the text's end stands at the keyboard's top, no higher and no lower")
+        withExtendedLifetime(window) {}
+    }
 }
 
 // MARK: - CaretAwareScroll does not gate text input

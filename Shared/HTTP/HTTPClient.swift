@@ -85,6 +85,8 @@ struct HTTPRequestResult: Sendable {
     /// number of seconds (the form Microsoft Graph sends on 429 and 503). `nil`
     /// when the header is absent or is an HTTP date.
     var retryAfter: TimeInterval? = nil
+    /// The server's own time at a success (the `Date` header), as sent.
+    var serverDate: String? = nil
 }
 
 /// `Retry-After` as delta-seconds (RFC 9110, section 10.2.3), or nil.
@@ -133,7 +135,9 @@ func performHTTPRequest(
     }
     let statusCode = (response as? HTTPURLResponse)?.statusCode ?? 0
     if 200..<300 ~= statusCode {
-        return HTTPRequestResult(data: data, statusCode: statusCode)
+        return HTTPRequestResult(
+            data: data, statusCode: statusCode,
+            serverDate: (response as? HTTPURLResponse)?.value(forHTTPHeaderField: "Date"))
     }
 
     // Debug-gated with `#if DEBUG` rather than `DebugModeManager` because

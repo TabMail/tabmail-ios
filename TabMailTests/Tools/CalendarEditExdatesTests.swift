@@ -108,6 +108,8 @@ private struct Run {
     let actions: [AgentToolRouter.ActionConfirmation.ActionType]
     let cards: [AgentToolRouter.ActionConfirmation.CalendarEventDetail]
     let failureReasons: [String?]
+    /// What each card says when it isn't known whether its change was made.
+    let outcomes: [String?]
     let queued: [PendingCalendarOperation]
 }
 
@@ -155,12 +157,12 @@ private func run(
     // A later drain must not write anything either.
     await AccountManager.shared.drainCalendarQueue()
     let queued = try await pool.read { try PendingCalendarOperation.fetchAll($0) }
-    let (actions, cards, reasons) = await MainActor.run {
+    let (actions, cards, reasons, outcomes) = await MainActor.run {
         (sink.confirmations.map(\.action),
          sink.confirmations.flatMap(\.calendarEvents),
-         sink.confirmations.map { $0.responseState.failureReason })
+         sink.confirmations.map { $0.responseState.failureReason }, sink.confirmations.map { $0.responseState.outcome })
     }
-    return Run(out: out, actions: actions, cards: cards, failureReasons: reasons, queued: queued)
+    return Run(out: out, actions: actions, cards: cards, failureReasons: reasons, outcomes: outcomes, queued: queued)
 }
 
 /// What a refused call leaves: no card, nothing queued, an answer saying nothing was deleted.
@@ -481,7 +483,7 @@ struct CalendarEditExdatesGoogleTests {
         #expect(g.run.failureReasons.count == 1 && g.run.failureReasons.first??.contains(gone) == true,
                 "the card does not name the date that failed: \(g.run.failureReasons)")
         let log = AppLogStore.read(channel: .debug)
-        #expect(log.contains("Outcomes: found=2 notDeleted=1 allDeleted=false"))
+        #expect(log.contains("Outcomes: found=2 notDeleted=1 notKnown=false"))
         #expect(!log.contains("NOT deleted"), "the refusal's reason, which can quote the server, reached the log")
     }
 }
@@ -586,22 +588,37 @@ struct CalendarEditExdatesOutlookTests {
         #expect(o.calendar.event("one-off") != nil, "the event was deleted")
     }
 
-    @Test("a delete that fails for a passing reason is reported queued, never deleted or failed")
-    func transientFailureIsReportedQueued() async throws {
+    @Test("a delete whose end is not known is reported so, never deleted or failed")
+    func unknownEndIsReportedSo() async throws {
         let graph = GraphWeekly.calendar()
         graph.failNext("DELETE", with: 500)
         let date = GraphFixture.naive(GraphFixture.occurrenceStart)
         let o = try await outlook([
             "exdates_add": .array([.string(date)]), "timezone": .string("UTC"),
         ], account: "exdates-o-transient", graph: graph)
-        #expect(answerLine(o.run.out, date: date)?.hasSuffix("): queued, will be deleted shortly") == true, "\(o.run.out)")
-        #expect(o.run.out.hasPrefix("Occurrence deletion queued successfully."), "\(o.run.out)")
+        #expect(answerLine(o.run.out, date: date)?.hasSuffix("): not known: \(AccountManager.notShownYetReason)") == true, "\(o.run.out)")
+        #expect(o.run.out.contains("\"not_confirmed\":true"), "\(o.run.out)")
         #expect(!o.run.out.contains("deleted successfully") && !o.run.out.contains("NOT deleted") && !o.run.out.contains(updatedWord),
                 "\(o.run.out)")
         #expect(o.run.failureReasons.allSatisfy { $0 == nil }, "the card shows a failure: \(o.run.failureReasons)")
+        #expect(o.run.outcomes == [AccountManager.notShownYetReason])
     }
 
-    @Test("deletes refused for a full mailbox are each reported queued and waiting for space, also the ones queued behind the first (#865)")
+    @Test("when the end of one delete is not known, the card doesn't say that all of them failed")
+    func unknownEndBeforeOneNotSent() async throws {
+        let graph = GraphWeekly.calendar()
+        graph.failNext("DELETE", with: 500)
+        let dates = [GraphFixture.naive(GraphFixture.start), GraphFixture.naive(GraphFixture.occurrenceStart)]
+        let o = try await outlook([
+            "exdates_add": .array(dates.map { .string($0) }), "timezone": .string("UTC"),
+        ], account: "exdates-o-unknown-first", graph: graph)
+        #expect(answerLine(o.run.out, date: dates[0])?.contains("): not known: ") == true, "\(o.run.out)")
+        #expect(answerLine(o.run.out, date: dates[1])?.contains("): NOT deleted (") == true, "\(o.run.out)")
+        #expect(o.run.failureReasons.allSatisfy { $0 == nil }, "the card shows a failure: \(o.run.failureReasons)")
+        #expect(o.run.outcomes == [AccountManager.notShownYetReason])
+    }
+
+    @Test("deletes refused for a full mailbox are each reported not made, also the ones behind the first, and none is sent later (#865)")
     func fullMailboxIsReportedForEveryOccurrence() async throws {
         let graph = GraphWeekly.calendar()
         graph.refuseWrites(["DELETE"], code: FakeGraphCalendar.mailboxFullCode)
@@ -609,16 +626,13 @@ struct CalendarEditExdatesOutlookTests {
         let o = try await outlook([
             "exdates_add": .array(dates.map { .string($0) }), "timezone": .string("UTC"),
         ], account: "exdates-o-mailbox-full", graph: graph)
-        // The drain stops the account at the first refused delete; the second waits behind it unattempted.
-        #expect(o.run.queued.count == 2 && o.run.queued.filter { $0.waitReason == .mailboxFull }.count == 1,
-                "fixture check: \(o.run.queued.map { "\($0.status) \(String(describing: $0.waitReason))" }); \(o.run.out)")
+        #expect(o.run.queued.allSatisfy { $0.status == PendingStatus.failed.rawValue }, "a change is still waiting: \(o.run.queued.map(\.status))")
         for date in dates {
-            #expect(answerLine(o.run.out, date: date)?.hasSuffix("): queued, will be deleted shortly; waiting because the Outlook mailbox is full") == true,
-                    "\(date) does not say it waits for space: \(o.run.out)")
+            #expect(answerLine(o.run.out, date: date)?.contains("NOT deleted (Nothing was changed") == true || o.run.out.contains("\(date): Nothing was changed"),
+                    "\(date) does not say that nothing was changed: \(o.run.out)")
         }
-        #expect(o.run.out.hasPrefix("Occurrence deletion queued successfully."), "\(o.run.out)")
+        #expect(o.run.out.contains("mailbox is full"), "\(o.run.out)")
         #expect(o.calendar.deleted.isEmpty, "a refused delete landed: \(o.calendar.deleted)")
-        #expect(o.run.failureReasons.allSatisfy { $0 == nil }, "the card shows a failure: \(o.run.failureReasons)")
     }
 
     @Test("an occurrence's own id given with another occurrence's date deletes that other occurrence")
@@ -704,11 +718,11 @@ struct CalendarEditExdatesCalDAVTests {
         }
         await AccountManager.shared.drainCalendarQueue()
         let queued = try await harness.pool.read { try PendingCalendarOperation.fetchAll($0) }
-        let (actions, cards, reasons) = await MainActor.run {
+        let (actions, cards, reasons, outcomes) = await MainActor.run {
             (sink.confirmations.map(\.action), sink.confirmations.flatMap(\.calendarEvents),
-             sink.confirmations.map { $0.responseState.failureReason })
+             sink.confirmations.map { $0.responseState.failureReason }, sink.confirmations.map { $0.responseState.outcome })
         }
-        return Run(out: out, actions: actions, cards: cards, failureReasons: reasons, queued: queued)
+        return Run(out: out, actions: actions, cards: cards, failureReasons: reasons, outcomes: outcomes, queued: queued)
     }
 
     private func naive(_ fixture: W, _ week: Int) throws -> String {

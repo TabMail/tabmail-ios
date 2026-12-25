@@ -9,18 +9,15 @@ import GRDB
 
 // MARK: - Shared SQL
 
-/// The BODY-FETCH ADMISSION queries — taken from the PRODUCTION symbols, not transcribed.
-/// `ActiveBodyQueue.admissionSQL` and `BackfillBodyQueue.admissionSQL` are each the sole
-/// source used by that queue's `repopulateFromDatabase` and `repopulateOnDrain`, so the
-/// plan asserted below is the plan production runs. These used to be hand-copied string
-/// literals: a transcription cannot fail when production changes, so the gate silently
-/// stopped measuring anything the moment the two drifted.
+/// The body-fetch admission reads, taken from the PRODUCTION symbols, not transcribed: a
+/// hand-copied statement cannot fail when production changes. Before the background pass has
+/// built `BodyQueueAdmission.index` a refill runs its queue's `admissionSQL`; from then on
+/// `BodyQueueAdmission.accountWindowSQL`.
 ///
 /// The behavioural claim (a flagged row leaves background admission) is pinned separately
 /// against the REAL queues in `OversizedBodyQuarantineDatabaseTests`, which drives
 /// `repopulateFromDatabase()` itself.
 private enum AdmissionSQL {
-    static let activeRepopulate = ActiveBodyQueue.admissionSQL
     static let backfillRepopulate = BackfillBodyQueue.admissionSQL
 
     /// The same query WITHOUT the new conjunct — the negative control. Without it the
@@ -33,128 +30,25 @@ private enum AdmissionSQL {
         .split(separator: "\n", omittingEmptySubsequences: false)
         .filter { !$0.contains("bodyMetadataOversized") }
         .joined(separator: "\n")
-
-    static let all: [(name: String, sql: String)] = [
-        ("ActiveBodyQueue.repopulateFromDatabase / .repopulateOnDrain", activeRepopulate),
-        ("BackfillBodyQueue.repopulateFromDatabase / .repopulateOnDrain", backfillRepopulate),
-    ]
 }
 
-/// ⚠️ `EXPLAIN QUERY PLAN` returns (id, parent, notused, detail). Fetching the FIRST
-/// column yields the row id — a plausible-looking string that contains none of the plan
-/// text, so every `contains` assertion against it fails for the wrong reason. The plan
-/// lives in `detail`.
-private func queryPlan(_ db: DatabaseQueue, _ sql: String) throws -> String {
-    try db.read { conn in
-        try Row.fetchAll(conn, sql: "EXPLAIN QUERY PLAN " + sql)
-            .compactMap { $0["detail"] as String? }
-            .joined(separator: " | ")
-    }
-}
-
-// MARK: -
-
-/// The acceptance criterion for this change is that the admission query is provably
-/// optimal under the new index. That makes this a PLAN-SHAPE gate,
-/// not a timing benchmark — simulator timings understate device by 2-4x, so a duration
-/// assertion would prove nothing.
-///
-/// ⚠️ A PARTIAL index was tried first and REJECTED BY MEASUREMENT: with
-/// `messageHeader_bodyRepopulate` (v40) already present, the planner never chose a
-/// partial `(isInInbox, date)` index, so it would have been pure write amplification.
-/// Extending v40's proven column list by one equality column is what actually moves the
-/// plan. Do not re-propose the partial index without re-running EXPLAIN QUERY PLAN.
-@Suite("The body-queue index serves every admission query optimally")
+/// The plan of the admission read, before and after its index is built, is pinned in
+/// `BodyQueueAdmissionTests` and `BackfillProgressCountTests`; here, that the oversized flag's
+/// conjunct is what keeps a flagged row out of both.
+@Suite("The oversized flag keeps a row out of every admission read")
 struct OversizedDurableFlagIndexTests {
 
-    private static let indexName = "messageHeader_bodyRepopulateV2"
-
-    /// The index is NOT built by the migration — it lives in
-    /// `SyncEngine.deferredIndexes` (in `SyncEngineMaintenance.swift`) so it stays off the blocking launch path
-    /// (ADR-IOS-029). Tests reach it through the PRODUCTION DDL rather than re-typing the
-    /// `CREATE INDEX`, exactly as `createDeferredIndexes`' own doc comment requires: a
-    /// re-typed copy is a test that passes against a statement the app does not run.
-    private static func makeDBWithDeferredIndexes() throws -> DatabaseQueue {
+    /// The index holds no flagged row, and the read through it returns none.
+    @Test("With its index built, the read returns no flagged row until the flag is cleared")
+    func theBuiltIndexHoldsNoFlaggedRow() throws {
         let db = try TestDatabase.make()
         try db.write { try SyncEngine.createDeferredIndexes($0) }
-        return db
-    }
-
-    /// OPTIMAL here has a precise meaning: all five equality predicates are satisfied by
-    /// the index SEEK (not filtered row-by-row afterwards), and `date` is supplied in
-    /// order so nothing is sorted in memory.
-    @Test("Every admission query seeks on all five equality columns")
-    func admissionQueriesSeekOnEveryEqualityColumn() throws {
-        let db = try Self.makeDBWithDeferredIndexes()
-        for q in AdmissionSQL.all {
-            let plan = try queryPlan(db, q.sql)
-            #expect(plan.contains(Self.indexName),
-                    "\(q.name) must ride the extended index — plan was: \(plan)")
-            #expect(!plan.contains("SCAN messageHeader"),
-                    "\(q.name) must not fall back to a full table scan — plan was: \(plan)")
-            for column in ["isInInbox", "headerComplete", "bodyComplete",
-                           "bodyEmptyConfirmed", "bodyMetadataOversized"] {
-                #expect(plan.contains("\(column)=?"),
-                        "\(column) must be part of the index SEEK, not a per-row filter — plan was: \(plan)")
-            }
-        }
-    }
-
-    /// `date` is the index's last column, so the seek and the ordering are served by one
-    /// index. If it led on the wrong column SQLite would still "use" the index and then
-    /// sort in memory on every drain — the expensive failure this column order avoids.
-    @Test("The index also satisfies ORDER BY date DESC — no temporary B-tree sort")
-    func admissionQueriesNeedNoTempBTree() throws {
-        let db = try Self.makeDBWithDeferredIndexes()
-        for q in AdmissionSQL.all {
-            let plan = try queryPlan(db, q.sql)
-            #expect(!plan.uppercased().contains("TEMP B-TREE"),
-                    "\(q.name) must not sort in memory — plan was: \(plan)")
-        }
-    }
-
-    /// THE NEGATIVE CONTROL. Without it the assertions above could pass on a build where
-    /// this index is irrelevant.
-    ///
-    /// ⚠️ Note what "degrades" means here, because it is NOT a scan. `messageHeader
-    /// _bodyRepopulate` (v40) still exists and still covers four of the five equality
-    /// columns, so dropping the new index leaves a working — but strictly weaker — plan
-    /// in which `bodyMetadataOversized` is filtered per row. That is exactly the
-    /// difference this migration buys, so that is what the control measures.
-    @Test("Negative control: without the extended index the fifth predicate drops out of the seek")
-    func withoutTheIndexTheFifthPredicateLeavesTheSeek() throws {
-        let db = try Self.makeDBWithDeferredIndexes()
-        let before = try queryPlan(db, AdmissionSQL.backfillRepopulate)
-        #expect(before.contains("bodyMetadataOversized=?"), "precondition — plan was: \(before)")
-
-        try db.write { conn in
-            try conn.execute(sql: "DROP INDEX \(Self.indexName)")
-        }
-        let after = try queryPlan(db, AdmissionSQL.backfillRepopulate)
-        #expect(!after.contains("bodyMetadataOversized=?"),
-                "with the extended index gone the fifth predicate must fall out of the seek — otherwise the migration bought nothing; plan was: \(after)")
-        #expect(after.contains("messageHeader_bodyRepopulate"),
-                "and the v40 index must still be there to catch the query — ADR-IOS-029 forbids dropping it; plan was: \(after)")
-    }
-
-    /// The column order is the whole design. `date` must come LAST so every equality
-    /// column forms an unbroken prefix; a `date` in the middle would end the usable
-    /// prefix and silently reintroduce the in-memory sort.
-    @Test("The index puts every equality column before date")
-    func indexColumnOrderPutsDateLast() throws {
-        let db = try Self.makeDBWithDeferredIndexes()
-        let ddl: String? = try db.read { conn in
-            try String.fetchOne(conn, sql: """
-                SELECT sql FROM sqlite_master WHERE type = 'index' AND name = ?
-                """, arguments: [Self.indexName])
-        }
-        let sql = try #require(ddl, "the extended index must exist")
-        let dateAt = try #require(sql.range(of: "date")?.lowerBound)
-        for column in ["isInInbox", "headerComplete", "bodyComplete",
-                       "bodyEmptyConfirmed", "bodyMetadataOversized"] {
-            let at = try #require(sql.range(of: column)?.lowerBound)
-            #expect(at < dateAt, "\(column) must precede date in the index — DDL was: \(sql)")
-        }
+        try seedFlaggedRow(db)
+        let flagged = try db.read { try BackfillBodyQueue.admissionItems($0).count }
+        #expect(flagged == 0, "a flagged row is not admitted")
+        try db.write { try $0.execute(sql: "UPDATE messageHeader SET bodyMetadataOversized = 0") }
+        let cleared = try db.read { try BackfillBodyQueue.admissionItems($0).count }
+        #expect(cleared == 1, "the flag was what kept it out")
     }
 
     /// A query missing the conjunct still returns the flagged row. This pins that the
@@ -198,10 +92,8 @@ struct OversizedDurableFlagIndexTests {
 struct OversizedDurableFlagMigrationTests {
 
     /// ⛔ THE MIGRATION MUST NOT BUILD THE INDEX. ADR-IOS-029's amendment keeps startup
-    /// migrations to what is "absolutely necessary and blocking", and this index fails
-    /// that test: without it the admission queries still seek on four of five equality
-    /// columns in date order with no temp B-tree, so its absence degrades PERFORMANCE
-    /// AND NOTHING ELSE. The precedent is `v83_markAllAsReadUnreadSweepIndex`, whose
+    /// migrations to what is "absolutely necessary and blocking", and the body queues'
+    /// index fails that test: until it is built they read through the v40 index. The precedent is `v83_markAllAsReadUnreadSweepIndex`, whose
     /// body is intentionally empty for the same reason after 5,050 ms of blocking launch
     /// was attributed to it. This test is what stops a future edit from moving the
     /// `CREATE INDEX` back into the migration, where it is invisible until a user with a
@@ -220,7 +112,7 @@ struct OversizedDurableFlagMigrationTests {
             try Row.fetchAll(conn, sql: "PRAGMA index_list(messageHeader)")
                 .compactMap { $0["name"] as String? }
         }
-        #expect(!afterMigrations.contains("messageHeader_bodyRepopulateV2"),
+        #expect(!afterMigrations.contains(BodyQueueAdmission.index.name),
                 "the migration chain must leave this index unbuilt — it belongs to the deferred pass")
 
         // …and the deferred pass DOES build it, from the production DDL. Two-sided: an
@@ -230,7 +122,7 @@ struct OversizedDurableFlagMigrationTests {
             try Row.fetchAll(conn, sql: "PRAGMA index_list(messageHeader)")
                 .compactMap { $0["name"] as String? }
         }
-        #expect(afterDeferred.contains("messageHeader_bodyRepopulateV2"),
+        #expect(afterDeferred.contains(BodyQueueAdmission.index.name),
                 "the deferred pass is what builds it")
 
         try TestDatabase.insertAccount(db)
@@ -255,10 +147,10 @@ struct OversizedDurableFlagMigrationTests {
             try Row.fetchAll(conn, sql: "PRAGMA index_list(messageHeader)")
                 .compactMap { $0["name"] as String? }
         }
-        #expect(indexes.filter { $0 == "messageHeader_bodyRepopulateV2" }.count == 1,
+        #expect(indexes.filter { $0 == BodyQueueAdmission.index.name }.count == 1,
                 "CREATE INDEX IF NOT EXISTS — the pass re-arms on every launch and must converge")
-        #expect(indexes.contains("messageHeader_bodyRepopulate"),
-                "ADR-IOS-029: the v40 index it extends is never dropped")
+        #expect(!indexes.contains("messageHeader_bodyRepopulate"),
+                "and the v40 index it replaces does not come back")
     }
 
     /// The recovery path the dedicated column exists to make possible: when a raised

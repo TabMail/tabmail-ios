@@ -40,6 +40,27 @@ actor MockCalendarProvider: CalendarProvider {
     var updateEventThrows: Error?
     var deleteEventThrows: Error?
     private var deleteEventHook: (@Sendable () async -> Void)?
+    /// Runs as a create or an edit arrives, before its result or error.
+    private var writeHook: (@Sendable () async -> Void)?
+    func setWriteHook(_ hook: @escaping @Sendable () async -> Void) { writeHook = hook }
+
+    /// Runs as a read of one event arrives, before its result or error.
+    private var readHook: (@Sendable () async -> Void)?
+    func setReadHook(_ hook: @escaping @Sendable () async -> Void) { readHook = hook }
+
+    /// What a read of one event gives, by its id; any other id gives what `answer` set.
+    var eventsById: [String: GCalEvent] = [:]
+    func setEvents(_ events: [GCalEvent]) { eventsById = Dictionary(events.compactMap { event in event.id.map { ($0, event) } }) { _, last in last } }
+
+    /// What every write answers, and what a read of one event gives: nil is a 404.
+    func answer(writes error: Error?, reads event: GCalEvent?, readError: Error? = nil) {
+        (createEventThrows, updateEventThrows, deleteEventThrows) = (error, error, error)
+        getEventResult = event
+        getEventThrows = readError ?? (event == nil ? GoogleCalendarError.httpError(404, nil) : nil)
+    }
+    func setCreateResult(_ event: GCalEvent?) { createEventResult = event }
+    func setUpdateResult(_ event: GCalEvent?) { updateEventResult = event }
+    var writeCount: Int { createdEvents.count + updatedEvents.count + deletedEvents.count }
 
     func setDeleteEventHook(_ hook: @escaping @Sendable () async -> Void) {
         deleteEventHook = hook
@@ -96,6 +117,8 @@ actor MockCalendarProvider: CalendarProvider {
 
     func getEvent(calendarId: String, eventId: String) async throws -> GCalEvent {
         callLog.append("getEvent(calendarId:\(calendarId),eventId:\(eventId))")
+        if let readHook { await readHook() }
+        if let event = eventsById[eventId] { return event }
         if let error = getEventThrows { throw error }
         guard let result = getEventResult else {
             throw NSError(domain: "MockCalendarProvider", code: 404, userInfo: [NSLocalizedDescriptionKey: "Event not found"])
@@ -106,6 +129,7 @@ actor MockCalendarProvider: CalendarProvider {
     func createEvent(calendarId: String, event: GCalEventInput, sendUpdates: String) async throws -> GCalEvent {
         callLog.append("createEvent(calendarId:\(calendarId),sendUpdates:\(sendUpdates))")
         createdEvents.append((calendarId: calendarId, event: event, sendUpdates: sendUpdates))
+        if let writeHook { await writeHook() }
         if let error = createEventThrows { throw error }
         guard let result = createEventResult else {
             throw NSError(domain: "MockCalendarProvider", code: 500, userInfo: [NSLocalizedDescriptionKey: "No mock result configured"])
@@ -116,6 +140,7 @@ actor MockCalendarProvider: CalendarProvider {
     func updateEvent(calendarId: String, eventId: String, event: GCalEventInput, sendUpdates: String) async throws -> GCalEvent {
         callLog.append("updateEvent(calendarId:\(calendarId),eventId:\(eventId),sendUpdates:\(sendUpdates))")
         updatedEvents.append((calendarId: calendarId, eventId: eventId, event: event, sendUpdates: sendUpdates))
+        if let writeHook { await writeHook() }
         if let error = updateEventThrows { throw error }
         guard let result = updateEventResult else {
             throw NSError(domain: "MockCalendarProvider", code: 500, userInfo: [NSLocalizedDescriptionKey: "No mock result configured"])

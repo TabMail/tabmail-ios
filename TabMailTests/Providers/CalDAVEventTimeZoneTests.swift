@@ -174,18 +174,12 @@ enum TimeZoneFixture {
         return used.filter { !defined.contains($0) && TimeZone(identifier: $0) == nil }
     }
 
-    /// Whether `error` is the refusal that names `tzid` as a zone TabMail does not recognize.
-    static func namesZone(_ error: any Error, _ tzid: String) -> Bool {
-        guard case CalendarProviderError.notSupported(let reason) = error else { return false }
-        return reason.contains("This event uses the time zone \"\(tzid)\", which TabMail does not recognize")
-    }
-
-    /// Whether `error` is, word for word, the refusal a write that changes an event gives for the
-    /// zone `tzid` TabMail does not recognize: what it did not do and the change's remedy, never
+    /// Whether `error` is, word for word, the refusal a write that changes an event gives for a
+    /// zone TabMail does not recognize: what it did not do and the change's remedy, never
     /// the words of a delete (`CalDAVProvider.ZoneRefusal.change`).
-    static func refusesTheChange(_ error: any Error, _ tzid: String) -> Bool {
+    static func refusesTheChange(_ error: any Error) -> Bool {
         guard case CalendarProviderError.notSupported(let reason) = error else { return false }
-        return reason == "This event uses the time zone \"\(tzid)\", which TabMail does not recognize, so it did not change the event. Change the time in your calendar app instead."
+        return reason == "This event uses a time zone TabMail does not recognize, so it did not change the event. Change the time in your calendar app instead."
             && !reason.contains("Nothing was deleted")
     }
 
@@ -460,17 +454,17 @@ struct CalDAVTimeZoneWireTests {
         #expect(after == before.filter { !$0.hasPrefix(id + " |") }, "the listing did not lose exactly that occurrence.\nbefore: \(before)\nafter: \(after)")
     }
 
-    @Test("the delete's check refuses a series in an unrecognized zone by name, in the delete's words, before it looks the occurrence up")
+    @Test("the delete's check refuses a series in an unrecognized zone in the delete's words, before it looks the occurrence up")
     func occurrenceDeleteCheckRefusesTheZoneFirst() throws {
         let tzid = TimeZoneFixture.unmatchedTZID
         let seed = TimeZoneFixture.series(tzid: tzid, vtimezone: TimeZoneFixture.unmatched)
         // A key no expansion of the series gives, in any device zone: looked up first, it would be
-        // reported not found instead of naming the zone.
+        // reported not found instead of refused for its zone.
         #expect {
             _ = try CalDAVOccurrences.deletion(icsText: seed, href: Self.path, key: "20990309T150700Z")
         } throws: { error in
             guard case CalendarProviderError.notSupported(let reason) = error else { return false }
-            return reason == "This event uses the time zone \"\(tzid)\", which TabMail does not recognize, so it can't delete one occurrence of it. Nothing was deleted. The user can delete it in their calendar app."
+            return reason == "This event uses a time zone TabMail does not recognize, so it can't delete one occurrence of it. Nothing was deleted. The user can delete it in their calendar app."
         }
     }
 
@@ -484,7 +478,7 @@ struct CalDAVTimeZoneWireTests {
         var testDescription: String { rawValue }
     }
 
-    @Test("a write that needs the instants of an event in an unrecognized zone is refused, naming the zone, with nothing sent",
+    @Test("a write that needs the instants of an event in an unrecognized zone is refused with nothing sent",
           arguments: Write.allCases)
     func unrecognizedZoneIsRefused(write: Write) async throws {
         let tzid = TimeZoneFixture.unmatchedTZID
@@ -513,7 +507,7 @@ struct CalDAVTimeZoneWireTests {
                     recurrenceIdZone: utc, patch: GCalEventInput(), sendUpdates: "none")
             }
         } throws: { error in
-            TimeZoneFixture.namesZone(error, tzid) && TimeZoneFixture.refusesTheChange(error, tzid)
+            TimeZoneFixture.refusesTheChange(error)
         }
         #expect(store.recordedPuts().isEmpty, "a PUT was sent: \(store.recordedPuts().map(\.path))")
         #expect(store.storedICS(path: Self.path) == seed)
@@ -526,9 +520,9 @@ struct CalDAVTimeZoneWireTests {
         var testDescription: String { rawValue }
     }
 
-    @Test("a timed series in an unrecognized zone is refused by name before its occurrences are worked out, with nothing written",
+    @Test("a timed series in an unrecognized zone is refused before its occurrences are worked out, with nothing written",
           arguments: OccurrenceCall.allCases)
-    func timedSeriesInUnrecognizedZoneIsRefusedByName(call: OccurrenceCall) async throws {
+    func timedSeriesInUnrecognizedZoneIsRefused(call: OccurrenceCall) async throws {
         let tzid = TimeZoneFixture.unmatchedTZID
         let seed = TimeZoneFixture.series(tzid: tzid, vtimezone: TimeZoneFixture.unmatched)
         let (http, store) = Self.serve(seed)
@@ -536,7 +530,7 @@ struct CalDAVTimeZoneWireTests {
         let provider = CalDAVWireFixture.makeProvider(http)
         let utc = try #require(TimeZone(identifier: "UTC"))
         // 2099-03-09 10:00 at the zone's -05:00: the series' second occurrence, so a device-zone
-        // expansion would report it not found rather than name the zone.
+        // expansion would report it not found rather than refuse its zone.
         let rid = "2099-03-09T15:00:00"
         await #expect {
             switch call {
@@ -555,7 +549,7 @@ struct CalDAVTimeZoneWireTests {
                     calendarId: Self.calendarId, eventId: Self.path, recurrenceId: rid, recurrenceIdZone: utc)
             }
         } throws: { error in
-            TimeZoneFixture.namesZone(error, tzid) && TimeZoneFixture.refusesTheChange(error, tzid)
+            TimeZoneFixture.refusesTheChange(error)
         }
         #expect(store.recordedPuts().isEmpty, "a PUT was sent: \(store.recordedPuts().map(\.path))")
         #expect(store.storedICS(path: Self.path) == seed)
@@ -567,7 +561,7 @@ struct CalDAVTimeZoneWireTests {
         var testDescription: String { rawValue }
     }
 
-    @Test("a changed occurrence held without its series, in an unrecognized zone, is refused by name in the change's words, with nothing written",
+    @Test("a changed occurrence held without its series, in an unrecognized zone, is refused in the change's words, with nothing written",
           arguments: OverrideOnlyCall.allCases)
     func changedOccurrenceWithoutSeriesInUnrecognizedZoneIsRefused(call: OverrideOnlyCall) async throws {
         let tzid = TimeZoneFixture.unmatchedTZID
@@ -603,7 +597,7 @@ struct CalDAVTimeZoneWireTests {
                     calendarId: Self.calendarId, eventId: id, recurrenceId: rid, recurrenceIdZone: utc)
             }
         } throws: { error in
-            TimeZoneFixture.namesZone(error, tzid) && TimeZoneFixture.refusesTheChange(error, tzid)
+            TimeZoneFixture.refusesTheChange(error)
         }
         #expect(store.recordedPuts().isEmpty, "a PUT was sent: \(store.recordedPuts().map(\.path))")
         #expect(store.storedICS(path: Self.path) == seed)
@@ -684,6 +678,7 @@ struct CalendarTimeZoneResolverFenceTests {
         var scanned = 0
         var offenders: [String] = []
         var contexts: [String: Int] = [:]
+        var quoted: [String: Int] = [:]
         for directory in ["TabMail", "Shared", "TabMailNotificationService"] {
             let base = root.appendingPathComponent(directory)
             guard let files = FileManager.default.enumerator(at: base, includingPropertiesForKeys: nil) else { continue }
@@ -691,6 +686,8 @@ struct CalendarTimeZoneResolverFenceTests {
                 guard url.lastPathComponent != "CalendarTimeZoneResolver.swift" else { continue }
                 scanned += 1
                 let source = try String(contentsOf: url, encoding: .utf8)
+                let quotes = source.matches(of: /unrecognizedTimeZone\(\s*given:/).count
+                if quotes > 0 { quoted[url.lastPathComponent] = quotes }
                 for (number, line) in source.components(separatedBy: "\n").enumerated() {
                     let code = line.components(separatedBy: "//").first ?? line
                     let range = NSRange(code.startIndex..., in: code)
@@ -705,6 +702,8 @@ struct CalendarTimeZoneResolverFenceTests {
         }
         #expect(scanned > 100, "non-vacuity: only \(scanned) files were scanned")
         #expect(offenders.isEmpty, "zone names read outside CalendarTimeZoneResolver:\n\(offenders.joined(separator: "\n"))")
+        // A refusal quotes a zone's name only where the assistant gave it (`resolveWriteTimeZone`).
+        #expect(quoted == ["CalendarToolHelpers.swift": 2], "\(quoted)")
         // `ICSParser.parse`, `ICSBuilder.parseIncoming`, CalDAV's write operations (update,
         // occurrence update, and the cap that finishes a split, `finishSplit`), the split point
         // the split writes and the card shows for a move to another day (`splitPoint`, read once

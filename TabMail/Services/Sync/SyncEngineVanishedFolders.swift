@@ -102,7 +102,7 @@ extension SyncEngine {
                             folderRole: folder.role, ids: chunk, idsAreUniqueInAccount: false,
                             recentlyCompleted: AccountManager.shared.liveRecentlyCompleted(), db: db)
                     }
-                    removed += result.deleted
+                    removed += result.deleted.map(\.id)
                     kept += result.protectedMessageIds.count
                 }
                 removeHeadersFromFTS(removed)

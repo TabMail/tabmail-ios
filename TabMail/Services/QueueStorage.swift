@@ -293,7 +293,7 @@ struct QueueStorage<Item: Hashable> {
     /// owner's, not this type's, and the owners do not agree. Do not read the line
     /// above as a guarantee for the queue you happen to be in:
     ///   • `ActiveBodyQueue.repopulateFromDatabase` is Inbox-wide (since #1400 it reads
-    ///     one window of `SyncConfig.bodyFetchRepopulateLimit` rows at a time, and
+    ///     windows of `SyncConfig.bodyFetchRepopulateLimit` rows per account, and
     ///     successive refills reach every row, with the accepted exception
     ///     `IOS-BODY-007`), and `BackfillAIQueue`'s reloads durable `pendingAIRefinement`
     ///     rows, so for those owners the reset above really is fully rebuildable from GRDB.

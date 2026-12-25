@@ -13,23 +13,67 @@ import UniformTypeIdentifiers
 /// compose attachment list, so no producer can persist an in-flight prefix.
 @MainActor @Observable
 final class ComposeAttachmentCarryGate {
-    private(set) var outstanding = 0
+    private var items: [(id: Int, attachment: ComposeLoadingAttachment)] = []
     private(set) var hasUnacknowledgedFailure = false
+    @ObservationIgnored
+    private var lastId = 0
     @ObservationIgnored
     private var waiters: [CheckedContinuation<Void, Never>] = []
 
-    func begin(_ count: Int) {
-        outstanding += count
+    var outstanding: Int { items.count }
+    /// What is still loading, in the order it was added.
+    var loading: [ComposeLoadingAttachment] { items.map(\.attachment) }
+
+    /// Counts `attachments` in and returns an id for each, to complete it by.
+    @discardableResult
+    func begin(_ attachments: [ComposeLoadingAttachment]) -> [Int] {
+        attachments.map { attachment in
+            lastId += 1
+            items.append((lastId, attachment))
+            return lastId
+        }
+    }
+
+    @discardableResult
+    func begin(_ count: Int) -> [Int] {
+        begin(Array(repeating: .photo, count: count))
+    }
+
+    /// False once the attachment has settled or was left out (`leaveOutLoading`): one that lands
+    /// after that does not join the email.
+    func isLoading(_ id: Int) -> Bool { items.contains { $0.id == id } }
+
+    func complete(_ id: Int, succeeded: Bool) {
+        guard isLoading(id) else { return }
+        if !succeeded { hasUnacknowledgedFailure = true }
+        items.removeAll { $0.id == id }
+        resumeWaitersIfSettled()
     }
 
     func completeOne(succeeded: Bool) {
-        guard outstanding > 0 else { return }
-        if !succeeded { hasUnacknowledgedFailure = true }
-        outstanding -= 1
+        guard let first = items.first else { return }
+        complete(first.id, succeeded: succeeded)
+    }
+
+    /// The user chose to go on without what is still loading (#2125).
+    func leaveOutLoading() {
+        items.removeAll()
+        resumeWaitersIfSettled()
+    }
+
+    private func resumeWaitersIfSettled() {
         guard outstanding == 0 else { return }
         let settled = waiters
         waiters.removeAll()
         for waiter in settled { waiter.resume() }
+    }
+
+    /// Whether everything has landed or failed within `seconds`. A photo fetched from iCloud can
+    /// take minutes, or never land.
+    func settles(within seconds: TimeInterval) async -> Bool {
+        guard outstanding > 0 else { return true }
+        try? await withTimeout(seconds: seconds) { await self.waitUntilSettled() }
+        return outstanding == 0
     }
 
     /// Record a synchronous or already-settled preparation failure. Unlike
@@ -1255,6 +1299,8 @@ struct ComposeView: View {
     @State private var attachmentImportFailures: [String] = []
     @State private var attachmentImportCollected: [String] = []
     @State private var attachmentCarryGate = ComposeAttachmentCarryGate()
+    /// Asks whether to go on without the attachments still loading (#2125).
+    @State private var loadingQuestion: ComposeLoadingQuestion?
     /// True when at least one of those failures was `ProviderError.addressPendingMove` — the
     /// message's address is mid-move, so the advice names the recovery that actually works
     /// (discard this draft, reopen the message from the list, forward again) rather than "attach
@@ -1876,13 +1922,9 @@ struct ComposeView: View {
                         .font(.subheadline)
                     Spacer()
                     if attachmentCarryGate.outstanding > 0 {
-                        HStack(spacing: 7) {
-                            ProgressView()
-                                .controlSize(.small)
-                            Text("Preparing attachments…")
-                                .font(.subheadline)
+                        ComposePreparingAttachments {
+                            loadingQuestion = .init(purpose: .send, loading: attachmentCarryGate.loading)
                         }
-                        .accessibilityIdentifier("composePreparingAttachments")
                     } else if isSending {
                         ProgressView()
                     } else {
@@ -2118,6 +2160,10 @@ struct ComposeView: View {
                 blockedByMove: carryForwardBlockedByMove,
                 onDismiss: clearAttachmentPreparationFailures
             ))
+            .modifier(ComposeLoadingQuestionAlert(
+                question: $loadingQuestion, outstanding: attachmentCarryGate.outstanding,
+                leaveOut: leaveOutLoadingAttachments, settled: closeLoadingQuestion,
+                closed: publishAttachmentPreparationFailuresIfSettled))
             .alert("Save Draft?", isPresented: $showDiscardPrompt) {
                 Button("Save") { Task { await saveDraftAndDismiss() } }
                 Button("Discard", role: .destructive) { Task { await discardDraftAndDismiss(.unsavedEdits) } }
@@ -3011,13 +3057,15 @@ struct ComposeView: View {
         } else {
             openCheck = await ExternalDraftAdoption.refreshBeforeOpen(
                 draftId: draftKey,
+                openHere: 1,
                 willReadServer: { isCheckingServerCopy = true })
             isCheckingServerCopy = false
         }
         // The server copy holds an attachment TabMail cannot carry (#241): editing
         // the local row would let its save overwrite the server's version.
         switch openCheck {
-        case .open:
+        case .open, .goneFromServer:
+            // Gone from the server: its row went too, so the read below finds none and Reply starts empty.
             break
         case .unsupportedAttachment:
             draftReadState = .error
@@ -3739,7 +3787,10 @@ struct ComposeView: View {
     /// the user sees one complete failure census and every attachment snapshot
     /// producer remains blocked until that census is acknowledged.
     private func publishAttachmentPreparationFailuresIfSettled() {
-        guard attachmentCarryGate.outstanding == 0 else { return }
+        // While the loading question is open the failures wait for its answer. SwiftUI held a second
+        // alert back by itself when tried, but nothing documents that, and an alert asked for while
+        // another is closing closes the whole card (#2125).
+        guard attachmentCarryGate.outstanding == 0, loadingQuestion == nil else { return }
         if !carryForwardCollected.isEmpty {
             carryForwardFailures = carryForwardCollected
         }
@@ -3769,14 +3820,16 @@ struct ComposeView: View {
             BackgroundSyncLogger.logDebug("[ComposeForward] Carrying over \(atts.count) attachment(s) from \(DebugModeManager.escapedForLogLine(reply.id))")
         }
         guard !atts.isEmpty else { return }
-        attachmentCarryGate.begin(atts.count)
-        for att in atts {
+        let ids = attachmentCarryGate.begin(atts.map { .file($0.filename) })
+        for (id, att) in zip(ids, atts) {
             Task { @MainActor in
                 var succeeded = false
                 do {
                     let data = try await AccountManager.shared.fetchAttachment(
                         for: reply, section: att.section, encoding: att.encoding
                     )
+                    // Left out meanwhile (`leaveOutLoadingAttachments`): it no longer joins.
+                    guard self.attachmentCarryGate.isLoading(id) else { return }
                     let draftAtt = DraftAttachment(
                         filename: att.filename,
                         mimeType: att.contentType,
@@ -3793,6 +3846,7 @@ struct ComposeView: View {
                         BackgroundSyncLogger.logDebug("[ComposeForward] Attached \(DebugModeManager.escapedForLogLine(att.filename)) (\(data.count) bytes)")
                     }
                 } catch {
+                    guard self.attachmentCarryGate.isLoading(id) else { return }
                     if DebugModeManager.isLoggingEnabled() {
                         BackgroundSyncLogger.logDebug("[ComposeForward] Failed to carry \(DebugModeManager.escapedForLogLine(att.filename)): \(DebugModeManager.escapedForLogLine(String(describing: error)))")
                     }
@@ -3801,7 +3855,7 @@ struct ComposeView: View {
                     }
                     self.carryForwardCollected.append(att.filename)
                 }
-                self.attachmentCarryGate.completeOne(succeeded: succeeded)
+                self.attachmentCarryGate.complete(id, succeeded: succeeded)
                 self.publishAttachmentPreparationFailuresIfSettled()
             }
         }
@@ -3809,7 +3863,8 @@ struct ComposeView: View {
 
     /// The single capture boundary shared by send and explicit save. The agent
     /// autosave calls the same gate through `DynamicIslandChat` before reading its
-    /// binding to this attachment array.
+    /// binding to this attachment array. A Save waits only so long, then asks and
+    /// ends (nil): the answer starts it again (#2125).
     private func settledAttachmentSnapshot(
         for producer: ComposeDraftGuards.AttachmentSnapshotProducer
     ) async -> [DraftAttachment]? {
@@ -3818,13 +3873,45 @@ struct ComposeView: View {
             outstandingCarryCount: attachmentCarryGate.outstanding,
             hasUnacknowledgedFailure: attachmentCarryGate.hasUnacknowledgedFailure)
         if decision == .wait {
-            await attachmentCarryGate.waitUntilSettled()
+            if producer == .explicitSave {
+                guard await attachmentCarryGate.settles(within: ChatViewConfig.newEmailPhotoWaitSeconds) else {
+                    loadingQuestion = .init(purpose: .save, loading: attachmentCarryGate.loading)
+                    return nil
+                }
+            } else {
+                await attachmentCarryGate.waitUntilSettled()
+            }
             decision = ComposeDraftGuards.attachmentSnapshotGate(
                 producer: producer,
                 outstandingCarryCount: attachmentCarryGate.outstanding,
                 hasUnacknowledgedFailure: attachmentCarryGate.hasUnacknowledgedFailure)
         }
         return decision == .ready ? attachments : nil
+    }
+
+    /// "Save without them" or "Remove them": what is still loading does not join the email. A Save
+    /// goes on; a Send only gets its button back.
+    private func leaveOutLoadingAttachments(_ purpose: ComposeLoadingQuestion.Purpose) {
+        loadingQuestion = nil
+        attachmentCarryGate.leaveOutLoading()
+        // The picker's own selection, else the next pick would bring the same items again.
+        photoPickerItems = []
+        if purpose == .save { Task { await saveDraftAndDismiss() } }
+    }
+
+    /// Everything landed while the question was open: it closes and compose goes on as if it had
+    /// not been asked. When something failed, it stays open, and the failure is reported once it has
+    /// been answered (`publishAttachmentPreparationFailuresIfSettled`).
+    private func closeLoadingQuestion() {
+        guard let asked = loadingQuestion, !attachmentCarryGate.hasUnacknowledgedFailure else { return }
+        loadingQuestion = nil
+        guard asked.purpose == .save else { return }
+        Task {
+            // A Save can fail at once, and "Send Failed" over an alert that is still closing closes
+            // the whole card, and the email with it.
+            await ComposeLoadingQuestionAlert.waitUntilOffScreen()
+            await saveDraftAndDismiss()
+        }
     }
 
     // MARK: - Build send body
@@ -3905,22 +3992,29 @@ struct ComposeView: View {
     /// before it opened: all counted into the carry gate at once, so Send waits for them, then
     /// loaded one after another through the shared loader; each one settles the gate whether it
     /// loaded or not, and one that did not is reported. `then` runs once every item has settled.
+    /// Items left out meanwhile (`leaveOutLoadingAttachments`) are neither added nor reported, and
+    /// those not started yet are not loaded.
     private func addPickedPhotos<Item>(
         _ items: [Item],
         load: @escaping @MainActor (Item) async throws -> (data: Data?, type: UTType?),
         then done: @escaping @MainActor () -> Void = {}
     ) {
         guard !items.isEmpty else { return }
-        attachmentCarryGate.begin(items.count)
+        let ids = attachmentCarryGate.begin(items.count)
         Task { @MainActor in
+            var settledCount = 0
             await DraftAttachmentImport.loadPicked(
                 items,
-                load: load,
+                load: { item in
+                    guard attachmentCarryGate.isLoading(ids[settledCount]) else { throw CancellationError() }
+                    return try await load(item)
+                },
                 existingCount: { attachments.count },
-                add: { attachments.append($0) },
-                fail: { recordAttachmentPreparationFailure($0) },
+                add: { if attachmentCarryGate.isLoading(ids[settledCount]) { attachments.append($0) } },
+                fail: { if attachmentCarryGate.isLoading(ids[settledCount]) { recordAttachmentPreparationFailure($0) } },
                 settled: { succeeded in
-                    attachmentCarryGate.completeOne(succeeded: succeeded)
+                    attachmentCarryGate.complete(ids[settledCount], succeeded: succeeded)
+                    settledCount += 1
                     publishAttachmentPreparationFailuresIfSettled()
                 })
             done()
@@ -4701,9 +4795,9 @@ struct TokenField: View {
 /// `isScrollEnabled = false` (SwiftUI's `.scrollDisabled(true)`), UIKit propagates
 /// scroll-to-cursor requests to the enclosing `UIScrollView` by calling
 /// `scrollRectToVisible`. The rect it passes is the **whole text view frame** — often
-/// hundreds of points tall. `adjustedContentInset` does NOT include the keyboard in
-/// modern iOS, so the default behavior performs large, wrong-direction scrolls that
-/// leave the cursor near/behind the keyboard.
+/// hundreds of points tall, so the default behavior performs large, wrong-direction scrolls that
+/// leave the cursor near/behind the keyboard. `adjustedContentInset` normally includes the
+/// keyboard, but not always (#2170).
 ///
 /// **Fix:**
 /// 1. Track the current keyboard frame via `UIResponder.keyboardWillChangeFrameNotification`.
@@ -4820,6 +4914,11 @@ enum CaretAwareScroll {
         // not right at the edge of the keyboard. ~80pt ≈ 4 lines of body text.
         let paddedRect = focusRect.insetBy(dx: 0, dy: -80)
 
+        // What is hidden at the bottom: the inset, which normally holds the keyboard, or the
+        // keyboard itself where the inset lacks it. Never both.
+        var insets = scrollView.adjustedContentInset
+        insets.bottom = max(insets.bottom, scrollView.bounds.maxY - visibleRect.maxY)
+
         // Compute the target content offset manually so we can drive the animation
         // ourselves via a UIViewPropertyAnimator (smoother than UIKit's default curve).
         let targetOffset = contentOffsetThatShows(
@@ -4828,7 +4927,7 @@ enum CaretAwareScroll {
             currentOffset: scrollView.contentOffset,
             contentSize: scrollView.contentSize,
             boundsHeight: scrollView.bounds.height,
-            insets: scrollView.adjustedContentInset
+            insets: insets
         )
 
         scrollAnimator?.stopAnimation(true)

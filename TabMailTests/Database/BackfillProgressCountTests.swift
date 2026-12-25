@@ -282,14 +282,15 @@ struct BackfillProgressCountTests {
     /// that database caches no HTML, so every header's value is NULL and the partial
     /// index (cached headers outside the inbox only) holds no entry, and every other
     /// index's row came out unchanged.
+    /// `messageHeader_bodyWaiting` (#1455) came the same way, from the same data with that
+    /// index in place of the two it replaces; again every other index's row is unchanged.
     private static let largeMailboxStatistics: [String: String] = [
         "idx_messageHeader_bodyStatus": "105000 52500 35000 26250 13125",
         "messageHeader_accountId_bodyComplete": "105000 26250 13125",
         "messageHeader_accountId_messageId": "105000 26250 2",
         "messageHeader_aiIncomplete": "19833 1",
         "messageHeader_backfillProgress": "105000 26250 13125 8750 6563 5250",
-        "messageHeader_bodyRepopulate": "105000 52500 26250 17500 13125 1",
-        "messageHeader_bodyRepopulateV2": "105000 52500 26250 17500 13125 10500 1",
+        "messageHeader_bodyWaiting": "14407 3602 1801 1",
         "messageHeader_completeByDate": "84951 1 1",
         "messageHeader_computedThreadId": "105000 105000",
         "messageHeader_date": "105000 1",
@@ -397,16 +398,16 @@ struct BackfillProgressCountTests {
     /// queue's scope, far more than one window.
     private static let bodyAdmissionPlanRows = 20_000
 
-    /// #1400: each body queue's refill runs its admission read, which stops at
-    /// `SyncConfig.bodyFetchRepopulateLimit`. The limit bounds the read only while the
-    /// plan walks `messageHeader_bodyRepopulateV2` in `date` order: a plan that sorts
-    /// reads every pending row before it returns the first. So in every statistics
-    /// state, and under a large mailbox's statistics, both reads seek that index on all
-    /// five equality columns with no sort, and return exactly one window. Red when a
-    /// read loses its limit: it then returns every pending row.
-    @Test("Each body queue's admission read seeks its index in date order, with no sort, and stops at one window")
+    /// #1455: once its index is built, each body queue's refill reads one window per account,
+    /// which stops at `SyncConfig.bodyFetchRepopulateLimit`. The limit bounds the read only while
+    /// the plan walks the index in `date` order: a plan that sorts reads every waiting row of the
+    /// account first. So in every statistics state, and under a large mailbox's statistics, the
+    /// read seeks its index on the account and the scope with no sort, and returns one window. Red
+    /// when it loses its limit: it then returns every waiting row.
+    @Test("The body queues' read of one account seeks its index in date order, with no sort, and stops at one window")
     func bodyAdmissionSeeksItsIndexAndStopsAtOneWindow() throws {
-        let queue = try Self.makeDatabase(accounts: ["acc-a", "acc-b"])
+        let accounts = ["acc-a", "acc-b"]
+        let queue = try Self.makeDatabase(accounts: accounts)
         // Four of every five headers wait for a body; half of all headers are in the
         // inbox (the active queue's scope), half elsewhere (the backfill queue's).
         try Self.fill(queue, count: Self.bodyAdmissionPlanRows, templateAccount: "acc-a", Fill(
@@ -416,24 +417,25 @@ struct BackfillProgressCountTests {
             bodyEmptyConfirmed: "0",
             bodyMetadataOversized: "0"))
         try queue.write { conn in
-            try conn.execute(sql: "UPDATE messageHeader SET isInInbox = rowid % 2")
+            try conn.execute(sql: "UPDATE messageHeader SET isInInbox = (rowid / 2) % 2")
         }
-        let seek = "SEARCH messageHeader USING INDEX messageHeader_bodyRepopulateV2 (isInInbox=? AND headerComplete=? AND bodyComplete=? AND bodyEmptyConfirmed=? AND bodyMetadataOversized=?)"
-        let reads = [("ActiveBodyQueue", ActiveBodyQueue.admissionSQL),
-                     ("BackfillBodyQueue", BackfillBodyQueue.admissionSQL)]
+        let sql = BodyQueueAdmission.accountWindowSQL
+        let seek = "SEARCH messageHeader USING INDEX messageHeader_bodyWaiting (accountId=? AND isInInbox=?)"
 
         func expectWindowSeek(_ state: String) throws {
-            for (name, sql) in reads {
-                let (plan, rows) = try queue.read { conn in
-                    (try Row.fetchAll(conn, sql: "EXPLAIN QUERY PLAN " + sql)
-                        .compactMap { $0["detail"] as String? }
-                        .joined(separator: " | "),
-                     try Row.fetchAll(conn, sql: sql).count)
+            for account in accounts {
+                for isInInbox in [true, false] {
+                    let (plan, rows) = try queue.read { conn in
+                        (try Row.fetchAll(conn, sql: "EXPLAIN QUERY PLAN " + sql, arguments: [account, isInInbox])
+                            .compactMap { $0["detail"] as String? }
+                            .joined(separator: " | "),
+                         try Row.fetchAll(conn, sql: sql, arguments: [account, isInInbox]).count)
+                    }
+                    #expect(plan == seek,
+                            "\(state), \(account), inbox \(isInInbox): the read must seek its index in date order, no sort: \(plan)")
+                    #expect(rows == SyncConfig.bodyFetchRepopulateLimit,
+                            "\(state), \(account), inbox \(isInInbox): the read returns one window, not every waiting row: \(rows)")
                 }
-                #expect(plan == seek,
-                        "\(state), \(name): the admission read must seek its index in date order, no sort: \(plan)")
-                #expect(rows == SyncConfig.bodyFetchRepopulateLimit,
-                        "\(state), \(name): the read returns one window, not every pending row: \(rows)")
             }
         }
 
@@ -441,7 +443,7 @@ struct BackfillProgressCountTests {
             try Self.apply(statistics, to: queue)
             if statistics == .fresh {
                 let statRows = try queue.read { conn in
-                    try Int.fetchOne(conn, sql: "SELECT COUNT(*) FROM main.sqlite_stat1 WHERE idx = 'messageHeader_bodyRepopulateV2'") ?? -1
+                    try Int.fetchOne(conn, sql: "SELECT COUNT(*) FROM main.sqlite_stat1 WHERE idx = 'messageHeader_bodyWaiting'") ?? -1
                 }
                 #expect(statRows > 0, "setup: the fresh state is vacuous unless ANALYZE wrote the body index's row")
             }
@@ -449,19 +451,51 @@ struct BackfillProgressCountTests {
         }
         try Self.applyLargeMailboxStatistics(to: queue)
         try expectWindowSeek("large mailbox")
+    }
 
-        // Control: without its index the same reads plan differently, so the exact plan
-        // checked above is not one every database yields.
+    /// Going back to an older version builds that version's index again beside the new one, and the next
+    /// update leaves it, since the new one is already there. When only one account has emails waiting, SQLite
+    /// then plans the read without its index name on the earlier index, which holds every account's emails:
+    /// 1,434 ms instead of 3 ms on 525,000 of them. Red when the statement does not name its index.
+    @Test("With an earlier index beside its own, the body queues' read of one account stays on its own index")
+    func theBodyReadStaysOnItsIndexBesideAnEarlierOne() throws {
+        let accounts = ["acc-a", "acc-b", "acc-c", "acc-d"]
+        let queue = try Self.makeDatabase(accounts: accounts)
+        // Every email of acc-a waits for its body, and none of the other three accounts. Theirs are in every
+        // other state a mailbox holds, which makes the earlier index look the narrower one to a fresh ANALYZE.
+        try Self.fill(queue, count: Self.bodyAdmissionPlanRows, templateAccount: "acc-a", Fill(
+            accountId: "'acc-' || char(97 + n % 4)",
+            headerComplete: "n % 4 = 0 OR n % 5 <> 0",
+            bodyComplete: "n % 4 <> 0 AND n % 11 <> 0",
+            bodyEmptyConfirmed: "n % 4 <> 0 AND n % 11 = 0",
+            bodyMetadataOversized: "n % 4 <> 0 AND n % 13 = 0"))
         try queue.write { conn in
-            try conn.execute(sql: "DROP INDEX messageHeader_bodyRepopulateV2")
+            try conn.execute(sql: "UPDATE messageHeader SET isInInbox = (rowid / 4) % 4 = 0")
+            try conn.execute(sql: EarlierBodyQueueIndex.deferred.sql)
         }
-        for (name, sql) in reads {
-            let plan = try queue.read { conn in
-                try Row.fetchAll(conn, sql: "EXPLAIN QUERY PLAN " + sql)
+        let sql = BodyQueueAdmission.accountWindowSQL
+        let unnamed = sql.replacingOccurrences(of: " INDEXED BY messageHeader_bodyWaiting", with: "")
+        #expect(unnamed != sql, "setup: the statement names its index")
+
+        func plan(_ sql: String, _ account: String, _ isInInbox: Bool) throws -> String {
+            try queue.read { conn in
+                try Row.fetchAll(conn, sql: "EXPLAIN QUERY PLAN " + sql, arguments: [account, isInInbox])
                     .compactMap { $0["detail"] as String? }
                     .joined(separator: " | ")
             }
-            #expect(plan != seek, "setup: \(name) plans differently without its index, or the plan check pins nothing: \(plan)")
+        }
+        for statistics in Statistics.allCases {
+            try Self.apply(statistics, to: queue)
+            for account in accounts {
+                for isInInbox in [true, false] {
+                    let control = try plan(unnamed, account, isInInbox)
+                    #expect(control.contains("USING INDEX messageHeader_bodyRepopulateV2 "),
+                            "\(statistics.rawValue), setup: without the name the read must walk the earlier index, or this pins nothing: \(control)")
+                    let named = try plan(sql, account, isInInbox)
+                    #expect(named == "SEARCH messageHeader USING INDEX messageHeader_bodyWaiting (accountId=? AND isInInbox=?)",
+                            "\(statistics.rawValue), \(account), inbox \(isInInbox): \(named)")
+                }
+            }
         }
     }
 

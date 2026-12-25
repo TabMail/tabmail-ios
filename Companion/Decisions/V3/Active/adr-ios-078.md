@@ -87,7 +87,8 @@ within that directive's intent and are explicitly surfaced for owner veto.
     `LIMIT`), and successive refills still reach every waiting row. So on first install every
     historical Inbox row still flows through `flushBatch`, a window at a time, and the admission
     window is still the only thing between that flood and the LLM: it stays load-bearing. The cost
-    of reading a window at a time is `IOS-BODY-007`.
+    of reading a window at a time is `IOS-BODY-007`. *(Amended 2026-12-24, #1455: the window is per account,
+    `BodyQueueAdmission`.)*
 - **Window EXEMPT (arrival/user-intent bucket), carried by `AIJob.windowExempt`:**
   - *Push/NSE merge* (`NSEDataBridge`'s post-merge downstream loop): a pushed message is new mail
     the user was just notified about.

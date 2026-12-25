@@ -21,6 +21,9 @@ struct GoogleAssistantConnectionTests {
         let http = FakeHTTP.Scenario()
         let tokens = Mutex<[(permission: GoogleAssistantPermission, renewed: Bool)]>([])
         let requests = Mutex<[FakeHTTP.Request]>([])
+        let calls = GoogleAssistantCalls(accountId: "connection-\(UUID().uuidString)")
+
+        deinit { GoogleAssistantCalls.forget(accountId: calls.accountId) }
 
         init(_ answer: @escaping @Sendable (_ number: Int) -> FakeHTTP.CannedResponse) {
             for path in ["mcp/v1", "elsewhere"] {
@@ -39,6 +42,7 @@ struct GoogleAssistantConnectionTests {
                     tokens.withLock { $0.append((permission, renewed)) }
                     return renewed ? "assistant-2" : "assistant-1"
                 },
+                calls: calls,
                 session: GoogleAssistantConnection.makeSession(http.session.configuration))
         }
 
@@ -128,7 +132,7 @@ struct GoogleAssistantConnectionTests {
         defer { server.http.close() }
         var connection = server.connection
         connection = GoogleAssistantConnection(
-            accessToken: { _, _ in throw GoogleAssistantError.signInNeeded }, session: connection.session)
+            accessToken: { _, _ in throw GoogleAssistantError.signInNeeded }, calls: server.calls, session: connection.session)
         await #expect(throws: GoogleAssistantError.signInNeeded) { try await connection.call(.createEvent, arguments: [:]) { _ in nil } }
         #expect(server.sent.isEmpty)
         #expect(server.http.recordedCalls().isEmpty)
@@ -165,12 +169,14 @@ struct GoogleAssistantConnectionTests {
 
     /// An answer that is no result, and what the caller learns from it.
     enum NoResult: String, CaseIterable, Sendable {
-        case toolError, serverError, question, unknownKind, notJSON, empty, noContent, plainText
+        case toolError, eventGone, moreThanGone, serverError, question, unknownKind, notJSON, empty, noContent, plainText
 
         var body: String {
             let text = GoogleAssistantConnectionTests.planted
             return switch self {
             case .toolError: #"{"id":1,"result":{"isError":true,"content":[{"type":"text","text":"\#(text)"}]}}"#
+            case .eventGone: #"{"id":1,"result":{"isError":true,"content":[{"type":"text","text":"\#(GoogleAssistantConnection.eventNotFound)\n"}]}}"#
+            case .moreThanGone: #"{"id":1,"result":{"isError":true,"content":[{"type":"text","text":"\#(text): \#(GoogleAssistantConnection.eventNotFound)"}]}}"#
             case .serverError: #"{"id":1,"error":{"code":-32602,"message":"\#(text)"}}"#
             case .question: #"{"id":1,"result":{"resultType":"input_required","requestState":"\#(text)","inputRequests":{}}}"#
             case .unknownKind: #"{"id":1,"result":{"resultType":"task","structuredContent":{"id":"\#(text)"}}}"#
@@ -183,7 +189,8 @@ struct GoogleAssistantConnectionTests {
 
         var error: GoogleAssistantError {
             switch self {
-            case .toolError: .toolFailed
+            case .toolError, .moreThanGone: .toolFailed
+            case .eventGone: .eventNotFound
             case .serverError: .refused(-32602)
             case .question: .cannotAsk
             case .unknownKind, .notJSON, .empty, .noContent, .plainText: .unreadableAnswer
@@ -213,7 +220,7 @@ struct GoogleAssistantConnectionTests {
     func result(body: String) async throws {
         let server = Server { _ in .bytes(Data(body.utf8)) }
         defer { server.http.close() }
-        let value = try await server.connection.call(.getEvent, arguments: [:]) { _ in nil }
+        let value = try await server.connection.call(.getEvent, arguments: [:]) { _ in nil }.value
         guard case .dictionary(let event) = value, case .string(let id)? = event["id"] else {
             Issue.record("not the event: \(value)")
             return
@@ -379,9 +386,69 @@ struct GoogleAssistantConnectionTests {
         #expect(try Self.params(server.sent[2]) == Self.params(server.sent[1]))
     }
 
+    /// Google's question to one call, still open.
+    static func open(_ server: Server) async throws -> GoogleAssistantConnection.OpenQuestion {
+        guard case .asks(let open) = try await server.connection.start(.createEvent, arguments: ["summary": .string(planted)]) else {
+            throw GoogleAssistantError.cannotAsk
+        }
+        return open
+    }
+
+    @Test("A question is answered once, by a choice or by a no", arguments: [true, false])
+    func answeredOnce(first isAllowed: Bool) async throws {
+        let server = Server { $0 == 1 ? Self.question() : Self.answer(#"{"structuredContent":{}}"#) }
+        defer { server.http.close() }
+        let open = try await Self.open(server)
+        #expect(server.sent.count == 1)
+        if isAllowed {
+            _ = try await server.connection.answer(open, choice: "ALLOW_ONCE")
+        } else {
+            await server.connection.decline(open)
+        }
+        try #require(server.sent.count == 2)
+        #expect("\(try Self.params(server.sent[1]))".contains(isAllowed ? "ALLOW_ONCE" : "DENY_ONCE"))
+        await server.connection.decline(open)
+        await #expect(throws: GoogleAssistantError.unreadableAnswer) { try await server.connection.answer(open, choice: "ALLOW_ONCE") }
+        #expect(server.sent.count == 2)
+    }
+
+    @Test("A no is no choice to go on with, and is told only where Google offers it")
+    func noIsNoChoice() async throws {
+        let server = Server { _ in Self.question(ids: #"["ALLOW_ONCE"]"#, names: #"["Allow once"]"#) }
+        defer { server.http.close() }
+        let open = try await Self.open(server)
+        for choice in ["DENY_ONCE", "ALLOW_TOOL_ALWAYS"] {
+            await #expect(throws: GoogleAssistantError.declined) { try await server.connection.answer(open, choice: choice) }
+        }
+        await server.connection.decline(open)
+        #expect(server.sent.count == 1)
+
+        let offering = Server { _ in Self.question() }
+        defer { offering.http.close() }
+        let other = try await Self.open(offering)
+        await #expect(throws: GoogleAssistantError.declined) { try await offering.connection.answer(other, choice: "DENY_ONCE") }
+        #expect(offering.sent.count == 1)
+        #expect(!"\(other) \(String(reflecting: other))".contains("state-1"))
+    }
+
+    @Test("A result brings the server's own time", arguments: ["Wed, 23 Dec 2026 23:59:58 GMT", nil])
+    func serverTime(header: String?) async throws {
+        let http = FakeHTTP.Scenario()
+        defer { http.close() }
+        http.register(path: "mcp/v1", method: "POST") { _ in
+            .raw(statusCode: 200, headers: header.map { ["Date": $0] } ?? [:], body: Data(#"{"id":1,"result":{"structuredContent":{}}}"#.utf8))
+        }
+        let calls = GoogleAssistantCalls(accountId: "server-time-\(UUID().uuidString)")
+        defer { GoogleAssistantCalls.forget(accountId: calls.accountId) }
+        let connection = GoogleAssistantConnection(
+            accessToken: { _, _ in "assistant-1" }, calls: calls, session: GoogleAssistantConnection.makeSession(http.session.configuration))
+        let time = try await connection.call(.getEvent, arguments: [:]) { _ in nil }.serverTime
+        #expect(time == header.flatMap { _ in Date.fromISO8601("2026-12-23T23:59:58Z") })
+    }
+
     @Test("The connection keeps no cache and no cookies")
     func keepsNothing() {
-        let session = GoogleAssistantConnection(accessToken: { _, _ in "" }).session
+        let session = GoogleAssistantConnection(accessToken: { _, _ in "" }, calls: GoogleAssistantCalls(accountId: "none")).session
         #expect(session === GoogleAssistantConnection.session)
         #expect(session.delegate is OwnServerRedirectPolicy)
         let configuration = session.configuration

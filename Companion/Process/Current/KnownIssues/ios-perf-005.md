@@ -87,4 +87,11 @@ so it may be fetched or merged again; nothing is deleted and no message is given
 2026-11-24 no released or TestFlight build ran the step with `messageBody_staleEvict` in the list, so
 no user's database holds it. The 2026-11-23 amendment above describes the state from #1354 to #1433
 and stays as history.
+
+## Amendment 2026-12-24 (#1455): `messageHeader_bodyWaiting` replaces `messageHeader_bodyRepopulateV2` in the deferred set
+
+The body queues' refills read a window per account through it (`BodyQueueAdmission`). The write that builds it also drops
+`messageHeader_bodyRepopulateV2` and v40's `messageHeader_bodyRepopulate` (`DeferredIndex.replaces`), before the `ANALYZE`. The refills name
+the index and look it up first in the same read; until it exists they keep their earlier read, which the earlier indexes serve.
+Window and cost: the first background pass after the update, once. ADR-IOS-029, amendment of the same date.
 <!-- KNOWN-ISSUES-AMENDMENT-END -->

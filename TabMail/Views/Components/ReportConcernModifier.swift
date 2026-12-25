@@ -196,7 +196,7 @@ enum ReportConcernConfirmation {
 
     /// The view controller on top of the key window, whatever the scene's state: an answer that
     /// comes while the app is inactive still shows.
-    private static func topmost() -> UIViewController? {
+    static func topmost() -> UIViewController? {
         let window = UIApplication.shared.connectedScenes
             .compactMap { $0 as? UIWindowScene }
             .flatMap(\.windows)

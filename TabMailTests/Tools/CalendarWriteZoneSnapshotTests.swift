@@ -1490,7 +1490,7 @@ struct CalendarScopedDeleteTests {
             #expect(r.queued.count == 1 && r.queued.first?.status == PendingStatus.failed.rawValue, "\(summary(r))")
             #expect(graph.writes.isEmpty, "written: \(graph.writes)")
             #expect(canonicalRange(graph.event(CrossZoneSeries.id)) == range, "the series' range changed")
-            #expect(r.queued.first?.failureReason?.contains("This event uses the time zone \"\(custom)\", which TabMail does not recognize, so it did not delete these occurrences. Delete them in your calendar app instead") == true, "\(summary(r))")
+            #expect(r.queued.first?.failureReason?.contains("This event uses a time zone TabMail does not recognize, so it did not delete these occurrences. Delete them in your calendar app instead") == true, "\(summary(r))")
         }
     }
 
@@ -1510,7 +1510,7 @@ struct CalendarScopedDeleteTests {
             #expect(r.queued.count == 1 && r.queued.first?.status == PendingStatus.failed.rawValue, "\(summary(r))")
             #expect(graph.writes.isEmpty, "written: \(graph.writes)")
             #expect(canonicalRange(graph.event(CrossZoneSeries.id)) == range, "the series' range changed")
-            #expect(r.queued.first?.failureReason?.contains("This event uses the time zone \"\(custom)\", which TabMail does not recognize, so it did not delete these occurrences. Delete them in your calendar app instead") == true, "\(summary(r))")
+            #expect(r.queued.first?.failureReason?.contains("This event uses a time zone TabMail does not recognize, so it did not delete these occurrences. Delete them in your calendar app instead") == true, "\(summary(r))")
         }
     }
 
@@ -1633,7 +1633,7 @@ struct CalendarScopedDeleteTests {
         ]
         for arguments in malformed {
             try await withGoogle("del-g-no-cut", seed: LateSeries.calendar(rule: "RRULE:FREQ=WEEKLY")) { calendar, pool in
-                // Inserted directly: `queueCalendarOperation` starts a drain of its own, which this
+                // Inserted directly: `queueCalendarOperations` starts a drain of its own, which this
                 // test's drain would then skip as "already draining", reading the row mid-flight.
                 let op = PendingCalendarOperation(
                     operationType: .delete, accountId: "del-g-no-cut", eventId: LateSeries.id, calendarId: "primary",
