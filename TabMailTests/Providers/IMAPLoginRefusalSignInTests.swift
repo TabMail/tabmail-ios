@@ -4,6 +4,7 @@
 
 import Foundation
 import SwiftMail
+import Synchronization
 import Testing
 @testable import TabMail
 
@@ -21,7 +22,14 @@ import Testing
 struct IMAPLoginRefusalSignInTests {
 
     private static let temporaryCodes = ["UNAVAILABLE", "INUSE", "SERVERBUG", "LIMIT"]
-    private static let credentialCodes = ["AUTHENTICATIONFAILED", "AUTHORIZATIONFAILED", "EXPIRED", "CONTACTADMIN"]
+    private static let credentialCodes = ["AUTHENTICATIONFAILED", "AUTHORIZATIONFAILED", "EXPIRED", "CONTACTADMIN", "ALERT", "OVERQUOTA"]
+    /// Answers to the sign-in repeated inside a reconnect that say nothing about the password: iCloud's while it is
+    /// busy, and `ALERT` and `OVERQUOTA`, which only the app's own sign-in takes for a refusal.
+    private static let notThePassword = [
+        "[UNAVAILABLE] Service temporarily unavailable",
+        "[OVERQUOTA] Account exceeded command or bandwidth limits",
+        "[ALERT] Too many simultaneous connections",
+    ]
 
     /// One fake server and one provider wired to the production reporter for a
     /// fresh account id; the warning for that id is cleared afterwards.
@@ -100,6 +108,133 @@ struct IMAPLoginRefusalSignInTests {
 
             try await provider.connect()
             #expect(await !isMarked(accountId), "an accepted login did not clear the warning")
+        }
+    }
+
+    // MARK: - The sign-in SwiftMail repeats inside a command
+
+    /// The pooled connections a command can find dropped, each used through one
+    /// ordinary operation on it.
+    enum PooledUse: CaseIterable {
+        /// A folder's pinned connection, selecting (`withFolderConnection`).
+        case folder
+        /// The action connection, selecting (`withActionConnection`).
+        case selectingAction
+        /// The action connection, dropped after its SELECT, so the operation's own
+        /// command is the one that signs in again.
+        case actionAfterSelect
+        /// The action connection with no SELECT (`withActionConnectionNoSelect`).
+        case plainAction
+
+        func run(on provider: IMAPProvider) async throws {
+            switch self {
+            case .folder:
+                _ = try await provider.currentUIDs(rfc822MessageId: "<reconnect@example.com>", folderPath: "INBOX")
+            case .selectingAction, .actionAfterSelect:
+                _ = try await provider.search(query: "reconnect", folder: "INBOX")
+            case .plainAction:
+                _ = try await provider.folderStatus(path: "INBOX")
+            }
+        }
+    }
+
+    private static func logins(_ server: FakeIMAPServer) -> Int {
+        server.recordedCommands().filter { $0.hasPrefix("LOGIN") }.count
+    }
+
+    /// Uses the connection once, has the server drop it, and uses it again, so the
+    /// second use reopens it and signs in again inside its command. `beforeDrop`
+    /// decides how the server answers that sign-in. Returns the second use's error.
+    private func reuseAfterDrop(
+        _ use: PooledUse, server: FakeIMAPServer, provider: IMAPProvider,
+        beforeDrop: @escaping @Sendable () -> Void
+    ) async throws -> (any Error)? {
+        try await provider.connect()
+        try await use.run(on: provider)
+        let drop: @Sendable () async -> Void = {
+            beforeDrop()
+            server.dropLastLoggedInSession()
+            // Long enough for the client to see the connection closed.
+            try? await Task.sleep(for: .milliseconds(500))
+        }
+        if use == .actionAfterSelect {
+            await provider.setActionConnectionTestHookForTesting(drop)
+        } else {
+            await drop()
+        }
+        var thrown: (any Error)?
+        do { try await use.run(on: provider) } catch { thrown = error }
+        await provider.setActionConnectionTestHookForTesting(nil)
+        return thrown
+    }
+
+    @Test("a password refused while a dropped connection signs in again raises the warning, and the next use signs in afresh and clears it",
+          arguments: PooledUse.allCases, ["[AUTHENTICATIONFAILED] Invalid credentials", "Login failed"])
+    func refusalInsideReconnectMarks(use: PooledUse, answer: String) async throws {
+        try await withProvider { server, provider, accountId in
+            let thrown = try await reuseAfterDrop(use, server: server, provider: provider) {
+                server.failNextCommand(containing: "LOGIN", message: answer)
+            }
+            let error = try #require(thrown, "the refused sign-in did not reach the caller")
+            #expect(server.consumedInjectedFailureCount() == 1, "precondition: the repeated sign-in was refused")
+            #expect(InboxErrorBanner.isSignInError(error), "\(error)")
+            #expect(await isMarked(accountId), "a refusal inside the reconnect did not raise the warning")
+
+            // The connection it left open is not signed in; the next use must not get it.
+            let before = Self.logins(server)
+            try await use.run(on: provider)
+            #expect(Self.logins(server) == before + 1, "the next use did not sign in afresh")
+            #expect(await !isMarked(accountId), "an accepted sign-in did not clear the warning")
+        }
+    }
+
+    /// The report waits for another actor. Made before the release, a teardown in that wait would let another use take
+    /// the connection's place, and the old use would then release it (the pool frees a place only if no teardown ran
+    /// since it was taken).
+    @Test("a refusal inside a reconnect is reported only once its connection is released", arguments: PooledUse.allCases)
+    func refusalIsReportedAfterTheRelease(use: PooledUse) async throws {
+        try await withProvider { server, provider, _ in
+            let inUse = Mutex<[String]>([])
+            provider.attachSignInOutcomeReporter { [weak provider] outcome in
+                guard let provider, case .credentialsRefused = outcome else { return }
+                let folders = await provider.inUseFolderNamesForTesting()
+                let action = await provider.actionInUseForTesting()
+                inUse.withLock { $0.append("folders \(folders), action \(action)") }
+            }
+            let thrown = try await reuseAfterDrop(use, server: server, provider: provider) {
+                server.failNextCommand(containing: "LOGIN", message: "[AUTHENTICATIONFAILED] Invalid credentials")
+            }
+            #expect(thrown != nil, "precondition: the repeated sign-in was refused")
+            let reported = inUse.withLock { $0 }
+            #expect(reported == ["folders [], action false"], "one report, with every connection free")
+        }
+    }
+
+    @Test("a sign-in refused for now while a dropped connection signs in again raises nothing, and the next use works",
+          arguments: PooledUse.allCases, IMAPLoginRefusalSignInTests.notThePassword)
+    func temporaryRefusalInsideReconnectNeverMarks(use: PooledUse, answer: String) async throws {
+        try await withProvider { server, provider, accountId in
+            let thrown = try await reuseAfterDrop(use, server: server, provider: provider) {
+                server.failNextCommand(containing: "LOGIN", message: answer)
+            }
+            #expect(thrown != nil, "the refused sign-in did not reach the caller")
+            #expect(server.consumedInjectedFailureCount() == 1, "precondition: the repeated sign-in was refused")
+            #expect(await !isMarked(accountId), "'\(answer)' raised the warning")
+
+            let before = Self.logins(server)
+            try await use.run(on: provider)
+            #expect(Self.logins(server) == before + 1, "the next use did not sign in afresh")
+            #expect(await !isMarked(accountId))
+        }
+    }
+
+    @Test("a dropped connection whose server cannot be reached raises nothing", arguments: PooledUse.allCases)
+    func networkFailureInsideReconnectNeverMarks(use: PooledUse) async throws {
+        try await withProvider { server, provider, accountId in
+            let thrown = try await reuseAfterDrop(use, server: server, provider: provider) { server.stop() }
+            let error = try #require(thrown, "the lost connection did not reach the caller")
+            #expect(!InboxErrorBanner.isSignInError(error), "\(error)")
+            #expect(await !isMarked(accountId), "a network failure raised the warning")
         }
     }
 

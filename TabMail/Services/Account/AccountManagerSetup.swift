@@ -941,10 +941,15 @@ extension AccountManager {
         }
         if let mailProbe {
             // Replace the active provider; it reports sign-in outcomes from here on.
-            installAcceptedPasswordProbeAsLive(mailProbe, accountId: account.id)
+            let replaced = installAcceptedPasswordProbeAsLive(mailProbe, accountId: account.id)
             let queue = ProviderWorkQueue(provider: mailProbe, maxConcurrency: SyncConfig.imapMaxConnectionCeiling)
             workQueues[account.id] = queue
             await syncEngine.register(accountId: account.id, provider: mailProbe, workQueue: queue)
+            // The replaced provider's IDLE would hold it, and its open session, until
+            // the server ended it: the app's own stops reach only the live provider.
+            // Not `disconnect()`, which would end work still running on it; its other
+            // connections close when that work lets go of it.
+            await replaced?.stopIdle()
             if isRuntimeRemoved(account.id) {
                 providers.removeValue(forKey: account.id)
                 workQueues.removeValue(forKey: account.id)

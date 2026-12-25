@@ -53,6 +53,8 @@ struct ForegroundStartEffectTests {
         var accounts: [Account] = []
         /// When true, this test's accounts run their real IDLE (the hook does not take it).
         let realIdle: Bool
+        /// When true, `stopPolling` really stops IDLE (the hook does not take it).
+        var realIdleStop = false
 
         init(pool: DatabasePool, dir: URL, previous: AppDatabase?, server: FakeIMAPServer, realIdle: Bool) {
             self.pool = pool
@@ -67,6 +69,7 @@ struct ForegroundStartEffectTests {
 
         func takes(_ work: String) -> Bool {
             works.append(work)
+            if work == "stop IDLE" { return !realIdleStop }
             guard realIdle else { return true }
             return !accounts.contains { work == "IDLE \($0.id)" }
         }
@@ -281,6 +284,51 @@ struct ForegroundStartEffectTests {
             let idle = await eventually { world.idleStarts(account) == 2 }
             #expect(idle, "the provider the password update made live got IDLE")
             try? await replaced?.disconnect()
+        }
+    }
+
+    /// The replaced provider's IDLE is out of reach of every later stop (they look up
+    /// the live provider only), so the update itself ends it (#1347).
+    @Test("A password update ends the replaced provider's live IDLE and not the work still running on it, and leaving the app then ends the only IDLE there is")
+    func passwordUpdateEndsTheReplacedIdle() async throws {
+        try await withWorld(realIdle: true) { world in
+            let server = world.server
+            func idleCommands() -> Int { server.recordedCommands().filter { $0.hasPrefix("IDLE") }.count }
+            let account = try await world.addAccount(connect: true)
+            let state = ScreenState(accounts: 1)
+            let window = try Self.host(state, start: { world.scheduler.startForegroundPolling() })
+            defer { Self.close(window) }
+            let live = await eventually(seconds: 5) { server.idlingSessionCount() == 1 }
+            try #require(live, "precondition: the first provider's IDLE is live")
+
+            // An operation of the replaced provider that is still running.
+            let installed = await AccountManager.shared.provider(for: account) as? IMAPProvider
+            let replaced = try #require(installed)
+            let gate = IdleReadGate()
+            defer { gate.release() }
+            await replaced.setFolderConnectionTestHookForTesting { _ in await gate.hold() }
+            let running = Task {
+                try await replaced.currentUIDs(rfc822MessageId: "<running@example.com>", folderPath: "INBOX")
+            }
+            let held = await eventually(seconds: 5) { gate.isHolding }
+            try #require(held, "precondition: the operation holds its connection")
+
+            try await AccountManager.shared.updatePassword(server.password, for: account)
+            // The DONE is the replaced IDLE's end, so the one session left is the new one.
+            let oneIdle = await eventually(seconds: 5) {
+                idleCommands() == 2 && server.recordedCommands().contains("DONE") && server.idlingSessionCount() == 1
+            }
+            #expect(oneIdle, "\(server.idlingSessionCount()) IDLE sessions are open after \(idleCommands()) IDLE commands")
+
+            gate.release()
+            let found = await running.result
+            #expect(throws: Never.self) { try found.get() }
+
+            world.realIdleStop = true
+            world.scheduler.stopPolling()
+            world.realIdleStop = false
+            let none = await eventually(seconds: 5) { server.idlingSessionCount() == 0 }
+            #expect(none, "an IDLE session outlived leaving the app")
         }
     }
 
@@ -669,12 +717,43 @@ struct ForegroundStartEffectTests {
         }
     }
 
+    /// IDLE's own first sign-in takes `ALERT` and `OVERQUOTA` for a refused password, as every sign-in
+    /// of the app does; only the sign-in SwiftMail repeats (below) leaves them to the retry.
+    @Test("IDLE whose own sign-in is refused with an alert or over a quota stops with no retry",
+          arguments: ["[ALERT] Please log in via your web browser", "[OVERQUOTA] Account exceeded command or bandwidth limits"])
+    func firstSignInRefusedWithAnAlertStopsIdle(answer: String) async throws {
+        try await withWorld(realIdle: true) { world in
+            let server = world.server
+            func logins() -> Int { server.recordedCommands().filter { $0.hasPrefix("LOGIN") }.count }
+            let account = try await world.addAccount(connect: true)
+            server.failNextCommand(containing: "LOGIN", message: answer)
+            let state = ScreenState(accounts: 1)
+            let window = try Self.host(state, start: { world.scheduler.startForegroundPolling() })
+            defer { Self.close(window) }
+            let refused = await eventually(seconds: 5) { server.consumedInjectedFailureCount() == 1 }
+            try #require(refused, "precondition: IDLE's sign-in was refused")
+            await settle()
+            let marked = await AccountManager.shared.authFailedAccounts.contains(account.id)
+            #expect(marked, "the refusal reached the sign-in record")
+            let loginsAfterRefusal = logins()
+
+            // Past IDLE's 10 s retry: no second sign-in with the refused password.
+            try? await Task.sleep(for: .seconds(12))
+            let retried = logins() - loginsAfterRefusal
+            #expect(retried == 0, "IDLE signed in \(retried) more time(s) with the refused password")
+            let isLive = server.recordedCommands().contains { $0.hasPrefix("IDLE") }
+            #expect(!isLive, "IDLE went live after its sign-in was refused")
+        }
+    }
+
     /// The sign-in SwiftMail repeats inside a command, when it reopens a connection that
     /// dropped, can be refused for now too. That refusal arrives as a raw `loginFailed`,
     /// not as `createServer`'s `ProviderTemporaryRefusal`, and must keep IDLE's retry
-    /// like any other refusal for now.
-    @Test("IDLE whose connection drops before its INBOX select, and whose repeated sign-in is refused for now, retries and comes up")
-    func reconnectRefusedForNowKeepsRetrying() async throws {
+    /// like any other refusal for now. So must an `ALERT` or `OVERQUOTA` there: the retry's own sign-in decides.
+    @Test("IDLE whose connection drops before its INBOX select, and whose repeated sign-in is refused for now, retries and comes up",
+          arguments: ["[UNAVAILABLE] Service temporarily unavailable", "[ALERT] Too many simultaneous connections",
+                      "[OVERQUOTA] Account exceeded command or bandwidth limits"])
+    func reconnectRefusedForNowKeepsRetrying(answer: String) async throws {
         try await withWorld(realIdle: true) { world in
             let server = world.server
             let account = try await world.addAccount(connect: true)
@@ -687,7 +766,7 @@ struct ForegroundStartEffectTests {
             await provider.setIdleLaunchPlantRaceTestHookForTesting {
                 let first = launches.withLock { (n: inout Int) -> Bool in n += 1; return n == 1 }
                 guard first else { return }
-                server.failNextCommand(containing: "LOGIN", message: "[UNAVAILABLE] Try again later")
+                server.failNextCommand(containing: "LOGIN", message: answer)
                 server.dropLastLoggedInSession()
                 // Long enough for the client to see the connection closed.
                 try? await Task.sleep(for: .milliseconds(500))
@@ -747,6 +826,8 @@ struct ForegroundStartEffectTests {
             await settle()
             let slotCleared = await provider.currentIdleServerForTesting() == nil
             #expect(slotCleared, "the claimed IDLE connection stayed in its slot after the refusal")
+            let marked = await AccountManager.shared.authFailedAccounts.contains(account.id)
+            #expect(marked, "the refused repeated sign-in did not raise the sign-in warning")
             let loginsAfterRefusal = logins()
 
             // Past IDLE's 10 s retry: no further sign-in, and IDLE never goes live.

@@ -102,7 +102,7 @@ The full records are split into [`Companion/Process/Current/KnownIssues/`](Compa
 ## Post-freeze amendments
 
 > **Current tracker census (2026-12-22, #1330): unchanged at 6 `open` records.** Adds one
-> `accepted` record, `IOS-UI-009`: five rare timing glitches that only show something wrong for a
+> `accepted` record, `IOS-UI-009`: six rare timing glitches that only show something wrong for a
 > while ("Checking" in the sync line, an arrival that jumps, a removed account's progress warning,
 > and the sent words shown twice in an open chat).
 
@@ -371,7 +371,7 @@ above, whose bytes cannot change. For example `IOS-OUTBOX-007` still reads `acce
 | [IOS-UI-006](Companion/Process/Current/KnownIssues/Amendments/ios-ui-006.md) | `resolved` | ✅ **RESOLVED (2026-08-13)** — the generic bridge census is diagnostic-only and `AutoSizingHTMLView` no longer owns an image-failure banner binding, eliminating the registered outgoing-coordinator UI sink. `ImageLoadFailureReportDisposition` has only malformed and diagnostic-only outcomes; no unverified `dismantleUIView` ordering assumption remains. |
 | [IOS-UI-007](Companion/Process/Current/KnownIssues/Amendments/ios-ui-007.md) | `accepted` | 📋 **ACCEPTED LIMITATION (2026-12-20, #1283)** — with every account's synced folders empty, Fast Sync and Settings' Sync Status show "Starting sync..." beside the green complete check; a rare, harmless caption glitch, not fixed. |
 | [IOS-UI-008](Companion/Process/Current/KnownIssues/Amendments/ios-ui-008.md) | `accepted` | 📋 **ACCEPTED LIMITATION (2026-12-22, #1587)** — a refused Undo ("Couldn't undo" alert) closes the database upgrade's notice or progress screen if it is up at that moment; the banner stays and nothing is lost; a rare, harmless display glitch, not fixed. |
-| [IOS-UI-009](Companion/Process/Current/KnownIssues/Amendments/ios-ui-009.md) | `accepted` | 📋 **ACCEPTED LIMITATION (2026-12-22, #1330, #1310, #1284, #1591, #1592)** — five rare timing glitches that only show something wrong for a while: "Checking" in the sync line, a chat arrival that jumps instead of rising, a removed account's incomplete-results warning until restart, and the sent words shown twice in an open chat; harmless, not fixed. |
+| [IOS-UI-009](Companion/Process/Current/KnownIssues/Amendments/ios-ui-009.md) | `accepted` | 📋 **ACCEPTED LIMITATION (2026-12-22, #1330, #1310, #1284, #1591, #1592; 2026-12-25, #2209)** — six rare timing glitches that only show something wrong for a while: "Checking" in the sync line, a chat arrival that jumps instead of rising, a removed account's incomplete-results warning until restart, the sent words shown twice in an open chat, and the general error banner after a mail server's momentary sign-in refusal; harmless, not fixed. |
 
 ### CAL (2)
 
