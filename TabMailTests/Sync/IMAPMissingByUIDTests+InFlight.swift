@@ -168,6 +168,7 @@ extension IMAPMissingByUIDTests {
         let clock = HoldAdmissionClock(server: server, step: heldRunSliceSeconds)
         let didWork = try await w.workerRun(maxRequests: maxRequests, deadlineIn: foreground ? nil : slowLinkDeadline,
                                             requestTimeout: heldRequestTimeout, sliceSeconds: heldRunSliceSeconds,
+                                            intervalSeconds: SyncConfig.catchUpSliceIntervalSeconds,
                                             clock: { clock.now() })
         await w.engine.setCatchUpSliceStartHookForTesting(nil)
         return (didWork, slices)

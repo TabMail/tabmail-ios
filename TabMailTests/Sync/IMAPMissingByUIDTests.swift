@@ -148,10 +148,13 @@ struct IMAPMissingByUIDTests {
         @discardableResult
         /// `clock`: the run's clock (`CatchUpRun.clock`), the wall clock by default.
         /// `deadlineIn` nil: a foreground cycle (`CatchUpRun.deadline` nil).
+        /// `intervalSeconds`: the pause between two slices, none by default: a run whose slices each end by themselves
+        /// asks and writes the same without it. A test about a time limit, a held request or a budget passes the
+        /// app's own value.
         func workerRun(maxRequests: Int = SyncConfig.catchUpSliceMaxRequests, deadlineIn: TimeInterval? = 60,
                        requestTimeout: TimeInterval = SyncConfig.catchUpRequestTimeoutSeconds,
                        sliceSeconds: TimeInterval = SyncConfig.catchUpSliceSeconds,
-                       intervalSeconds: TimeInterval = SyncConfig.catchUpSliceIntervalSeconds,
+                       intervalSeconds: TimeInterval = 0,
                        storageLimit: Bool = false,
                        clock: @escaping @Sendable () -> Date = { Date() }) async throws -> Bool {
             await AccountManager.shared.clearRecentlyCompletedForTesting()
@@ -472,8 +475,8 @@ struct IMAPMissingByUIDTests {
             let before = try w.folder()
             let mid = w.server.recordedCommands().count
             switch spent {
-            case .requests: try await w.workerRun(maxRequests: 0, storageLimit: limit)
-            case .time: try await w.workerRun(sliceSeconds: 0, storageLimit: limit)
+            case .requests: try await w.workerRun(maxRequests: 0, intervalSeconds: SyncConfig.catchUpSliceIntervalSeconds, storageLimit: limit)
+            case .time: try await w.workerRun(sliceSeconds: 0, intervalSeconds: SyncConfig.catchUpSliceIntervalSeconds, storageLimit: limit)
             }
             let sent = w.server.recordedCommands().dropFirst(mid).filter { command in
                 ["SELECT", "EXAMINE", "FETCH", "SEARCH"].contains { command.uppercased().contains($0) }
@@ -595,7 +598,7 @@ struct IMAPMissingByUIDTests {
                 try await w.markOwed()
                 var run = SyncEngine.CatchUpRun(
                     storageLimitInForce: true, deadline: Date().addingTimeInterval(60),
-                    sliceSeconds: SyncConfig.catchUpSliceSeconds, intervalSeconds: SyncConfig.catchUpSliceIntervalSeconds,
+                    sliceSeconds: SyncConfig.catchUpSliceSeconds, intervalSeconds: 0,
                     clock: { Date() })
                 run.sliceMaxRequests = SyncConfig.catchUpSliceMaxRequests
                 run.listingRangeMessages = w.rangeMessages

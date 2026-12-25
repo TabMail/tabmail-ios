@@ -66,7 +66,8 @@ extension IMAPMissingByUIDTests {
         var runs = 0
         repeat {
             let runSizesBefore = w.server.listingFetchSizes(in: path).count
-            try await w.workerRun(deadlineIn: slowLinkDeadline, requestTimeout: heldRequestTimeout, sliceSeconds: heldRunSliceSeconds)
+            try await w.workerRun(deadlineIn: slowLinkDeadline, requestTimeout: heldRequestTimeout, sliceSeconds: heldRunSliceSeconds,
+                                  intervalSeconds: SyncConfig.catchUpSliceIntervalSeconds)
             // The run gave its held FETCH up: let it answer, and join the
             // server's handler of it before reading what the run asked. The
             // answer reaches no client (the timeout closed that session), and
@@ -692,7 +693,7 @@ extension IMAPMissingByUIDTests {
             let start = w.server.recordedCommands().count
             var run = SyncEngine.CatchUpRun(
                 storageLimitInForce: limit, deadline: Date().addingTimeInterval(60),
-                sliceSeconds: SyncConfig.catchUpSliceSeconds, intervalSeconds: SyncConfig.catchUpSliceIntervalSeconds,
+                sliceSeconds: SyncConfig.catchUpSliceSeconds, intervalSeconds: 0,
                 clock: { Date() })
             run.listingRangeMessages = w.rangeMessages
             await AccountManager.shared.clearRecentlyCompletedForTesting()

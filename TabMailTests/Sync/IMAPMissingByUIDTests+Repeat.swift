@@ -78,7 +78,7 @@ extension IMAPMissingByUIDTests {
                 // The visit's sync comes first; a stall is one-shot, so it is armed
                 // for the check itself.
                 if fault == .timedOut { try await w.foregroundSync(); Self.arm(fault, w) } else { Self.arm(fault, w); try await w.foregroundSync() }
-                try await w.workerRun(clock: { Date().addingTimeInterval(offset) })
+                try await w.workerRun(intervalSeconds: SyncConfig.catchUpSliceIntervalSeconds, clock: { Date().addingTimeInterval(offset) })
                 Self.disarm(w)
             }
             #expect(try !Self.missingArrivals(w).isEmpty, "setup: requests failed at both visits")
