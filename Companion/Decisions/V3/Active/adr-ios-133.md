@@ -25,7 +25,7 @@ and the chat said "queued", which reads as done. Sending it again after a lost a
    start from one day before to eight days after its start are listed and compared.
 5. **Behind a change that isn't settled nothing new is sent** on that account. If an earlier change turns out to be there
    and the new one asks for the same (another new event, or the same change to the same event), it isn't sent either: the
-   assistant asks, naming both events.
+   answer says so and names both events (ADR-IOS-132, point 12).
 6. **Exceptions, sent later as before:** the rest of a change of which a part is confirmed written
    (`PendingCalendarOperation.hasBegun`), since half a change is worse than a late one, and rows an older version queued.
 7. **A new length of an Outlook series** resets the occurrences changed on their own, and only the row's record can put them

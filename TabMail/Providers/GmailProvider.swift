@@ -1018,6 +1018,17 @@ actor GmailProvider: EmailProvider {
         return try await readDraftMessage(id: messageId)
     }
 
+    /// Every save of a Gmail draft, also in another app, gives its message a new id, so a removed entry doesn't
+    /// say that the draft is gone: the draft resource does.
+    func draftOnServer(identity: DraftDeleteIdentity) async throws -> DraftOnServer {
+        guard case .gmail(let resourceId) = identity else {
+            throw ProviderError.actionIdentityResolutionFailed(
+                "GmailProvider received a non-Gmail draft identity")
+        }
+        guard let messageId = try await currentDraftMessageId(resourceId: resourceId) else { return .gone }
+        return .held(containedMessageId: messageId)
+    }
+
     /// #217: the draft itself, not a render of it. The copy replaces the local
     /// draft, so it holds only the draft and all of it:
     /// - the body is the draft's own text/plain and text/html parts in order, as

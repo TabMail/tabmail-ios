@@ -1243,14 +1243,27 @@ actor ExchangeProvider: EmailProvider {
         return msgId
     }
 
-    /// #217: the draft's current copy, or nil on 404 (deleted elsewhere).
-    func fetchDraftCopy(identity: DraftDeleteIdentity) async throws -> FullMessageInfo? {
+    /// A sent or deleted draft leaves its id behind: 404 with the code for a missing item. Any other failure, also a
+    /// 404 about the whole mailbox, says nothing about the draft, so it throws.
+    func draftOnServer(identity: DraftDeleteIdentity) async throws -> DraftOnServer {
         guard case .outlook(let graphId) = identity else {
             throw ProviderError.actionIdentityResolutionFailed("ExchangeProvider received a non-Outlook draft identity")
         }
         let encodedId = try Self.encodedGraphPathSegment(graphId, context: "Graph draft message id")
         let probe = try await authedHTTP.requestAllowing404(url: baseURL + "/messages/\(encodedId)?$select=id")
-        if probe.statusCode == 404 { return nil }
+        if probe.data != nil { return .held(containedMessageId: nil) }
+        guard GraphAPI.errorCodes(probe.errorBody).contains(GraphAPI.itemNotFoundErrorCode) else {
+            throw ProviderError.actionIdentityResolutionFailed("no answer about the draft: HTTP \(probe.statusCode)")
+        }
+        return .gone
+    }
+
+    /// #217: the draft's current copy, or nil when the mailbox no longer has it (`draftOnServer`).
+    func fetchDraftCopy(identity: DraftDeleteIdentity) async throws -> FullMessageInfo? {
+        guard case .outlook(let graphId) = identity else {
+            throw ProviderError.actionIdentityResolutionFailed("ExchangeProvider received a non-Outlook draft identity")
+        }
+        guard try await draftOnServer(identity: identity) != .gone else { return nil }
         return try await readMessage(id: graphId, forDraft: true)
     }
 
@@ -1724,6 +1737,7 @@ actor ExchangeProvider: EmailProvider {
                     result.unanswered[id] = item.status
                 default:
                     result.unreadable.append(id)
+                    if item.status >= 500 { result.serverErrors.insert(id) }
                 }
             }
         }
@@ -2137,6 +2151,8 @@ struct ExchangeDetailBatch: Sendable {
     var details: [ExchangeMessageDetail] = []
     var gone: [String] = []
     var unreadable: [String] = []
+    /// Those of `unreadable` the server answered with an error of its own (5xx).
+    var serverErrors: Set<String> = []
     /// Id -> the status Graph answered it with (0: no answer in the batch).
     var unanswered: [String: Int] = [:]
 }

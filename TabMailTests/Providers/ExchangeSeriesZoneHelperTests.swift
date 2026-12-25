@@ -150,7 +150,7 @@ struct ExchangeSeriesZoneHelperTests {
         #expect(CalendarToolHelpers.unreadableWallTime(["start_iso": .string(wallText)], in: zone("America/New_York")) == nil,
                 "a skipped wall time was refused")
         #expect(CalendarToolHelpers.unreadableWallTime(["start_iso": .string("soon")], in: zone("America/New_York")) == nil,
-                "a value with no time part was refused here, not by the date check")
+                "a value with no time part was refused before the event's kind is known, not by the builder")
         #expect(CalendarToolHelpers.unreadableWallTime(["end_iso": .string("\(wallText.prefix(10))T25:99")], in: zone("America/New_York")) != nil,
                 "an unreadable time was not refused")
         #expect(CalendarToolHelpers.unreadableWallTime(["all_day": .bool(true), "start_iso": .string("\(wallText.prefix(10))T25:99")],

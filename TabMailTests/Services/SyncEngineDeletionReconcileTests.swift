@@ -632,7 +632,7 @@ struct DeletionReconcileDeletePathTests {
                 recentlyCompleted: [:], db: conn
             )
         }
-        #expect(deletedIds == [doomed.id])
+        #expect(deletedIds.map(\.id) == [doomed.id])
         let remaining = try db.read { try MessageHeader.fetchAll($0) }
         #expect(remaining.count == 1)
         guard remaining.count == 1 else { return }

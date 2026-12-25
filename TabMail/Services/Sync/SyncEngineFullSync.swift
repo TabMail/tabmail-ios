@@ -2105,6 +2105,11 @@ extension SyncEngine {
                 }
                 try msg.delete(db)
             }
+            if folder.role == .drafts, !staleFiltered.isEmpty {
+                db.afterNextTransaction { _ in
+                    Task { await DraftStore.removeDraftsGoneFromServer(entries: staleFiltered, accountId: accountId, dbPool: dbPool) }
+                }
+            }
             if !staleFiltered.isEmpty {
                 if DebugModeManager.isLoggingEnabled() {
                     print("[Sync] \(folder.name): removed \(staleFiltered.count) stale messages")

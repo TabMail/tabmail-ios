@@ -221,8 +221,8 @@ struct OutlookCatchUpTests {
     /// A proof answer that cannot be used (a 500 for that message) or that does
     /// not come (a 429) keeps the row. The candidate is asked again on later
     /// calls until the page walk's hold bound, then let go with its row kept, and
-    /// the listing completes.
-    @Test("An unusable or missing proof answer keeps the row; the candidate is retried until the hold bound, then let go")
+    /// the listing completes. The folder is then listed again: at once, then daily.
+    @Test("A failed proof request keeps the row; the candidate is retried until the hold bound, then let go until the listing is repeated")
     func unusableProofKeepsTheRow() async throws {
         let c = Clock()
         try await Self.withWorld(seeds: [
@@ -247,12 +247,18 @@ struct OutlookCatchUpTests {
             #expect(w.batchedIds().filter { $0 == "u-bad" }.count >= 2, "the held candidate was not asked again")
 
             Self.setHoldClock(start.addingTimeInterval(Self.holdBound + 60))
-            #expect(try await Self.untilListed(w, engine, w.archive, limit: 3) != nil, "past the hold bound the listing still did not complete")
+            #expect(try await Self.untilFirstCompleted(w, engine, w.archive, limit: 3), "past the hold bound the listing still did not complete")
             #expect(try w.rowIds(in: w.archive) == ["keep", "u-bad", "u-busy"], "letting a candidate go removed its row")
 
+            // The repeat at once meets the same failures; the one after it waits a day.
+            await Self.visit(w, engine, w.archive)
+            Self.setHoldClock(start.addingTimeInterval(2 * (Self.holdBound + 60)))
+            #expect(try await Self.untilListed(w, engine, w.archive, limit: 3) != nil, "the repeated listing did not complete")
+            #expect(try Self.state(w, w.archive)?.failedListings == 2, "the listing was repeated once")
+            #expect(try w.rowIds(in: w.archive) == ["keep", "u-bad", "u-busy"], "the repeated listing removed a row it could not prove")
             let asked = w.batchedIds().count
             await Self.pass(w, engine, [w.archive])
-            #expect(w.batchedIds().count == asked, "a let-go candidate is asked about again")
+            #expect(w.batchedIds().count == asked, "a let-go candidate is asked about again before the day is over")
         }
     }
 
@@ -655,8 +661,9 @@ struct OutlookCatchUpTests {
     }
 
     /// A load that keeps failing holds its page for at most the hold bound; then
-    /// the listing passes over it and completes.
-    @Test("A failing load holds its page until the hold bound, then the listing passes over it")
+    /// the listing passes over it and completes. The folder is then listed again:
+    /// at once, then daily.
+    @Test("A failing load holds its page until the hold bound, then the listing passes over it and is repeated once at once")
     func failingLoadHoldsUntilTheBound() async throws {
         let c = Clock()
         try await Self.withWorld(seeds: [
@@ -674,8 +681,16 @@ struct OutlookCatchUpTests {
             #expect(try Self.state(w, w.archive)?.lastCompletedAt == nil, "the page was passed over inside the hold bound")
 
             Self.setHoldClock(start.addingTimeInterval(Self.holdBound + 60))
-            #expect(try await Self.untilListed(w, engine, w.archive, limit: 3) != nil, "the page stayed held past the bound")
+            #expect(try await Self.untilFirstCompleted(w, engine, w.archive, limit: 3), "the page stayed held past the bound")
             #expect(try w.row("m-x", in: w.archive) == nil)
+
+            await Self.visit(w, engine, w.archive)
+            Self.setHoldClock(start.addingTimeInterval(2 * (Self.holdBound + 60)))
+            #expect(try await Self.untilListed(w, engine, w.archive, limit: 3) != nil, "the repeated listing did not complete")
+            #expect(try Self.state(w, w.archive)?.failedListings == 2, "the listing was repeated once")
+            let before = w.server.requestCounts().total
+            await Self.pass(w, engine, [w.archive])
+            #expect(w.server.requestCounts().total == before, "a load that always fails is asked for again before the day is over")
         }
     }
 
@@ -857,11 +872,11 @@ struct OutlookCatchUpTests {
 
     // MARK: - The plan
 
-    @Test("The per-folder plan: a listing in progress, the tracking gate, and the three reasons to list")
+    @Test("The per-folder plan: a listing in progress, the tracking gate, and the four reasons to list")
     func plan() {
         let now = Date()
         func plan(_ s: ExchangeCatchUpState?, gate: Bool = true, walk: Bool = true) -> ExchangeProvider.CatchUpPlan {
-            ExchangeProvider.catchUpPlan(state: s, trackingGateOpen: gate, walkComplete: walk)
+            ExchangeProvider.catchUpPlan(state: s, trackingGateOpen: gate, walkComplete: walk, now: now)
         }
         let fresh = ExchangeCatchUpState(lastAttemptAt: now)
         var done = fresh
@@ -880,5 +895,15 @@ struct OutlookCatchUpTests {
         #expect(plan(lapsed) == .list(.init(lapseCountAtStart: 1)), "a lapse lists again")
         #expect(plan(walkSeen) == .list(.init()), "a walk completed since lists again")
         #expect(plan(walkSeen, walk: false) == .none, "not while the walk is unfinished")
+
+        // Requests failed in the last listing: at once after the first, then daily.
+        var failed = done
+        failed.failedListings = 1
+        #expect(plan(failed) == .list(.init()), "repeated at once")
+        #expect(plan(failed, gate: false) == .none, "the repeat waits for the tracking gate")
+        failed.failedListings = 2
+        #expect(plan(failed) == .none, "then not before a day")
+        failed.lastCompletedAt = now.addingTimeInterval(-SyncConfig.catchUpFullCheckIntervalSeconds)
+        #expect(plan(failed) == .list(.init()), "then daily")
     }
 }

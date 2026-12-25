@@ -1180,14 +1180,14 @@ struct CalendarToolHelpersBuildInputAdditionalTests {
         #expect(input.startDateTime?.contains("2024-03-15") == true)
     }
 
-    @Test("toRFC3339 with unparseable string returns original")
-    func timedEventUnparseableISO() throws {
-        let args: [String: JSONValue] = [
-            "start_iso": .string("not-a-date-at-all")
-        ]
-        let input = try CalendarToolHelpers.buildGCalEventInput(args, isAllDay: false)
-        // toRFC3339 can't parse it, returns the original string
-        #expect(input.startDateTime == "not-a-date-at-all")
+    @Test("A start or end that can't be read is refused by the builder, never handed to a calendar",
+          arguments: ["start_iso", "end_iso"], ["not-a-date-at-all", "tomorrow", "11:00", ""])
+    func unreadableTimeIsRefused(_ key: String, _ value: String) {
+        for isAllDay in [true, false, nil] {
+            #expect(throws: CalendarProviderError.self, "all day: \(String(describing: isAllDay))") {
+                try CalendarToolHelpers.buildGCalEventInput([key: .string(value)], isAllDay: isAllDay)
+            }
+        }
     }
 
     @Test("Mixed attendees: dicts and strings together")

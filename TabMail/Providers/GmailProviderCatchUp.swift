@@ -23,6 +23,10 @@ struct GmailCatchUpState: Codable, Equatable, Sendable {
     var lapseCount: Int?
     /// `lapseCount` as it stood when the last COMPLETED listing started.
     var listedLapseCount: Int?
+    /// How many completed listings in a row went past something because a
+    /// request failed (`Listing.requestFailed`); absent after one that did not.
+    /// The folder is listed again (`CatchUpSchedule.repeatDue`).
+    var failedListings: Int?
 
     /// A lapse came after the last completed listing started (before any listing
     /// completed: any lapse at all). Changes the lost history held may sit in
@@ -49,6 +53,9 @@ struct GmailCatchUpState: Codable, Equatable, Sendable {
         /// saved page, so a range whose lists take more than one pass's budget
         /// still completes over several passes.
         var range: RangeScan?
+        /// This listing went past something because a request failed: refused,
+        /// cut, timed out or never sent. An answer that cannot be used never sets it.
+        var requestFailed: Bool?
     }
 
     /// One range's lists in progress: the folder's membership list, then the
@@ -120,21 +127,24 @@ extension GmailProvider {
         case list(GmailCatchUpState.Listing)
     }
 
-    /// The per-folder decision. A Gmail folder is listed in exactly three cases:
+    /// The per-folder decision. A Gmail folder is listed in exactly four cases:
     /// it continues a listing in progress (a lapse never interrupts one); it
     /// starts its first listing (no listing has completed yet, no state at all
-    /// included); or it starts one when a lapse came after its last completed
-    /// listing started (`GmailCatchUpState.lapsedSinceLastListing`). There is no
-    /// periodic re-check: while the history cursor is valid the delta follows
+    /// included); it starts one when a lapse came after its last completed
+    /// listing started (`GmailCatchUpState.lapsedSinceLastListing`); or it starts
+    /// one because requests failed in its last (`CatchUpSchedule.repeatDue`). There
+    /// is no other re-check: while the history cursor is valid the delta follows
     /// every folder, All Mail included, and a lapse is what loses changes. The
     /// decision is the same on every network, battery level and power mode: a
-    /// scan always runs; only downloads wait (#1063). The listing a lapse
-    /// asks for waits while the tracking gate is closed
+    /// scan always runs; only downloads wait (#1063). A listing a lapse or a
+    /// failed request asks for waits while the tracking gate is closed
     /// (`catchUpTrackingGateOpen`, #1071); a first listing with no lapse never does.
-    nonisolated static func catchUpPlan(state: GmailCatchUpState?, trackingGateOpen: Bool) -> CatchUpPlan {
+    nonisolated static func catchUpPlan(state: GmailCatchUpState?, trackingGateOpen: Bool, now: Date) -> CatchUpPlan {
         if let listing = state?.listing { return .list(listing) }
-        if state?.lapsedSinceLastListing == true, !trackingGateOpen { return .none }
-        if state?.lastCompletedAt == nil || state?.lapsedSinceLastListing == true {
+        let listAgain = state?.lapsedSinceLastListing == true || CatchUpSchedule.repeatDue(
+            failedListings: state?.failedListings, lastCompletedAt: state?.lastCompletedAt, now: now)
+        if listAgain, !trackingGateOpen { return .none }
+        if state?.lastCompletedAt == nil || listAgain {
             return .list(GmailCatchUpState.Listing(lapseCountAtStart: state?.lapseCount))
         }
         return .none
@@ -223,7 +233,7 @@ extension GmailProvider {
 
         let state = GmailCatchUpState.decode(folder.catchUpState)
         let gateOpen = Self.catchUpTrackingGateOpen(folder, context: context)
-        guard case .list(var listing) = Self.catchUpPlan(state: state, trackingGateOpen: gateOpen) else { return nil }
+        guard case .list(var listing) = Self.catchUpPlan(state: state, trackingGateOpen: gateOpen, now: context.clock()) else { return nil }
         // A new listing of a folder whose walk is complete reaches down to the
         // epoch, not only to the oldest local row: a message older than every
         // local row that moved in is missing too, and the listing loads it. An
@@ -297,6 +307,8 @@ extension GmailProvider {
                         // unfinished or a storage limit was in force.
                         newState.lastCompletedAt = context.clock()
                         newState.listedLapseCount = listing.lapseCountAtStart
+                        newState.failedListings = CatchUpSchedule.failedListings(
+                            after: newState.failedListings, requestFailed: listing.requestFailed)
                         guard newState.lapsedSinceLastListing, gateOpen else {
                             listingDone = true
                             break rangeLoop
@@ -419,8 +431,8 @@ extension GmailProvider {
                             // asked for held, or a slow link where the list alone
                             // spent the budget and none was asked for). Inside the
                             // bound the page is listed and loaded again later; past it
-                            // the held ids and the ids not yet asked for count as done
-                            // and the page moves on. Gone or per-message failures
+                            // the page moves on without them, and the listing notes
+                            // it (`Listing.requestFailed`). Gone or per-message failures
                             // count as done at once (`CatchUpDirectLoad.pageVerdict`).
                             // *Superseded (2026-11-12):* the budget stop came first,
                             // so a page whose loads always ran out of budget never
@@ -428,6 +440,8 @@ extension GmailProvider {
                             switch CatchUpDirectLoad.pageVerdict(load, heldSince: &scan.loadHeldSince) {
                             case .passes:
                                 break
+                            case .passedOver:
+                                listing.requestFailed = true
                             case .stopsOnBudget:
                                 listing.range = scan
                                 throw RangeStop.budget

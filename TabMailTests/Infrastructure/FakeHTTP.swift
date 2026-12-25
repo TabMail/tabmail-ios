@@ -123,6 +123,11 @@ final class FakeHTTP: URLProtocol, @unchecked Sendable {
             CannedResponse(statusCode: code, headers: [:], body: Data())
         }
 
+        /// Graph's 404 with its error code: about the item, unless another code is given.
+        static func graphNotFound(_ code: String = "ErrorItemNotFound") -> CannedResponse {
+            .json(raw: #"{"error":{"code":"\#(code)","message":"Not found."}}"#, statusCode: 404)
+        }
+
         /// Arbitrary status + response headers + body, for a handler that must
         /// control a header the factories above do not model — a CalDAV `ETag`,
         /// say, without which a provider's next conditional request cannot be

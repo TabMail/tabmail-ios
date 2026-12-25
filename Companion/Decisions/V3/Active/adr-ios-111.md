@@ -1159,7 +1159,7 @@ at or above its load floor by UID (the held range's start; under a storage limit
 cutoff of the folder's epoch, ADR-IOS-006 floor rule; *superseded 2026-11-21:* "in the held range")
 and calls `markListingDue`, so the next scheduled full sync lists the folder
 and `commitChangeBaseline` tracks it again. An unclean completion (a UID passed over at the hold
-bound, a listing whose first UIDNEXT read reported none (`topUnknown`, 2026-11-20), loads skipped as an over-age read in any slice of the listing, or nothing to check: no load floor of
+bound, a listing whose first UIDNEXT read reported none (`topUnknown`, 2026-11-20), *(superseded 2026-12-24: such a result writes nothing, ADR-IOS-107)* loads skipped as an over-age read in any slice of the listing, or nothing to check: no load floor of
 the folder's epoch and no local row, so the listing read nothing from the server, 2026-11-21) keeps the folder owed and
 re-marks nothing: an owed folder counts as untracked in the catch-up plan even with a bookmark, so it
 is relisted at least daily, plus when its change counter (HIGHESTMODSEQ) moves past the stamp the

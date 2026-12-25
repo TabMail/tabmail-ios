@@ -17,6 +17,9 @@ struct GoogleQuestionCardTests {
     final class Chat: AgentUISink {
         var cards: [Confirmation] = []
         var onCard: (Confirmation) -> Void = { _ in }
+        var isOpen = false
+        /// The user has answered the question about a whole series.
+        func seriesQuestionAnswered(_ series: String) -> Bool { true }
         func deliverConfirmation(_ confirmation: Confirmation) {
             cards.append(confirmation)
             onCard(confirmation)
@@ -180,6 +183,12 @@ struct GoogleQuestionCardTests {
         let after = try await Self.labels(of: confirmation, until: "You chose \"Allow once\".")
         #expect(after.contains(planted), "the event is named again once Google's text is gone: \(after)")
         #expect(!after.contains("Guests get an email.") && !after.contains("Google Calendar asks for permission"), "\(after)")
+    }
+
+    @Test("Google's question before a read names Google Calendar, not Gmail")
+    func readQuestion() async throws {
+        let labels = try await Self.labels(of: Self.card(try Self.question("See your calendar"), .calendarRead), until: "Allow once")
+        #expect(Array(labels.prefix(3)) == ["Google Calendar asks for permission", "Read your calendar?", "From Google Calendar: See your calendar"], "\(labels)")
     }
 
     @Test("The app's own line about the event or email goes only while Google's text names it", arguments: [

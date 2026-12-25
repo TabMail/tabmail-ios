@@ -245,6 +245,7 @@ final class CalendarPickerModel {
     /// round trip rather than the max of them — which read as an empty calendar
     /// list on a multi-account device.
     func loadData() async {
+        await AccountManager.shared.forgetAssistantCalendarLists()
         let backends = await resolveBackends()
 
         // Paint the account rows BEFORE any network call.

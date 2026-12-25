@@ -991,9 +991,10 @@ struct GmailCatchUpTests {
 
     // MARK: - Schedule
 
-    /// A Gmail folder is listed in exactly three cases: its first listing (no
-    /// listing completed yet), a listing in progress, and a lapse after the last
-    /// completed listing started. There is no periodic re-check, however long ago
+    /// A Gmail folder is listed in exactly four cases: its first listing (no
+    /// listing completed yet), a listing in progress, a lapse after the last
+    /// completed listing started, and a last listing in which requests failed
+    /// (`CatchUpSchedule.repeatDue`). There is no other periodic re-check, however long ago
     /// the last listing completed. A lapse makes a new listing due at once, but
     /// never interrupts one in progress. The plan reads no network (#1063).
     @Test("The per-folder plan")
@@ -1012,7 +1013,7 @@ struct GmailCatchUpTests {
         let neverListed = GmailCatchUpState(lastAttemptAt: now.addingTimeInterval(-60))
 
         func plan(_ state: GmailCatchUpState?, gate: Bool = true) -> GmailProvider.CatchUpPlan {
-            GmailProvider.catchUpPlan(state: state, trackingGateOpen: gate)
+            GmailProvider.catchUpPlan(state: state, trackingGateOpen: gate, now: now)
         }
         #expect(plan(nil) == .list(.init()))
         #expect(plan(neverListed) == .list(.init()),
@@ -1035,6 +1036,16 @@ struct GmailCatchUpTests {
         #expect(plan(lapsed, gate: false) == .none, "the listing after a lapse waits")
         #expect(plan(lapsedNeverListed, gate: false) == .none)
         #expect(plan(running, gate: false) == .list(.init(nextBeforeSecond: 42)), "a listing in progress continues")
+
+        // Requests failed in the last listing: at once after the first, then daily.
+        let day = SyncConfig.catchUpFullCheckIntervalSeconds
+        func failed(_ count: Int, ago: TimeInterval) -> GmailCatchUpState {
+            GmailCatchUpState(lastCompletedAt: now.addingTimeInterval(-ago), failedListings: count)
+        }
+        #expect(plan(failed(1, ago: 60)) == .list(.init()), "repeated at once")
+        #expect(plan(failed(2, ago: day - 60)) == .none, "then not before a day")
+        #expect(plan(failed(2, ago: day)) == .list(.init()), "then daily")
+        #expect(plan(failed(1, ago: 60), gate: false) == .none, "the repeat waits for the tracking gate")
     }
 
     /// The schedule end to end: a tracked Gmail folder whose listing completed
@@ -3320,6 +3331,74 @@ struct GmailCatchUpTests {
             #expect(world.server.fullMessageGets().count == getsBefore, "the ids counted done are not asked for again in this listing")
             let inbox = try Self.rows(world, inboxPath)
             #expect(inbox["l0"] != nil && inbox["l1"] != nil && missing.allSatisfy { inbox[$0] == nil })
+        }
+    }
+
+    /// How one visit of the check fails.
+    enum VisitFault: String, Sendable {
+        /// Every message GET is answered 503.
+        case refused
+        /// Every message GET gets no answer.
+        case timedOut
+        /// No request gets an answer, the lists included.
+        case offline
+    }
+
+    struct FailedVisits: Sendable, CustomTestStringConvertible {
+        let first: VisitFault, second: VisitFault
+        var testDescription: String { "\(first.rawValue), then \(second.rawValue)" }
+    }
+
+    private static func arm(_ fault: VisitFault, _ world: World, _ ids: [String]) {
+        for id in ids {
+            world.server.injectGetFailure(providerMessageId: id, fault == .refused ? .status(503) : .transport(fault == .offline ? .notConnectedToInternet : .timedOut))
+        }
+        if fault == .offline { world.server.failListings(transport: .notConnectedToInternet) }
+    }
+
+    /// Passes until one makes no progress: a visit's worth of the check.
+    private static func visit(_ world: World, at: Date) async {
+        for _ in 0..<60 {
+            let ran = await world.engine.runCatchUp(
+                provider: world.provider, folderIds: [world.folderId(inboxPath)], context: unlimited(at: { at }))
+            if !ran.progressed { return }
+        }
+    }
+
+    /// A listing in which requests failed is repeated (ADR-IOS-107).
+    @Test("A listing after a lapse goes past requests that failed at two visits over the hold bound apart: a later visit lists the folder again",
+          .enabled(if: !NetworkMonitor.checkExpensive()),
+          arguments: [FailedVisits(first: .refused, second: .refused), FailedVisits(first: .timedOut, second: .timedOut),
+                      FailedVisits(first: .refused, second: .offline), FailedVisits(first: .offline, second: .offline)])
+    func listingWithFailedRequestsIsRepeated(visits: FailedVisits) async throws {
+        let clock = Clock()
+        let (seeds, local) = Self.lapseWorld(clock)
+        try await Self.withWorld("gcu-repeat-\(visits.first.rawValue)-\(visits.second.rawValue)", seeds: seeds, local: local) { world async throws in
+            defer { SyncEngine.backfillPageHoldNowForTesting.withLock { $0 = nil } }
+            let ids = try await Self.lapseWithNewMail(world, clock, walk: .complete)
+            let below = Array(ids.dropFirst(Self.lapseWindowCount))
+            for (fault, minutes) in [(visits.first, 0.0), (visits.second, 62)] {
+                let at = clock.now.addingTimeInterval(minutes * 60)
+                SyncEngine.backfillPageHoldNowForTesting.withLock { $0 = at }
+                Self.arm(fault, world, below)
+                await Self.visit(world, at: at)
+                world.server.clearGetFailures()
+                world.server.clearListingFailures()
+            }
+            let after = try Self.rows(world, inboxPath)
+            #expect(below.contains { after[$0] == nil }, "setup: requests failed at both visits")
+            // Offline, the listing itself fails: it waits at its place and goes past nothing.
+            let owed = try await PublishedProgressFixture.read(world.engine, accountId: world.accountId, pool: world.pool)
+            #expect(owed.isFullyComplete == (visits.second == .offline), "not complete while a repeat is owed")
+
+            let later = clock.now.addingTimeInterval(6 * 3_600)
+            SyncEngine.backfillPageHoldNowForTesting.withLock { $0 = later }
+            await Self.visit(world, at: later)
+            let inbox = try Self.rows(world, inboxPath)
+            let missing = ids.filter { inbox[$0] == nil }
+            #expect(missing.isEmpty, "\(missing.count) of 200 messages did not load in the repeated listing")
+            let repeated = try await PublishedProgressFixture.read(world.engine, accountId: world.accountId, pool: world.pool)
+            #expect(repeated.isFullyComplete, "complete again after the clean repeat")
         }
     }
 

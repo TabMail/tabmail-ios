@@ -251,13 +251,16 @@ actor DraftStore {
     }
 
     /// The delete transaction body, shared by the sync + async overloads.
+    /// `unchangedSince`: also refuses a row that changed since this copy of it was read.
     static func applyDelete(
         id: String,
         expectedInstanceEpoch: String,
+        unchangedSince decided: Draft? = nil,
         db: Database
     ) throws {
         guard let current = try Draft.fetchOne(db, key: id),
-              current.instanceEpoch == expectedInstanceEpoch else {
+              current.instanceEpoch == expectedInstanceEpoch,
+              decided.map({ current.isSameVersion(as: $0) }) ?? true else {
             throw DraftEpochAdmissionError.staleOrReserved
         }
         // Delete the draft record
@@ -1129,8 +1132,8 @@ actor DraftStore {
     /// Deletes the chat turns of compose sessions whose draft is gone (sent, discarded or never
     /// saved). Background maintenance; returns the number of sessions deleted.
     ///
-    /// It never deletes a draft, whatever their number (#1685): a draft goes only when it is sent
-    /// or discarded.
+    /// It never deletes a draft, whatever their number (#1685): a draft goes only when it is sent,
+    /// discarded or gone from the mail server (`removeGoneFromServer`).
     ///
     /// A new email has chat turns before its first save, so an open compose's session looks
     /// orphaned. It is kept if it was open before the write (it may close meanwhile, its save

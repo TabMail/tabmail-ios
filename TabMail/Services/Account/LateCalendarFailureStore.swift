@@ -30,6 +30,8 @@ enum CalendarFailureKind: String, Sendable, CaseIterable {
     case mailboxFull
     /// It was not known whether the change was made, and the calendar doesn't show it.
     case notShown
+    /// It was not known whether the change was made, and the calendar can't be asked.
+    case unclear
     /// No failure: it was not known whether the change was made, and it was.
     case made
 
@@ -48,6 +50,7 @@ enum CalendarFailureKind: String, Sendable, CaseIterable {
         case .busy: return "The calendar is busy. Please ask again in a few minutes."
         case .mailboxFull: return "Your Outlook mailbox is full. Please free up space and ask again."
         case .notShown: return "Your calendar doesn't show this change. Please ask again if you still want it."
+        case .unclear: return "TabMail couldn't find out whether this was changed. Please look in your calendar."
         case .made: return "It was made."
         }
     }
@@ -97,16 +100,22 @@ struct LateCalendarFailure: Identifiable, Equatable, Sendable {
     /// occurrences and files, a file too large for Outlook). Nil for any other failure.
     var outcome: String?
 
+    /// Whether the change went out before anybody was asked (`PendingCalendarOperation.isUnasked`).
+    var isUnasked = false
+
     /// Whether the row holds saved files, so dismissing it deletes them.
     var holdsFiles: Bool { !heldFiles.isEmpty }
 
     /// The inbox banner's line.
     var bannerText: String {
         switch kind {
+        case .made where isUnasked:
+            return "Google deleted \"\(title)\" without asking you. If it had guests, they may have been emailed."
         case .made: return "Your change to \(title) was made."
         case .notShown:
             let line = "Your calendar doesn't show your change to \(title). Please ask again if you still want it."
             return holdsFiles ? "\(line) \(PutBackFile.mayBeMissingMessage(heldFiles.count))" : line
+        case .unclear: return "TabMail couldn't find out whether your change to \(title) was made. Please look in your calendar."
         default: break
         }
         if let outcome { return "A calendar change wasn't finished: \(title). \(outcome)" }
@@ -168,7 +177,7 @@ final class LateCalendarFailureStore {
             let held = CalendarPutBackFiles.held(row)
             guard let kind = row.failureKind, !row.failureSeen || !held.isEmpty else { return nil }
             let outcome = kind == .putBackIncomplete ? row.failureReason.flatMap { $0.isEmpty ? nil : $0 } : nil
-            return LateCalendarFailure(id: row.id, title: row.eventTitle ?? "(No title)", kind: kind, heldFiles: held, outcome: outcome)
+            return LateCalendarFailure(id: row.id, title: row.eventTitle ?? "(No title)", kind: kind, heldFiles: held, outcome: outcome, isUnasked: row.isUnasked)
         }
         waiting = queued.compactMap { row in
             guard let reason = row.waitReason else { return nil }

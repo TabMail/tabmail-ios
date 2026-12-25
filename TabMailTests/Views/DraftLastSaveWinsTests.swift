@@ -192,7 +192,7 @@ struct DraftCopyReadTests {
                       response: .json(raw: Self.graphMessageJSON(id: "g1", html: "<p>Meet on Monday</p>")))
         // Reading a Graph message always lists its attachments too.
         http.register(path: "/messages/g1/attachments", method: "GET", response: .json(raw: #"{"value":[]}"#))
-        http.register(path: "/messages/g404", method: "GET", response: .status(404))
+        http.register(path: "/messages/g404", method: "GET", response: .graphNotFound())
         let provider = ExchangeProvider(
             userEmail: "owner@example.com", accessToken: { _ in "token" }, session: http.session)
 

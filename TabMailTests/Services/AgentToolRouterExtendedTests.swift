@@ -348,18 +348,18 @@ struct ActionConfirmationEdgeCaseTests {
             .archive, .delete, .contactCreate, .contactEdit, .contactDelete,
             .calendarEventCreate, .calendarEventEdit, .calendarEventDelete,
             .templateCreate, .templateEdit, .templateDelete, .templateShare, .templateDownload,
-            .knowledgeAdd, .knowledgeRemove, .settingTurnOn, .attachmentOpen,
+            .knowledgeAdd, .knowledgeRemove, .settingTurnOn, .attachmentOpen, .calendarRead, .assistantSignIn,
         ]
         for t in allTypes {
             switch t {
             case .archive, .delete, .contactCreate, .contactEdit, .contactDelete,
                  .calendarEventCreate, .calendarEventEdit, .calendarEventDelete,
                  .templateCreate, .templateEdit, .templateDelete, .templateShare, .templateDownload,
-                 .knowledgeAdd, .knowledgeRemove, .settingTurnOn, .attachmentOpen:
+                 .knowledgeAdd, .knowledgeRemove, .settingTurnOn, .attachmentOpen, .calendarRead, .assistantSignIn:
                 break
             }
         }
-        #expect(allTypes.count == 17)
+        #expect(allTypes.count == 19)
     }
 
     @Test("ContactDetail with empty changes array")

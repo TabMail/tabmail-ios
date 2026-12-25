@@ -179,7 +179,7 @@ struct LateCalendarFailureBannerTests {
         case .unsupported: return CalendarProviderError.notSupported("this provider can't delete this event")
         case .refused: return GoogleCalendarError.httpError(400, nil)
         case .putBackIncomplete: return CalendarProviderError.seriesPutBackIncomplete(Self.putBackOutcome)
-        case .notSent, .busy, .mailboxFull, .notShown, .made: return nil
+        case .notSent, .busy, .mailboxFull, .notShown, .unclear, .made: return nil
         }
     }
 
@@ -198,7 +198,7 @@ struct LateCalendarFailureBannerTests {
         case .unsupported: "couldn't be made: Planning. This calendar can't make this kind of change."
         case .refused: "couldn't be made: Planning. The calendar refused the change."
         case .putBackIncomplete: "wasn't finished: Planning. \(Self.putBackOutcome)"
-        case .notSent, .busy, .mailboxFull, .notShown, .made: ""
+        case .notSent, .busy, .mailboxFull, .notShown, .unclear, .made: ""
         }
         let accountId = "late-cal-kind-\(kind.rawValue)"
         let (pool, dir, previous) = try makeTestDB(accountId: accountId)
@@ -237,6 +237,7 @@ struct LateCalendarFailureBannerTests {
         (.busy, "A calendar change couldn't be made: Planning. The calendar is busy. Please ask again in a few minutes."),
         (.mailboxFull, "A calendar change couldn't be made: Planning. Your Outlook mailbox is full. Please free up space and ask again."),
         (.notShown, "Your calendar doesn't show your change to Planning. Please ask again if you still want it."),
+        (.unclear, "TabMail couldn't find out whether your change to Planning was made. Please look in your calendar."),
         (.made, "Your change to Planning was made.")
     ])
     func endsOfAChangeThatNeverWaits(_ kind: CalendarFailureKind, line: String) {

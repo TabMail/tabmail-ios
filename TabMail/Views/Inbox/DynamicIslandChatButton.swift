@@ -200,6 +200,8 @@ struct DynamicIslandChat: View {
         if let newEmail = replyField?.newEmail { return newEmail.sessionKey }
         return "inbox"
     }
+    /// This chat view, among those that can be open at once (`ChatPillState.chatOpened`).
+    @State private var place = UUID()
     /// The keys of the thread's chat (`ThreadChatReader.keys`), own key first.
     @State private var threadKeys: [String] = []
     /// The keys this pill's chat reads: about an email, the thread's; else its own session.
@@ -955,8 +957,12 @@ struct DynamicIslandChat: View {
                 resetStatusQueue()
             }
         }
+        .onChange(of: isExpanded ? sessionKey : nil) { previous, key in
+            ChatPillState.shared.chatOpened(key, insteadOf: previous, in: place)
+        }
         .onAppear {
             composeHostAppeared = true
+            if isExpanded { ChatPillState.shared.chatOpened(sessionKey, insteadOf: nil, in: place) }
             // Sync isWorking with ActiveAgentTracker on view (re)appearance.
             // .onChange only fires on CHANGES — if the agent started/finished while
             // this view was off-screen, isWorking would be stale.
@@ -970,6 +976,7 @@ struct DynamicIslandChat: View {
         }
         .onDisappear {
             composeHostAppeared = false
+            if isExpanded { ChatPillState.shared.chatOpened(nil, insteadOf: sessionKey, in: place) }
             // Recording must never outlive its UI: if this pill vanishes while
             // dictating (host view dismissed/torn down), stop the mic and cancel
             // any pending auto-restart so it can't re-arm after removal

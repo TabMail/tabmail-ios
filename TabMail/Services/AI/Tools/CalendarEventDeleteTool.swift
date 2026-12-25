@@ -78,18 +78,19 @@ struct CalendarEventDeleteTool: AgentTool, Sendable {
 
         // Fetch current event details from API for confirmation card
         var fetchedEvent: GCalEvent?
+        var readError: (any Error)?
 
         let provider: (any CalendarProvider)?
         if !resolvedAccountId.isEmpty {
-            provider = await AccountManager.shared.calendarProviders[resolvedAccountId]
+            provider = try await CalendarProviderDispatch.provider(accountId: resolvedAccountId, for: invocation, change: true)
         } else {
-            provider = await CalendarProviderDispatch.resolve(db: ctx.db)?.provider
+            provider = try await CalendarProviderDispatch.resolve(for: invocation, change: true, db: ctx.db)?.provider
         }
 
         var lookupCalendarId: String?
         if let provider, let calId = calendarId {
             lookupCalendarId = calId
-            fetchedEvent = try? await provider.getEvent(calendarId: calId, eventId: eventId)
+            do { fetchedEvent = try await provider.getEvent(calendarId: calId, eventId: eventId) } catch { readError = error }
             if let event = fetchedEvent {
                 Task {
                     await CalendarToolHelpers.cacheEventDetailsForPills(
@@ -101,7 +102,7 @@ struct CalendarEventDeleteTool: AgentTool, Sendable {
         } else if let provider {
             let defaultCalId = await CalendarProviderDispatch.defaultCalendarIdForCreation(for: provider)
             lookupCalendarId = defaultCalId
-            fetchedEvent = try? await provider.getEvent(calendarId: defaultCalId, eventId: eventId)
+            do { fetchedEvent = try await provider.getEvent(calendarId: defaultCalId, eventId: eventId) } catch { readError = error }
             if let event = fetchedEvent {
                 // Update cache with discovered calendarId for this session
                 Task {
@@ -141,7 +142,7 @@ struct CalendarEventDeleteTool: AgentTool, Sendable {
             BackgroundSyncLogger.logDebug("[CalendarEventDeleteTool] Could not dereference event_id='\(eventId.prefix(50))' (compound='\(compoundId.prefix(50))') — refusing delete")
             return ToolJSON.string(from: [
                 "ok": false,
-                "error": "calendar_event_delete failed: could not find event with id '\(compoundId)'. The id may be wrong or the event may have been deleted. Call calendar_event_read or calendar_search to look up the correct event, then retry.",
+                "error": CalendarToolHelpers.eventNotRead(tool: name, eventId: compoundId, because: readError),
                 "event_id": compoundId,
             ] as [String: Any])
         }
@@ -192,34 +193,22 @@ struct CalendarEventDeleteTool: AgentTool, Sendable {
         let seriesLines = target.lines
 
         // ADR-IOS-024: Show confirmation card and await user response
-        let (confirmed, cardState) = await AgentToolRouter.ActionConfirmation.awaitConfirmation(
-            action: .calendarEventDelete,
-            calendarEvents: [.init(
-                eventId: target.eventId,
-                calendarId: calendarName ?? "",
-                title: confirmTitle,
-                startDate: confirmStart,
-                endDate: confirmEnd,
-                isAllDay: confirmIsAllDay,
-                changes: seriesLines,
-                notes: confirmNotes,
-                series: question?.series
-            )],
-            via: invocation.uiSink
+        let cardEvent = AgentToolRouter.ActionConfirmation.CalendarEventDetail(
+            eventId: target.eventId,
+            calendarId: calendarName ?? "",
+            title: confirmTitle,
+            startDate: confirmStart,
+            endDate: confirmEnd,
+            isAllDay: confirmIsAllDay,
+            changes: seriesLines,
+            notes: confirmNotes,
+            series: question?.series
         )
-
-        guard confirmed else {
-            BackgroundSyncLogger.logDebug("[CalendarEventDeleteTool] User declined delete for event_id=\(eventId)")
-            throw ToolDeclinedError(output: ToolJSON.string(from: [
-                "cancelled": true,
-                "message": "User declined to delete this event.",
-            ] as [String: Any]))
-        }
-
         guard !resolvedAccountId.isEmpty else {
             return CalendarProviderDispatch.notAvailableMessage
         }
-        return try await queueCalendarDelete(accountId: resolvedAccountId, calendarId: calendarId, target: target, compoundId: compoundId, arguments: target.queuedArguments(arguments, deviceZone: deviceZone), eventTitle: confirmTitle, cardState: cardState)
+        return try await queueCalendarDelete(accountId: resolvedAccountId, calendarId: lookupCalendarId, target: target, compoundId: compoundId, arguments: target.queuedArguments(arguments, deviceZone: deviceZone), eventTitle: confirmTitle,
+            cardEvent: cardEvent, invocation: invocation)
     }
 
     // MARK: - Scope (#695)
@@ -346,9 +335,9 @@ struct CalendarEventDeleteTool: AgentTool, Sendable {
 
     // MARK: - Calendar (Queued)
 
-    private func queueCalendarDelete(accountId: String, calendarId: String?, target: Target, compoundId: String, arguments: [String: JSONValue], eventTitle: String, cardState: AgentToolRouter.ActionConfirmation.ResponseState) async throws -> String {
+    private func queueCalendarDelete(accountId: String, calendarId: String, target: Target, compoundId: String, arguments: [String: JSONValue], eventTitle: String,
+        cardEvent: AgentToolRouter.ActionConfirmation.CalendarEventDetail, invocation: ToolInvocation) async throws -> String {
         let eventId = target.eventId
-        let manager = AccountManager.shared
         let op = PendingCalendarOperation(
             operationType: .delete,
             accountId: accountId,
@@ -358,25 +347,32 @@ struct CalendarEventDeleteTool: AgentTool, Sendable {
             eventTitle: eventTitle
         )
 
-        // Evict cached details — event is being deleted
-        await ctx.translator.evictEventDetail(realId: compoundId)
-        BackgroundSyncLogger.logDebug("[CalendarEventDeleteTool] Queued delete (op: \(op.id), event: \(eventId))")
-
         // Made now or not at all, as edit and create (ADR-IOS-133): a provider-side failure
         // (404, permission denied, etc.) flips the card to its failed state and tells the LLM the truth.
-        let outcome = try await manager.makeCalendarChanges([op], timeoutSeconds: CalendarToolHelpers.outcomeWaitSeconds)[0]
-        if case .permanentFailure(let reason) = outcome {
+        guard let ended = try await ConfirmedCalendarChange.delete(
+            [.init(op: op, event: target.cardEvent, card: cardEvent)], invocation: invocation) else {
+            BackgroundSyncLogger.logDebug("[CalendarEventDeleteTool] User declined delete for event_id=\(eventId)")
+            throw ToolDeclinedError(output: ToolJSON.string(from: [
+                "cancelled": true,
+                "message": "User declined to delete this event.",
+            ] as [String: Any]))
+        }
+        let outcome = ended.outcomes[0], card = ended.card
+        if outcome.isDeclined { throw ConfirmedCalendarChange.declined }
+        // Evict cached details — the event was to be deleted
+        await ctx.translator.evictEventDetail(realId: compoundId)
+        if case .permanentFailure(let reason, let earlierTitle) = outcome {
             BackgroundSyncLogger.logDebug("[CalendarEventDeleteTool] Permanent failure for op \(op.id) (reason len=\(reason.count))")
-            await MainActor.run { cardState.failureReason = reason }
-            return ToolJSON.string(from: [
+            await MainActor.run { card?.failureReason = reason }
+            return CalendarToolHelpers.eventAnswer([
                 "ok": false,
                 "error": "calendar_event_delete failed: \(reason). The event was NOT deleted.",
                 "event_id": compoundId,
-            ] as [String: Any])
+            ], titles: earlierTitle)
         }
         guard case .success = outcome else {
             let reason = if case .unknown(let reason) = outcome { reason } else { AccountManager.cantTellReason }
-            await MainActor.run { cardState.outcome = reason }
+            await MainActor.run { card?.outcome = reason }
             return CalendarToolHelpers.notKnown(tool: name, reason: reason, title: eventTitle)
         }
         // What went, by the scope written, in the Thunderbird add-on's words.

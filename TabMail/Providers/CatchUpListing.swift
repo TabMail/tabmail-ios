@@ -136,8 +136,12 @@ enum CatchUpDirectLoad {
 
     /// Whether a page whose missing ids were loaded may move on.
     enum PageVerdict: Equatable, Sendable {
-        /// Every missing id loaded or counts as done: the page moves on.
+        /// Every missing id loaded or was answered for: the page moves on.
         case passes
+        /// The hold bound passed with an id whose request failed, or that was
+        /// never asked for: the page moves on past it, and the listing notes it
+        /// (`requestFailed`), so the folder is listed again.
+        case passedOver
         /// The budget ran out: the page is listed again on a later pass.
         case stopsOnBudget
         /// A missing id failed with a `hold` failure inside the hold bound: the
@@ -153,8 +157,8 @@ enum CatchUpDirectLoad {
     ///   is not held, and its clock starts again at its next hold (cleared);
     /// - a `hold` failure, or loads that stopped on the budget with nothing
     ///   loaded: the clock starts (or is kept). Inside the bound the page is held;
-    ///   past it the held ids and the ids not yet asked for count as done and the
-    ///   page moves on;
+    ///   past it the page moves on without the held ids and the ids not yet
+    ///   asked for (`passedOver`);
     /// - gone or per-message failures count as done at once.
     static func pageVerdict(_ load: Outcome, heldSince: inout Date?) -> PageVerdict {
         if !load.complete && !load.loaded.isEmpty {
@@ -168,6 +172,7 @@ enum CatchUpDirectLoad {
             if case .hold = SyncEngine.decideBackfillPage(strictestFailure: .hold, firstHeld: firstHeld, now: now) {
                 return load.complete ? .held : .stopsOnBudget
             }
+            return .passedOver
         }
         return .passes
     }
