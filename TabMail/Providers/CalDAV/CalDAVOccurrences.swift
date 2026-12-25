@@ -27,7 +27,7 @@ import Foundation
 ///   `occurrencesNotListed`, so the tools say so instead of showing that date as an occurrence.
 enum CalDAVOccurrences {
 
-    private enum Config {
+    enum Config {
         /// The most rule periods (days, weeks, months or years, by FREQ) one expansion walks
         /// from a series' first date to the end of the range. A daily series that began 270
         /// years before the range still fits. A series past it is listed as one row marked not
@@ -680,12 +680,8 @@ enum CalDAVOccurrences {
         if let dtend = component.dtend, let endDay = RecurrenceTail.Day(ical: dtend.value) {
             let days = endDay.days(since: firstDay)
             if days >= 1 { return days }
-        } else if let duration = component.duration {
-            let reference = Date(timeIntervalSince1970: 0)
-            if let end = ICSParser.addDuration(duration.trimmingCharacters(in: .whitespaces), to: reference) {
-                let days = Int((end.timeIntervalSince(reference) / Config.secondsPerDay).rounded(.down))
-                if days >= 1 { return days }
-            }
+        } else if let days = component.duration.flatMap(ICSParser.durationDays) {
+            return days
         }
         return 1
     }

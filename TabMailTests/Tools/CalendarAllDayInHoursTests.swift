@@ -14,6 +14,8 @@ import Testing
 //  * `calendar_event_read` opens it by its own start and finds no neighbour.
 //  * Each calendar is asked for its events once.
 //
+//  * One stored with a length instead of an end (CalDAV) covers all the days that length gives.
+//
 // The real tools over the real Google, Outlook and CalDAV providers. Each fake calendar gives
 // only the events its own rule finds in the range it is asked for: Google places an all-day
 // event's dates in the calendar's zone, Outlook and CalDAV in UTC.
@@ -70,6 +72,10 @@ struct CalendarAllDayInHoursTests {
         let title: String
         let dates: (first: String, end: String)?
         let times: (start: Date, end: Date)?
+        /// CalDAV only: the DURATION an all-day event is stored with instead of its end.
+        var duration: String? = nil
+        /// CalDAV only: the first day of a weekly series this event is the second meeting of, moved to its dates.
+        var movedInSeries: String? = nil
 
         /// Whether a calendar that places dates in `zone` finds it from `from` to `to`.
         func isFound(from: Date, to: Date, datesIn zone: TimeZone) -> Bool {
@@ -80,6 +86,9 @@ struct CalendarAllDayInHoursTests {
             CalendarToolHelpers.allDayAnchor(date ?? "", timeZone: zone) ?? .distantPast
         }
     }
+
+    /// The all-day events only CalDAV can hold that cover `day(0)`: one with no length, and ones stored with a length.
+    private static let calDAVOnly = ["length", "length-last", "moved", "point", "week"]
 
     private static func stored(_ clock: Clock, _ service: Service) throws -> [Stored] {
         func off(_ title: String, _ first: Int, _ end: Int) throws -> Stored {
@@ -93,7 +102,18 @@ struct CalendarAllDayInHoursTests {
             try timed("yesterday", -1, 18, 19), try timed("early", 0, 6, 7), try timed("late", 0, 20, 21), try timed("tomorrow", 1, 6, 7),
         ]
         // Google and Outlook keep no all-day event without a length.
-        if service == .calDAV { all += [try off("point-before", -1, -1), try off("point", 0, 0), try off("point-after", 1, 1)] }
+        if service == .calDAV {
+            all += [try off("point-before", -1, -1), try off("point", 0, 0), try off("point-after", 1, 1)]
+            func lasting(_ title: String, _ first: Int, _ days: Int, _ duration: String, movedInSeries: String? = nil) throws -> Stored {
+                Stored(title: title, dates: (try clock.text(first), try clock.text(first + days)), times: nil, duration: duration, movedInSeries: movedInSeries)
+            }
+            all += [
+                try lasting("length-before", -3, 3, "P3D"), try lasting("length", -1, 3, "P3D"), try lasting("length-last", -2, 3, "P3D"),
+                try lasting("length-after", 1, 3, "P3D"), try lasting("week-before", -7, 7, "P1W"), try lasting("week", -6, 7, "P1W"),
+                try lasting("moved", -1, 3, "P3D", movedInSeries: try clock.text(-30)),
+                try lasting("moved-before", -3, 3, "P3D", movedInSeries: try clock.text(-30)),
+            ]
+        }
         return all
     }
 
@@ -169,10 +189,15 @@ struct CalendarAllDayInHoursTests {
                     let date = { (day: String) in ";VALUE=DATE:" + day.replacingOccurrences(of: "-", with: "") }
                     let (start, end) = event.dates.map { (date($0.first), date($0.end)) }
                         ?? event.times.map { (":" + digits($0.start), ":" + digits($0.end)) } ?? ("", "")
-                    let ics = [
-                        "BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//x//EN", "BEGIN:VEVENT", "UID:\(event.title)", "DTSTAMP:20260101T000000Z",
-                        "SUMMARY:Trip \(event.title)", "DTSTART\(start)", "DTEND\(end)", "END:VEVENT", "END:VCALENDAR", "",
-                    ].joined(separator: "\r\n")
+                    let head = ["BEGIN:VEVENT", "UID:\(event.title)", "DTSTAMP:20260101T000000Z"]
+                    var lines = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//x//EN"]
+                    var place: [String] = []
+                    if let first = event.movedInSeries, let firstDay = RecurrenceTail.Day(iso: first) {
+                        lines += head + ["SUMMARY:Trip series", "DTSTART\(date(first))", "DURATION:P1D", "RRULE:FREQ=WEEKLY;COUNT=2", "END:VEVENT"]
+                        place = ["RECURRENCE-ID\(date(firstDay.adding(days: 7).description))"]
+                    }
+                    lines += head + place + ["SUMMARY:Trip \(event.title)", "DTSTART\(start)", event.duration.map { "DURATION:\($0)" } ?? "DTEND\(end)"]
+                    let ics = (lines + ["END:VEVENT", "END:VCALENDAR", ""]).joined(separator: "\r\n")
                     return """
                         <d:response><d:href>/cal/\(event.title).ics</d:href><d:propstat><d:prop><d:getetag>"1"</d:getetag>
                         <c:calendar-data>\(ics)</c:calendar-data></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response>
@@ -224,7 +249,7 @@ struct CalendarAllDayInHoursTests {
                         "from_date": .string(try clock.text(0, from)), "to_date": .string(try clock.text(0, to)), "timezone": .string(zone),
                     ]
                     var expected = ["away", "off"]
-                    if service == .calDAV { expected.append("point") }
+                    if service == .calDAV { expected += Self.calDAVOnly }
                     if from < 7, to > 6 { expected.append("early") }
                     if from < 21, to > 20 { expected.append("late") }
                     let before = asked()
@@ -245,7 +270,11 @@ struct CalendarAllDayInHoursTests {
                 let day = try clock.text(0)
                 let read = try await CalendarReadTool().execute(
                     arguments: ["from_date": .string(day), "to_date": .string(day), "timezone": .string(zone)])
-                #expect(Self.titles(read) == ["away", "early", "late", "off"] + (service == .calDAV ? ["point"] : []), "\(read)")
+                #expect(Self.titles(read) == (["away", "early", "late", "off"] + (service == .calDAV ? Self.calDAVOnly : [])).sorted(), "\(read)")
+                guard service == .calDAV else { return }
+                for title in ["length", "moved"] {
+                    #expect(read.contains("All day, \(try clock.text(-1)) to \(try clock.text(1)): Trip \(title)"), "\(read)")
+                }
             }
         }
     }

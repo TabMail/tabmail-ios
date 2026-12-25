@@ -13,6 +13,9 @@
 - **One filter decides what is in the asked range** (`isInRange`, in the shared fetch, before anything is counted or
   paged): an event with a time by its instants, one without a length at its start; an all-day event by its own dates
   against the days of the zone the range was given in.
+- CalDAV can give an all-day event a length (`DURATION:P3D`, `P1W`) instead of an end. `ICSParser` turns it into the date
+  after its last day (`durationDays`), so the filter, the row, an imported invitation and a split all see its real days; it
+  used to give the start again, and the filter would then list the event on its first day only.
 - **Each calendar is asked once, for two days more on either side** (`allDayMargin`). A calendar places all-day dates
   in a zone of its own (Google: the calendar's; Outlook and CalDAV: UTC), so "17:00 to 23:00" in Vancouver and "8:00 to
   10:00" in Auckland did not get that day's day off back (#2200; Radicale 3.9.4 measured). CalDAV can hold one whose end

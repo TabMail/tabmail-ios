@@ -60,7 +60,11 @@ struct CalendarEventUnderWayTests {
             return Self.event(title, GCalDateTime(dateTime: utc.string(from: try at(first, from)), date: nil, timeZone: nil),
                               GCalDateTime(dateTime: utc.string(from: try at(last, to)), date: nil, timeZone: nil), rule)
         }
-        private static func event(_ title: String, _ start: GCalDateTime, _ end: GCalDateTime, _ rule: [String]? = nil) -> GCalEvent {
+        /// A start alone, as a CalDAV event with neither an end nor a length gives it.
+        func noEnd(_ title: String, _ offset: Int, _ hour: Int) throws -> GCalEvent {
+            Self.event(title, GCalDateTime(dateTime: ISO8601DateFormatter().string(from: try at(offset, hour)), date: nil, timeZone: nil), nil)
+        }
+        private static func event(_ title: String, _ start: GCalDateTime, _ end: GCalDateTime?, _ rule: [String]? = nil) -> GCalEvent {
             GCalEvent(
                 id: "evt-\(title)", summary: "Trip \(title)", location: nil, description: nil, start: start, end: end,
                 attendees: nil, organizer: nil, recurrence: rule, transparency: nil, status: "confirmed",
@@ -173,8 +177,9 @@ struct CalendarEventUnderWayTests {
         let output = try await answer(tool, c, [
             try c.timed("ends-then", 0, 8, 0, 9), try c.timed("over", 0, 7, 0, 7), try c.timed("moment", 0, 9, 0, 9), try c.timed("long", -1, 9, 0, 10),
             try c.timed("in", 0, 10, 0, 11), try c.timed("starts-then", 0, 12, 0, 13), try c.timed("moment-after", 0, 12, 0, 12),
+            try c.noEnd("open-before", -1, 9), try c.noEnd("open", 0, 11),
         ], from: "\(try c.day(0))T09:00:00", to: "\(try c.day(0))T12:00:00")
-        #expect(rows(output).dropFirst().map { $0.components(separatedBy: "Trip ").last } == ["long", "moment", "in"], "\(output)")
+        #expect(rows(output).dropFirst().map { $0.components(separatedBy: "Trip ").last } == ["long", "moment", "in", "open"], "\(output)")
     }
 
     @Test("a repeating event whose occurrences are not known keeps its own first date", arguments: Tool.allCases)
@@ -185,6 +190,18 @@ struct CalendarEventUnderWayTests {
         let output = try await answer(tool, c, [series])
         #expect(output.contains(try c.header(-40)), "\(output)")
         #expect(output.contains(CalendarToolHelpers.occurrencesNotListedNote), "\(output)")
+    }
+
+    @Test("an event opens by its start with hundreds of others in the two days before it")
+    func opensAfterManyOthers() async throws {
+        let c = try Clock("UTC")
+        let earlier = try (0..<400).map { try c.timed("\($0)", -1, 9, -1, 10) }
+        try await CalendarUnreadCalendarTests().withCalendars(accounts: 1) { fixture in
+            await fixture.mockA.setListEventsResult(earlier + [try c.timed("asked", 0, 9, 0, 10)])
+            let output = try await CalendarEventReadTool().execute(
+                arguments: ["start_iso": .string("\(try c.day(0))T09:00:00"), "timezone": .string("UTC")])
+            #expect(output.contains("title: Trip asked"), "\(output)")
+        }
     }
 
     @Test("an event that was over takes no place on a page of a search")

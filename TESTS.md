@@ -1330,7 +1330,8 @@ or counted, and a one-day event's row and the order of a day are as before.
 
 `CalendarAllDayInHoursTests` pins that an all-day event is found by any hours of a day it covers (#2200), with the three
 read tools over the real Google, Outlook and CalDAV providers in seven zones, on an ordinary day and on days the clocks
-change: listed once, no all-day event of the day beside it, each calendar asked once, and opened by its own start.
+change: listed once, no all-day event of the day beside it, each calendar asked once, and opened by its own start. A
+CalDAV event stored with a length instead of an end, on its own or as a moved meeting of a series, is listed on all its days.
 `CalendarToolHelpersDateRangeTests` pins that a day asked for ends at the next midnight on those days too.
 
 `CalendarEditNoChangeTests` pins that a `calendar_event_edit` that names no change opens no card, reads and sends nothing
