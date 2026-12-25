@@ -150,7 +150,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/apple/swift-nio-imap",
       "state" : {
-        "revision" : "14ad3887dab9ca5aba38ee0ace18fddf40e9491f"
+        "revision" : "a136f54cf8bfc996103219ebdf34434f0fbc9311",
+        "version" : "0.5.0"
       }
     },
     {
@@ -203,7 +204,7 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/TabMail/SwiftMail.git",
       "state" : {
-        "revision" : "27f2a59923a2889945ecc9b6f169da8d71b84fbf"
+        "revision" : "db1f7f624d411db63220c414516d05a2b3df7a79"
       }
     },
     {

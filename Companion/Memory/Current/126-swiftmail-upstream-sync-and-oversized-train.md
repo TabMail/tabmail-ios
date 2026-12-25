@@ -606,3 +606,19 @@ serializer that writes recipients:
     and no app type shares those names.
   - The SMTP sources are unchanged, so every text the app's STARTTLS classification reads (`IOS-TLS-002`) is the same.
 - App and NSE pin `e89c14d160f2d9e80a17ff0cccc6cf31cc4ca953` (`project.yml` and the root `Package.resolved`).
+
+## 2026-12-25 — pin `db1f7f6`, swift-nio-imap 0.5.0 (#2202)
+
+- Fork main is upstream `24ec871` plus one change of ours, `db1f7f6` (every repeated address line is read when the
+  envelope is omitted). Two earlier changes of ours are now upstream's: STATUS replies matched to their mailbox, and
+  a refused SMTP connection reported with the server's reply. No SMTP or MIME source differs from the pin before
+  (`27f2a59`), which stays fetchable through the fork's tag `tabmail-ios-pin-27f2a59`.
+- swift-nio-imap moves from `14ad388` to its 0.5.0 release (`a136f54`), the revision upstream names. What reads
+  differently in the app:
+  - A body whose literal header's CRLF was split across two network reads no longer starts with a stray line feed.
+  - `EXISTS` sent before the server's `+` to IDLE is delivered; it used to end IDLE with a parse error.
+  - A refusal text that isn't ASCII but is valid UTF-8 arrives as a refusal with its code. It used to fail the parse,
+    which `SyncEngine.isConnectionError` reads as a lost connection.
+  - An address without a host is kept as `.invalid` text (shown as `root@`), and the addresses after it are kept too.
+- No wait, timeout, trigger or gate in SwiftMail differs between the two pins.
+- The new library made the chat pill's `body` pass the compiler's type-check limit: memory 163.

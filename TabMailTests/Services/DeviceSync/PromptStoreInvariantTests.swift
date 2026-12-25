@@ -118,8 +118,9 @@ struct PromptStoreInvariantTests {
             .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
         let source = try String(contentsOf: root.appendingPathComponent("TabMail/Views/Inbox/DynamicIslandChatButton.swift"), encoding: .utf8)
             .split(whereSeparator: \.isWhitespace).joined(separator: " ")
-        let watched = try #require(source.range(
-            of: ".onChange(of: [PromptStore.shared.rawKB, String(PromptStore.shared.entriesArrived[.kb] ?? 0)]) { _, _ in"))
+        _ = try #require(source.range(
+            of: "var knowledgeBaseVersion: [String] { [PromptStore.shared.rawKB, String(PromptStore.shared.entriesArrived[.kb] ?? 0)] }"))
+        let watched = try #require(source.range(of: ".onChange(of: knowledgeBaseVersion) { _, _ in"))
         let body = source[watched.upperBound...].prefix { $0 != "}" }
         #expect(source[body.endIndex...].hasPrefix("} regenerateReminders() }") && body.hasSuffix("guard isInboxChat else { return "), "\(body)")
     }

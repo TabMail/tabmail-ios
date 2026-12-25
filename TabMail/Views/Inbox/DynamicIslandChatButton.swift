@@ -437,6 +437,12 @@ struct DynamicIslandChat: View {
 
     private let expandSpring = Animation.spring(response: 0.45, dampingFraction: 0.82)
 
+    /// Changes with the knowledge base's text and with values that arrive for it. A property of its own: as an argument
+    /// inside `body`'s chain, this array takes the compiler past its type-check limit.
+    private var knowledgeBaseVersion: [String] {
+        [PromptStore.shared.rawKB, String(PromptStore.shared.entriesArrived[.kb] ?? 0)]
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             if isExpanded {
@@ -939,7 +945,7 @@ struct DynamicIslandChat: View {
             guard isInboxChat else { return }
             await session.observeMessageReminders()
         }
-        .onChange(of: [PromptStore.shared.rawKB, String(PromptStore.shared.entriesArrived[.kb] ?? 0)]) { _, _ in
+        .onChange(of: knowledgeBaseVersion) { _, _ in
             // KB changed (user edit, Device Sync, agent tool), or a line in it got its missing value: regenerate the reminders
             guard isInboxChat else { return }
             regenerateReminders()
