@@ -381,7 +381,7 @@ struct ForegroundStartEffectTests {
             let gate = IdleReadGate()
             defer { gate.release() }
             world.scheduler.idleProviderFoundHook = { await gate.hold() }
-            let handOff = Task { @MainActor in await world.scheduler.accountConnected(account) }
+            let handOff = Task { @MainActor in await world.scheduler.accountConnected(account.id) }
             let held = await eventually { gate.isHolding }
             try #require(held, "precondition: the hand-off passed its own check and found the provider")
             if stops {
@@ -525,6 +525,113 @@ struct ForegroundStartEffectTests {
             let refusedStartsAfterUpdate = world.idleStarts(refused)
             #expect(refusedStartsAfterUpdate == 2)
             try? await replaced?.disconnect()
+        }
+    }
+
+    /// A server that refuses a correct password once: the refusal stops IDLE and marks the account, and a return to the
+    /// app skips it. The next sign-in the server accepts brings IDLE back, with no further return.
+    @Test("A password refused once: the next accepted sign-in brings IDLE back while the app is open, on one connection")
+    func acceptedSignInBringsIdleBack() async throws {
+        try await withWorld(realIdle: true) { world in
+            let server = world.server
+            let manager = AccountManager.shared
+            func idleCommands() -> Int { server.recordedCommands().filter { $0.hasPrefix("IDLE") }.count }
+            let account = try await world.addAccount(connect: true)
+            server.failNextCommand(containing: "LOGIN", message: "[AUTHENTICATIONFAILED] Invalid credentials")
+            let state = ScreenState(accounts: 1)
+            let window = try Self.host(state, start: { world.scheduler.startForegroundPolling() })
+            defer { Self.close(window) }
+            let refusedOnce = await eventually(seconds: 5) { server.consumedInjectedFailureCount() == 1 }
+            try #require(refusedOnce, "precondition: IDLE's sign-in was refused")
+            await settle()
+            let marked = await manager.authFailedAccounts.contains(account.id)
+            try #require(marked, "precondition: the refusal reached the sign-in record")
+
+            // A return to the app skips the marked account.
+            world.scheduler.stopPolling()
+            await settle()
+            world.scheduler.startForegroundPolling()
+            await settle()
+            let startsAfterReturn = world.idleStarts(account)
+            #expect(startsAfterReturn == 1, "the return started IDLE for the refused account")
+
+            // Its next use signs in afresh. Refused again, it starts nothing.
+            server.failNextCommand(containing: "LOGIN", message: "[AUTHENTICATIONFAILED] Invalid credentials")
+            let refusedAgain = await signInAfresh(account)
+            #expect(!refusedAgain, "precondition: the second sign-in was refused")
+            await settle()
+            let startsAfterRefusal = world.idleStarts(account)
+            #expect(startsAfterRefusal == 1, "a refused sign-in started IDLE")
+            let idleWhileRefused = idleCommands()
+            #expect(idleWhileRefused == 0, "precondition: IDLE was off while the sign-in was refused")
+
+            // Accepted, it does.
+            let accepted = await signInAfresh(account)
+            try #require(accepted, "precondition: the server accepted the sign-in")
+            let back = await eventually(seconds: 5) { idleCommands() == 1 }
+            #expect(back, "the accepted sign-in did not bring IDLE back")
+            await settle()
+            await settle()
+            let stillMarked = await manager.authFailedAccounts.contains(account.id)
+            #expect(!stillMarked)
+            let starts = world.idleStarts(account)
+            #expect(starts == 2, "IDLE was started \(starts) times")
+            let idles = idleCommands()
+            #expect(idles == 1, "IDLE was sent \(idles) times")
+        }
+    }
+
+    @Test("An accepted sign-in that ends the warning while foreground polling is off starts no IDLE; the next start does",
+          arguments: [false, true])
+    func acceptedSignInWithPollingOffStartsNoIdle(afterTheAppLeft: Bool) async throws {
+        try await withWorld { world in
+            let manager = AccountManager.shared
+            let account = try await world.addAccount(connect: true)
+            if afterTheAppLeft {
+                world.scheduler.startForegroundPolling()
+                await settle()
+                world.scheduler.stopPolling()
+            }
+            let before = world.idleStarts(account)
+            await manager.markAuthFailed(account.id)
+            let accepted = await signInAfresh(account)
+            try #require(accepted, "precondition: the server accepted the sign-in")
+            await settle()
+            let marked = await manager.authFailedAccounts.contains(account.id)
+            #expect(!marked, "precondition: the accepted sign-in ended the warning")
+            let whileOff = world.idleStarts(account)
+            #expect(whileOff == before, "IDLE started while foreground polling was off")
+
+            world.scheduler.startForegroundPolling()
+            let started = await eventually { world.idleStarts(account) == before + 1 }
+            #expect(started, "the next start did not start IDLE")
+        }
+    }
+
+    @Test("An accepted sign-in of an account without the warning starts no second IDLE")
+    func ordinarySignInHandsNothingOff() async throws {
+        try await withWorld { world in
+            let account = try await world.addAccount(connect: true)
+            world.scheduler.startForegroundPolling()
+            let started = await eventually { world.idleStarts(account) == 1 }
+            try #require(started, "precondition: the start started IDLE")
+            let accepted = await signInAfresh(account)
+            try #require(accepted, "precondition: the server accepted the sign-in")
+            await settle()
+            let starts = world.idleStarts(account)
+            #expect(starts == 1, "an ordinary sign-in started IDLE again")
+        }
+    }
+
+    /// Drops the account's connections and uses it once, so it signs in afresh. Returns whether that worked.
+    private func signInAfresh(_ account: Account) async -> Bool {
+        guard let provider = await AccountManager.shared.provider(for: account) as? IMAPProvider else { return false }
+        await provider.markDirty()
+        do {
+            _ = try await provider.folderStatus(path: "INBOX")
+            return true
+        } catch {
+            return false
         }
     }
 
@@ -675,7 +782,7 @@ struct ForegroundStartEffectTests {
             try #require(on)
 
             // The start's IDLE and a connect's hand-off for the same provider, at once.
-            await world.scheduler.accountConnected(account)
+            await world.scheduler.accountConnected(account.id)
             let server = world.server
             let live = await eventually(seconds: 5) {
                 server.recordedCommands().contains { $0.hasPrefix("IDLE") }
@@ -683,7 +790,7 @@ struct ForegroundStartEffectTests {
             #expect(live, "IDLE started on the fake server")
 
             // And once more while it is live.
-            await world.scheduler.accountConnected(account)
+            await world.scheduler.accountConnected(account.id)
             await settle()
             await settle()
             let idleCommands = server.recordedCommands().filter { $0.hasPrefix("IDLE") }.count
