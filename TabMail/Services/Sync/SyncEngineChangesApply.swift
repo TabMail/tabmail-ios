@@ -59,6 +59,8 @@ import GRDB
 struct FolderChangeApplyResult {
     var newHeaders: [MessageHeader] = []
     var removedIds: [String] = []
+    /// The Drafts rows among them, whose drafts may be gone too (`DraftStore.removeDraftsGoneFromServer`).
+    var removedDraftEntries: [MessageHeader] = []
     /// Placeholder rows replaced by the server's copy (`placeholderReplacement`),
     /// posted to open views once this folder's transaction has committed.
     var headerRekeys: [HeaderRekeyRecord] = []
@@ -132,17 +134,18 @@ extension SyncEngine {
             folderId: folder.id, folderPath: folder.path, accountId: accountId, folderRole: folder.role,
             ids: changes.removals, idsAreUniqueInAccount: changes.addressEpoch == nil,
             recentlyCompleted: recentlyCompleted, db: db)
-        result.removedIds += removal.deleted
+        result.removedIds += removal.deleted.map(\.id)
         result.wroteRows = !removal.deleted.isEmpty
         declined.formUnion(removal.protectedMessageIds)
         settled.formUnion(Set(changes.removals).subtracting(removal.protectedMessageIds))
         if folder.role == .drafts, !removal.deleted.isEmpty {
+            result.removedDraftEntries = removal.deleted
             // Draft rekey visibility: Gmail mints a new message id on every draft
             // push, so the old one is reported removed (the matching insert below).
             // Inside the write transaction, so a console-only print behind the
             // canonical gate, not `BackgroundSyncLogger.logDebug` (rule 12 addendum).
             if DebugModeManager.isLoggingEnabled() {
-                print("[DraftRekey] change apply: removed drafts-folder rows \(removal.deleted) from \(folder.name)")
+                print("[DraftRekey] change apply: removed drafts-folder rows \(removal.deleted.map(\.id)) from \(folder.name)")
             }
         }
 

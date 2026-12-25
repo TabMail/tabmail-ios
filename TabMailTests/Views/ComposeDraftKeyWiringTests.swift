@@ -121,6 +121,17 @@ struct ComposeDraftKeyWiringTests {
         #expect(register.upperBound <= launch.lowerBound, "the load starts after the key is registered")
     }
 
+    /// #1685: the compose has registered its own draft by the time it asks the server, and an open draft is
+    /// never removed. Without its own count left out, a reply would show the words of a draft that is gone.
+    @Test("The load leaves its own registration out when it asks whether the draft is gone, and binds what is left")
+    func loadLeavesItsOwnRegistrationOut() throws {
+        let load = try Self.body(after: "private func loadDraftOrPrepopulate() async {", in: try Self.source())
+        let check = try #require(load.range(
+            of: "ExternalDraftAdoption.refreshBeforeOpen( draftId: draftKey, openHere: 1, willReadServer:"))
+        let read = try #require(load.range(of: "try Draft.fetchOne(db, key: draftKey)"))
+        #expect(check.upperBound <= read.lowerBound, "the row is read after a gone draft was removed")
+    }
+
     /// ios#1661: a saved draft reopened with no caller email (Undo Send) learns the email it replies
     /// to only when its load binds the row. Until then the Edit pill takes no request, so none is
     /// sent as a new message's edit. The hosted card's pill cannot be driven from a unit test.

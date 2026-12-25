@@ -136,7 +136,7 @@ its card.
    proven-gone occurrence, the user's warned dismissal of the failed change, or the user's warned
    removal of its account (`PutBackLedger` keeps the record before releasing bytes). A missing or
    corrupt saved copy is skipped, counted and dropped; Outlook's `ErrorMessageSizeExceeded` retires the
-   operation ("<file> could not be put back on <date>: too large for Outlook."); a file answered but
+   operation ("A file could not be put back on <date>: too large for Outlook."; its name is left out, ADR-IOS-132, point 12); a file answered but
    not read back keeps it queued (`putBackNotConfirmed`), for at most
    `ExchangeCalendarConfig.putBackUnconfirmedAttempts` attempts (counted in the record; each re-adds the
    file), then retires it with the file counted as not restored and kept (review r1 R1); a full mailbox

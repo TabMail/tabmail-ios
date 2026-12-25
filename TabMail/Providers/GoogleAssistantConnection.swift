@@ -44,6 +44,8 @@ enum GoogleAssistantError: Error, Equatable {
     case cannotAsk
     /// The answer can't be read, so what happened is not known.
     case unreadableAnswer
+    /// This phone has sent as many calls as it may (`GoogleAssistantCalls`), until that day. Nothing was sent.
+    case usedUp(GoogleAssistantPermission, until: Date)
 }
 
 /// What Google wants the user to confirm before it carries out a call. It exists only if the app understands
@@ -156,7 +158,18 @@ struct GoogleAssistantConnection: Sendable {
 
     /// The assistant's token for a permission; `true` asks for a new one.
     let accessToken: @Sendable (GoogleAssistantPermission, Bool) async throws -> String
+    let calls: GoogleAssistantCalls
     var session: URLSession = Self.session
+    /// Also sends calls from the reserve when the phone has used up its number: for what is already under way.
+    private(set) var isFinishing = false
+
+    /// This connection for something already under way: a change the user has answered Google's question about, or
+    /// finding out how a sent one ended.
+    func finishing() -> Self {
+        var connection = self
+        connection.isFinishing = true
+        return connection
+    }
 
     /// Shows Google's question to the user and returns the ID of the choice they tapped. Nil when they gave no
     /// answer, or when the caller no longer wants the change; then nothing more is sent.
@@ -190,6 +203,14 @@ struct GoogleAssistantConnection: Sendable {
             self.requestState = requestState
         }
 
+        /// What the waiting call does, for the app's own words above the question.
+        var eventId: String? {
+            if case .string(let id)? = arguments["eventId"] { id } else { nil }
+        }
+        var emailsGuests: Bool {
+            if case .string("ALL")? = arguments["notificationLevel"] { true } else { false }
+        }
+
         /// Whether this is the first answer.
         fileprivate func take() -> Bool {
             isAnswered.withLock { answered in
@@ -216,8 +237,10 @@ struct GoogleAssistantConnection: Sendable {
         }
     }
 
-    /// The first request of a call.
+    /// The first request of a call. The only place where the phone's own limit holds: an answer to a question that is
+    /// open still goes out.
     func start(_ tool: Tool, arguments: [String: JSONValue]) async throws -> Reply {
+        if let day = calls.usedUpUntil(tool.permission, finishing: isFinishing) { throw GoogleAssistantError.usedUp(tool.permission, until: day) }
         let result = try await exchange(tool, id: 1, .init(name: tool.rawValue, arguments: arguments))
         guard result.asks else { return .completed(try result.completed()) }
         guard let question = GoogleQuestion(result.inputRequests) else { throw GoogleAssistantError.cannotAsk }
@@ -276,7 +299,8 @@ struct GoogleAssistantConnection: Sendable {
 
     /// The three `M…` headers repeat what the body says; the server refuses a call where they differ.
     private func send(_ tool: Tool, body: Data, token: String) async throws -> HTTPRequestResult {
-        try await performHTTPRequest(
+        calls.add(tool.permission)
+        return try await performHTTPRequest(
             url: tool.address, method: "POST", body: body, token: token,
             extraHeaders: [
                 "Accept": "application/json, text/event-stream",

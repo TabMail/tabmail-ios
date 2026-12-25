@@ -30,5 +30,5 @@
 7. **Is it gone?** Google gives one sentence for a deleted event and for one that never was (measured). The connection
    compares it and passes on `eventNotFound`, never the text. Another wording is an ordinary error, never "deleted".
 
-**Consequences:** Nothing creates this calendar object yet. `GoogleAssistantCalendarProviderTests` pins every request it
+**Consequences:** ADR-IOS-132 says where this calendar is used. `GoogleAssistantCalendarProviderTests` pins every request it
 sends.

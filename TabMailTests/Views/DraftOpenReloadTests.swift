@@ -15,8 +15,9 @@ import WebKit
 /// canned HTTP. THE INVARIANTS:
 /// 1. Every open of a saved Gmail or Outlook draft with no unsent edits, from any
 ///    screen, shows the server's version, every field from that one version.
-/// 2. Opening never loses local content: unsent edits, an unreadable or gone copy
-///    and a timeout all open the local row unchanged.
+/// 2. Opening never loses local content: unsent edits, an unreadable copy and a timeout
+///    all open the local row unchanged. A copy that is gone takes a row with no unsent
+///    edits with it (#1685).
 /// 3. A save replaces the server copy without reading it first, and what it saved
 ///    (attachments included) is what the next open's reload brings back.
 /// 4. Taking over another app's draft keeps its inline images and attachments.
@@ -543,8 +544,8 @@ struct DraftOpenReloadTests {
         }
     }
 
-    @Test("An unreadable or gone server copy opens the local copy untouched",
-          arguments: ["offline", "server error", "gone", "no body"])
+    @Test("An unreadable server copy opens the local copy untouched",
+          arguments: ["offline", "server error", "no body"])
     func unreadableCopyKeepsTheLocalCopy(failure: String) async throws {
         try await withInstalledPool { pool in
             let draft = try await pool.write { try insertDraft($0) }
@@ -553,12 +554,11 @@ struct DraftOpenReloadTests {
             let response: FakeHTTP.CannedResponse = switch failure {
             case "offline": .transportError(.notConnectedToInternet)
             case "server error": .status(500)
-            case "no body": .json(raw: """
+            default: .json(raw: """
                 {"id":"g1","subject":"Plan","from":{"emailAddress":{"address":"owner@example.com"}},\
                 "receivedDateTime":"\(ISO8601DateFormatter().string(from: Date()))","isRead":true,"isDraft":true,\
                 "hasAttachments":false}
                 """)
-            default: .status(404)
             }
             let provider = exchangeProvider(http, copyResponse: response)
             try await withRegisteredProvider(provider) {
@@ -569,6 +569,113 @@ struct DraftOpenReloadTests {
                 let row = try #require(try await pool.read { try Draft.fetchOne($0, key: draft.id) })
                 #expect(row.body == "phone edit" && row.subject == "Plan" && row.serverPushStatus == "pushed")
                 #expect(row.pushAttemptVersion == draft.pushAttemptVersion)
+            }
+        }
+    }
+
+    // MARK: - 2b. Gone from the server (#1685)
+
+    @Test("Opening a saved draft that is gone from the server removes it, and nothing opens; with unsent edits it opens with them",
+          arguments: [("pushed", false), ("pushed", true), ("dirty", false)])
+    func openingADraftGoneFromTheServer(status: String, openElsewhere: Bool) async throws {
+        try await withInstalledPool { pool in
+            let draft = try await pool.write { try insertDraft($0, status: status) }
+            if openElsewhere { DraftSessionRegistry.shared.register(draft.id) }
+            defer { if openElsewhere { DraftSessionRegistry.shared.unregister(draft.id) } }
+            let http = FakeHTTP.Scenario()
+            defer { http.close() }
+            try await withRegisteredProvider(exchangeProvider(http, copyResponse: .graphNotFound())) {
+                let outcome = await DraftOpenPreparation.prepare(.draftId(draft.id))
+                let isRemoved = status == "pushed" && !openElsewhere
+                #expect(describe(outcome) == (isRemoved ? "unavailable:noLocalCopy" : "ready:\(draft.id)"))
+                let row = try await pool.read { try Draft.fetchOne($0, key: draft.id) }
+                #expect((row == nil) == isRemoved)
+                #expect(row?.body == (isRemoved ? nil : "phone edit"))
+            }
+        }
+    }
+
+    @Test("An Outlook mailbox that can't be reached says nothing about the draft: it opens with the phone's words")
+    func anUnreachableMailboxKeepsTheDraft() async throws {
+        try await withInstalledPool { pool in
+            let draft = try await pool.write { try insertDraft($0) }
+            let http = FakeHTTP.Scenario()
+            defer { http.close() }
+            let provider = exchangeProvider(http, copyResponse: .graphNotFound("MailboxNotEnabledForRESTAPI"))
+            try await withRegisteredProvider(provider) {
+                let check = await ExternalDraftAdoption.refreshBeforeOpen(draftId: draft.id, willReadServer: {})
+                #expect(check == .open)
+                #expect(!http.recordedCalls().isEmpty, "control: the server was asked")
+                let row = try await pool.read { try Draft.fetchOne($0, key: draft.id) }
+                #expect(row?.body == "phone edit")
+            }
+        }
+    }
+
+    @Test("A reply whose draft is gone from the server starts empty: its own open compose doesn't keep the old words")
+    func theComposeThatOpensAGoneDraftDoesNotKeepIt() async throws {
+        try await withInstalledPool { pool in
+            let draft = try await pool.write { try insertDraft($0) }
+            DraftSessionRegistry.shared.register(draft.id)
+            defer { DraftSessionRegistry.shared.unregister(draft.id) }
+            let http = FakeHTTP.Scenario()
+            defer { http.close() }
+            try await withRegisteredProvider(exchangeProvider(http, copyResponse: .graphNotFound())) {
+                let check = await ExternalDraftAdoption.refreshBeforeOpen(draftId: draft.id, openHere: 1, willReadServer: {})
+                #expect(check == .goneFromServer)
+                let row = try await pool.read { try Draft.fetchOne($0, key: draft.id) }
+                #expect(row == nil)
+            }
+        }
+    }
+
+    /// The draft `UID 3` of a mailbox under UIDVALIDITY 9, with or without its entry in the Drafts list.
+    @Test("An IMAP draft is asked about only once its entry has left the Drafts list, and its text is never reloaded",
+          arguments: ["listed", "left the list", "left the list, flagged as deleted", "left the list, still on the server", "left the list, server renumbered",
+                      "left the list, no such folder", "entry of another mailbox", "unsent edits"])
+    func openingAnIMAPDraft(state: String) async throws {
+        let isFlagged = state == "left the list, flagged as deleted"
+        let held = state != "left the list" && state != "entry of another mailbox" && !isFlagged
+        // Renumbered: the draft is there under another UID. No such folder: it was renamed, with the draft in it.
+        // The server refuses to open it, as a real one does.
+        let isUnderItsUID = isFlagged || (held && state != "left the list, server renumbered")
+        let server = FakeIMAPServer(mailboxes: ["Drafts": isUnderItsUID ? [FakeIMAPServer.makeMessage(
+            uid: 3, rfc822Text: "From: owner@example.com\r\nTo: alice@example.com\r\nSubject: Plan\r\nMessage-ID: <d3@example.com>\r\nContent-Type: text/plain\r\n\r\nserver words\r\n")] : []])
+        server.setUidValidity(state == "left the list, server renumbered" ? 10 : 9, for: "Drafts")
+        if isFlagged { server.setFlags(["\\Deleted"], in: "Drafts", uid: 3) }
+        if state == "left the list, no such folder" { server.markMailboxDeleted("Drafts", includeNonexistentCode: true) }
+        try server.start()
+        defer { server.stop() }
+        let provider = IMAPProvider(
+            host: "127.0.0.1", port: server.port, username: server.username, password: server.password,
+            smtpHost: "127.0.0.1", smtpPort: 587, useTLS: false)
+        try await provider.connect()
+        defer { Task { try? await provider.disconnect() } }
+        try await withInstalledPool { pool in
+            let draft = try await pool.write { db -> Draft in
+                var row = try insertDraft(db, provider: .imap, status: state == "unsent edits" ? "dirty" : "pushed")
+                row.serverDraftId = "3"
+                row.serverDraftFolderPath = "Drafts"
+                row.serverDraftUidValidity = 9
+                try row.update(db)
+                try Folder(name: "Drafts", path: "Drafts", role: .drafts, accountId: Self.accountId).insert(db)
+                if state == "listed" || state == "entry of another mailbox" {
+                    var header = MessageHeader(
+                        messageId: "3", subject: "Plan", from: "Owner", fromAddress: "owner@example.com", to: "alice@example.com",
+                        date: Date(), snippet: "", folderId: MessageIdentity.folderId(accountId: Self.accountId, folderPath: "Drafts"),
+                        accountId: Self.accountId, folderPath: "Drafts", isInInbox: false)
+                    header.observedUidValidity = state == "listed" ? 9 : 8
+                    try header.insert(db)
+                }
+                return row
+            }
+            try await withRegisteredProvider(provider) {
+                var asked = false
+                let check = await ExternalDraftAdoption.refreshBeforeOpen(draftId: draft.id, willReadServer: { asked = true })
+                #expect(check == (held ? .open : .goneFromServer), "\(state)")
+                #expect(asked == state.contains("left the list") || state == "entry of another mailbox", "\(state)")
+                let row = try await pool.read { try Draft.fetchOne($0, key: draft.id) }
+                #expect(row?.body == (held ? "phone edit" : nil), "\(state)")
             }
         }
     }
@@ -2295,7 +2402,7 @@ struct DraftOpenReloadTests {
             let header = try await pool.write { try insertOutlookHeader($0) }
             let http = FakeHTTP.Scenario()
             defer { http.close() }
-            let provider = exchangeProvider(http, copyResponse: .status(404))
+            let provider = exchangeProvider(http, copyResponse: .graphNotFound())
             try await withRegisteredProvider(provider) {
                 #expect(await loaderResolution(header) == .noLocalCopy, "gone is final, never retryable")
                 let drafts = try await pool.read { try Draft.fetchCount($0) }

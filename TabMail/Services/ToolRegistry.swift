@@ -214,7 +214,7 @@ enum ToolJSON {
         for (key, value) in dict {
             nsDict[key] = bridgeValue(value)
         }
-        guard let data = try? JSONSerialization.data(withJSONObject: nsDict),
+        guard let data = try? JSONSerialization.data(withJSONObject: nsDict, options: .withoutEscapingSlashes),
               let json = String(data: data, encoding: .utf8) else { return "{}" }
         return json
     }

@@ -26,8 +26,8 @@ import Synchronization
 /// (`enforceTurnBudgets` via `appendTurn`, `evictHistoryBeyondCapImpl`,
 /// `evictComposeSessionsImpl`) until later the same day — the rule is a statement
 /// about every consumer, so the census is
-/// `rg -ln 'DraftSessionRegistry' TabMail/` (7 production files: this one, the two
-/// stores, the two producers, `ComposeView` and `ChatNewThreadView`, a new
+/// `rg -ln 'DraftSessionRegistry' TabMail/` (8 production files: this one, the two
+/// stores with `DraftStoreServerGone`, the two producers, `ComposeView` and `ChatNewThreadView`, a new
 /// email's chat in the chat view, and two that only use the upload wait below,
 /// `DynamicIslandChatButton` and `AccountOperationSchedulingPolicy`). Use the snapshot as a cheap
 /// first filter if you like, but re-ask `isActive(_:)` / `activeComposeSessionIds()`
@@ -37,11 +37,11 @@ import Synchronization
 /// 🚨 **AND A LIVE RE-ASK IS STILL NOT SUFFICIENT BY ITSELF.** A `register` that
 /// lands after a row/session has already been examined is invisible to every
 /// per-row check, because that row's deletion is by then staged inside the open
-/// transaction. So all four consumers ALSO record `registrationGeneration()` beside
+/// transaction. So all five consumers ALSO record `registrationGeneration()` beside
 /// their live read and re-check it as the LAST statement of their write scope,
 /// throwing `ComposeRegisteredDuringEviction` to roll the deletions back. Rollback
 /// SCOPE differs by consumer and is not interchangeable: the three pure-eviction
-/// sweeps roll back their whole transaction, while `ChatStore.enforceTurnBudgets`
+/// sweeps and `removeGoneFromServer` roll back their whole transaction, while `ChatStore.enforceTurnBudgets`
 /// uses a SAVEPOINT because its caller's transaction also carries the user's
 /// brand-new chat turn, which must survive.
 ///
@@ -150,6 +150,11 @@ final class DraftSessionRegistry: Sendable {
     /// Whether the user currently has this draftId open in any ComposeView.
     func isActive(_ draftId: String) -> Bool {
         active.withLock { ($0.counts[draftId] ?? 0) > 0 }
+    }
+
+    /// How many composes have this draftId open.
+    func openCount(_ draftId: String) -> Int {
+        active.withLock { $0.counts[draftId] ?? 0 }
     }
 
     /// Snapshot of the active draftIds (tests read it).

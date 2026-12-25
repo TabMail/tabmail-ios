@@ -320,7 +320,7 @@ extension SyncEngine {
     /// path for every server-confirmed deletion — IDLE VANISHED, the count-mismatch
     /// walk and the catch-up listing (ADR-IOS-107) all land here.
     ///
-    /// Returns the deleted header ids (for the FTS-removal channel).
+    /// Returns the deleted rows (their ids go to the FTS-removal channel).
     nonisolated static func deleteConfirmedGhostHeaders(
         folderId: String,
         folderPath: String,
@@ -329,7 +329,7 @@ extension SyncEngine {
         ids: [String],
         recentlyCompleted: [String: Date],
         db: Database
-    ) throws -> [String] {
+    ) throws -> [MessageHeader] {
         try deleteConfirmedGhostHeadersReportingProtected(
             folderId: folderId, folderPath: folderPath, accountId: accountId, folderRole: folderRole,
             ids: ids, idsAreUniqueInAccount: false, recentlyCompleted: recentlyCompleted, db: db
@@ -354,7 +354,7 @@ extension SyncEngine {
         idsAreUniqueInAccount: Bool,
         recentlyCompleted: [String: Date],
         db: Database
-    ) throws -> (deleted: [String], protectedMessageIds: [String]) {
+    ) throws -> (deleted: [MessageHeader], protectedMessageIds: [String]) {
         guard !ids.isEmpty else { return ([], []) }
 
         // Load candidate rows by EXACT messageId membership (messageId IS the
@@ -402,12 +402,12 @@ extension SyncEngine {
 
         let deletable = candidates.filter { !isProtected($0) }
         for msg in deletable {
-            // The returned ids go to `removeHeadersFromFTS`, which since Stage D
+            // The returned rows' ids go to `removeHeadersFromFTS`, which since Stage D
             // releases `.body` alongside `.searchIndex` — there is no FK cascade
             // behind `messageBody` any more. MessageAICache survives by design.
             try msg.delete(db)
         }
-        return (deletable.map(\.id), candidates.filter(isProtected).map(\.messageId))
+        return (deletable, candidates.filter(isProtected).map(\.messageId))
     }
 
     /// Instance wiring for the shared deletion path: write transaction +
@@ -426,7 +426,7 @@ extension SyncEngine {
         let folderPath = folder.path
         let accountId = folder.accountId
         let folderRole = folder.role
-        let deletedIds: [String] = try await dbPool.write { db in
+        let deleted: [MessageHeader] = try await dbPool.write { db in
             if let answerEpoch {
                 let row = try Row.fetchOne(
                     db, sql: "SELECT lastKnownUidValidity, uidValidityResetPendingAt FROM folder WHERE id = ?",
@@ -448,7 +448,11 @@ extension SyncEngine {
                 db: db
             )
         }
-        guard !deletedIds.isEmpty else { return 0 }
+        guard !deleted.isEmpty else { return 0 }
+        let deletedIds = deleted.map(\.id)
+        if folderRole == .drafts {
+            Task { [dbPool] in await DraftStore.removeDraftsGoneFromServer(entries: deleted, accountId: accountId, dbPool: dbPool) }
+        }
         // REUSED wiring: same FTS-removal channel as the stale-deletion flow.
         removeHeadersFromFTS(deletedIds)
         await UnreadCountManager.shared.requestRecount(folderId: folderId)

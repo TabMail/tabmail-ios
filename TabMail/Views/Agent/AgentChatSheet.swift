@@ -272,7 +272,7 @@ struct ActionConfirmationCard: View {
         if failed { return .orange }
         switch confirmation.action {
         case .archive, .contactCreate, .contactEdit, .calendarEventCreate, .calendarEventEdit, .templateCreate, .templateEdit, .templateShare, .templateDownload,
-             .knowledgeAdd, .settingTurnOn, .attachmentOpen: return Theme.accent
+             .knowledgeAdd, .settingTurnOn, .attachmentOpen, .calendarRead, .assistantSignIn: return Theme.accent
         case .delete, .contactDelete, .calendarEventDelete, .templateDelete, .knowledgeRemove: return .red
         }
     }
@@ -291,6 +291,8 @@ struct ActionConfirmationCard: View {
         case .knowledgeRemove: return "Remove"
         case .settingTurnOn: return "Turn on"
         case .attachmentOpen: return "Open"
+        case .calendarRead: return "Read"
+        case .assistantSignIn: return "Sign in"
         }
     }
 
@@ -306,6 +308,8 @@ struct ActionConfirmationCard: View {
         case .knowledgeRemove: return "Removed"
         case .settingTurnOn: return "Turned on"
         case .attachmentOpen: return "Opened"
+        case .calendarRead: return "Read"
+        case .assistantSignIn: return "Signed in"
         }
     }
 
@@ -328,6 +332,8 @@ struct ActionConfirmationCard: View {
         case .knowledgeRemove: return "minus.circle"
         case .settingTurnOn: return "globe"
         case .attachmentOpen: return "doc.richtext"
+        case .calendarRead: return "calendar"
+        case .assistantSignIn: return "person.badge.key"
         }
     }
 
@@ -341,13 +347,14 @@ struct ActionConfirmationCard: View {
         return "email"
     }
 
-    private var googleProduct: String { isCalendarAction ? "Google Calendar" : "Gmail" }
+    private var googleProduct: String { isCalendarAction || confirmation.action == .calendarRead ? "Google Calendar" : "Gmail" }
 
     /// Google's question while it waits for the tap.
     private var openQuestion: GoogleQuestion? { responded ? nil : confirmation.question }
 
     /// Whether the card names the event or email itself. While Google's text does, it would stand there twice; after
-    /// the tap that text is gone.
+    /// the tap that text is gone. That text may leave out what changes: for a new or changed event the line may go only
+    /// because the app's own card, with the same values, has always just shown it.
     var showsItems: Bool {
         guard let question = openQuestion else { return true }
         let names = isCalendarAction ? confirmation.calendarEvents.map(\.title) : confirmation.emails.map(\.subject)
@@ -465,6 +472,16 @@ struct ActionConfirmationCard: View {
                     }
                 }
                 .clipShape(RoundedRectangle(cornerRadius: 6))
+            } else if let signIn = confirmation.signIn {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Google wants a separate sign-in for the assistant to use \(signIn.service).")
+                        .font(.caption)
+                        .foregroundStyle(responded ? Theme.textSecondary : Theme.textPrimary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Text(signIn.address)
+                        .font(.caption2)
+                        .foregroundStyle(Theme.textSecondary)
+                }
             } else {
                 VStack(spacing: 0) {
                     ForEach(Array(confirmation.emails.enumerated()), id: \.element.numericId) { index, email in
@@ -507,7 +524,7 @@ struct ActionConfirmationCard: View {
                         confirmation.responseState.accepted = false
                         confirmation.onRespond(false)
                     } label: {
-                        Text("Decline")
+                        Text(confirmation.signIn == nil ? "Decline" : "Not now")
                             .font(.caption)
                             .foregroundStyle(Theme.textSecondary)
                     }
@@ -547,7 +564,12 @@ struct ActionConfirmationCard: View {
     }
 
     var headerText: String {
-        if responded, confirmation.question == nil, confirmation.responseState.outcome == nil {
+        switch confirmation.action {
+        case .calendarRead: return "Read your calendar?"
+        case .assistantSignIn: return "Sign in to Google?"
+        default: break
+        }
+        if responded, confirmation.question == nil, failed || confirmation.responseState.outcome == nil {
             if failed {
                 return itemCount == 1
                     ? "Failed to \(actionVerb.lowercased()) this \(itemNoun)"
@@ -562,7 +584,7 @@ struct ActionConfirmationCard: View {
             }
         }
         let what = confirmation.what ?? (itemCount == 1 ? "this \(itemNoun)" : "\(itemCount) \(itemNoun)s")
-        // Google's question: the tap alone says nothing about how it ended.
+        // Where Google may ask, the tap alone says nothing about how it ended.
         return switch confirmation.responseState.isMade {
         case true?: "\(pastTenseVerb) \(what)"
         case false?: "Not \(pastTenseVerb.lowercased())"
@@ -575,6 +597,7 @@ struct ActionConfirmationCard: View {
         if confirmation.question != nil {
             return confirmation.responseState.choice.map { "You chose \"\($0.name)\"." } ?? ""
         }
+        if accepted, confirmation.signIn != nil { return "Signing in…" }
         if accepted {
             return itemCount == 1
                 ? "\(pastTenseVerb) 1 \(itemNoun)."

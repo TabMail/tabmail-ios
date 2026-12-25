@@ -31,6 +31,15 @@ enum DraftDeleteIdentity: Sendable, Equatable {
     case demo(localId: String)
 }
 
+/// What the server says about a draft whose entry left the Drafts list (`EmailProvider.draftOnServer`).
+enum DraftOnServer: Sendable, Equatable {
+    /// Sent or deleted: the address names no draft any more.
+    case gone
+    /// Still there. `containedMessageId`: the message that holds it now, on a provider that gives a draft a new
+    /// message at every save (Gmail).
+    case held(containedMessageId: String?)
+}
+
 enum DraftDeleteAddressKind: String, Codable, Sendable {
     case providerResource
     case gmailContainedMessage
@@ -597,6 +606,11 @@ protocol EmailProvider: Sendable {
     /// epoch); a throw is never "gone".
     func fetchDraftCopy(identity: DraftDeleteIdentity) async throws -> FullMessageInfo?
 
+    /// Asked once a draft's entry has left the Drafts list: whether the server still has the draft itself. A list
+    /// read before an upload finished lacks a draft that is there. THROWS when that could not be determined
+    /// (offline, a renumbered or missing IMAP folder); a throw is never "gone".
+    func draftOnServer(identity: DraftDeleteIdentity) async throws -> DraftOnServer
+
     /// The files inside the attached email at `section` of message `messageId`,
     /// for an attachment whose `AttachmentInfo.filesListedOnOpen` is set; each
     /// carries `parentEmlSection == section`. Called when the user opens that
@@ -706,6 +720,12 @@ extension EmailProvider {
     func fetchDraftCopy(identity: DraftDeleteIdentity) async throws -> FullMessageInfo? {
         throw ProviderError.actionIdentityResolutionFailed(
             "fetchDraftCopy: provider has no draft read adapter")
+    }
+
+    /// Default for test doubles and the demo provider: not known, so the draft stays.
+    func draftOnServer(identity: DraftDeleteIdentity) async throws -> DraftOnServer {
+        throw ProviderError.actionIdentityResolutionFailed(
+            "draftOnServer: provider has no draft read adapter")
     }
 
     func resolveDraftResource(

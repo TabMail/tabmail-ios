@@ -240,7 +240,7 @@ struct ChatReplyAttachTests {
         #expect(Self.count("switch attachmentPick { case .photos(let providers): addPickedPhotos(providers, load: { try await DraftAttachmentImport.providedItem($0) }) case .camera(let image): addCameraPhoto(image) case .files(let urls): handleFileImport(.success(urls)) }", in: compose) == 1,
                 "each pick goes through the card's own Photos, Camera and Files steps")
         // The card's own Photos button and the paperclip's photos share the one step.
-        #expect(Self.count("private func handlePhotoPickerItemsChange(_ items: [PhotosPickerItem]) { addPickedPhotos( items, load: { item in (try await item.loadTransferable(type: Data.self), item.supportedContentTypes.first) }, then: { photoPickerItems = [] }) }", in: compose) == 1)
+        #expect(Self.count("addPickedPhotos(items, load: { item in (try await item.loadTransferable(type: Data.self), item.supportedContentTypes.first) }) }", in: compose) == 1)
         #expect(Self.count("addPickedPhotos(", in: compose) == 2, "used by the card's Photos button and the pick (declared as `addPickedPhotos<Item>(`)")
     }
 

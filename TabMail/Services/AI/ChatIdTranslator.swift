@@ -898,7 +898,8 @@ actor ChatIdTranslator {
     /// Translate real IDs in tool output to numeric IDs before sending to the LLM.
     /// Matches TB's `processStringTBtoLLM()` in `idTranslator.js`.
     ///
-    /// All tool outputs use plain text `field: value` format (normalized to match TB).
+    /// Tool outputs use plain text `field: value` format (normalized to match TB), except the answer of a changed event
+    /// (`translatedEventAnswer`).
     /// `unique_id:` is not in the pattern — email tools already output numeric IDs.
     /// Also extracts and caches event titles for pill display.
     ///
@@ -906,12 +907,8 @@ actor ChatIdTranslator {
     /// `toNumericId()` without caller-level numeric skipping. The numeric guard lives
     /// inside `toNumericId()` itself (identity pass-through for numeric inputs).
     func processToolOutputForLLM(_ output: String) -> String {
-        // `new_series_event_id` is emitted by `calendar_event_edit` after a
-        // `this_and_following` split — the freshly-created series's id, which
-        // the LLM needs to address occurrences past the split point. Treated
-        // identically to `event_id` for translation.
-        // Every field name here holds a structure prefix of the privacy filter config (`structurePrefixes`; `event_id`
-        // covers `new_series_event_id`), so no translated ID is read as a one-time code.
+        if let answer = translatedEventAnswer(output) { return answer }
+        // Every field name here holds a structure prefix of the privacy filter config (`structurePrefixes`), so no translated ID is read as a one-time code.
         // A value never crosses a privacy-filter piece handle: the value stops at the handle's opening delimiter
         // (`toolRound.handleOpen` in the privacy filter config, U+E000; a test pins the two together), and a match that
         // ends at a handle is left as it is (below). Without it, an output on one line whose text holds `contact_id: `
@@ -922,7 +919,7 @@ actor ChatIdTranslator {
         // A field starts its line, or follows the tab the grouped calendar list puts before it. The same words inside a
         // line are an email's or an event's own text (a subject `Update contact_id: please`), and an output on one line
         // would lose everything after them (#1881).
-        let pattern = /(^|\n|\t)(event_id|new_series_event_id|calendar_id|contact_id|addressbook_id):\s+([^\n\u{E000}]+?)(?=\n|\u{E000}|$)/
+        let pattern = /(^|\n|\t)(event_id|calendar_id|contact_id|addressbook_id):\s+([^\n\u{E000}]+?)(?=\n|\u{E000}|$)/
         let matches = Array(output.matches(of: pattern))
         guard !matches.isEmpty else { return output }
 
@@ -939,13 +936,8 @@ actor ChatIdTranslator {
             guard !realId.isEmpty else { continue }
             // TB parity: pass ALL values through toNumericId() — numeric guard is inside toNumericId itself.
             let numericId = toNumericId(realId)
-            // Both `event_id` and `new_series_event_id` lines refer to a
-            // calendar event whose title we want cached against its numericId
-            // so the chat pill renders the event name instead of the generic
-            // "Event" fallback. Without including `new_series_event_id` here,
-            // the post-split new series's numericId never gets a title and
-            // the pill shows "[📅 Event](...)".
-            if fieldName == "event_id" || fieldName == "new_series_event_id" {
+            // The title is kept for the number, so that the chat's pill shows the event's name instead of "Event".
+            if fieldName == "event_id" {
                 translatedEventIds[realId] = numericId
             }
             BackgroundSyncLogger.logDebug("[AIChatDebug] processToolOutputForLLM: \(fieldName) '\(realId.prefix(30))...' → \(numericId)")
@@ -963,11 +955,26 @@ actor ChatIdTranslator {
         return result
     }
 
+    /// The JSON answer of a tool that changed an event (`CalendarToolHelpers.eventAnswer`) with numbers for its event IDs,
+    /// or nil for any other output. The rest stays as it is, byte for byte. Text inside a field can't be taken for one of
+    /// the two: its quotes are escaped.
+    private func translatedEventAnswer(_ output: String) -> String? {
+        guard output.hasPrefix("{"),
+              let fields = (try? JSONSerialization.jsonObject(with: Data(output.utf8))) as? [String: Any],
+              fields["event_id"] is String else { return nil }
+        // A change that wasn't made leaves the event's title as it is.
+        let title = fields["ok"] as? Bool == true ? (fields["event_text"] as? String)?.split(separator: "\n").first.map(String.init) : nil
+        return output.replacing(/"(event_id|new_series_event_id)":"([^\x22\\\u{E000}]+)"/) { match in
+            let numericId = toNumericId(String(match.2))
+            if let title { eventTitleCache[numericId] = title }
+            return "\"\(match.1)\":\"\(numericId)\""
+        }
+    }
+
     /// Extract event titles from tool output text (before ID translation).
-    /// Handles three output formats:
+    /// Handles two output formats:
     /// 1. Detailed: `event_id: <id>\ntitle: <title>`
-    /// 2. Create/edit result: `event_id: <id>\nevent_title: <title>`
-    /// 3. Grouped summary: `<timeRange>: <title><markers>\tevent_id: <id>`
+    /// 2. Grouped summary: `<timeRange>: <title><markers>\tevent_id: <id>`
     private func extractEventTitles(from output: String) -> [String: String] {
         var titles: [String: String] = [:]
         let lines = output.components(separatedBy: "\n")
@@ -1021,23 +1028,10 @@ actor ChatIdTranslator {
                 continue
             }
 
-            // "new_series_event_id: abc123" (post-split). Same shape as
-            // event_id for title attribution — any following `event_title:` is
-            // the new series's title, not the master's. Without this branch
-            // the new-series pill resolves to "Event" (the default) because
-            // its numeric id never gets a cached title.
-            if trimmed.hasPrefix("new_series_event_id: ") {
-                lastEventId = String(trimmed.dropFirst("new_series_event_id: ".count)).trimmingCharacters(in: .whitespaces)
-                continue
-            }
-
-            // "title: Some Title" or "event_title: Some Title" (associated with previous event_id)
+            // "title: Some Title" (associated with previous event_id)
             if let eventId = lastEventId {
                 if trimmed.hasPrefix("title: ") {
                     let title = String(trimmed.dropFirst("title: ".count)).trimmingCharacters(in: .whitespaces)
-                    if !title.isEmpty { titles[eventId] = title }
-                } else if trimmed.hasPrefix("event_title: ") {
-                    let title = String(trimmed.dropFirst("event_title: ".count)).trimmingCharacters(in: .whitespaces)
                     if !title.isEmpty { titles[eventId] = title }
                 }
             }

@@ -1490,7 +1490,7 @@ struct CalendarScopedDeleteTests {
             #expect(r.queued.count == 1 && r.queued.first?.status == PendingStatus.failed.rawValue, "\(summary(r))")
             #expect(graph.writes.isEmpty, "written: \(graph.writes)")
             #expect(canonicalRange(graph.event(CrossZoneSeries.id)) == range, "the series' range changed")
-            #expect(r.queued.first?.failureReason?.contains("This event uses the time zone \"\(custom)\", which TabMail does not recognize, so it did not delete these occurrences. Delete them in your calendar app instead") == true, "\(summary(r))")
+            #expect(r.queued.first?.failureReason?.contains("This event uses a time zone TabMail does not recognize, so it did not delete these occurrences. Delete them in your calendar app instead") == true, "\(summary(r))")
         }
     }
 
@@ -1510,7 +1510,7 @@ struct CalendarScopedDeleteTests {
             #expect(r.queued.count == 1 && r.queued.first?.status == PendingStatus.failed.rawValue, "\(summary(r))")
             #expect(graph.writes.isEmpty, "written: \(graph.writes)")
             #expect(canonicalRange(graph.event(CrossZoneSeries.id)) == range, "the series' range changed")
-            #expect(r.queued.first?.failureReason?.contains("This event uses the time zone \"\(custom)\", which TabMail does not recognize, so it did not delete these occurrences. Delete them in your calendar app instead") == true, "\(summary(r))")
+            #expect(r.queued.first?.failureReason?.contains("This event uses a time zone TabMail does not recognize, so it did not delete these occurrences. Delete them in your calendar app instead") == true, "\(summary(r))")
         }
     }
 

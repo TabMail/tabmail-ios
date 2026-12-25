@@ -228,7 +228,7 @@ struct ExchangeSplitCapSeriesDayTests {
         } catch let error as CalendarProviderError {
             refusal = error.reason
         }
-        #expect(refusal?.contains(custom) == true, "the split was not refused naming the zone: \(refusal ?? "no error")")
+        #expect(refusal?.contains("This event uses a time zone TabMail does not recognize") == true, "the split was not refused for its zone: \(refusal ?? "no error")")
         #expect(graph.writes.isEmpty, "written: \(graph.writes)")
         #expect(graph.created.isEmpty)
 
@@ -317,7 +317,7 @@ struct ExchangeSplitCapSeriesDayTests {
         } catch let error as CalendarProviderError {
             refusal = error.reason
         }
-        #expect(refusal?.contains(custom) == true, "the split was not refused naming the zone: \(refusal ?? "no error")")
+        #expect(refusal?.contains("This event uses a time zone TabMail does not recognize") == true, "the split was not refused for its zone: \(refusal ?? "no error")")
         #expect(graph.writes.isEmpty, "written: \(graph.writes)")
         #expect(graph.created.isEmpty)
     }

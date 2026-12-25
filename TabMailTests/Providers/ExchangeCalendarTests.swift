@@ -381,7 +381,7 @@ struct ExchangeCalendarRecurringTests {
             splitZone: tz("America/Los_Angeles")) == "2099-11-19")
     }
 
-    @Test("splitCapEndDate refuses a timed series whose zone is not given or not recognized, naming it (#746)")
+    @Test("splitCapEndDate refuses a timed series whose zone is not given or not recognized (#746)")
     func splitCapEndDateUnknownZone() throws {
         let custom = "Customized Time Zone"
         #expect(CalendarTimeZoneResolver.zone(named: custom, in: .none) == nil, "non-vacuity: the zone is not recognized")
@@ -394,7 +394,7 @@ struct ExchangeCalendarRecurringTests {
                 reason = error.reason
             }
             #expect(reason != nil, "\(zone ?? "no zone"): not refused")
-            if let zone { #expect(reason?.contains(zone) == true, "the refusal does not name the zone: \(reason ?? "")") }
+            if zone != nil { #expect(reason?.contains("This event uses a time zone TabMail does not recognize") == true, "not refused for the zone: \(reason ?? "")") }
         }
     }
 

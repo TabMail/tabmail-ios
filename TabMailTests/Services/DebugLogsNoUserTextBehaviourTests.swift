@@ -198,7 +198,7 @@ struct DebugLogsNoUserTextBehaviourTests {
         }
     }
 
-    @Test("A calendar change the server refuses logs the failure's kind, never the server's words; the row keeps them")
+    @Test("A calendar change the server refuses logs the failure's kind, never the server's words; the row keeps the status alone")
     func refusedCalendarChangeLogsNoServerText() async throws {
         let marker = Self.marker()
         let refusal = FakeHTTP.CannedResponse.json(
@@ -215,7 +215,7 @@ struct DebugLogsNoUserTextBehaviourTests {
                 arguments: [:], provider: provider)
         }
         #expect(rows.count == 1 && rows.first?.status == PendingStatus.failed.rawValue)
-        #expect(rows.first?.failureReason?.contains(marker) == true, "the row lost what the server said")
+        #expect(rows.first?.failureReason == "Google Calendar HTTP 400", "the assistant gets this reason: \(rows.first?.failureReason ?? "")")
         #expect(log.contains("TERMINAL") && log.contains(": refused reasonLen="), "the retirement's own line was not written")
         #expect(!log.contains(marker), "the server's words reached the log")
     }
@@ -260,7 +260,7 @@ struct DebugLogsNoUserTextBehaviourTests {
                 backends: [(provider: provider, account: account)], timeMin: nil, timeMax: nil, query: marker)
         }
         #expect(http.recordedCalls().contains { $0.url.contains(marker) }, "the search never went out")
-        #expect(log.contains("listEvents FAILED for calendar 'primary'"), "the failure's own line was not written: \(log)")
+        #expect(log.contains("listEvents FAILED for calendar main=true "), "the failure's own line was not written: \(log)")
         #expect(!log.contains(marker), "the calendar search reached the log")
     }
 

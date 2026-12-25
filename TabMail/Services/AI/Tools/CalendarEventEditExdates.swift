@@ -122,10 +122,8 @@ enum CalendarEventEditExdates {
         let eventId: String
         let compoundId: String
         let accountId: String
-        /// The calendar the event was read from.
+        /// The calendar the event was read from; the queued deletes name it.
         let lookupCalendarId: String
-        /// The calendar the queued deletes name (nil: the account's default, as the edit tool queues).
-        let calendarId: String?
         let calendarName: String?
     }
 
@@ -193,10 +191,8 @@ enum CalendarEventEditExdates {
             let title = event.summary ?? target.event.summary ?? ""
             return title.isEmpty ? "(No title)" : title
         }
-        let (confirmed, cardState) = await AgentToolRouter.ActionConfirmation.awaitConfirmation(
-            action: .calendarEventDelete,
-            calendarEvents: occurrences.map { entry in
-                .init(
+        let cardEvents = occurrences.map { entry in
+                AgentToolRouter.ActionConfirmation.CalendarEventDetail(
                     eventId: entry.id,
                     calendarId: target.calendarName ?? "",
                     title: cardTitle(entry.event),
@@ -207,33 +203,35 @@ enum CalendarEventEditExdates {
                     notes: entry.event.description,
                     series: CompoundEventId.make(accountId: target.accountId, eventId: seriesId)
                 )
-            },
-            via: invocation.uiSink
-        )
-        guard confirmed else {
-            BackgroundSyncLogger.logDebug("[CalendarEventEditExdates] User declined deleting \(occurrences.count) occurrence(s)")
-            throw ToolDeclinedError(output: ToolJSON.string(from: [
-                "cancelled": true,
-                "message": "User declined to delete these occurrences.",
-            ] as [String: Any]))
-        }
+            }
         guard !target.accountId.isEmpty else {
             return CalendarProviderDispatch.notAvailableMessage
         }
 
         // One ordinary delete per occurrence, all in one write.
         let ops = occurrences.map { entry in
-            var arguments: [String: JSONValue] = ["event_id": .string(entry.id)]
-            if let calendarId = target.calendarId { arguments["calendar_id"] = .string(calendarId) }
-            return PendingCalendarOperation(
+            PendingCalendarOperation(
                 operationType: .delete, accountId: target.accountId, eventId: entry.id,
-                calendarId: target.calendarId, arguments: arguments,
+                calendarId: target.lookupCalendarId,
+                arguments: ["event_id": .string(entry.id), "calendar_id": .string(target.lookupCalendarId)],
                 eventTitle: cardTitle(entry.event))
         }
         // Every outcome, under one deadline: the wait every calendar tool gives one write.
-        let outcomes = try await AccountManager.shared.makeCalendarChanges(ops, timeoutSeconds: CalendarToolHelpers.outcomeWaitSeconds)
+        // Google can ask about each one: the user answers them one after the other.
+        let deletions = occurrences.indices.map {
+            ConfirmedCalendarChange.Deletion(op: ops[$0], event: occurrences[$0].event, card: cardEvents[$0])
+        }
+        guard let deleted = try await ConfirmedCalendarChange.delete(deletions, invocation: invocation) else {
+            BackgroundSyncLogger.logDebug("[CalendarEventEditExdates] User declined deleting \(occurrences.count) occurrence(s)")
+            throw ToolDeclinedError(output: ToolJSON.string(from: [
+                "cancelled": true,
+                "message": "User declined to delete these occurrences.",
+            ] as [String: Any]))
+        }
+        let outcomes = deleted.outcomes, card = deleted.card
+        if outcomes.allSatisfy(\.isDeclined) { throw ConfirmedCalendarChange.declined }
         // The cached details of the occurrences are evicted, as `calendar_event_delete` evicts its event's.
-        for entry in occurrences {
+        for (entry, outcome) in zip(occurrences, outcomes) where !outcome.isDeclined {
             await translator.evictEventDetail(realId: CompoundEventId.make(accountId: target.accountId, eventId: entry.id))
         }
 
@@ -248,7 +246,11 @@ enum CalendarEventEditExdates {
             switch outcome {
             case .success:
                 lines.append("\(named): deleted")
-            case .permanentFailure(let reason):
+            case .permanentFailure(let reason, _):
+                lines.append("\(named): NOT deleted (\(reason))")
+                failures.append("\(entry.date): \(reason)")
+            case .declined, .asks:
+                let reason = "the user said no, or gave no answer"
                 lines.append("\(named): NOT deleted (\(reason))")
                 failures.append("\(entry.date): \(reason)")
             case .unknown(let reason):
@@ -266,7 +268,7 @@ enum CalendarEventEditExdates {
             let unclear = notKnown
             await MainActor.run {
                 // One whose end isn't known may be deleted: the card must not say that all of them failed.
-                if let unclear { cardState.outcome = unclear } else { cardState.failureReason = failed }
+                if let unclear { card?.outcome = unclear } else { card?.failureReason = failed }
             }
             return ToolJSON.string(from: [
                 "ok": false,
@@ -275,7 +277,7 @@ enum CalendarEventEditExdates {
             ] as [String: Any])
         }
         if let notKnown {
-            await MainActor.run { cardState.outcome = notKnown }
+            await MainActor.run { card?.outcome = notKnown }
             return CalendarToolHelpers.notKnown(tool: "calendar_event_edit", reason: notKnown, title: nil) + "\n" + lines.joined(separator: "\n")
         }
         return ([

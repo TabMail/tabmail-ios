@@ -52,6 +52,7 @@ extension AccountManager {
             accountId: ProviderCredentialStore.assistantEntry(account.id),
             tokens: .init(accessToken: tokens.accessToken, refreshToken: tokens.refreshToken,
                           expiresAt: tokens.expiresAt, scope: tokens.scope))
+        forgetWhatGoogleSaid(accountId: account.id)
         return granted
     }
 
@@ -94,5 +95,6 @@ extension AccountManager {
     private func forgetRefusedAssistantSignIn(accountId: String, generation: String, store: ProviderCredentialStore) {
         guard store.activation(accountId: ProviderCredentialStore.assistantEntry(accountId))?.generation == generation else { return }
         try? store.removeAssistantSignIn(accountId: accountId)
+        forgetWhatGoogleSaid(accountId: accountId)
     }
 }

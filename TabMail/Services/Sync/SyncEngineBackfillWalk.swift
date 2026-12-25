@@ -2209,11 +2209,17 @@ extension SyncEngine {
                     var finalWriteLanded = false
                     if isComplete {
                         let written = ((try? await AppDatabase.backgroundPool.write { db -> Bool in
-                            try Self.writeUIDWalkPosition(
+                            guard try Self.writeUIDWalkPosition(
                                 db, folderId: folderId, premiseEpoch: walkWritePremise, position: position, [
                                     Column("backfillComplete").set(to: true),
                                     Column("backfillUidCursor").set(to: nil as Int?),
-                                ])
+                                ]) else { return false }
+                            // A range is confirmed on what its FETCH returned, and a
+                            // server may leave a message out of it: one catch-up
+                            // listing of the whole folder follows the walk, as for
+                            // Outlook (`ExchangeCatchUpState.walkIncompleteSeen`).
+                            try Self.markCatchUpLapse(folderId: folderId, db: db)
+                            return true
                         }) ?? false)
                         finalWriteLanded = written
                         if written {

@@ -6,8 +6,8 @@ import Foundation
 
 /// IMAP's opaque per-folder catch-up state (ADR-IOS-107), stored as JSON in
 /// `Folder.catchUpState`. Only `IMAPProvider` decodes it; the engine writes only
-/// the provider-neutral keys `CatchUpLapse.countKey`, `CatchUpWindowFloor.key` and
-/// `CatchUpSkippedLoads.key` into the JSON object.
+/// the provider-neutral keys `CatchUpLapse.countKey` and `CatchUpWindowFloor.key`
+/// into the JSON object.
 struct IMAPCatchUpState: Codable, Equatable, Sendable {
     /// The UIDVALIDITY every UID and stamp below belongs to. A folder whose known
     /// epoch differs discards the whole state and lists again from UID 1.
@@ -30,12 +30,12 @@ struct IMAPCatchUpState: Codable, Equatable, Sendable {
     /// under `CatchUpLapse.countKey` (the property name must stay equal to it);
     /// the catch-up carries it forward unchanged.
     var lapseCount: Int?
-    /// The engine dropped loads from the listing in progress
-    /// (`CatchUpSkippedLoads.key`; the property name must stay equal to it), so its
-    /// completion is unclean. Cleared when the listing completes (#1062).
-    var skippedLoads: Bool?
     /// `lapseCount` as it stood when the last COMPLETED listing started.
     var listedLapseCount: Int?
+    /// How many completed listings in a row went past something because a
+    /// request failed (`Listing.requestFailed`); absent after one that did not.
+    /// The folder is listed again (`CatchUpSchedule.repeatDue`).
+    var failedListings: Int?
     /// The folder's stored counters when the last COMPLETED listing started
     /// (`Listing.firstCounters`, #1109): on a server with no mod-sequences, an
     /// access lists the folder again when they have moved since. Nil: no listing
@@ -77,6 +77,10 @@ struct IMAPCatchUpState: Codable, Equatable, Sendable {
         /// A missing UID was counted done by that bound in this listing, so its
         /// completion is not clean.
         var passedOver: Bool?
+        /// A request failed on something this listing passed over: refused, cut,
+        /// timed out or never sent. A UID the server still holds but gives no
+        /// usable record for never sets it.
+        var requestFailed: Bool?
         /// The width in UIDs of this listing's next range (#1062): set after
         /// every range that answers, from that range's own count. A range that
         /// times out leaves it as it is: the smaller width is the cap's
@@ -195,8 +199,9 @@ extension IMAPProvider {
     ///   a scan is cheap and always runs; only downloads wait (#1063).
     /// - `isTracked`: the folder's change bookmark covers it (ADR-IOS-111). Its
     ///   changes arrive through the change read, so neither the MODSEQ check nor
-    ///   the daily full check lists it; its first listing, a listing in progress
-    ///   and a lapse of its bookmark still do (the Gmail rule, ADR-IOS-107).
+    ///   the daily full check lists it; its first listing, a listing in progress,
+    ///   a lapse of its bookmark and a listing in which requests failed
+    ///   (`CatchUpSchedule.repeatDue`) still do (the Gmail rule, ADR-IOS-107).
     /// - `rawLapseCount`: the lapse count in the folder's raw state
     ///   (`CatchUpLapse.read`), the new listing's start count when `state` is
     ///   absent (a floor-only state, another epoch), so a mark made on such a
@@ -235,13 +240,15 @@ extension IMAPProvider {
                 interval: otherFolder
                     ? SyncConfig.catchUpOtherFolderFullCheckIntervalSeconds : SyncConfig.catchUpFullCheckIntervalSeconds)
                 || state?.lapsedSinceLastListing == true
+        let repeatDue = CatchUpSchedule.repeatDue(
+            failedListings: state?.failedListings, lastCompletedAt: state?.lastCompletedAt, now: now)
         let modSeqComparable = freshModSeq != nil && state?.completionStamp != nil
         let accessCheckDue = accessed && !isTracked
             && (state?.completionCounters != counters
                 || (!modSeqComparable && CatchUpSchedule.fullCheckDue(
                     lastCompletedAt: state?.lastCompletedAt, now: now, interval: SyncConfig.catchUpAccessCheckAgeSeconds)))
         if let listing = state?.listing { return .list(listing) }
-        if modSeqChanged || fullCheckDue || accessCheckDue {
+        if modSeqChanged || fullCheckDue || accessCheckDue || repeatDue {
             return .list(IMAPCatchUpState.Listing(
                 firstStamp: freshModSeq, firstCounters: counters, nextUid: 1,
                 lapseCountAtStart: state?.lapseCount ?? rawLapseCount))
@@ -855,6 +862,7 @@ extension IMAPProvider {
                     break rangeLoop
                 }
                 listing.passedOver = true
+                if load.stoppedAt != nil { listing.requestFailed = true }
             }
             listing.loadHeldSince = nil
             listing.nextUid = hi + 1
@@ -892,8 +900,9 @@ extension IMAPProvider {
             newState.completionCounters = listing.firstCounters
             newState.lastCompletedAt = context.clock()
             newState.listedLapseCount = listing.lapseCountAtStart
+            newState.failedListings = CatchUpSchedule.failedListings(
+                after: newState.failedListings, requestFailed: listing.requestFailed)
             newState.listing = nil
-            newState.skippedLoads = nil
         } else {
             newState.listing = listing
         }
@@ -901,7 +910,7 @@ extension IMAPProvider {
         if completed {
             result.completedListing = CatchUpCompletedListing(
                 lapseCountAtStart: listing.lapseCountAtStart ?? 0,
-                clean: !nothingToCheck && listing.passedOver != true && listing.topUnknown != true && state?.skippedLoads != true)
+                clean: !nothingToCheck && listing.passedOver != true && listing.topUnknown != true)
         }
         result.madeProgress = madeProgress
         result.requestMayBeInFlight = requestTimedOut
