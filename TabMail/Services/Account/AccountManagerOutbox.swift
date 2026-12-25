@@ -453,7 +453,10 @@ extension AccountManager {
         }
         let reachable: (String) -> Bool = { online || $0 == DemoSeed.demoAccountId }
         isDrainingOutbox = true
-        defer { isDrainingOutbox = false }
+        defer {
+            isDrainingOutbox = false
+            if outboxReconcileIsDue { Task { await reconcileOutbox() } }
+        }
 
         // Log non-queued messages for debugging (stuck/failed). Only fires when
         // there's something unusual to report.
@@ -2171,21 +2174,19 @@ extension AccountManager {
     ///
     /// WHAT THE HOLD COSTS, stated as a fail-closed edge rather than hidden: a
     /// drain trigger that fires while reconciliation is running is skipped, and
-    /// a reconciliation that finds a drain in flight returns without
-    /// reconciling. Neither drops an intention. The skipped drain is subsumed by
+    /// a reconciliation that finds a drain in flight runs when that drain ends
+    /// (`outboxReconcileIsDue`). Neither drops an intention. The skipped drain is subsumed by
     /// this function's own trailing `drainOutbox()`, which runs after the latch
-    /// is released and re-reads the table. The skipped reconciliation is
-    /// re-driven by the next reconciliation trigger — the next foreground return
-    /// or launch — which is exactly the recoverability `IOS-OUTBOX-001`
-    /// established; the orphan-attachment sweep it also skips is pure byte
-    /// reclamation and is idempotent on the next pass.
+    /// is released and re-reads the table.
     func reconcileOutbox() async {
         guard !isDrainingOutbox else {
             if DebugModeManager.isLoggingEnabled() {
-                BackgroundSyncLogger.logDebug("[Outbox] Skipped reconcile — a drain owns the outbox; a send may be on the wire")
+                BackgroundSyncLogger.logDebug("[Outbox] Reconcile waits: a drain owns the outbox; a send may be on the wire")
             }
+            outboxReconcileIsDue = true
             return
         }
+        outboxReconcileIsDue = false
         do {
             isDrainingOutbox = true
             defer { isDrainingOutbox = false }
