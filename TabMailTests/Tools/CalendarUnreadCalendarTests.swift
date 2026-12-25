@@ -330,4 +330,83 @@ struct CalendarUnreadCalendarTests {
             #expect(output == #"{"error": "Event not found in any calendar."}"#)
         }
     }
+
+    @Test("calendar_event_read by id finds the event in any calendar of its own account, asking no calendar twice",
+          arguments: [nil, "cal-home"] as [String?])
+    func eventReadByIdSearchesItsOwnAccount(knownCalendar: String?) async throws {
+        try await withCalendars { f in
+            await f.mockA.setListCalendarsResult([
+                Self.calendar(id: "cal-home", summary: "Home"), Self.calendar(id: "cal-team", summary: "Team"),
+            ])
+            await f.mockA.setEvents([Self.event(id: "evt-team", summary: "Planning")], onlyIn: "cal-team")
+            // Nothing cached: the calendar is not known. Cached: the event was moved out of it since.
+            let translator = ChatIdTranslator.createIsolated()
+            let id = CompoundEventId.make(accountId: f.accountA, eventId: "evt-team")
+            if let knownCalendar {
+                await translator.cacheEventDetail(
+                    realId: "evt-team", accountId: f.accountA, calendarId: knownCalendar, calendarName: "Home",
+                    title: "Planning", startDate: nil, endDate: nil, isAllDay: false, location: nil, notes: nil,
+                    attendees: [], isRecurring: false, recurrenceRule: nil, availability: "busy", htmlLink: nil)
+            }
+            let forModel = await translator.processToolOutputForLLM("event_id: \(id)")
+            let number = try #require(CalDAVToolWire.eventIds(in: forModel).first, "\(forModel)")
+
+            let output = try await CalendarEventReadTool(context: ToolContext(db: try DatabaseQueue(), translator: translator))
+                .execute(arguments: ["event_id": .string(number)])
+
+            #expect(output.contains("title: Planning"), "\(output)")
+            let reads = await f.mockA.callLog.filter { $0.hasPrefix("getEvent(") }
+            #expect(reads == ["getEvent(calendarId:cal-home,eventId:evt-team)", "getEvent(calendarId:cal-team,eventId:evt-team)"])
+        }
+    }
+
+    @Test("calendar_event_read by id answers from the account the id names, though an older account holds the event too")
+    func eventReadByIdAsksItsOwnAccountFirst() async throws {
+        try await withCalendars { f in
+            await f.mockA.setEvents([Self.event(id: "evt-shared", summary: "As the other account sees it")], onlyIn: "cal-home")
+            await f.mockB.setEvents([Self.event(id: "evt-shared", summary: "Planning")], onlyIn: "cal-work")
+            let translator = ChatIdTranslator.createIsolated()
+            let id = CompoundEventId.make(accountId: f.ids[1], eventId: "evt-shared")
+            let forModel = await translator.processToolOutputForLLM("event_id: \(id)")
+            let number = try #require(CalDAVToolWire.eventIds(in: forModel).first, "\(forModel)")
+
+            let output = try await CalendarEventReadTool(context: ToolContext(db: try DatabaseQueue(), translator: translator))
+                .execute(arguments: ["event_id": .string(number)])
+
+            #expect(output.contains("title: Planning"), "\(output)")
+            let otherReads = await f.mockA.callLog.filter { $0.hasPrefix("getEvent(") }
+            #expect(otherReads.isEmpty, "\(otherReads)")
+        }
+    }
+
+    // MARK: - A time zone that is not known
+
+    @Test("A read that names an unknown time zone is refused by that name before any calendar is read; with a known one it answers",
+          arguments: ["calendar_read", "calendar_search", "calendar_event_read"])
+    func unknownTimeZoneIsRefused(tool: String) async throws {
+        try await withCalendars { f in
+            let start = Self.wholeSeconds(hoursFromNow: 3)
+            await f.mockA.setListEventsResult([Self.event(id: "evt-home", summary: "Dentist", start: start)])
+            func call(_ zone: String) async throws -> String {
+                switch tool {
+                case "calendar_read":
+                    return try await CalendarReadTool().execute(arguments: ["timezone": .string(zone)])
+                case "calendar_search":
+                    return try await CalendarSearchTool().execute(arguments: ["query": .string("Dentist"), "timezone": .string(zone)])
+                default:
+                    return try await CalendarEventReadTool().execute(
+                        arguments: ["start_iso": .string(Self.naiveUTC(start)), "timezone": .string(zone)])
+                }
+            }
+
+            let refused = try await call("NZDT")
+            #expect(refused.contains("error") && refused.contains("NZDT") && refused.contains("nothing was read"), "\(refused)")
+            #expect(!refused.contains("Dentist"), "\(refused)")
+            let calls = await f.mockA.callLog
+            #expect(calls.isEmpty, "a calendar was read: \(calls)")
+
+            let answered = try await call("UTC")
+            #expect(answered.contains("Dentist"), "\(answered)")
+        }
+    }
 }

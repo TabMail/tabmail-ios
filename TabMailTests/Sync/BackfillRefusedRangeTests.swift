@@ -159,9 +159,9 @@ struct BackfillRefusedRangeTests {
 
     /// Run one backfill call; false when it had not ended by `bound` seconds
     /// (it is then cancelled, so the test can report the spin and go on).
-    private static func callEnds(_ world: World, bound: TimeInterval = spinBoundSeconds) async -> Bool {
+    private static func callEnds(_ world: World, bound: TimeInterval = spinBoundSeconds, deadline: Date = F.deadline()) async -> Bool {
         let engine = world.engine, account = world.account
-        let call = Task { await engine.runBackfillWalk(account: account, deadline: F.deadline()) }
+        let call = Task { await engine.runBackfillWalk(account: account, deadline: deadline) }
         return await callEnds(call, bound: bound)
     }
 
@@ -428,7 +428,10 @@ struct BackfillRefusedRangeTests {
         let steps = Int(log2(Double(uids.count)).rounded(.up)) + 1
         Self.holdFetches(of: failing, count: steps, on: world.server)
 
-        #expect(await Self.callEnds(world, bound: Double(steps) * Self.fetchTimeoutSeconds + Self.spinBoundSeconds),
+        // The walk stops between two ranges once its time is up (#1115), so the
+        // timeouts must not use all of it.
+        let bound = Double(steps) * Self.fetchTimeoutSeconds + Self.spinBoundSeconds
+        #expect(await Self.callEnds(world, bound: bound, deadline: Date().addingTimeInterval(bound)),
                 "the call did not end: the walk kept retrying the range")
         let tries = Self.fetches(world.server.recordedCommands()[...]).filter { $0.contains(failing) }.count
         #expect(tries == steps, "the failing UID was fetched \(tries) times; halving needs \(steps)")

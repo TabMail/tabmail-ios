@@ -6359,7 +6359,8 @@ struct SeriesEditRecordIsReservedTests {
 // gives each changed occurrence (override VEVENT) the new length from its own start, in the same
 // PUT, as Google Calendar does:* its start and its other properties stay its own, a field the edit
 // sets is the series' new value (Google retitles changed occurrences with the series, measured), and
-// a deleted occurrence (EXDATE) stays deleted. A start or rule change leaves the overrides alone.
+// a deleted occurrence (EXDATE) stays deleted. A new start leaves an occurrence with a start of its own
+// alone and moves one that still starts at its place, with its own length (#618).
 
 @Suite("CalDAV: a new length of every occurrence reaches the occurrences changed one by one (#718)", .serialized, .processGlobalState)
 struct CalDAVSeriesLengthOverridesTests {
@@ -6422,14 +6423,18 @@ struct CalDAVSeriesLengthOverridesTests {
         #expect(!lines.contains { $0.hasSuffix("T103000") || $0.hasSuffix("T091500") }, "an occurrence kept its old length: \(lines)")
     }
 
-    @Test("T4.2: a move of the series' start leaves every changed occurrence as it was")
-    func calDAVStartMoveLeavesTheOverrides() async throws {
+    @Test("T4.2: a move of the series' start leaves an occurrence with its own start as it was, and moves a renamed one with its own length")
+    func calDAVStartMoveKeepsAnOverridesOwnStartAndLength() async throws {
         let lines = try await Self.edited([
             "edit_scope": .string("all"), "start_iso": .string("\(day(0))T11:00:00"), "end_iso": .string("\(day(0))T12:00:00"),
             "timezone": .string("UTC"),
         ], account: "series-length-c-start")
+        // The moved occurrence is written like the series' own start, in whatever name of UTC the write labels it with.
+        let start = lines.first { $0.hasPrefix("DTSTART;TZID=") && $0.hasSuffix(":\(compact(day(0)))T110000") }
+        let name = start.flatMap { $0.dropFirst("DTSTART;TZID=".count).split(separator: ":").first }
+        let zone = try #require(name, "the series' start: \(lines)")
         for line in ["DTSTART;TZID=Etc/UTC:\(compact(day(7)))T100000", "DTEND;TZID=Etc/UTC:\(compact(day(7)))T103000",
-                     "DTSTART;TZID=Etc/UTC:\(compact(day(14)))T090000", "DTEND;TZID=Etc/UTC:\(compact(day(14)))T091500"] {
+                     "DTSTART;TZID=\(zone):\(compact(day(14)))T110000", "DTEND;TZID=\(zone):\(compact(day(14)))T111500"] {
             #expect(lines.contains(line), "missing \(line): \(lines)")
         }
     }
@@ -7623,6 +7628,25 @@ struct CalendarSeriesRefusalTests {
         #expect(r.run.out.contains(request.sentence), "\(r.run.out)")
         #expect(r.run.out.contains("in \(service.calendarName)."), "\(r.run.out)")
         #expect(!r.run.out.contains("'one'") && !r.run.out.contains("'every_one'"), "offers another scope: \(r.run.out)")
+    }
+
+    @Test("Outlook, phone in another zone: whether every meeting moves to another day is judged in the series' own zone, not the phone's",
+          arguments: [true, false])
+    func anotherDayIsTheSeriesOwnZones(otherDayInSeries: Bool) async throws {
+        let phone = "Asia/Tokyo", later = GraphFixture.occurrenceStart
+        func day(_ date: Date, _ zone: String) -> Substring { GraphFixture.wall(date, in: zone).prefix(10) }
+        // A new start that is on another day in one of the two zones only.
+        let new = try #require((-48...48).map { later.addingTimeInterval(Double($0) * 1_800) }.first {
+            (day($0, GraphSeries.eventZone.identifier) != day(later, GraphSeries.eventZone.identifier)) == otherDayInSeries
+                && (day($0, phone) != day(later, phone)) != otherDayInSeries
+        })
+        let r = try await run([
+            "which_ones": .string("every_one"), "timezone": .string(phone),
+            "recurrence_id": .string(GraphFixture.wall(later, in: phone)), "start_iso": .string(GraphFixture.wall(new, in: phone)),
+        ], .outlook, delete: false, account: "other-zone-\(otherDayInSeries)")
+        #expect(r.run.cards.count == (otherDayInSeries ? 0 : 1), "\(r.run.out)")
+        #expect(r.writes.isEmpty == otherDayInSeries, "writes: \(r.writes); \(r.run.out)")
+        #expect(r.run.notes == (otherDayInSeries ? ["Nothing was changed."] : []), "notes: \(r.run.notes)")
     }
 
     /// What the assistant sends when the user's words name no occurrences, or it does not say.
