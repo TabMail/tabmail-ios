@@ -312,6 +312,15 @@ enum CalendarToolHelpers {
         (error as? GoogleAssistantError)?.errorDescription.map { " (\($0))" } ?? ""
     }
 
+    /// What a tool answers when it can't read the event it was to change. The assistant's own Google calendar often says
+    /// why, and looking the event up once more wouldn't help then.
+    static func eventNotRead(tool: String, eventId: String, because error: (any Error)?) -> String {
+        if let error = error as? GoogleAssistantError, error != .toolFailed, let reason = error.errorDescription {
+            return "\(tool) failed: nothing was changed, because \(reason). Tell the user that."
+        }
+        return "\(tool) failed: could not find event with id '\(eventId)'. The id may be wrong or the event may have been deleted. Call calendar_event_read or calendar_search to look up the correct event, then retry."
+    }
+
     /// `output`, followed by the calendars that could not be read when there are any,
     /// so the assistant tells the user rather than reading their absence as no events.
     static func withUnreadNote(_ output: String, unread: [String]) -> String {

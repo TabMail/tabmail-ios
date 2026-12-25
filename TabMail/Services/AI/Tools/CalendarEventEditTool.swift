@@ -179,6 +179,7 @@ struct CalendarEventEditTool: AgentTool, Sendable {
         // an occurrence of a series, its series and that occurrence (`CalendarSeriesScope.read`), as
         // the queue reads them again before the write. calendarId unknown — the default calendar.
         var fetchedEvent: GCalEvent?
+        var readError: (any Error)?
         var fetchedCalendarId: String?
         if let provider {
             let lookupCalId: String
@@ -188,7 +189,7 @@ struct CalendarEventEditTool: AgentTool, Sendable {
                 lookupCalId = await CalendarProviderDispatch.defaultCalendarIdForCreation(for: provider)
             }
             fetchedCalendarId = lookupCalId
-            fetchedEvent = try? await provider.getEvent(calendarId: lookupCalId, eventId: eventId)
+            do { fetchedEvent = try await provider.getEvent(calendarId: lookupCalId, eventId: eventId) } catch { readError = error }
             if let event = fetchedEvent {
                 // Cache it so future edit/delete use the calendar it was found on
                 let accId = resolvedAccountId
@@ -212,7 +213,7 @@ struct CalendarEventEditTool: AgentTool, Sendable {
             BackgroundSyncLogger.logDebug("[CalendarEventEditTool] Could not dereference event_id='\(eventId.prefix(50))' (compound='\(compoundId.prefix(50))') — refusing edit")
             return ToolJSON.string(from: [
                 "ok": false,
-                "error": "calendar_event_edit failed: could not find event with id '\(compoundId)'. The id may be wrong or the event may have been deleted. Call calendar_event_read or calendar_search to look up the correct event, then retry.",
+                "error": CalendarToolHelpers.eventNotRead(tool: name, eventId: compoundId, because: readError),
                 "event_id": compoundId,
             ] as [String: Any])
         }

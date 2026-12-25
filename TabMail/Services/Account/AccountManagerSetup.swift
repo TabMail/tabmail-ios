@@ -658,6 +658,7 @@ extension AccountManager {
         // The delete committed, the account's chat words with it: the store forgets them too (ADR-IOS-117).
         await ChatFieldWords.shared.forgetAccount(acctId)
         AssistantAsksFirst.forget(accountId: acctId)
+        GoogleAssistantCalls.forget(accountId: acctId)
 
         // Converge the mirrors now that the delete has committed. This is NOT a
         // second attempt at the pre-commit clearing above — that clearing is

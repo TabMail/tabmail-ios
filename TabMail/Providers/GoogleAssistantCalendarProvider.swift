@@ -20,7 +20,7 @@ struct GoogleAssistantCalendarProvider: CalendarProvider {
 
     /// Gives the address Google has for the account. The user can edit the one in the app's settings, so it isn't that one.
     let address: @Sendable () async throws -> String
-    let connection: GoogleAssistantConnection
+    private(set) var connection: GoogleAssistantConnection
     /// Shows a question Google asks before a read.
     private(set) var askAboutRead: GoogleAssistantConnection.Ask
 
@@ -35,8 +35,15 @@ struct GoogleAssistantCalendarProvider: CalendarProvider {
 
     /// This calendar for one change: the one `open` asks about, sent with the choice the user tapped.
     func answering(_ open: GoogleAssistantConnection.OpenQuestion, choice: String) -> Self {
-        var provider = self
+        var provider = finishing()
         provider.tapped = (open, choice)
+        return provider
+    }
+
+    /// This calendar for something already under way (`GoogleAssistantConnection.finishing`).
+    func finishing() -> Self {
+        var provider = self
+        provider.connection = connection.finishing()
         return provider
     }
 
