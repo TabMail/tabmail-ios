@@ -59,8 +59,8 @@ The text above is kept as history; where it differs, this section is current.
 - Over-age is no longer one decision taken once. It is a one-way latch (`CatchUpReadLatch`) checked
   before the insert, inside each insert chunk's write and inside the apply transaction. Chunks inserted
   before it sets stay inserted; every later load is dropped; once set it never clears.
-- A dropped load makes the listing unclean: a slice that does not complete records it under the
-  provider-neutral key `CatchUpSkippedLoads.key`, and the completing slice reports the listing unclean.
+- A result with a dropped load writes nothing (2026-12-24, ADR-IOS-107): the listing stays where it was
+  and the same ranges are read again.
 - An owed IMAP folder whose listing ended unclean stays owed. It counts as untracked in the plan, so it
   is listed again at the daily full check, and also when its change counter (HIGHESTMODSEQ) moves
   past the stamp the unclean listing recorded.
@@ -71,4 +71,4 @@ Older-mail check; catch-up; flag heal; read state; over-age read; slow read; app
 `readStartedAt`; `CatchUpWallClock`; `actionCompletedAt`; `recordActionCompleted`;
 `catchUpCompletionLogRetentionSeconds`; completion log; 1 hour; `applyCatchUpResult`;
 `applyCatchUpTransaction`; Outlook; Gmail; IMAP; ADR-IOS-107; ADR-IOS-111; ADR-IOS-051; #750;
-IOS-CATCHUP-001; `CatchUpReadLatch`; `CatchUpSkippedLoads`; unclean listing; owed folder
+IOS-CATCHUP-001; `CatchUpReadLatch`; dropped load; unclean listing; owed folder

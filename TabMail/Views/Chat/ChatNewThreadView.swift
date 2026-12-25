@@ -633,12 +633,11 @@ struct ChatNewThreadView: View {
 
     private func addPicked(_ items: [PhotosPickerItem]) {
         guard !items.isEmpty else { return }
-        let loading = model.addPicked(items) { item in
+        // Before they load: the picker hands over its whole selection each time, so a pick made
+        // meanwhile would bring these again (#2178).
+        photoPickerItems = []
+        model.addPicked(items) { item in
             (try await item.loadTransferable(type: Data.self), item.supportedContentTypes.first)
-        }
-        Task {
-            await loading?.value
-            photoPickerItems = []
         }
     }
 

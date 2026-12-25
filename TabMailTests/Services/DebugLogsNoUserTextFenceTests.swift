@@ -529,13 +529,34 @@ struct DebugLogsNoUserTextFenceTests {
         }
     }
 
-    /// A failed send's error names the refused recipient, so its log lines read `textFreeSummary`.
-    @Test("Every log line of a failed send uses the error's log form, never the error itself")
+    /// The main Google calendar's id is the account's address.
+    @Test("No log line of the app names a calendar by its id")
+    func calendarsAreNotNamed() throws {
+        let files = try DiagnosticPrintGateTests.appTargetSources()
+        let logged = files.flatMap { file in Self.calls(in: file.source).flatMap(\.interpolations).map { (file.relativePath, $0) } }
+        #expect(logged.contains { $0.1 == "calendar.primary == true" }, "control: the tools' calendar lines are read")
+        let ids = /\b(cal|calendar|\w+Cal|\w+Calendar)(\.id|Id)\b(?!\.count)/
+        let named = logged.filter { $0.1.contains(ids) }
+        #expect(named.isEmpty, "\(named)")
+        // A failed request's error can quote its address, which holds that id.
+        let raw = logged.filter { path, value in
+            value == "error" && (path.hasPrefix("TabMail/Services/AI/Tools/Calendar") || path.hasPrefix("TabMail/Providers/GoogleCalendar"))
+        }
+        #expect(raw.isEmpty, "\(raw)")
+        #expect(!logged.contains { $0.1 == "tzid" }, "an event's zone name, which its sender may have written, is logged")
+    }
+
+    /// A failed send's error names the refused recipient, and a failed calendar change's can name the calendar by its id,
+    /// so their log lines read `textFreeSummary`.
+    @Test("Every log line of a failed send or calendar change uses the error's log form, never the error itself")
     func failedSendsLogTheSummary() throws {
         let files = try DiagnosticPrintGateTests.appTargetSources()
         for (path, wording, count) in [
             ("TabMail/Services/Account/AccountManagerOutbox.swift", "Send failed for", 5),
             ("TabMail/Providers/IMAPProvider.swift", "SMTP send failed", 1),
+            ("TabMail/Services/Account/AccountManagerCalendarQueue.swift", "Bad request for", 1),
+            ("TabMail/Services/Account/AccountManagerCalendarQueue.swift", "Failed \\(opType)", 1),
+            ("TabMail/Services/Account/AccountManagerCalendarSettle.swift", "Could not read", 2),
         ] {
             let source = try #require(files.first { $0.relativePath == path }).source
             let lines = Self.calls(in: source).filter { $0.text.contains(wording) }

@@ -591,7 +591,7 @@ struct GraphThrottlingTests {
             return Self.metered(meter, latency: latency, isStale ? .status(401) : fresh)
         }
         http.register(path: "/messages/", method: "PATCH") { answer($0, Self.emptyObject) }
-        http.register(path: "/messages/", method: "GET") { answer($0, .status(404)) }
+        http.register(path: "/messages/", method: "GET") { answer($0, .graphNotFound()) }
         http.register(path: "/attachments", method: "GET") { answer($0, .json(raw: #"{"value":[]}"#)) }
         http.register(path: "/messages/", method: "DELETE") { answer($0, .status(204)) }
         http.register(path: "/calendars", method: "GET") { answer($0, Self.calendarList) }

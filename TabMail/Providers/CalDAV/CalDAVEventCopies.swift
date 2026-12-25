@@ -1150,7 +1150,7 @@ extension CalDAVProvider {
     }
 
     /// Write `instant` in the same form as `line` (date, UTC, zoned or floating), keeping its name and
-    /// parameters. Nil when the line can't be read; throws the zone-naming refusal when it names a zone
+    /// parameters. Nil when the line can't be read; throws the zone refusal when it names a zone
     /// TabMail does not recognize. `zones` is the zone context of the resource the line is in.
     private static func formatLike(_ line: String, instant: Date, zones: CalendarTimeZoneContext) throws -> String? {
         guard let p = icsProperty(line) else { return nil }

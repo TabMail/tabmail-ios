@@ -183,7 +183,7 @@ struct CalendarToolResolvedAccountTests {
             #expect(createdElsewhere.isEmpty,
                     "the create reached a calendar the resolver did not name — got \(createdElsewhere.count)")
 
-            #expect(output.contains("event_id: \(CompoundEventId.make(accountId: f.accountB, eventId: ""))"),
+            #expect(output.contains("\"event_id\":\"\(CompoundEventId.make(accountId: f.accountB, eventId: ""))"),
                     "the event id handed back must name the account that holds the event — got: \(output)")
         }
     }
@@ -218,6 +218,39 @@ struct CalendarToolResolvedAccountTests {
             guard created.count == 1 else { return }
             #expect(created[0].event.startDateTime.flatMap(Date.fromISO8601) == start, "\(created[0].event.startDateTime ?? "nil")")
             #expect(created[0].event.endDateTime.flatMap(Date.fromISO8601) == start.addingTimeInterval(3_600), "\(created[0].event.endDateTime ?? "nil")")
+        }
+    }
+
+    /// The current time, or the default length, in place of a start or end that can't be read would be
+    /// a meeting nobody asked for. Left out or empty, they are what the tool promises.
+    @Test("A create whose start or end can't be read is refused before the card; an empty one is as if left out")
+    func createUnreadableTimeIsRefused() async throws {
+        try await withCalendars(registered: [.a], preferred: .a) { f in
+            await f.mockA.setCreateEventResult(Self.event(id: "evt-unread", summary: "Planning review"))
+            let sink = RecordingConfirmSink()
+            let tool = CalendarEventCreateTool(context: ToolContext(db: f.pool, translator: MockChatIdTranslator()))
+            func create(_ start: String, _ end: String, allDay: Bool, title: String = "Planning review") async throws -> String {
+                try await tool.execute(
+                    arguments: ["title": .string(title), "start_iso": .string(start), "end_iso": .string(end), "all_day": .bool(allDay), "transparency": .string("")],
+                    invocation: ToolInvocation(uiSink: sink, sessionKey: "cal-tool-create-unread"))
+            }
+            for allDay in [false, true] {
+                for value in ["tomorrow", "11:00"] {
+                    for (start, end) in [(value, ""), ("2099-03-02", value)] {
+                        let output = try await create(start, end, allDay: allDay)
+                        #expect(output.contains("NOT created") && output.contains("TabMail can read"), "\(output)")
+                    }
+                }
+            }
+            #expect(sink.calendarEvents.isEmpty)
+            #expect(await f.mockA.writeCount == 0)
+            _ = try await create("", " ", allDay: false, title: "")
+            #expect(sink.calendarEvents.count == 1, "control: an empty start is the current time")
+            #expect(sink.calendarEvents.first?.changes == [], "an empty availability is on the card")
+            let created = await f.mockA.createdEvents.map(\.event)
+            #expect(created.map(\.transparency) == [nil])
+            // A new event may have no title: the card says so, and the calendar gets an empty one.
+            #expect(sink.calendarEvents.first?.title == "(No title)" && created.map(\.summary) == [""])
         }
     }
 
@@ -353,7 +386,8 @@ struct CalendarToolResolvedAccountTests {
             let readsB = await f.mockB.callLog
             #expect(readsB.isEmpty, "a calendar the resolver did not name was used — got \(readsB)")
 
-            #expect(sink.calendarEvents.map(\.title) == ["Quarterly review"],
+            // A delete that names no account can't be made, so nobody is asked about it.
+            #expect(sink.calendarEvents.map(\.title) == (kind == .edit ? ["Quarterly review"] : []),
                     "the card must show the event read through the resolved calendar — got \(sink.calendarEvents.map(\.title)); tool said: \(output)")
 
             #expect(output == CalendarProviderDispatch.notAvailableMessage, "got: \(output)")

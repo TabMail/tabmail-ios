@@ -53,6 +53,9 @@ apply (every provider) skips a read or flag update for a message whose user acti
 after the moment the read began, and an over-age read applies no read or flag update. *Later the same
 day:* the direct load's insert follows the same rule (a load the user's newer action stands on is not
 inserted, and an over-age read inserts no load); see "Loads too" below.
+**Amended 2026-12-24: a listing in which requests failed is repeated** (every provider; a late result
+with loads writes nothing; one listing follows IMAP's UID walk; see the amendment at the end, which is
+current where it differs from the text above it).
 
 **Context.** Every sync path windows its work, and changes to older mail fall outside every window:
 
@@ -481,7 +484,7 @@ The owner's rulings of 2026-11-09:
      after the recent-completion hold. A message carrying both TRASH and SPAM (Gmail does not
      produce it) would show in both folders; accepted.
    - **Schedule** (amended 2026-11-12: no periodic check). `GmailProvider.catchUpPlan` lists a
-     folder in exactly three cases: it continues a listing in progress (a lapse never interrupts
+     folder in exactly three cases (four since 2026-12-24, see that amendment): it continues a listing in progress (a lapse never interrupts
      one); it starts the folder's FIRST listing (no listing has completed yet: no state at all, or
      the state first sight wrote on an expensive network); and it starts a new listing after a lapse
      as soon as the listing in progress (if any) completes (the lapse marker, below). There is no
@@ -1135,7 +1138,8 @@ message the server still lists in the folder is missing again at the next listin
 that counts loads among what an over-age read still applies is superseded and kept as written. *Amended 2026-11-20 (#1062):* over-age is a one-way latch (`CatchUpReadLatch`) checked before
 the insert, in each insert chunk and in the transaction; chunks inserted before it sets stay, later
 loads are dropped, and a dropped load makes the listing unclean (`CatchUpSkippedLoads.key`), so an owed
-folder stays owed. The "inserts no load at all" wording above is superseded and kept as written.
+folder stays owed. *Superseded 2026-12-24:* a result with a dropped load writes nothing (see that
+amendment); `CatchUpSkippedLoads` is gone. The "inserts no load at all" wording above is superseded and kept as written.
 Gmail's and Outlook's direct loads share the insert, so both are covered; the page walk passes no read
 start and is unchanged.
 
@@ -1270,7 +1274,7 @@ Operative rules (`IMAPProviderCatchUp.swift`, `SyncEngineCatchUp.swift`):
   passed over (held, unanswered, a range moved past after its membership SEARCH kept failing), a
   listing whose first UIDNEXT read reported none (`Listing.topUnknown`, 2026-11-20), or loads
   the apply skipped as an over-age read. An unclean completion keeps the folder owed and re-marks
-  nothing: it is listed again at least daily, plus when its change counter moves past the stamp the unclean listing still records; loads dropped as over-age in ANY slice mark the saved state unclean through the provider-neutral key `CatchUpSkippedLoads.key`, and over-age is a one-way latch (`CatchUpReadLatch`) checked before the insert, in each insert chunk and in the transaction (amended 2026-11-20; *superseded (2026-11-20):* "it is listed again at the daily full check, never hourly"; the earlier 2026-11-20 rule
+  nothing: it is listed again at least daily, plus when its change counter moves past the stamp the unclean listing still records; loads dropped as over-age in ANY slice mark the saved state unclean through the provider-neutral key `CatchUpSkippedLoads.key`, and over-age is a one-way latch (`CatchUpReadLatch`) checked before the insert, in each insert chunk and in the transaction (*superseded 2026-12-24:* a result with a dropped load writes nothing, so it completes no listing; `CatchUpSkippedLoads` is gone) (amended 2026-11-20; *superseded (2026-11-20):* "it is listed again at the daily full check, never hourly"; the earlier 2026-11-20 rule
   "settled by any completion, passed-over UIDs on the re-read list" is superseded: it recorded only the
   lowest held UID per range and settled with mail on no retry path). An owed folder gets the daily and
   MODSEQ checks even when it holds a bookmark (the plan's `isTracked` = bookmark held AND not owed),
@@ -1651,3 +1655,55 @@ no sync timing change (the listing runs in the catch-up's own slices and budget)
   alone, so they still count the walk's own requests.
 
 (passed over, page walk, markCatchUpLapse, lapse, one more check, first check during the walk, #849)
+
+### Amendment (2026-12-24): a listing in which requests failed is repeated
+
+**Why.** Past the hold bound (`SyncConfig.backfillPageHoldMinutes`) a listing goes on past what it could
+not load or prove, and completes. Gmail, Outlook and a tracked IMAP folder have no periodic listing, so a
+listing in which requests failed asks for its own repeat.
+
+**Decision.** One rule on every provider, in the provider's own saved state (two optional fields, so a
+state saved before them decodes; no column, migration or query):
+
+- *The mark.* A listing that goes past something because a request failed (refused, cut, timed out, or never
+  sent before the bound) sets `Listing.requestFailed`: a load on every provider, a removal proof on Outlook,
+  the membership SEARCH or a header FETCH on IMAP. An answer that cannot be used (a record the client cannot
+  read, a per-message failure, an unreadable `$batch` item) never sets it: asking again meets the same answer. A `$batch` item answered
+  with a 5xx is a failed request (`ExchangeDetailBatch.serverErrors`), as a 5xx is for a load.
+  Gmail's removal proof needs no mark: a failed one stops the folder and stays pending, with no bound.
+- *The repeat.* `failedListings` counts completed listings in a row that carried the mark; one without it
+  clears the count. `CatchUpSchedule.repeatDue` makes the folder due at once after the first, then once per
+  `SyncConfig.catchUpFullCheckIntervalSeconds`, so a request that always fails costs two listings and then
+  one a day, never a loop. It is read in all three `catchUpPlan`s. On Gmail and Outlook the repeat waits for
+  the tracking gate, like the listing after a lapse.
+- *A late result.* A result that carries loads and is over-age (`CatchUpReadLatch`) before they all landed
+  writes nothing, as when its loads do not land: the state stays, the same ranges are read again, and the
+  slice is no progress, so a run never loops on it. Loads that landed before the latch set stay. A result
+  without loads keeps its rule (no flag update; removals and state apply). `CatchUpSkippedLoads` and the
+  `skippedLoads` field are gone.
+- *After IMAP's walk.* The UID walk's completing write marks one catch-up lapse
+  (`SyncEngine.runBackfillWalk`, `markCatchUpLapse` in the same transaction), so one listing follows the
+  walk, as Outlook's `walkIncompleteSeen` already does. A folder with nothing to walk marks nothing.
+
+**Why not the owed mark** (`FolderChangeState.selfHealOwed`): it means an unproven move, it keeps a Gmail
+folder from being tracked again while its listing waits for that tracking, and it stays on for a record the
+client can never read.
+
+**Costs.** A repeat is one ordinary listing in the catch-up's own slices and budget. No trigger, turn,
+deadline or IDLE change.
+
+**What the screens show.** While a folder owes a repeat, its account does not read complete
+(`BackfillProgress.olderMailRepeatOwed`, `CatchUpSchedule.repeatOwed`, read from the folder rows the progress
+already reads): the chat's "may be incomplete" note stays, and Sync Status and Fast Sync show no completion,
+until a listing completes with no failed request. Display only: the backfill worker, Fast Sync's keep-awake
+lock and `progressTotal` keep following the folders' walk (`SyncEngine.folderWalkDone`). A failure inside the
+hold bound shows nothing.
+
+**Tests:** `IMAPMissingByUIDTests` (`listingWithFailedRequestsIsRepeated`, `repeatsAtOnceThenDaily`,
+`unreadableRecordIsNotRepeated`, `overAgeSkippedLoadsAreReadAgain`, `overAgeSliceIsReadAgain`),
+`IMAPCatchUpRepeatTests`, `BackfillProgressCompletionTests` (`owedRepeatBlocksCompletion`, `repeatOwedStates`), `GmailCatchUpTests.listingWithFailedRequestsIsRepeated`, `OutlookCatchUpTests`
+(`listingWithAFailedLoadIsRepeated`, `listingWithAFailedProofIsRepeated`, `slowReadsStillComplete`), and the
+three plan tests.
+
+(requestFailed, failedListings, repeatDue, repeat, failed request, hold bound, passedOver, late result, over-age,
+after the walk, markCatchUpLapse, olderMailRepeatOwed, repeatOwed, isFullyComplete, may be incomplete)

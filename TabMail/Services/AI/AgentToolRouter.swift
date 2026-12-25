@@ -478,6 +478,8 @@ final class AgentToolRouter {
             let number: Int
             let count: Int
         }
+        /// The sign-in the card offers, for `.assistantSignIn`.
+        let signIn: SignInDetail?
 
         init(
             action: ActionType,
@@ -492,7 +494,8 @@ final class AgentToolRouter {
             question: GoogleQuestion? = nil,
             what: String? = nil,
             warnings: [String] = [],
-            step: Step? = nil
+            step: Step? = nil,
+            signIn: SignInDetail? = nil
         ) {
             self.action = action
             self.emails = emails
@@ -507,6 +510,7 @@ final class AgentToolRouter {
             self.what = what
             self.warnings = warnings
             self.step = step
+            self.signIn = signIn
         }
 
         @Observable @MainActor
@@ -520,11 +524,19 @@ final class AgentToolRouter {
             var failureReason: String? = nil
             /// The choice the user tapped under Google's question.
             var choice: GoogleQuestion.Choice? = nil
-            /// What the card says instead of its own words, set by the tool: what came of Google's question
-            /// (a tap is not yet a change), or that it isn't known whether the action was done.
+            /// What the card says instead of its own words: that a change is under way where Google may still ask
+            /// (a tap is not yet a change), what came of Google's question, or that it isn't known whether the
+            /// action was done. A `failureReason` goes before it.
             var outcome: String? = nil
-            /// Whether the change Google asked about was made, set with `outcome`. Nil while that isn't known.
+            /// Whether the change was made, set with `outcome`. Nil while that isn't known, and where the card says it in
+            /// its own words.
             var isMade: Bool? = nil
+
+            func end(_ outcome: String, isMade: Bool?) {
+                self.outcome = outcome
+                self.isMade = isMade
+            }
+
             /// The user ended the whole request on this card, not only this card's action.
             var stopped = false
             /// Created from any isolation domain — the SwiftUI card observes
@@ -550,6 +562,10 @@ final class AgentToolRouter {
             case knowledgeAdd
             case knowledgeRemove
             case settingTurnOn
+            /// Google's question before it shows the assistant a calendar.
+            case calendarRead
+            /// The assistant's own sign-in to a Google account (`AssistantSignInRequest`).
+            case assistantSignIn
         }
 
         struct TextDetail: Sendable {
@@ -612,6 +628,12 @@ final class AgentToolRouter {
             let details: [String]
         }
 
+        /// The assistant's own Google sign-in the user is asked for.
+        struct SignInDetail: Sendable, Equatable {
+            let service: String
+            let address: String
+        }
+
         /// Suspends the calling tool until the user accepts or declines (email actions).
         /// Handles task cancellation (Stop button) and double-resume safely.
         /// Uses `withTaskCancellationHandler` per ADR-IOS-020 pattern.
@@ -640,12 +662,16 @@ final class AgentToolRouter {
         }
 
         /// Suspends the calling tool until the user accepts or declines (calendar event actions).
+        /// - `underWay`: what the card says from the tap until the tool knows how it ended
+        ///   (`ConfirmedCalendarChange.underWay`). Nil: the card's own words.
         static func awaitConfirmation(
             action: ActionType,
             calendarEvents: [CalendarEventDetail],
+            underWay: String? = nil,
             via sink: (any AgentUISink)?
         ) async -> (accepted: Bool, state: ResponseState) {
-            await awaitConfirmationInternal(action: action, emails: [], contacts: [], calendarEvents: calendarEvents, templates: [], via: sink)
+            await awaitConfirmationInternal(
+                action: action, emails: [], contacts: [], calendarEvents: calendarEvents, templates: [], underWay: underWay, via: sink)
         }
 
         /// Suspends the calling tool until the user accepts or declines (template actions).
@@ -673,6 +699,15 @@ final class AgentToolRouter {
             via sink: (any AgentUISink)?
         ) async -> (accepted: Bool, state: ResponseState) {
             await awaitConfirmationInternal(action: action, emails: [], contacts: [], calendarEvents: [], templates: [], files: files, via: sink)
+        }
+
+        /// Suspends the calling tool until the user taps "Sign in" or "Not now".
+        static func awaitConfirmation(
+            signIn: SignInDetail,
+            via sink: (any AgentUISink)?
+        ) async -> (accepted: Bool, state: ResponseState) {
+            await awaitConfirmationInternal(
+                action: .assistantSignIn, emails: [], contacts: [], calendarEvents: [], templates: [], signIn: signIn, via: sink)
         }
 
         /// The user's tap on one of Google's choices. Only the first counts, and none on a closed card.
@@ -734,6 +769,8 @@ final class AgentToolRouter {
             what: String? = nil,
             warnings: [String] = [],
             step: Step? = nil,
+            signIn: SignInDetail? = nil,
+            underWay: String? = nil,
             via sink: (any AgentUISink)?
         ) async -> (accepted: Bool, state: ResponseState) {
             // Build the state up front so the caller's tuple carries the same
@@ -769,13 +806,17 @@ final class AgentToolRouter {
                         text: text,
                         files: files,
                         onRespond: { accepted in
-                            guard_.resume(returning: accepted)
+                            let isHeard = guard_.resume(returning: accepted)
+                            // No tool is left to say more when the request was stopped before the tap.
+                            guard accepted, let underWay else { return }
+                            if isHeard { state.outcome = underWay } else { state.end(ConfirmedCalendarChange.nothingChanged, isMade: false) }
                         },
                         responseState: state,
                         question: question,
                         what: what,
                         warnings: warnings,
-                        step: step
+                        step: step,
+                        signIn: signIn
                     )
                     // Deliver to the invoking session's owned channel (ADR-IOS-053).
                     // Replaces the old global `AgentToolRouter.shared.pendingAction`
@@ -810,13 +851,16 @@ final class AgentToolRouter {
             lock.withLock { continuation = c }
         }
 
-        func resume(returning value: Bool) {
+        /// Whether somebody was still waiting for `value`.
+        @discardableResult
+        func resume(returning value: Bool) -> Bool {
             let c: CheckedContinuation<Bool, Never>? = lock.withLock {
                 let c = continuation
                 continuation = nil
                 return c
             }
             c?.resume(returning: value)
+            return c != nil
         }
     }
 

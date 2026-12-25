@@ -57,6 +57,10 @@ existed in shipped v1.6.38; the broader ingress and disposition census closed th
    first, the question stays and the failure is reported once it is answered: an alert that replaced the
    open one closed the whole card. Nothing is left out
    without a tap. Agent autosave still waits until everything settles.
+9. Each photo picked is attached once (2026-12-24, #2178). The system's picker opens with its selection ticked and
+   hands all of it over again, so compose and a new email's chat clear the selection as they take it, before the
+   photos load. Each pick loads by itself: a photo that never lands holds up no other pick, and a photo that is
+   there at once may join before one picked earlier.
 
 **Rationale.** Completeness cannot be inferred from the current array length because the original
 expected set lives in asynchronous work, not in the draft row. One explicit completion authority

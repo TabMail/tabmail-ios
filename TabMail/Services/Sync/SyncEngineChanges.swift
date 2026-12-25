@@ -508,6 +508,12 @@ extension SyncEngine {
             newHeaders += applied.newHeaders
             editedDrafts += applied.editedDrafts
             removedIds += applied.removedIds
+            if !applied.removedDraftEntries.isEmpty {
+                Task { [dbPool] in
+                    await DraftStore.removeDraftsGoneFromServer(
+                        entries: applied.removedDraftEntries, accountId: accountId, dbPool: dbPool)
+                }
+            }
             discoveredParents += applied.discoveredParents
             wroteRows = wroteRows || applied.wroteRows
             if let path = applied.armedTurnoverPath {

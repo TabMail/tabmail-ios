@@ -482,6 +482,43 @@ struct ChatNewThreadTests {
         #expect(none == nil, "no items, no loading")
     }
 
+    /// The first photo may come from iCloud and take minutes, or never land (#2178).
+    @Test("Photos picked while an earlier one still loads join at once, and each joins once")
+    func pickedWhileAnEarlierOneLoads() async {
+        let model = ChatNewThreadModel(account: nil)
+        let (release, releaseNow) = AsyncStream<Void>.makeStream()
+        let slow = model.addPicked(["slow"]) { item in
+            for await _ in release { break }
+            return (data: Data(item.utf8) as Data?, type: UTType.png as UTType?)
+        }
+        let quick = model.addPicked(["quick", "last"]) { item in
+            (data: Data(item.utf8) as Data?, type: UTType.png as UTType?)
+        }
+        #expect(model.carryGate.outstanding == 3, "all are counted as loading from their pick on")
+        await quick?.value
+        let early = model.attachments.map(\.data)
+        #expect(early == [Data("quick".utf8), Data("last".utf8)], "the slow one holds up no other pick")
+        #expect(model.carryGate.outstanding == 1, "and still counts as loading")
+        releaseNow.yield(())
+        await slow?.value
+        let contents = model.attachments.map(\.data)
+        let names = model.attachments.map(\.filename)
+        #expect(contents == [Data("quick".utf8), Data("last".utf8), Data("slow".utf8)])
+        #expect(names == ["photo_1.png", "photo_2.png", "photo_3.png"])
+        #expect(model.carryGate.outstanding == 0)
+    }
+
+    /// The picker opens with its selection ticked and hands all of it over again (#2178).
+    @Test("The new email's picker forgets what it handed over before it loads, so the next pick brings only its own")
+    func pickerSelectionClearsAtHandOver() throws {
+        let path = "TabMail/Views/Chat/ChatNewThreadView.swift"
+        let text = try String(contentsOf: FixedDateFormatFenceTests.repositoryRoot().appendingPathComponent(path), encoding: .utf8)
+        let code = String(FixedDateFormatFenceTests.codeOnly(text, keepStrings: true))
+        let flat = code.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        #expect(flat.contains("private func addPicked(_ items: [PhotosPickerItem]) { guard !items.isEmpty else { return } photoPickerItems = [] model.addPicked(items) { item in (try await item.loadTransferable(type: Data.self), item.supportedContentTypes.first) } }"))
+        #expect(flat.contains(".onChange(of: photoPickerItems) { _, items in addPicked(items) }"))
+    }
+
     @Test("A picked item is named by the attachments already there when it lands")
     func pickedItemCountsWhatIsThere() async {
         let model = ChatNewThreadModel(account: nil)
@@ -641,7 +678,7 @@ struct ChatNewThreadTests {
         #expect(Self.count(".defaultScrollAnchor(.bottom) .scrollDismissesKeyboard(.interactively) .frame(maxWidth: .infinity, maxHeight: .infinity) .background(Palette.previewPaneBg) .dismissKeyboardOnTap()", in: view) == 1,
                 "a tap on the stream, or a drag, dismisses the keyboard")
         let registry = try Self.source("TabMail/Services/AI/DraftSessionRegistry.swift")
-        #expect(registry.contains("(7 production files:"), "the registry's census names the chat as a producer")
+        #expect(registry.contains("(8 production files:"), "the registry's census names the chat as a producer")
     }
 
     /// The only delete of a sent new email's draft (`ChatNewThreadModel.discardSavedDraft`, which

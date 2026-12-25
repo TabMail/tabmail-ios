@@ -251,6 +251,10 @@ struct AccountDetailView: View {
                 reauthButton
             }
 
+            if manager.assistantUsesOwnServer(account) {
+                AssistantSignInSection(account: account)
+            }
+
             // Gmail folder roles are standardized — don't allow reassignment
             if account.provider != .gmail {
                 Section {
