@@ -334,6 +334,11 @@ a card whose turn was stopped takes no tap, and a change that failed says so on 
 removal whatever line breaks its text or the words hold, also when this device does not hold its hidden value, and no other one is
 removed; each card's question and result name what it does.
 `CardAnswerSink` is the chat that answers each card.
+`FailedActionOnCardTests` pins the card's heading and reason for `contacts_delete` and the five template tools, done and not
+done, and for `template_share` also the answers that don't tell which; it is never sent twice.
+`CoordinatedToolActionTests.cardSaysWhatWasMoved` pins the same for `email_archive` and `email_delete` through the mail queue: moved, there
+before, gone, not known, and mixes of them. `waitingUndoIsNotAlreadyThere` pins that an email whose Undo still waits is not
+called archived or deleted, `mixedRequestAccepted` that the first card has its final words when the second comes up.
 
 ## A guest change reaches every item it covers, each from its own guests (#620)
 

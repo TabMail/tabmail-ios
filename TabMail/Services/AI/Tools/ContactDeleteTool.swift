@@ -11,6 +11,11 @@ struct ContactDeleteTool: AgentTool, Sendable {
     let name = "contacts_delete"
     private let ctx: ToolContext
 
+    /// The device's address book; a test puts its own here.
+    var requestAccess: @Sendable () async -> Bool = { await CNContactStoreHelper.requestAccess() }
+    var fetch: @Sendable (String) throws -> CNContact = { try CNContactStoreHelper.fetchContact(identifier: $0) }
+    var delete: @Sendable (CNMutableContact) throws -> Void = { try CNContactStoreHelper.deleteContact($0) }
+
     init(context: ToolContext? = nil) {
         self.ctx = context ?? ToolContext()
     }
@@ -39,13 +44,13 @@ struct ContactDeleteTool: AgentTool, Sendable {
             contactId = rawContactId.trimmingCharacters(in: .whitespaces)
         }
 
-        guard await CNContactStoreHelper.requestAccess() else {
+        guard await requestAccess() else {
             return #"{"error": "contacts access not granted"}"#
         }
 
         let existing: CNContact
         do {
-            existing = try CNContactStoreHelper.fetchContact(identifier: contactId)
+            existing = try fetch(contactId)
         } catch {
             return ToolJSON.string(from: ["error": "contact not found: \(error.localizedDescription)"])
         }
@@ -54,7 +59,7 @@ struct ContactDeleteTool: AgentTool, Sendable {
         let contactEmail = CNContactStoreHelper.primaryEmail(existing)
 
         // ADR-IOS-024: Show confirmation card and await user response
-        let (confirmed, _) = await AgentToolRouter.ActionConfirmation.awaitConfirmation(
+        let (confirmed, card) = await AgentToolRouter.ActionConfirmation.awaitConfirmation(
             action: .contactDelete,
             contacts: [.init(
                 contactId: contactId,
@@ -75,14 +80,15 @@ struct ContactDeleteTool: AgentTool, Sendable {
         // Re-fetch to get latest version (contact may have been deleted during confirmation wait)
         let fresh: CNContact
         do {
-            fresh = try CNContactStoreHelper.fetchContact(identifier: contactId)
+            fresh = try fetch(contactId)
         } catch {
+            await MainActor.run { card.failureReason = "The contact was not deleted: \(error.localizedDescription)" }
             return ToolJSON.string(from: ["error": "contact no longer exists: \(error.localizedDescription)"])
         }
 
         let mutable = fresh.mutableCopy() as! CNMutableContact
         do {
-            try CNContactStoreHelper.deleteContact(mutable)
+            try delete(mutable)
             BackgroundSyncLogger.logDebug("[ContactDeleteTool] Deleted contact_id=\(contactId)")
             // Return contact_id so processToolOutputForLLM keeps the numeric mapping
             return [
@@ -90,6 +96,7 @@ struct ContactDeleteTool: AgentTool, Sendable {
                 "contact_id: \(contactId)",
             ].joined(separator: "\n")
         } catch {
+            await MainActor.run { card.failureReason = "The contact was not deleted: \(error.localizedDescription)" }
             return ToolJSON.string(from: ["error": "Failed to delete: \(error.localizedDescription)"])
         }
     }

@@ -63,7 +63,7 @@ struct TemplateEditTool: AgentTool, Sendable {
         let displayName = newName ?? template.name
 
         // Show confirmation card
-        let (confirmed, _) = await AgentToolRouter.ActionConfirmation.awaitConfirmation(
+        let (confirmed, card) = await AgentToolRouter.ActionConfirmation.awaitConfirmation(
             action: .templateEdit,
             templates: [.init(
                 templateId: templateId,
@@ -95,6 +95,7 @@ struct TemplateEditTool: AgentTool, Sendable {
         }
 
         guard updated else {
+            await MainActor.run { card.failureReason = "The template was not changed." }
             return ToolJSON.string(from: ["error": "Could not save the change: the template was deleted, or the store changed during confirmation. Try again."])
         }
 

@@ -94,7 +94,7 @@ struct EmailDeleteTool: AgentTool, Sendable {
         }
 
         // Suspend until user confirms or declines (cancellation-safe).
-        let (confirmed, _) = await AgentToolRouter.ActionConfirmation.awaitConfirmation(
+        let (confirmed, card) = await AgentToolRouter.ActionConfirmation.awaitConfirmation(
             action: .delete,
             emails: emailDetails,
             via: invocation.uiSink
@@ -137,7 +137,11 @@ struct EmailDeleteTool: AgentTool, Sendable {
         // must never be reported as `failed`, or the agent may retry it itself
         // and act twice.
         let pendingHeaderIds = admission.pendingIds
-        let terminalHeaderIds = admission.failedIds
+        // What was asked for holds for an email that was there before: neither done now nor failed.
+        let alreadyThereIds = zip(resolvedNumericIds, resolved)
+            .filter { admission.alreadyThereIds.contains($0.1.id) }
+            .map(\.0)
+        let terminalHeaderIds = admission.failedIds.subtracting(admission.alreadyThereIds)
         let acted = zip(resolvedNumericIds, resolved).filter { actedHeaderIds.contains($0.1.id) }
         let pendingIds = zip(resolvedNumericIds, resolved)
             .filter { pendingHeaderIds.contains($0.1.id) }
@@ -146,9 +150,10 @@ struct EmailDeleteTool: AgentTool, Sendable {
             .filter { terminalHeaderIds.contains($0.1.id) }
             .map(\.0)
         failedIds.append(contentsOf: terminalResolvedIds)
+        await EmailDeleteTool.tell(card, about: resolved.map(\.id), admission, action: "Delete", done: "deleted")
 
         let subjects = acted.map { $0.1.subject.isEmpty ? "(No subject)" : $0.1.subject }
-        let complete = acted.count == resolved.count
+        let complete = acted.count + alreadyThereIds.count == resolved.count
             && failedIds.isEmpty
             && pendingIds.isEmpty
         var result: [String: Any] = [
@@ -156,6 +161,10 @@ struct EmailDeleteTool: AgentTool, Sendable {
             "deleted_count": acted.count,
             "deleted_subjects": subjects,
         ]
+        if !alreadyThereIds.isEmpty {
+            result["already_there_ids"] = alreadyThereIds
+            result["already_there_message"] = "\(alreadyThereIds.count) email(s) were already in the trash"
+        }
         if !pendingIds.isEmpty {
             result["pending_ids"] = pendingIds
             result["pending_message"] =
@@ -187,6 +196,39 @@ struct EmailDeleteTool: AgentTool, Sendable {
     }
 
     // MARK: - Helpers
+
+    /// Says on the card what became of its emails, unless all are where the user wanted them: then the card's own words
+    /// are true. An email that was there before counts as done. "Not confirmed" is every answer that leaves the email open
+    /// (`pendingIds`): a read or write that failed, no such folder known yet, an unknown epoch, or a move that still waits
+    /// for an earlier one.
+    @MainActor
+    static func tell(
+        _ card: AgentToolRouter.ActionConfirmation.ResponseState, about ids: [String], _ admission: RoleMoveAdmission,
+        action: String, done: String
+    ) {
+        let there = ids.filter { admission.admittedIds.contains($0) || admission.alreadyThereIds.contains($0) }.count
+        let refused = ids.filter { admission.failedIds.contains($0) && !admission.alreadyThereIds.contains($0) }.count
+        let open = ids.count - there - refused
+        if there == ids.count { return }
+        if refused == ids.count {
+            card.end(refused == 1 ? "The email was not moved." : "The emails were not moved.", isMade: false)
+            return
+        }
+        card.heading = there > 0 ? "\(done.capitalized) \(there) of \(ids.count) emails" : "\(action) not confirmed"
+        if open == ids.count {
+            card.outcome = "TabMail couldn't confirm that the \(open == 1 ? "email was" : "emails were") moved."
+            return
+        }
+        var groups: [String] = []
+        func add(_ count: Int, _ one: String, _ more: String) {
+            guard count > 0 else { return }
+            groups.append("\(count)\(groups.isEmpty ? " of \(ids.count) emails" : "") \(count == 1 ? one : more).")
+        }
+        add(there, "was \(done)", "were \(done)")
+        add(refused, "was not moved", "were not moved")
+        add(open, "couldn't be confirmed", "couldn't be confirmed")
+        card.outcome = groups.joined(separator: " ")
+    }
 
     /// Parse unique_ids from arguments — handles array of ints, strings, or mixed.
     static func parseUniqueIds(_ arguments: [String: JSONValue]) -> [Int] {
