@@ -415,6 +415,9 @@ enum ProgressTotal: Sendable, Equatable {
 
 protocol EmailProvider: Sendable {
     func connect() async throws
+    /// The mailbox's own addresses as the last `connect()` read them from the provider's profile. Empty
+    /// for a provider that has no profile, and when the profile named none.
+    func ownAddresses() async -> [String]
     func disconnect() async throws
     /// Terminal teardown for account removal: after this returns (and from its
     /// first actor turn) the provider opens no new server session for any
@@ -701,6 +704,8 @@ enum DraftReadConfig {
 struct DraftCopyUnsupportedAttachment: Error {}
 
 extension EmailProvider {
+    func ownAddresses() async -> [String] { [] }
+
     /// Default for providers that hold no credentials of their own: the
     /// removal fence already refuses their token accessors.
     func disconnectForAccountRemoval() async {

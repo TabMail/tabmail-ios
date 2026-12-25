@@ -84,8 +84,12 @@ actor ExchangeProvider: EmailProvider {
 
     func connect() async throws {
         // Validate token by fetching profile
-        let _ = try await request(path: "")
+        let data = try await request(path: "")
+        profileAddresses = (try? JSONDecoder().decode(MicrosoftUserInfo.self, from: data))?.addresses ?? []
     }
+
+    private var profileAddresses: [String] = []
+    func ownAddresses() -> [String] { profileAddresses }
 
     func disconnect() async throws {
         // No persistent connection — each request uses an ephemeral session.

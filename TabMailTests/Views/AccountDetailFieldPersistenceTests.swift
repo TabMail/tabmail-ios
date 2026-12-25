@@ -96,7 +96,7 @@ struct AccountDetailFieldPersistenceTests {
         }
     }
 
-    private func makeEnvironment(accountId: String = "acc1") throws -> Environment {
+    private func makeEnvironment(accountId: String = "acc1", provider: AccountProvider = .gmail) throws -> Environment {
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("account-field-persistence-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -120,7 +120,7 @@ struct AccountDetailFieldPersistenceTests {
         var account = Account(
             emailAddress: "user@example.com",
             displayName: "Original",
-            provider: .gmail
+            provider: provider
         )
         account.id = accountId
         try pool.write { db in try account.insert(db) }
@@ -753,9 +753,36 @@ struct AccountDetailFieldPersistenceTests {
         #expect(laterInvocations.withLock { $0 } == 0)
     }
 
+    @Test("The address of a Google or Outlook account can't be edited, its name can", arguments: [AccountProvider.gmail, .outlook])
+    func providersAddressIsNotAField(provider: AccountProvider) async throws {
+        let environment = try makeEnvironment(provider: provider)
+        defer { finish(environment) }
+        let row = try await environment.pool.read { db in try Account.fetchOne(db, key: environment.accountId) }
+        let account = try #require(row, "control: the account is stored")
+        let store = NavigationStore(accountFieldPersistence: AccountFieldPersistenceStore())
+        store.accounts = [account]
+        let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(x: 0, y: 0, width: 390, height: 800)
+        window.rootViewController = UIHostingController(
+            rootView: NavigationStack { AccountDetailView(account: account) }.environment(store))
+        window.makeKeyAndVisible()
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+        }
+        func fields(in view: UIView) -> [String] {
+            ((view as? UITextField)?.text).map { [$0] } ?? view.subviews.flatMap { fields(in: $0) }
+        }
+        for _ in 0..<50 where !fields(in: window).contains("Original") { try await Task.sleep(for: .milliseconds(100)) }
+        let shown = fields(in: window)
+        #expect(shown.contains("Original"), "control: the row above it is on the screen as a field")
+        #expect(!shown.contains(account.emailAddress))
+    }
+
     @Test("An address pasted with spaces and a line break around it is stored without them, and nothing stays unsaved (#1245)")
     func pastedAddressIsTrimmed() async throws {
-        let environment = try makeEnvironment()
+        let environment = try makeEnvironment(provider: .imap)
         defer { finish(environment) }
         let row = try await environment.pool.read { db in try Account.fetchOne(db, key: environment.accountId) }
         let account = try #require(row, "control: the account is stored")
