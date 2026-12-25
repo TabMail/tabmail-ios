@@ -2848,6 +2848,20 @@ struct ChatNewThreadScreenTests {
         try await fixture.pool.write { try copy.insert($0) }
     }
 
+    /// Files the next email sent in the write that queues it, so its Sent copy is there from the
+    /// chat's first read of that send.
+    private static func fileTheNextSend(copyId: String, fixture: Fixture) async throws {
+        let copy = sentFolderHeader(copyId, rfc822MessageId: "not-sent-yet@example.com")
+        try await fixture.pool.write { db in
+            try copy.insert(db)
+            try db.execute(sql: """
+                CREATE TRIGGER fileTheNextSend AFTER INSERT ON outboxMessage BEGIN
+                    UPDATE messageHeader SET rfc822MessageId = trim(NEW.sentMessageId, '<>') WHERE id = '\(copy.id)';
+                END
+                """)
+        }
+    }
+
     private func draftIds(_ fixture: Fixture, body: String) async throws -> [String] {
         try await fixture.pool.read { db in try Draft.filter(Column("body") == body).fetchAll(db).map(\.id) }
     }
@@ -2902,17 +2916,14 @@ struct ChatNewThreadScreenTests {
 
                     var sentSecond: OutboxMessage?
                     switch end {
-                    case .sent: sentSecond = try await Self.sendTheCard(screen: screen, fixture: fixture)
+                    case .sent:
+                        // Whichever send the chat has read as this card begins to close, its Sent copy is there.
+                        try await Self.fileTheNextSend(copyId: "screen-sent-copy-card-end-second", fixture: fixture)
+                        sentSecond = try await Self.sendTheCard(screen: screen, fixture: fixture)
                     case .discarded: try await Self.closeTheCard(answering: "Discard", screen: screen)
                     case .savedAsDraft: try await Self.closeTheCard(answering: "Save", screen: screen)
                     }
                     let third = try await Self.nextEmail(after: earlier)
-                    if let sentSecond {
-                        // The chat follows the newest send: it is that email's thread, once its copy is there.
-                        try await Self.waitUntil { third.words == Self.newerWords }
-                        #expect(Self.fieldText(in: screen.view) == Self.newerWords, "the newer words stay in the field")
-                        try await Self.insertSentCopy(of: sentSecond, id: "screen-sent-copy-card-end-second", fixture: fixture)
-                    }
                     try await Self.waitUntil { Self.isThread(screen) }
                     #expect(Self.isThread(screen), "then the chat is the sent email's thread")
                     var holders: [String] = []
