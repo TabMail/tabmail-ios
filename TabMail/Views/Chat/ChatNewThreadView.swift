@@ -16,12 +16,11 @@ import SwiftUI
 /// any other way (the mailbox list it sits on replaced) saves it too.
 ///
 /// After the compose card's Send the chat stays: its saved draft is discarded, and it goes on as a
-/// new email to the same people with an empty field (`ChatNewThreadModel.init(after:)`), showing
+/// new email to the same people with only newer words in its field (`ChatNewThreadModel.init(after:)`), showing
 /// the send as its "Sending" bubble (`ChatNewEmailSend`) with the bubble's Undo, Retry and Delete.
 /// Once the sent email's copy is in the Sent folder, the chat becomes that email's thread
 /// (`ChatThreadView`) for good; Back closes it. Undo reopens the compose over the chat
-/// (`undoOutcomesPresented`); closed unsent, it leaves the chat as it was before the card's Send,
-/// with the people and an empty field.
+/// (`undoOutcomesPresented`); closed unsent, it leaves the chat as it was before the Undo.
 struct ChatNewThreadView: View {
     /// The new email the chat writes: the one it opened with, then the next one after each send.
     @State private var model: ChatNewThreadModel
@@ -156,7 +155,7 @@ struct ChatNewThreadView: View {
         }
         // Back saves first, so the system's Back is replaced by this chat's own, on the sent email's
         // thread too: Back closes the chat. The system's back swipes go back too, but only with
-        // nothing to save (after a send, the next email is empty): a swipe cannot wait for a save
+        // nothing to save (after a send, the next email is empty unless words were typed since): a swipe cannot wait for a save
         // or show a refused one (ios#1891).
         .navigationBarBackButtonHidden(true)
         .background(ChatBackSwipeGate { [model] in !model.savesBeforeLeaving })
@@ -553,8 +552,8 @@ struct ChatNewThreadView: View {
     }
 
     /// The card has gone. Sent: the email is in the outbox, shown as this chat's bubble
-    /// (`sendKey`), and the chat goes on as the next new email to the same people with an empty
-    /// field (`ChatNewThreadModel.init(after:)`), in a draft and agent session of its own; the
+    /// (`sendKey`), and the chat goes on as the next new email to the same people with only
+    /// words newer than the sent ones in its field (`ChatNewThreadModel.init(after:)`), in a draft and agent session of its own; the
     /// sent email's saved draft is discarded through compose's Discard, unless its attachments
     /// could not be read, when it is kept (`discardSavedDraft`). Discarded: the user dropped the
     /// email, so the chat goes on as the next new email to the same people in the same way, and
@@ -663,6 +662,9 @@ struct ChatNewThreadView: View {
         }
         guard !newEmailCovered, !chatExpanded, !chatWorking else { return }
         thread = read
+        // The next email's field goes with its screen, and so does its save in the background: words
+        // typed since the send are in Drafts from here, not only once Back closes the chat.
+        Task { await saveInBackground() }
     }
 
     /// Something is open over the new email: a picker, "Add recipient" or a compose card.
@@ -759,8 +761,8 @@ struct ChatNewThreadView: View {
         dismiss()
     }
 
-    /// The app went to the background: the draft is saved (`ChatNewThreadModel.saveInBackground`);
-    /// the chat stays.
+    /// The app went to the background, or the chat became the sent email's thread: the draft is saved
+    /// (`ChatNewThreadModel.saveInBackground`); the chat stays.
     private func saveInBackground() async {
         if case .refused(let message) = await model.saveInBackground() { saveRefusal = message }
     }

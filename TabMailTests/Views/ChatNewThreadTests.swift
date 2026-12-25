@@ -788,7 +788,7 @@ struct ChatNewThreadTests {
         // The thread is read before the swap, and the swap checks again after the read: the panel or a
         // cover that opened meanwhile still holds it (`readThread`). A replacement's read goes to the
         // thread instead.
-        #expect(Self.count("if thread != nil { guard read.viewModel.message != nil else { return } reopened = read return } guard !newEmailCovered, !chatExpanded, !chatWorking else { return } thread = read }", in: view) == 1)
+        #expect(Self.count("if thread != nil { guard read.viewModel.message != nil else { return } reopened = read return } guard !newEmailCovered, !chatExpanded, !chatWorking else { return } thread = read ", in: view) == 1)
         #expect(Self.count(".onChange(of: chatExpanded) { _, open in if !open { panelOpenedByUser = false swapToThread() } }", in: view) == 1)
         #expect(Self.count("showsAddRecipient || showsCamera || showsPhotoPicker || showsFilePicker || agentCompose != nil }", in: view) == 1)
     }

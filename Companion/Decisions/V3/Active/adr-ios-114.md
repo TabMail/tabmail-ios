@@ -2992,15 +2992,19 @@ by `ChatSwipeTests.bubbleSwipeWiring` and `ChatReplyFieldTests.recipientsWiring`
      a Discard. Any other unsent close gives the words back.
      Once the card's Send has its durable outbox row (`ComposeOutcome.sent`):
      - The chat does not close. When the card has gone it goes on as the next new email to the same
-       people, with the subject, Cc and Bcc it carries, an empty field and no attachments, in a draft
+       people, with the subject, Cc and Bcc it carries, only newer words in its field and no attachments, in a draft
        and agent session of its own (`ChatNewThreadModel.init(after:)`; left as it is, it saves
        nothing, and the sent email's discarded generation is never written again). The sent email's
        chat draft, if it was saved, is discarded through compose's own Discard after any save in
        flight, except a reopened draft whose attachments could not be read: it is kept as it is, as
        its save is refused, since those files were not in the email sent and may exist only in that
        draft (`ChatNewThreadModel.discardSavedDraft`, `ComposeDraftDiscard`, which removes the
-       server's copy too), and its session ends. The field starts each new email from that email's
-       own words, once per session key (`DynamicIslandChat.startNewEmail`), so the sent words go.
+       server's copy too), and its session ends. The sent words leave the field as the
+       card reports the send (`ChatFieldFill.completed`, a thread's rule); words typed since are newer: they stay in
+       the field and are the next email's (`DynamicIslandChat.startNewEmail`, amended 2026-12-25; before, the next
+       email's start emptied the field whatever it held). Once the chat becomes the sent email's thread (below), its
+       field is gone and they are saved as the next email's draft at once (`ChatNewThreadView.readThread`, amended
+       2026-12-25; before, they were in memory only until Back closed the chat).
      - The chat shows the email's Sending bubble (`ChatUnsentReplyBubble`: the fill, "Sending · Undo
        Ns", Not sent with Retry and Delete) for that send's outbox row, found by the card's draft id,
        which the row keeps (`ChatNewEmailSend`, one observation). This replaces the plan above to

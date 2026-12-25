@@ -624,6 +624,10 @@ struct ChatReplyFieldTests {
         #expect(completed.words == "", "control: the completion emptied the sent words")
         completed.apply(.heard("one"))
         #expect(completed.words == "", "a transcript after the completion is dropped")
+        // Over newer words the completion changes nothing, so the dictation goes on after them.
+        let newer = Self.fill(Self.typed("Hi"), .sentFromField, Self.typed("Also"), .startHearing, .heard("one"),
+                              .completed, .heard("one two"))
+        #expect(newer.words == DictationController.appending("one two", to: "Also"), "neither cut off nor doubled: \(newer)")
         for change in [ChatFieldFill.Change.sentFromSheet, .put("Edited"), .said("said")] {
             var other = Self.fill(Self.typed("Hi"), .startHearing, .heard("one"))
             other.apply(change)
@@ -722,16 +726,16 @@ struct ChatReplyFieldTests {
         // and shown again keeps what was typed since (ChatNewThreadScreenTests.hiddenAndShownKeepsTyping).
         // Then its reply field takes the keyboard: the panel's input, which `isTextFieldFocused`
         // focuses, is never there in a new email's chat. Only the forked chat's put focuses the panel.
-        // The next email after a Send (a new session) starts from its own words, which empties the
-        // sent ones, and leaves the keyboard as it is.
-        #expect(Self.count("guard let newEmail = replyField?.newEmail, newEmail.sessionKey != newEmailSession else { return } let opening = newEmailSession == nil newEmailSession = newEmail.sessionKey if opening { if !newEmail.startWords.isEmpty { fieldFill.apply(.putSuggested(newEmail.startWords)) } focusedInput = .replyField } else { fieldFill.apply(.putSuggested(newEmail.startWords)) } }", in: text) == 1)
+        // The next email after a Send (a new session) takes the words in the field, newer than the
+        // sent ones, and leaves the field and the keyboard as they are.
+        #expect(Self.count("guard let newEmail = replyField?.newEmail, newEmail.sessionKey != newEmailSession else { return } let opening = newEmailSession == nil newEmailSession = newEmail.sessionKey if opening { if !newEmail.startWords.isEmpty { fieldFill.apply(.putSuggested(newEmail.startWords)) } focusedInput = .replyField } else { newEmail.wordsChanged(inputText) } }", in: text) == 1)
         #expect(Self.count("focusedInput = .replyField", in: text) == 1, "the new email's opening is the only one that focuses the reply field")
         #expect(Self.count("isTextFieldFocused = true", in: text) == 1, "the forked chat's put is the only one that focuses the panel's input")
         // A new email's field compose: sent or discarded, the words go as the card reports it, before
         // it closes, so they never come back into the field under the closing card (the blink after
         // Send; the discarded words, which Back then saved as a draft); otherwise they are the user's again.
         #expect(Self.count("switch written { case .sent?, .discarded?: fieldFill.apply(.completed) default: fieldFill.apply(.notWritten) } if case .nothing? = written { showAgentToast(Self.newEmailNotWrittenNote) } }", in: text) == 1)
-        #expect(Self.count("fieldFill.apply(", in: text) == 12)
+        #expect(Self.count("fieldFill.apply(", in: text) == 11)
         // What the two changes do to the words of a field send whose card opened: on `.completed`
         // they go, on `.notWritten` they are back in the field (what showed under the closing card).
         var sent = ChatFieldFill()
