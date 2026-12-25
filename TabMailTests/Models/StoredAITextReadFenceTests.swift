@@ -42,10 +42,8 @@ struct StoredAITextReadFenceTests {
         "TabMail/Services/AI/ActiveAIQueue.swift": ["summaryDone": 2, "replyDone": 2],
         "TabMail/Services/Account/AccountManagerAI.swift": ["processOpenedMessage": 2, "applyManualTag": 2],
         "TabMail/Services/NSEDataBridge.swift": ["stageKey": 3],
-        "TabMail/Views/Chat/ChatReplyField.swift": ["suggestionPhase": 1],
         "TabMail/Views/Chat/ChatThreadView.swift": ["memberKey": 1, "logReadyCard": 1, "init": 1, "==": 2],
         "TabMail/Views/Message/MessageCardView.swift": ["bodyContent": 1],
-        "TabMail/Views/Message/MessageDetailView+Helpers.swift": ["showShimmer": 1],
         "TabMail/Views/Message/SummaryBubbleView.swift": ["body": 1],
         "TabMailNotificationService/NotificationService.swift": ["applyPartialOrBareFallback": 1],
         // In-memory projections read for presence (the inbox rows).
