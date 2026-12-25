@@ -4,6 +4,7 @@
 
 import Foundation
 import SwiftMail
+import Synchronization
 import Testing
 @testable import TabMail
 
@@ -177,6 +178,28 @@ struct IMAPLoginRefusalSignInTests {
             try await use.run(on: provider)
             #expect(Self.logins(server) == before + 1, "the next use did not sign in afresh")
             #expect(await !isMarked(accountId), "an accepted sign-in did not clear the warning")
+        }
+    }
+
+    /// The report waits for another actor. Made before the release, a teardown in that wait would let another use take
+    /// the connection's place, and the old use would then release it (the pool frees a place only if no teardown ran
+    /// since it was taken).
+    @Test("a refusal inside a reconnect is reported only once its connection is released", arguments: PooledUse.allCases)
+    func refusalIsReportedAfterTheRelease(use: PooledUse) async throws {
+        try await withProvider { server, provider, _ in
+            let inUse = Mutex<[String]>([])
+            provider.attachSignInOutcomeReporter { [weak provider] outcome in
+                guard let provider, case .credentialsRefused = outcome else { return }
+                let folders = await provider.inUseFolderNamesForTesting()
+                let action = await provider.actionInUseForTesting()
+                inUse.withLock { $0.append("folders \(folders), action \(action)") }
+            }
+            let thrown = try await reuseAfterDrop(use, server: server, provider: provider) {
+                server.failNextCommand(containing: "LOGIN", message: "[AUTHENTICATIONFAILED] Invalid credentials")
+            }
+            #expect(thrown != nil, "precondition: the repeated sign-in was refused")
+            let reported = inUse.withLock { $0 }
+            #expect(reported == ["folders [], action false"], "one report, with every connection free")
         }
     }
 

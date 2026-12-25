@@ -2003,10 +2003,10 @@ actor IMAPProvider: EmailProvider, MessageExistenceProbe {
     ///
     /// A refused sign-in, for now or for the password, IS: here it can only be the
     /// one SwiftMail repeated on a connection it had just reopened, and it leaves
-    /// that connection open but not signed in. Reused, every command on it would
-    /// fail while a NOOP still passes. Dropped, the next use signs in through
-    /// `createServer`, which reports the outcome, so an accepted sign-in clears the
-    /// warning this refusal raised.
+    /// that connection open but not signed in, where a NOOP still passes. Reused,
+    /// SwiftMail would sign in again inside the next command, unseen, and an accepted
+    /// sign-in would not clear the warning this refusal raised. Dropped, the next use
+    /// signs in through `createServer`, which reports the outcome.
     nonisolated static func pooledConnectionUnusable(after error: Error) -> Bool {
         if error is IMAPConnectionAbortedError { return true }
         if case IMAPError.loginFailed = error { return true }
