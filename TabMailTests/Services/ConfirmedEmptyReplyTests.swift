@@ -10,7 +10,8 @@ import Testing
 
 /// #1735: an email confirmed to have no content (no text, no attachments) is written with the
 /// local no-content summary and the delete tag and never gets a reply. Its reply work is done:
-/// no reply job stays unfinished for it, and no drain brings it back to the queue.
+/// no reply job stays unfinished for it, no drain brings it back to the queue, and nothing on the
+/// screen shows a reply being written.
 @Suite("A confirmed-empty email wants no reply")
 struct ConfirmedEmptyReplyTests {
     /// Two recent Inbox rows with their bodies done and no reply stored: one confirmed empty (the
@@ -65,6 +66,44 @@ struct ConfirmedEmptyReplyTests {
         let ordinaryJob = ActiveAIQueue.AIJob(headerId: w.ordinary, accountId: "acc1", jobType: .reply, forChat: forChat)
         #expect(ActiveAIQueue.jobDone(empty, for: emptyJob), "forChat \(forChat): nothing to reply to, so done")
         #expect(!ActiveAIQueue.jobDone(ordinary, for: ordinaryJob), "forChat \(forChat): an ordinary email still wants its reply")
+    }
+
+    @Test("Nothing shows a reply being written for a confirmed-empty email; an ordinary one still waiting for its reply shows it everywhere",
+          .processGlobalState, arguments: [true, false])
+    @MainActor
+    func noShimmerForAConfirmedEmptyEmail(_ confirmedEmpty: Bool) async throws {
+        let w = try Self.world()
+        let found = try await w.db.read { try MessageHeader.fetchOne($0, key: confirmedEmpty ? w.empty : w.ordinary) }
+        let email = try #require(found)
+        #expect(email.actionTag != nil && email.suggestion == nil, "control: tagged, with no reply stored")
+        let writes = !confirmedEmpty
+
+        // The inbox row and the Triage row.
+        let row = MessageSnapshot(from: email)
+        #expect(row.isReplyProcessed == confirmedEmpty)
+        let rowShimmers = AIWorkingRule.writesReply(tagged: true, replyProcessed: row.isReplyProcessed, subscribed: true)
+        #expect(rowShimmers == writes, "a single row")
+
+        // A thread's row: its other email already has its reply.
+        var answered = email
+        answered.id = "answered"
+        answered.cachedReply = "Tuesday works."
+        let members = [row, MessageSnapshot(from: answered)]
+        let thread = ThreadGroup(id: "t", representative: row, memberCount: members.count, allSenders: [], threadTag: row.actionTag,
+                                 hasUnread: false, members: members)
+        let info = try #require(thread.displayInfo(showsRecipients: false))
+        #expect(info.anyMemberStillProcessingReply == writes, "a thread's row")
+
+        // The email screen.
+        let gate = AISubscriptionGate.shared.isActive
+        AISubscriptionGate.shared.openGate()
+        defer { if !gate { AISubscriptionGate.shared.closeGate() } }
+        #expect(MessageViewHelpers.showShimmer(email) == writes, "the email screen")
+
+        // The chat's working bubble.
+        let bubble = ChatReplyField.suggestionPhase(newest: email, usersTurn: false, onlyTo: nil, sendingAccountId: nil,
+                                                    aiSourceEnabled: true, subscribed: true)
+        #expect((bubble == .writing) == writes, "the chat")
     }
 
     /// The live query text, explained on the query fence's schemas next to the same text without the

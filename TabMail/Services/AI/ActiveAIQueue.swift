@@ -167,7 +167,8 @@ actor ActiveAIQueue {
     /// local no-content summary, `MessageHeader.noContentSummary`): it has no body text to reply to,
     /// so asking would find none and retry forever, as `summaryDone` says. The ONE reply-done check, asked through
     /// `jobDone` and directly by the chat requests (`enqueueChatSummaries`, `chatWalkCandidates`),
-    /// which also leave out the user's own email (`chatReplyWanted`).
+    /// which also leave out the user's own email (`chatReplyWanted`). What shows that the AI still writes a reply asks
+    /// it too, `forChat` false (the inbox and Triage rows, the email screen, the chat's working bubble).
     nonisolated static func replyDone(_ message: MessageHeader, forChat: Bool) -> Bool {
         // A confirmed-empty email is done for every reply job, not only the chat's: an ordinary
         // job found no body, stored nothing and retried forever (#1735).

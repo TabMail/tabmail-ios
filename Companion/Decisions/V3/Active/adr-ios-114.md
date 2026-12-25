@@ -234,7 +234,8 @@ same AI result, kept as long as the email itself is shown.
    same guards: a no-reply sender is done for the chat, and an email confirmed to have no content (the
    local no-content summary: no body text to reply to) is done for every reply job, the chat's, the
    queue's and an opened email's, so no job retries it and no drain queues it again (#1735, 2026-12-21
-   amendment: until then only the chat counted it done); a sentinel or peer reply stands, and the chat
+   amendment: until then only the chat counted it done), and nothing shows the AI still writing for it: the inbox
+   and Triage rows, the email screen and the chat ask the same check (#2022); a sentinel or peer reply stands, and the chat
    shows none for them; the filtered sentinel is done, the user's own email is never asked
    (`EmailFilter.isSelfSent` by address, and by folder an email in a Sent folder, an alias's
    included, as the chat's `isOwn` counts it: the walk leaves out the Sent folders it reads with the

@@ -301,7 +301,7 @@ enum AIWorkingRule {
     }
 
     /// Case 1: tagged, and its reply not processed yet. A filtered email's empty-reply sentinel
-    /// counts as processed. Thread form: any tagged member still awaits its reply.
+    /// and an email confirmed to have no content count as processed. Thread form: any tagged member still awaits its reply.
     static func writesReply(tagged: Bool, replyProcessed: Bool, subscribed: Bool) -> Bool {
         tagged && !replyProcessed && subscribed
     }
