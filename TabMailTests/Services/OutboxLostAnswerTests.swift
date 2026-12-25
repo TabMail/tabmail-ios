@@ -333,6 +333,51 @@ struct OutboxLostAnswerTests {
         }
     }
 
+    @Test("A server error's next try comes with the round of a new message's undo time, not with that of a lost answer",
+          arguments: [OutboxStatus.queued, .lookThenSend])
+    func whoseTimer(_ other: OutboxStatus) async throws {
+        try await Self.withAccount { fixture in
+            await AccountManager.shared.drainOutbox()
+            let error = Date(), ends = error.addingTimeInterval(SyncConfig.outboxFirstLookGapSeconds + 1)
+            let failed = try fixture.queue("Error", status: .lookThenSend)
+            try fixture.change(failed, "errorMessage", "The message couldn't be sent. Retry, or move it to Drafts.")
+            try fixture.change(failed, "holdUntil", error)
+            let waiting = try fixture.queue("Waiting", status: other)
+            try fixture.change(waiting, "holdUntil", ends)
+            // Arms the timer and isn't asked for from outside, so only the timer's round can count.
+            await AccountManager.shared.drainOutbox(forLostAnswer: true)
+            try await fixture.expectEventually("the timer sent nothing") { try fixture.row(waiting) == nil }
+            #expect(Date() >= ends)
+            if other == .queued {
+                try await fixture.expectEventually("no try with that round") { try fixture.row(failed) == nil }
+            }
+            try await fixture.idle()
+            #expect(try (fixture.row(failed) == nil) == (other == .queued))
+        }
+    }
+
+    @Test("A round asked for while another runs still counts")
+    func askedDuringARound() async throws {
+        try await Self.withAccount { fixture in
+            let mail = fixture.mail
+            await mail.setSendHook {
+                switch await mail.sentDrafts.count {
+                case 1: await mail.setSendThrows(Self.serverError(500))
+                case 2:
+                    await mail.setSendThrows(nil)
+                    await AccountManager.shared.drainOutbox()
+                    try? await Task.sleep(for: .seconds(SyncConfig.outboxFirstLookGapSeconds))
+                default: break
+                }
+            }
+            let failed = try fixture.queue("Error")
+            _ = try fixture.queue("Slow")
+            await AccountManager.shared.drainOutbox()
+            try await fixture.expectEventually("the round asked for was forgotten") { try fixture.row(failed) == nil }
+            #expect(await mail.sentDrafts.map(\.subject) == ["Error", "Slow", "Error"])
+        }
+    }
+
     @Test("The look gets the time the message was queued, and the copy it names becomes the Sent row")
     func lookPassesOn() async throws {
         try await Self.withAccount { fixture in

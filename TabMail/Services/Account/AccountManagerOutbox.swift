@@ -438,7 +438,11 @@ extension AccountManager {
     ///
     /// All DB writes use `do/catch` (never `try?`) because silent failures on
     /// status transitions can cause double-sends via crash recovery.
-    func drainOutbox() async {
+    ///
+    /// `forLostAnswer`: the Outbox itself starts this round, after a lost answer (`outboxAskedAt`).
+    func drainOutbox(forLostAnswer: Bool = false) async {
+        // Before the guards: a round that runs already serves this call too.
+        if !forLostAnswer { outboxAskedAt = Date() }
         guard !isDrainingOutbox else {
             BackgroundSyncLogger.logDebug("[Outbox] Skipped drain — already draining")
             return
@@ -545,10 +549,11 @@ extension AccountManager {
         if let interval = Self.wakeUpDelay(for: earliest, at: Date()) {
             // One timer: a wait of hours outlives many rounds, and each would leave its own.
             outboxWakeUp?.cancel()
+            let forLostAnswer = earliest?.outboxStatus == .lookThenSend
             outboxWakeUp = Task { [weak self] in
                 try? await Task.sleep(nanoseconds: UInt64(interval * 1_000_000_000))
                 guard !Task.isCancelled else { return }
-                await self?.drainOutbox()
+                await self?.drainOutbox(forLostAnswer: forLostAnswer)
             }
         }
     }
@@ -917,7 +922,7 @@ extension AccountManager {
         BackgroundSyncLogger.logDebug("[Outbox] \(current.id) may be out (answers lost \(counted.unanswered), server errors \(counted.refused)) — looking in Sent before it goes out again")
         NotificationCenter.default.post(name: .backgroundDataDidChange, object: nil)
         // A send can outlast its round, so the round that looks and arms the timer may be over.
-        Task { await drainOutbox() }
+        Task { await drainOutbox(forLostAnswer: true) }
     }
 
     /// Looks in Sent for every message that may already be out (`OutboxStatus.lookThenSend`). There: it is filed as
@@ -954,7 +959,7 @@ extension AccountManager {
             // Read again before each look: the one before it can have taken long.
             while let message = await messagesToLookFor().first(where: { $0.accountId == accountId && !looked.contains($0.id) }) {
                 looked.insert(message.id)
-                if await lookForLostAnswer(message) { Task { await drainOutbox() } }
+                if await lookForLostAnswer(message) { Task { await drainOutbox(forLostAnswer: true) } }
             }
         } while lostAnswerLooks[accountId] == true
         lostAnswerLooks[accountId] = nil
@@ -963,10 +968,14 @@ extension AccountManager {
     /// True when the message isn't in Sent and is queued to go out again.
     private func lookForLostAnswer(_ message: OutboxMessage) async -> Bool {
         guard let queue = workQueues[message.accountId] else { return false }
-        // After a server error (it left a text) `holdUntil` is the end of the try: the server gets the same time to file
-        // its copy as after a lost answer.
-        let filing = message.errorMessage == nil ? 0 : SyncConfig.outboxFirstLookGapSeconds
-        let waitIsOver = (message.holdUntil ?? .distantPast).addingTimeInterval(filing) <= Date()
+        // Only a server error leaves a text: every write that sets `lookThenSend` sets or clears it (`recordLostAnswer`,
+        // `performOutboxReconciliation`). `holdUntil` is then the end of the try. The server gets the same time to file
+        // its copy as after a lost answer, and the next try needs a round asked for since. Without that, several such
+        // messages keep starting each other's next round, and use up their tries within a minute.
+        let holdUntil = message.holdUntil ?? .distantPast
+        let waitIsOver = message.errorMessage == nil
+            ? holdUntil <= Date()
+            : holdUntil.addingTimeInterval(SyncConfig.outboxFirstLookGapSeconds) <= Date() && holdUntil <= outboxAskedAt
         do {
             if let messageId = message.sentMessageId,
                case .found(let sentIdentity) = try await lookInSent(message, messageId: messageId, queue: queue) {
@@ -2251,7 +2260,7 @@ extension AccountManager {
                 do {
                     try await retryWrite(dbPool, label: "Outbox") { db in
                         try db.execute(
-                            sql: "UPDATE outboxMessage SET status = ?, holdUntil = ? WHERE id = ?",
+                            sql: "UPDATE outboxMessage SET status = ?, errorMessage = NULL, holdUntil = ? WHERE id = ?",
                             arguments: [
                                 OutboxStatus.lookThenSend.rawValue,
                                 Date().addingTimeInterval(SyncConfig.outboxFirstLookGapSeconds), message.id,

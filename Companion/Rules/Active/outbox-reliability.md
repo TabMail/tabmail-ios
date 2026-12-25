@@ -55,6 +55,8 @@ Added after the line beginning "9. **Auto-retry then escalate** ":
    "arises while processing the request". Outlook's 503 is not, because Microsoft says that request can be repeated. Such
    an error keeps the count and the rhythm of a refusal: a look at once, then a look and the next try with each round, at
    least 10 s after the error and with no timer of its own; the third ends as Failed, when Sent doesn't have it. Gmail's 503 is no strike.
+   Only a round asked for from outside the Outbox since the error counts (`outboxAskedAt`): the rounds the Outbox starts
+   for lost answers would let several such messages start each other's tries, all three within a minute.
 <!-- COMPANION-CURRENT-NOTE-END -->
 ## Outbox Reliability Rules
 
