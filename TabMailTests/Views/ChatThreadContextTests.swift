@@ -308,11 +308,66 @@ struct ChatThreadContextTests {
         #expect(CalendarEventFormat.timeZone(id: "Not/AZone") == .current)
         #expect(CalendarEventFormat.timeZone(id: nil) == .current)
         let vancouver = try #require(TimeZone(identifier: "America/Vancouver"))
-        #expect(CalendarEventFormat.timeZoneLabel(vancouver, deviceZone: utc)?.hasSuffix("(America/Vancouver)") == true)
+        #expect(CalendarEventFormat.timeZoneLabel(vancouver, deviceZone: utc, at: start)?.hasSuffix("(America/Vancouver)") == true)
         // A zone whose abbreviation is its identifier is named once, not "GMT (GMT)".
-        let utcLabel = try #require(CalendarEventFormat.timeZoneLabel(utc, deviceZone: vancouver))
+        let utcLabel = try #require(CalendarEventFormat.timeZoneLabel(utc, deviceZone: vancouver, at: start))
         #expect(utcLabel.contains(utc.identifier))
         #expect(utcLabel != "\(utc.identifier) (\(utc.identifier))")
+    }
+
+    /// **INVARIANT.** *The card names every day the event is on that the start's date does not say.*
+    /// Dates are next year's, in a zone that is not the device's, so a text built in the wrong zone
+    /// shows another day (#2124).
+    @Test("Event times: an end on another day is shown with its date, an all-day event with its last day")
+    func eventEndOnAnotherDay() throws {
+        let zone = try #require(TimeZone(identifier: "Pacific/Kiritimati"))
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = zone
+        let year = calendar.component(.year, from: Date()) + 1
+        func at(_ day: Int, _ hour: Int) throws -> Date {
+            try #require(calendar.date(from: DateComponents(year: year, month: 3, day: day, hour: hour)))
+        }
+        func shown(_ date: Date, _ day: DateFormatter.Style, _ time: DateFormatter.Style) -> String {
+            let format = DateFormatter()
+            format.dateStyle = day
+            format.timeStyle = time
+            format.timeZone = zone
+            return format.string(from: date)
+        }
+        func text(_ start: Date, _ end: Date, allDay: Bool = false) -> String {
+            CalendarEventFormat.time(start: start, end: end, isAllDay: allDay, timeZone: zone)
+        }
+
+        let evening = try at(5, 22)
+        #expect(text(evening, try at(5, 23)) == "\(shown(evening, .medium, .short)) – \(shown(try at(5, 23), .none, .short))")
+        for end in [try at(6, 2), try at(7, 2), try at(6, 0)] {
+            #expect(text(evening, end) == "\(shown(evening, .medium, .short)) – \(shown(end, .medium, .short))")
+        }
+
+        // An all-day event's stored end is the day after its last.
+        let first = try at(5, 0)
+        let one = "\(shown(first, .medium, .none)) (all day)"
+        #expect(text(first, try at(6, 0), allDay: true) == one)
+        #expect(text(first, first, allDay: true) == one, "an end that names no day shows the first day")
+        #expect(text(first, try at(8, 0), allDay: true)
+                == "\(shown(first, .medium, .none)) – \(shown(try at(7, 0), .medium, .none)) (all day)")
+    }
+
+    @Test("The zone line's short name is the one in use on the event's date, not today's (#859)")
+    func zoneNameIsTheEventsOwn() throws {
+        let newYork = try #require(TimeZone(identifier: "America/New_York"))
+        let utc = try #require(TimeZone(identifier: "UTC"))
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = newYork
+        let year = calendar.component(.year, from: Date()) + 1
+        var labels: [String] = []
+        for month in [1, 7] {
+            let date = try #require(calendar.date(from: DateComponents(year: year, month: month, day: 15, hour: 12)))
+            let label = try #require(CalendarEventFormat.timeZoneLabel(newYork, deviceZone: utc, at: date))
+            #expect(label == "\(newYork.abbreviation(for: date) ?? "") (America/New_York)")
+            labels.append(label)
+        }
+        #expect(Set(labels).count == 2, "winter and summer share a name: \(labels)")
     }
 
     // MARK: - 3 and 4. Opening and the inbox row
