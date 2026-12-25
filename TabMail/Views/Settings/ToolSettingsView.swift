@@ -317,7 +317,6 @@ final class CalendarPickerModel {
             await loadData()
         } catch {
             BackgroundSyncLogger.logDebug("[CalendarPickerView] Re-auth failed for \(account.emailAddress): \(error)")
-            guard ConnectErrorClassifier.classify(error) != .silentRetry else { return }
             reauthError = AccountReauthAlert.oauthLine(for: error, address: account.emailAddress)
         }
     }
@@ -346,6 +345,13 @@ final class CalendarPickerModel {
         } catch CalDAVError.authFailed {
             outcome.needsReauth = true
             BackgroundSyncLogger.logDebug("[CalendarPickerView] \(emailAddress): CalDAV auth failed — needs re-auth")
+        } catch OAuthError.tokenExchangeFailed(let reason) where AccountManager.isSignInAgainOAuthFailure(reason) {
+            // For a calendar-only account this row is the only place to sign in again.
+            outcome.needsReauth = true
+            BackgroundSyncLogger.logDebug("[CalendarPickerView] \(emailAddress): the sign-in was refused — needs re-auth")
+        } catch where AccountManager.isCalendarOAuthReauthRequired(error) {
+            outcome.needsReauth = true
+            BackgroundSyncLogger.logDebug("[CalendarPickerView] \(emailAddress): no usable sign-in — needs re-auth")
         } catch {
             outcome.errorMessage = SyncEngine.isConnectionError(error) ? "Connection failed. Please check your network and try again." : error.userFacingDescription
             BackgroundSyncLogger.logDebug("[CalendarPickerView] \(emailAddress): failed to fetch calendars: \(error)")

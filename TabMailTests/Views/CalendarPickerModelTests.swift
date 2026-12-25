@@ -384,6 +384,41 @@ struct CalendarPickerModelTests {
         #expect(resolved.calendarId == "cal-ok")
     }
 
+    @Test("A refused sign-in offers Grant Access, also for an account added only for its calendar, and a passing failure doesn't")
+    func refusedSignInOffersGrantAccess() async {
+        let cases: [(error: any Error, offered: Bool)] = [
+            (OAuthError.tokenExchangeFailed("invalid_grant"), true),
+            (OAuthError.tokenExchangeFailed("interaction_required"), true),
+            (OAuthError.tokenExchangeFailed("consent_required"), true),
+            (OAuthError.tokenExchangeFailed("admin_policy_enforced"), true),
+            (ProviderError.authenticationFailed, true),
+            (GoogleCalendarError.httpError(401, nil), true),
+            (ExchangeCalendarError.httpError(401, nil), true),
+            (OAuthError.tokenExchangeFailed("temporarily_unavailable"), false),
+            (OAuthError.tokenExchangeFailed("unknown"), false),
+            (GoogleCalendarError.httpError(503, nil), false),
+            (ExchangeCalendarError.httpError(503, nil), false),
+            (URLError(.timedOut), false),
+        ]
+        for calendarOnly in [false, true] {
+            for (error, offered) in cases {
+                let (defaults, suiteName) = Self.makeDefaults(storedAccountId: "", storedCalendarId: "")
+                defer { defaults.removePersistentDomain(forName: suiteName) }
+                let failing = GatedCalendarProvider(failure: error)
+                await failing.release()
+                var account = Self.makeAccount(id: "acct-1", email: "one@example.com")
+                account.calendarOnly = calendarOnly
+                let backends: [(provider: any CalendarProvider, account: Account)] = [(provider: failing, account: account)]
+                let model = CalendarPickerModel(defaults: defaults, resolveBackends: { backends })
+
+                await model.loadData()
+
+                #expect(self.entry(model, "acct-1")?.needsReauth == offered, "\(error)")
+                #expect((self.entry(model, "acct-1")?.errorMessage == nil) == offered, "\(error)")
+            }
+        }
+    }
+
     // MARK: - 6. No accounts
 
     @Test("With no calendar accounts the empty state is reachable immediately")

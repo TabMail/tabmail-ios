@@ -1581,8 +1581,8 @@ actor AccountManager {
     /// token endpoint refused, unless the account was removed or another sign-in was
     /// installed after that refresh began. The check and the insert run in one turn
     /// of this actor, which is also where a new sign-in is installed
-    /// (`installOAuthCredentials`) and the warning cleared (`connectAccount`), so a
-    /// sign-in installed in between is always seen.
+    /// and the warning cleared (`installOAuthCredentials`), so a sign-in installed in
+    /// between is always seen.
     func markAuthFailed(_ accountId: String, refusedSignIn generation: String, store: ProviderCredentialStore) {
         guard !isRuntimeRemoved(accountId),
               store.activation(accountId: accountId)?.generation == generation else { return }

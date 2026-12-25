@@ -68,6 +68,18 @@ struct OAuthTokens: Codable, Sendable {
     var scope: String? = nil
 }
 
+/// The user signed in to Google for a mail account but left the Gmail permission out. Google gives a
+/// sign-in all the same, and without that permission the account never gets mail. Nothing is stored.
+struct GmailPermissionMissing: LocalizedError {
+    static let line = "TabMail can't get your mail without the Gmail permission. Sign in again with the Gmail box checked."
+    var errorDescription: String? { Self.line }
+
+    /// Throws unless `tokens`, a new sign-in for an account with mail, holds the Gmail permission.
+    static func check(_ tokens: OAuthTokens) throws {
+        guard GoogleAssistantPermission.granted(tokens.scope).contains(.mail) else { throw GmailPermissionMissing() }
+    }
+}
+
 @MainActor
 final class OAuthService: NSObject {
 
@@ -139,7 +151,7 @@ final class OAuthService: NSObject {
     /// resulting consent screen is the same single dialog either way.
     func authenticateGoogle(loginHint: String? = nil) async throws -> OAuthTokens {
         try await runGoogleAuth(
-            scope: "https://www.googleapis.com/auth/gmail.modify https://www.googleapis.com/auth/gmail.send https://www.googleapis.com/auth/calendar openid email profile",
+            scope: "\(GoogleAssistantPermission.mail.rawValue) https://www.googleapis.com/auth/gmail.send https://www.googleapis.com/auth/calendar openid email profile",
             loginHint: loginHint,
             includeGrantedScopes: false,
             accessTypeOffline: true

@@ -103,6 +103,17 @@
 > `CalendarBadRequestClassificationTests` (roster, the drain's signal no longer reading token-endpoint
 > codes, and `reauthSignalCoversWhatTheTerminalArmDoesNot`).
 <!-- KNOWN-ISSUES-AMENDMENT-END -->
+<!-- KNOWN-ISSUES-AMENDMENT-BEGIN -->
+> **Current amendment (tabmail-ios #1599, #1600): two of the residuals above are FIXED.** The warning
+> clears in the actor turn that installs a new sign-in (`installOAuthCredentials`), no longer only after
+> a reconnect that succeeds. The calendar picker (`CalendarPickerModel.fetchCalendars`) offers Grant
+> Access for every refusal that asks for a new sign-in (`isSignInAgainOAuthFailure`,
+> `isCalendarOAuthReauthRequired`), so an account added only for its calendar can sign in again there.
+> The inbox banner and the Settings list still leave calendar-only accounts out. #1604 and #1611 stay as
+> described above. A Google sign-in for an account with mail that lacks the Gmail permission (the user can
+> untick it on Google's page) is refused before anything is stored (`GmailPermissionMissing`), when signing
+> in again and when adding: it would take the warning down and never get mail.
+<!-- KNOWN-ISSUES-AMENDMENT-END -->
 # IOS-QUEUE-009
 
 > Routed from `KNOWN_ISSUES.md` line 1208 during the 2026-08-09 hierarchy split. The exact pre-split source is hash-pinned in [`known-issues-pre-hierarchy-2026-08-09.txt`](../../History/KnownIssues/known-issues-pre-hierarchy-2026-08-09.txt) (`SHA-256 dfa31256dfc43d25d741408ed6e33e2e58ae9984d7cc825a2d59c6c1ae1b6535`).
