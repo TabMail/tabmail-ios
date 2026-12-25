@@ -443,7 +443,7 @@ actor SyncEngine {
 
     // MARK: - Background Maintenance
 
-    private var maintenanceTask: Task<Void, Never>?
+    var maintenanceTask: Task<Void, Never>?
 
     /// Run evict/purge/prune off the main thread. These use synchronous GRDB
     /// operations that would block the main actor if called inline.
@@ -484,7 +484,7 @@ actor SyncEngine {
     /// NON-WAL BodyAssetStore read while the process is being suspended (the exact
     /// `0xdead10cc` this prevents). The per-step `isAppActive` gate in
     /// `runBodyAssetMaintenance` is the hard guarantee; this is the matching lifecycle
-    /// cleanup. See ADR-IOS-046.
+    /// cleanup. See ADR-IOS-046. A raised storage limit calls it too (`changeStorageLimit`).
     func cancelMaintenance() {
         maintenanceTask?.cancel()
         maintenanceTask = nil

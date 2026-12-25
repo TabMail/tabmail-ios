@@ -2,6 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import Foundation
 import SwiftMail
 import Testing
 @testable import TabMail
@@ -140,22 +141,34 @@ struct OutboxServerReplyTests {
             == "Your mail server refused the connection. It said: \"Authentication failed, wrong password\".")
     }
 
-    /// One real wait of `SyncConfig.smtpSendTimeoutSeconds`: the app's limit ends the send long before the
-    /// library's own greeting timeout. A server that never answers may never do so, and only a failed row says it.
-    @Test("A server that connects and never answers costs a strike")
+    // MARK: - A server that stays silent
+
+    /// One real wait of `SyncConfig.smtpConnectTimeoutSeconds`, at the step where SwiftMail has no limit of its
+    /// own: the server accepts STARTTLS and answers no TLS bytes. It may never do so, and only a failed row says it.
+    @Test("A server that goes silent while the app connects costs a strike")
     func silentServerIsAStrike() async throws {
-        let smtp = FakeSMTPServer(greeting: nil)
+        let smtp = FakeSMTPServer(startTLSAnswer: .acceptThenSilence)
         try smtp.start()
         defer { smtp.stop() }
+        let started = Date()
         let (states, _) = try await MailTransportEncryptionTests.drainSend(smtpPort: smtp.port, drains: 1)
         #expect(states == ["\(Self.queued) 1"], "\(states)")
+        #expect(Date().timeIntervalSince(started) >= SyncConfig.smtpConnectTimeoutSeconds, "something else ended it")
     }
 
-    /// No reply: nothing changes. After the whole message went out, a lost connection sends it again, which
-    /// can deliver it twice: the Outbox rules take that over losing it.
+    @Test("A server that never answers a command of the message is a strike")
+    func silenceDuringTheMessageIsAStrike() {
+        for phase in [SMTPSendError.Phase.mailFrom, .rcptTo, .data, .content] {
+            let silent = SMTPSendError(phase: phase, acceptance: .notAccepted, reason: .timedOut, timeoutStage: .commandResponse)
+            #expect(!AccountManager.isTransientSendError(silent), "\(phase)")
+        }
+    }
+
+    /// No reply. A connection lost after the whole message went out never gets here
+    /// (`OutboxLostAnswerTests`).
     @Test("Without a reply, a lost connection waits and another failure is a strike")
     func noReplyIsJudgedAsBefore() {
-        let lost = SMTPSendError(phase: .content, acceptance: .ambiguous, reason: .connectionLost)
+        let lost = SMTPSendError(phase: .content, acceptance: .notAccepted, reason: .connectionLost)
         #expect(AccountManager.isTransientSendError(lost))
         let other = SMTPSendError(phase: .data, acceptance: .notAccepted, reason: .transport("unreadable reply"))
         #expect(!AccountManager.isTransientSendError(other))

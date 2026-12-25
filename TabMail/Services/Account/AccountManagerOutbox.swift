@@ -35,6 +35,7 @@ enum OutboxAdmissionError: LocalizedError, Equatable {
     case draftGenerationMismatch(draftId: String)
     case inFlightGenerationMismatch(draftId: String)
     case ambiguousInFlightCandidates(draftId: String)
+    case stillSending(draftId: String)
 
     var errorDescription: String? {
         switch self {
@@ -50,6 +51,8 @@ enum OutboxAdmissionError: LocalizedError, Equatable {
             "A different version of this draft is already being sent. Close and reopen it before sending."
         case .ambiguousInFlightCandidates:
             "More than one send is pending for this draft. Resolve the Outbox entries before sending again."
+        case .stillSending:
+            "TabMail is still sending this email. You can find it in the Outbox."
         }
     }
 }
@@ -57,6 +60,7 @@ enum OutboxAdmissionError: LocalizedError, Equatable {
 struct InFlightOutboxCandidate: FetchableRecord, Decodable, Equatable, Sendable {
     let id: String
     let instanceEpoch: String?
+    let status: String
     /// The durable hold already stamped on this row. Carried so a DEDUPED send
     /// reports the deadline the drain will actually honour — the pre-existing
     /// row's — instead of the one the discarded new row would have had.
@@ -217,7 +221,7 @@ extension AccountManager {
     }
 
     /// In-flight outbox row id for `draftId`, or nil. The double-send firewall
-    /// predicate: dedup ONLY against non-terminal (`.queued`/`.sending`) rows. A
+    /// predicate: dedup ONLY against non-terminal (`.queued`/`.sending`/`.lookThenSend`) rows. A
     /// `.failed` row does NOT block — re-sending an explicitly-failed draft is
     /// legitimate user intention, not a duplicate. MUST be called inside the same
     /// write transaction as the insert so two concurrent sends can't both pass it
@@ -230,10 +234,10 @@ extension AccountManager {
         try InFlightOutboxCandidate.fetchAll(
             db,
             sql: """
-                SELECT id, instanceEpoch, holdUntil
+                SELECT id, instanceEpoch, status, holdUntil
                 FROM outboxMessage
                 WHERE accountId = ? AND draftId = ?
-                  AND status IN ('queued', 'sending')
+                  AND status IN ('queued', 'sending', 'lookThenSend')
                 LIMIT 2
                 """,
             arguments: [accountId, draftId])
@@ -365,6 +369,9 @@ extension AccountManager {
                     guard existing.instanceEpoch == instanceEpoch else {
                         throw OutboxAdmissionError.inFlightGenerationMismatch(draftId: draftId)
                     }
+                    guard existing.status != OutboxStatus.lookThenSend.rawValue else {
+                        throw OutboxAdmissionError.stillSending(draftId: draftId)
+                    }
                     // The kept row's OWN hold governs — it was stamped when THAT
                     // send was persisted and may already have elapsed. Reporting
                     // this send's discarded deadline would offer an Undo the
@@ -417,7 +424,8 @@ extension AccountManager {
     /// Drain all queued outbox messages. Also retries pending Sent folder appends
     /// for messages that were sent but whose IMAP APPEND didn't complete.
     ///
-    /// Serial design: picks the oldest ready (past-hold) queued message, sends it,
+    /// Serial design: picks the oldest ready (past-hold) queued message, sends it
+    /// (a send longer than `outboxSendWaitSeconds` continues beside the round),
     /// sleeps `outboxMinSendGapSeconds` (global rate limit), then re-fetches. Per-
     /// iteration re-fetch catches messages whose hold expires during our sleep.
     /// An `attempted` set prevents transient-failure rows from being retried
@@ -430,7 +438,11 @@ extension AccountManager {
     ///
     /// All DB writes use `do/catch` (never `try?`) because silent failures on
     /// status transitions can cause double-sends via crash recovery.
-    func drainOutbox() async {
+    ///
+    /// `forLostAnswer`: the Outbox itself starts this round, after a lost answer (`outboxAskedAt`).
+    func drainOutbox(forLostAnswer: Bool = false) async {
+        // Before the guards: a round that runs already serves this call too.
+        if !forLostAnswer { outboxAskedAt = Date() }
         guard !isDrainingOutbox else {
             BackgroundSyncLogger.logDebug("[Outbox] Skipped drain — already draining")
             return
@@ -445,7 +457,10 @@ extension AccountManager {
         }
         let reachable: (String) -> Bool = { online || $0 == DemoSeed.demoAccountId }
         isDrainingOutbox = true
-        defer { isDrainingOutbox = false }
+        defer {
+            isDrainingOutbox = false
+            if outboxReconcileIsDue { Task { await reconcileOutbox() } }
+        }
 
         // Log non-queued messages for debugging (stuck/failed). Only fires when
         // there's something unusual to report.
@@ -494,7 +509,7 @@ extension AccountManager {
             // retry or edit.
 
             NotificationCenter.default.post(name: .backgroundDataDidChange, object: nil)
-            await sendSingleOutboxMessage(current, messageId: messageId)
+            await sendWithinRound(current, messageId: messageId)
             drainedCount += 1
 
             // Rate limit: sleep between sends. Global serial — all accounts
@@ -513,8 +528,7 @@ extension AccountManager {
         // ran this session, its `Task { drainOutbox() }` triggered us and we
         // fell through the loop (hold still future); we schedule the wake-up
         // here. On relaunch, reconcileOutbox calls drainOutbox (line 854);
-        // same flow. Multiple concurrent wake-ups are harmless — the
-        // isDrainingOutbox guard serializes re-entry.
+        // same flow.
         // `attempted` isn't in the filter: if a row was attempted and left
         // .queued (transient failure), we don't auto-retry this session — the
         // next natural drain trigger (foreground, sync, queueSend) handles it.
@@ -527,16 +541,24 @@ extension AccountManager {
         } catch {
             earliest = nil
         }
+        // After the read above: a wait that ends meanwhile is over for the look. Before the timer is armed: nothing may
+        // wait between that and the end of the round, or a timer that fires at once finds the Outbox still draining.
+        // Its own task, so a cancelled round starts the looks too.
+        await Task { await self.startLooksForLostAnswers() }.value
+
         if let interval = Self.wakeUpDelay(for: earliest, at: Date()) {
-            Task { [weak self] in
+            // One timer: a wait of hours outlives many rounds, and each would leave its own.
+            outboxWakeUp?.cancel()
+            let forLostAnswer = earliest?.outboxStatus == .lookThenSend
+            outboxWakeUp = Task { [weak self] in
                 try? await Task.sleep(nanoseconds: UInt64(interval * 1_000_000_000))
                 guard !Task.isCancelled else { return }
-                await self?.drainOutbox()
+                await self?.drainOutbox(forLostAnswer: forLostAnswer)
             }
         }
     }
 
-    /// The queued row a wake-up timer must be armed for: the EARLIEST row whose
+    /// The waiting row a wake-up timer must be armed for: the EARLIEST row whose
     /// `holdUntil` deadline has NOT yet elapsed.
     ///
     /// 🚨 THE FUTURE-HOLD PREDICATE IS THE WHOLE POINT (`IOS-OUTBOX-002`).
@@ -550,8 +572,9 @@ extension AccountManager {
     /// This NARROWS the timer query; it widens nothing the drain acts on. Rows
     /// with a NULL or elapsed hold are already handled by the drain loop that
     /// runs above the timer, so excluding them from the *timer* removes no
-    /// intention. Only `.queued` is considered, exactly as before — `.failed`
-    /// still requires an explicit user Retry (Outbox Reliability Rule 8).
+    /// intention. `.queued` and `.lookThenSend` (the round looks for it in Sent)
+    /// are considered; `.failed` still requires an explicit user Retry (Outbox
+    /// Reliability Rule 8).
     ///
     /// `now` is a parameter, not `Date()` inside the query, so the caller's
     /// single instant decides both this selection and its own re-check.
@@ -560,7 +583,7 @@ extension AccountManager {
         db: Database
     ) throws -> OutboxMessage? {
         try OutboxMessage
-            .filter(Column("status") == OutboxStatus.queued.rawValue)
+            .filter([OutboxStatus.queued, .lookThenSend].map(\.rawValue).contains(Column("status")))
             .filter(Column("holdUntil") > now)
             .order(Column("holdUntil").asc)
             .fetchOne(db)
@@ -572,8 +595,8 @@ extension AccountManager {
     ///
     /// 🚨 AN ALREADY-ELAPSED DEADLINE MEANS "DRAIN NOW", NEVER "DO NOTHING".
     /// The selection and this re-check read the clock at two different instants
-    /// with an `await dbPool.read` between them, and the query's predicate is
-    /// `holdUntil > now`. A row that was future when the query ran can therefore
+    /// with an `await dbPool.read` and the start of the looks in Sent between
+    /// them, and the query's predicate is `holdUntil > now`. A row that was future when the query ran can therefore
     /// be past by the time the caller re-checks — and the drain loop above has
     /// already finished. A `hold > Date()` guard that simply fell through in
     /// that case armed NO timer at all and left the row `.queued` until some
@@ -675,7 +698,25 @@ extension AccountManager {
         }
     }
 
-    /// Send a single outbox message. Called serially from drainOutbox.
+    /// Starts one claimed message's send and waits for it at most `outboxSendWaitSeconds`; a longer send continues
+    /// by itself while the round goes on. A cancelled round stops waiting and leaves the send alone.
+    private func sendWithinRound(_ message: OutboxMessage, messageId: String) async {
+        liveOutboxSends.insert(message.id)
+        let (waiting, goOn) = AsyncStream<Void>.makeStream()
+        Task {
+            await sendSingleOutboxMessage(message, messageId: messageId)
+            liveOutboxSends.remove(message.id)
+            goOn.finish()
+        }
+        let limit = Task {
+            try? await Task.sleep(for: .seconds(outboxSendWaitSeconds))
+            goOn.finish()
+        }
+        for await _ in waiting {}
+        limit.cancel()
+    }
+
+    /// Send a single outbox message. Started one after the other by drainOutbox (`sendWithinRound`).
     /// Errors are self-contained: transient failures leave the row as .queued
     /// (retry on next drain), permanent failures increment retryCount and
     /// eventually flip to .failed (user-visible, manual retry).
@@ -748,86 +789,237 @@ extension AccountManager {
                 outboxId: current.id, sentDate: Date()
             ) else { return }
 
-            // The copy the send named is read only now, after the durable stamp:
-            // a kill or suspension during that read can never resend the message.
-            let sentCopy = await readSentCopy(sentIdentity, queue: queue, outboxId: current.id)
-
-            // Optimistic Sent folder header: insert a placeholder MessageHeader so the
-            // message appears in the Sent folder immediately (before IMAP APPEND + sync).
-            // Written as the provider lists its copy when that copy was read;
-            // otherwise sync replaces it by rfc822MessageId.
-            let copyHeaderId = await insertOptimisticSentHeader(
-                outboxMessage: current, messageId: messageId, draft: draftWithId, sentCopy: sentCopy)
-
-            // The send is filed: a view holding its outbox item follows it to
-            // the Sent copy (or learns no copy was written) before the outbox
-            // row can be deleted below, so a finished send is never taken for
-            // an undone one. Awaited: the delete follows within milliseconds when the
-            // provider files the copy itself.
-            let filed = MailPointerMoves([.sent(outboxId: current.id, copyHeaderId: copyHeaderId)])
-            await MainActor.run {
-                MailPointerMoves.publish(filed)
-            }
-
-            // Attempt Sent folder append. If it fails, the message stays in the
-            // outbox with sentAt set — drainPendingSentAppends will retry later.
-            let appended = await attemptSentAppend(
-                provider: provider,
-                draft: draftWithId,
-                accountId: current.accountId,
-                messageId: messageId,
-                outboxId: current.id
-            )
-
-            if appended {
-                // Both send and append succeeded — finalize.
-                await finalizeOutboxMessage(current)
-            } else {
-                BackgroundSyncLogger.logDebug("[Outbox] Sent but append to Sent folder pending — will retry (id: \(current.id))")
-            }
-
-            BackgroundSyncLogger.logDebug("[Outbox] Sent successfully (id: \(current.id))")
+            await fileSentMessage(current, messageId: messageId, draft: draftWithId, sentIdentity: sentIdentity, queue: queue)
         } catch {
-            // Send failed — three-tier error classification:
-            // 1. Fatal (invalid recipient, message too large): immediately mark 'failed',
-            //    no retries. These will never succeed without user intervention.
-            // 2. Transient (connection, timeout, a 421 reply): keep
-            //    'queued' indefinitely without incrementing retryCount. Resolves on its own.
-            // 3. Permanent (auth, any other refusal by the server, a TLS handshake that failed):
-            //    increment retryCount, mark 'failed' after 3 attempts so user can retry or move it to Drafts.
-            let isFatal = Self.isFatalSendError(error)
-            let isTransient = !isFatal && Self.isTransientSendError(error)
-            let newRetryCount = isTransient ? current.retryCount : current.retryCount + 1
-            let shouldAutoRetry = !isFatal && (isTransient || newRetryCount < 3)
-            let newStatus = shouldAutoRetry ? OutboxStatus.queued.rawValue : OutboxStatus.failed.rawValue
-            // Always for a row that ends Failed: its text on screen does not name the error.
-            if !shouldAutoRetry || (!(error is CancellationError) && !SyncEngine.isConnectionError(error)) {
-                BackgroundSyncLogger.logError("Send failed for \(current.id): \(error.textFreeSummary)", source: "outbox:\(current.accountId)")
-            }
-            // Only a failed row shows its text (`OutboxView`); a queued one keeps the error's own.
-            let errorDesc = shouldAutoRetry ? String(describing: error) : Self.failedSendLine(error)
+            await recordFailedSend(current, error)
+        }
+    }
 
-            do {
-                try await retryWrite(dbPool, label: "Outbox") { db in
-                    try db.execute(
-                        sql: "UPDATE outboxMessage SET status = ?, errorMessage = ?, retryCount = ? WHERE id = ?",
-                        arguments: [newStatus, errorDesc, newRetryCount, current.id]
-                    )
-                }
-                NotificationCenter.default.post(name: .backgroundDataDidChange, object: nil)
-            } catch {
-                BackgroundSyncLogger.logDebug("[Outbox] CRITICAL: Could not update \(current.id) status — stays as 'sending', will be re-queued on restart")
+    /// Everything after a message is known to be out and stamped `sentAt`: its Sent row, its Sent copy, its end.
+    private func fileSentMessage(
+        _ current: OutboxMessage, messageId: String, draft: DraftMessage, sentIdentity: SentCopyIdentity?,
+        queue: ProviderWorkQueue
+    ) async {
+        // The copy the send named is read only now, after the durable stamp:
+        // a kill or suspension during that read can never resend the message.
+        let sentCopy = await readSentCopy(sentIdentity, queue: queue, outboxId: current.id)
+
+        // Optimistic Sent folder header: insert a placeholder MessageHeader so the
+        // message appears in the Sent folder immediately (before IMAP APPEND + sync).
+        // Written as the provider lists its copy when that copy was read;
+        // otherwise sync replaces it by rfc822MessageId.
+        let copyHeaderId = await insertOptimisticSentHeader(
+            outboxMessage: current, messageId: messageId, draft: draft, sentCopy: sentCopy)
+
+        // The send is filed: a view holding its outbox item follows it to
+        // the Sent copy (or learns no copy was written) before the outbox
+        // row can be deleted below, so a finished send is never taken for
+        // an undone one. Awaited: the delete follows within milliseconds when the
+        // provider files the copy itself.
+        let filed = MailPointerMoves([.sent(outboxId: current.id, copyHeaderId: copyHeaderId)])
+        await MainActor.run {
+            MailPointerMoves.publish(filed)
+        }
+
+        // Attempt Sent folder append. If it fails, the message stays in the
+        // outbox with sentAt set — drainPendingSentAppends will retry later.
+        let appended = await attemptSentAppend(
+            provider: queue.provider,
+            draft: draft,
+            accountId: current.accountId,
+            messageId: messageId,
+            outboxId: current.id
+        )
+
+        if appended {
+            // Both send and append succeeded — finalize.
+            await finalizeOutboxMessage(current)
+        } else {
+            BackgroundSyncLogger.logDebug("[Outbox] Sent but append to Sent folder pending — will retry (id: \(current.id))")
+        }
+
+        BackgroundSyncLogger.logDebug("[Outbox] Sent successfully (id: \(current.id))")
+    }
+
+    /// Writes what a send that threw leaves on its row.
+    private func recordFailedSend(_ current: OutboxMessage, _ error: any Error) async {
+        // The whole email went out and the server's answer was lost: it may be out, so it is looked for in Sent
+        // before it goes out again. The same goes for a web server's own error (`HTTPAnswerLost`).
+        if (error as? SMTPSendError)?.acceptance == .ambiguous || error is HTTPAnswerLost {
+            await recordLostAnswer(current, serverError: (error as? HTTPAnswerLost)?.cause as? HTTPError)
+            return
+        }
+        // Send failed — three-tier error classification:
+        // 1. Fatal (invalid recipient, message too large): immediately mark 'failed',
+        //    no retries. These will never succeed without user intervention.
+        // 2. Transient (connection, timeout, a 421 reply): keep
+        //    'queued' indefinitely without incrementing retryCount. Resolves on its own.
+        // 3. Permanent (auth, any other refusal by the server, a TLS handshake that failed):
+        //    increment retryCount, mark 'failed' after 3 attempts so user can retry or move it to Drafts.
+        let isFatal = Self.isFatalSendError(error)
+        let isTransient = !isFatal && Self.isTransientSendError(error)
+        var tries = OutboxTries(retryCount: current.retryCount)
+        if !isTransient { tries.refused += 1 }
+        let newRetryCount = tries.retryCount
+        let shouldAutoRetry = !isFatal && (isTransient || !tries.isUsedUp)
+        let newStatus = shouldAutoRetry ? OutboxStatus.queued.rawValue : OutboxStatus.failed.rawValue
+        // Always for a row that ends Failed: its text on screen does not name the error.
+        if !shouldAutoRetry || (!(error is CancellationError) && !SyncEngine.isConnectionError(error)) {
+            BackgroundSyncLogger.logError("Send failed for \(current.id): \(error.textFreeSummary)", source: "outbox:\(current.accountId)")
+        }
+        // Only a failed row shows its text (`OutboxView`); a queued one keeps the error's own.
+        let errorDesc = shouldAutoRetry ? String(describing: error) : Self.failedSendLine(error)
+
+        do {
+            try await retryWrite(dbPool, label: "Outbox") { db in
+                try db.execute(
+                    sql: "UPDATE outboxMessage SET status = ?, errorMessage = ?, retryCount = ? WHERE id = ?",
+                    arguments: [newStatus, errorDesc, newRetryCount, current.id]
+                )
             }
-            if isFatal {
-                BackgroundSyncLogger.logDebug("[Outbox] Send failed for \(current.id) (fatal, no retry — requires user action): \(error.textFreeSummary)")
-            } else if isTransient {
-                BackgroundSyncLogger.logDebug("[Outbox] Send failed for \(current.id) (transient, will auto-retry on next drain): \(error.textFreeSummary)")
-            } else if shouldAutoRetry {
-                BackgroundSyncLogger.logDebug("[Outbox] Send failed for \(current.id) (permanent retry \(newRetryCount)/3, will auto-retry): \(error.textFreeSummary)")
+            NotificationCenter.default.post(name: .backgroundDataDidChange, object: nil)
+        } catch {
+            BackgroundSyncLogger.logDebug("[Outbox] CRITICAL: Could not update \(current.id) status — stays as 'sending'; the next reconcile looks for it in Sent")
+        }
+        if isFatal {
+            BackgroundSyncLogger.logDebug("[Outbox] Send failed for \(current.id) (fatal, no retry — requires user action): \(error.textFreeSummary)")
+        } else if isTransient {
+            BackgroundSyncLogger.logDebug("[Outbox] Send failed for \(current.id) (transient, will auto-retry on next drain): \(error.textFreeSummary)")
+        } else if shouldAutoRetry {
+            BackgroundSyncLogger.logDebug("[Outbox] Send failed for \(current.id) (permanent retry \(tries.refused)/3, will auto-retry): \(error.textFreeSummary)")
+        } else {
+            BackgroundSyncLogger.logDebug("[Outbox] Send failed for \(current.id) after \(tries.refused) permanent failures — marked as failed: \(error.textFreeSummary)")
+        }
+    }
+
+    // MARK: - Lost answers
+
+    /// Without an answer the message never ends as Failed, and its next try waits for a growing gap. After a
+    /// `serverError` it keeps the count and the rhythm of a refusal: the next round tries it again, and the third such
+    /// error ends it as Failed (not a "try again later"), both only when it isn't in Sent.
+    private func recordLostAnswer(_ current: OutboxMessage, serverError: HTTPError?) async {
+        var tries = OutboxTries(retryCount: current.retryCount)
+        if let error = serverError {
+            if !error.asksToRetryLater { tries.refused += 1 }
+            BackgroundSyncLogger.logError("Send failed for \(current.id): \(error.textFreeSummary)", source: "outbox:\(current.accountId)")
+        } else {
+            tries.unanswered += 1
+        }
+        let counted = tries
+        // A time in the past sets no timer (`earliestFutureHoldWakeTarget`).
+        let holdUntil = Date().addingTimeInterval(serverError == nil ? counted.waitForAnotherSend : 0)
+        let failedLine = serverError.map(Self.failedSendLine)
+        do {
+            try await retryWrite(dbPool, label: "Outbox") { db in
+                try db.execute(
+                    sql: "UPDATE outboxMessage SET status = ?, errorMessage = ?, retryCount = ?, holdUntil = ? WHERE id = ?",
+                    arguments: [OutboxStatus.lookThenSend.rawValue, failedLine, counted.retryCount, holdUntil, current.id])
+            }
+        } catch {
+            BackgroundSyncLogger.logDebug("[Outbox] CRITICAL: could not record the lost answer of \(current.id): \(error) — stays 'sending'; the next reconcile looks for it in Sent")
+            return
+        }
+        BackgroundSyncLogger.logDebug("[Outbox] \(current.id) may be out (answers lost \(counted.unanswered), server errors \(counted.refused)) — looking in Sent before it goes out again")
+        NotificationCenter.default.post(name: .backgroundDataDidChange, object: nil)
+        // A send can outlast its round, so the round that looks and arms the timer may be over.
+        Task { await drainOutbox(forLostAnswer: true) }
+    }
+
+    /// Looks in Sent for every message that may already be out (`OutboxStatus.lookThenSend`). There: it is filed as
+    /// sent. Not there, and its wait was over when the look began: it goes out again, by itself, or is Failed when its
+    /// tries are used up. A look that fails changes nothing; the next round looks again.
+    ///
+    /// Only starts the looks. They run beside the rounds, so a slow one holds up no send, and one at a time per account:
+    /// on a mail server they use the connection that sync and the user's actions share.
+    private func startLooksForLostAnswers() async {
+        for accountId in Set(await messagesToLookFor().map(\.accountId)) {
+            if lostAnswerLooks[accountId] != nil {
+                lostAnswerLooks[accountId] = true
             } else {
-                BackgroundSyncLogger.logDebug("[Outbox] Send failed for \(current.id) after \(newRetryCount) permanent failures — marked as failed: \(error.textFreeSummary)")
+                lostAnswerLooks[accountId] = false
+                Task { await lookForLostAnswers(of: accountId) }
             }
         }
+    }
+
+    private func messagesToLookFor() async -> [OutboxMessage] {
+        (try? await dbPool.read { db in
+            try OutboxMessage
+                .filter(Column("status") == OutboxStatus.lookThenSend.rawValue && Column("sentAt") == nil)
+                .fetchAll(db)
+        }) ?? []
+    }
+
+    /// Every step of a look ends by itself, also on a server that stops answering: the mail library limits each
+    /// connection attempt and command, `HTTPConfig` each web request. So an account never stays in `lostAnswerLooks`.
+    private func lookForLostAnswers(of accountId: String) async {
+        repeat {
+            lostAnswerLooks[accountId] = false
+            var looked: Set<String> = []
+            // Read again before each look: the one before it can have taken long.
+            while let message = await messagesToLookFor().first(where: { $0.accountId == accountId && !looked.contains($0.id) }) {
+                looked.insert(message.id)
+                if await lookForLostAnswer(message) { Task { await drainOutbox(forLostAnswer: true) } }
+            }
+        } while lostAnswerLooks[accountId] == true
+        lostAnswerLooks[accountId] = nil
+    }
+
+    /// True when the message isn't in Sent and is queued to go out again.
+    private func lookForLostAnswer(_ message: OutboxMessage) async -> Bool {
+        guard let queue = workQueues[message.accountId] else { return false }
+        // Only a server error leaves a text: every write that sets `lookThenSend` sets or clears it (`recordLostAnswer`,
+        // `performOutboxReconciliation`). `holdUntil` is then the end of the try. The server gets the same time to file
+        // its copy as after a lost answer, and the next try needs a round asked for since. Without that, several such
+        // messages keep starting each other's next round, and use up their tries within a minute.
+        let holdUntil = message.holdUntil ?? .distantPast
+        let waitIsOver = message.errorMessage == nil
+            ? holdUntil <= Date()
+            : holdUntil.addingTimeInterval(SyncConfig.outboxFirstLookGapSeconds) <= Date() && holdUntil <= outboxAskedAt
+        do {
+            if let messageId = message.sentMessageId,
+               case .found(let sentIdentity) = try await lookInSent(message, messageId: messageId, queue: queue) {
+                // Before the write: a round files the copy of every stamped message no live send owns.
+                liveOutboxSends.insert(message.id)
+                defer { liveOutboxSends.remove(message.id) }
+                guard try await leaveLookThenSend(message.id, to: .sending, sentAt: Date()) else { return false }
+                // Without its attachments the next round files it (`drainPendingSentAppends`).
+                guard var draft = try? message.toDraftMessage() else { return false }
+                draft.messageId = messageId
+                await fileSentMessage(message, messageId: messageId, draft: draft, sentIdentity: sentIdentity, queue: queue)
+                return false
+            }
+            guard waitIsOver else { return false }
+            let isUsedUp = OutboxTries(retryCount: message.retryCount).isUsedUp
+            return try await leaveLookThenSend(message.id, to: isUsedUp ? .failed : .queued, sentAt: nil) && !isUsedUp
+        } catch {
+            BackgroundSyncLogger.logDebug("[Outbox] Look in Sent for \(message.id) failed: \(error.textFreeSummary) — the next round looks again")
+            return false
+        }
+    }
+
+    private func lookInSent(
+        _ message: OutboxMessage, messageId: String, queue: ProviderWorkQueue
+    ) async throws -> SentCopyLook {
+        let accountId = message.accountId
+        guard let sentPath = try await sentFolderPath(accountId: accountId) else { return .missing }
+        let queuedAt = message.createdAt
+        return try await queue.execute(priority: .userAction) {
+            try await queue.provider.lookInSent(
+                messageId: messageId, sentFolderPath: sentPath, queuedAt: queuedAt)
+        }
+    }
+
+    /// Only while the row still waits: the person can have moved it to Drafts during the look.
+    private func leaveLookThenSend(_ id: String, to status: OutboxStatus, sentAt: Date?) async throws -> Bool {
+        let left = try await retryWrite(dbPool, label: "Outbox") { db in
+            try db.execute(
+                sql: "UPDATE outboxMessage SET status = ?, sentAt = ? WHERE id = ? AND status = ? AND sentAt IS NULL",
+                arguments: [status.rawValue, sentAt, id, OutboxStatus.lookThenSend.rawValue])
+            return db.changesCount == 1
+        }
+        if left { NotificationCenter.default.post(name: .backgroundDataDidChange, object: nil) }
+        return left
     }
 
     /// Return one exact, definitely-unsent claim to the ordinary drain after
@@ -938,6 +1130,8 @@ extension AccountManager {
         // this ever misclassifies, and it still ends with the actionable message
         // visible on the Outbox row rather than an infinite silent queue.
         if error is IMAPTransportSecurityError { return false }
+        // iOS froze the app during the send (`IMAPProvider.send`): the server refused nothing.
+        if error is CancellationError || (error as? SMTPSendError)?.reason == .cancelled { return true }
         // SMTPError cases
         if let smtpError = error as? SMTPError {
             switch smtpError {
@@ -1009,7 +1203,7 @@ extension AccountManager {
     /// staying queued for good. (A server below the TLS 1.2 floor never reaches
     /// here: `IMAPProvider.mapTransportSecurityFailure` names it first.)
     ///
-    /// Every other TLS failure stays transient: the STARTTLS and EHLO timeouts, and a socket error
+    /// Every other TLS failure stays transient: a socket error
     /// during the upgrade (a reset, a read that timed out, a network that went
     /// down). SwiftMail reports each of those with one of its own `SMTPError`s
     /// after the prefix, and every `SMTPError` renders starting with "SMTP ".
@@ -1284,6 +1478,16 @@ extension AccountManager {
 
     // MARK: - Sent Folder Append
 
+    private func sentFolderPath(accountId: String) async throws -> String? {
+        try await dbPool.read { db in
+            try Folder
+                .filter(Column("accountId") == accountId)
+                .filter(Column("role") == FolderRole.sent.rawValue)
+                .fetchOne(db)?
+                .path
+        }
+    }
+
     /// Attempt to append a sent message to the Sent folder. Returns true if successful.
     private func attemptSentAppend(
         provider: any EmailProvider,
@@ -1295,13 +1499,7 @@ extension AccountManager {
         // Look up Sent folder path for this account
         let sentPath: String?
         do {
-            sentPath = try await dbPool.read { db in
-                try Folder
-                    .filter(Column("accountId") == accountId)
-                    .filter(Column("role") == FolderRole.sent.rawValue)
-                    .fetchOne(db)?
-                    .path
-            }
+            sentPath = try await sentFolderPath(accountId: accountId)
         } catch {
             BackgroundSyncLogger.logDebug("[Outbox] WARNING: Could not look up Sent folder for \(accountId): \(error)")
             return false
@@ -1347,6 +1545,8 @@ extension AccountManager {
     /// Drain pending Sent folder appends — messages that were sent via SMTP but whose
     /// IMAP APPEND to the Sent folder didn't complete (crash, connection drop, etc.).
     private func drainPendingSentAppends(reachable: (String) -> Bool) async {
+        // Taken before the read: a send started by an earlier round files its own copy.
+        let live = liveOutboxSends
         let pendingMessages: [OutboxMessage]
         do {
             pendingMessages = try await dbPool.read { db in
@@ -1363,7 +1563,9 @@ extension AccountManager {
         guard !pendingMessages.isEmpty else { return }
         BackgroundSyncLogger.logDebug("[Outbox] Retrying \(pendingMessages.count) pending Sent folder appends")
 
-        for msg in pendingMessages where reachable(msg.accountId) {
+        // Asked again after the read: a look in Sent can have stamped a message meanwhile, and files it itself.
+        for msg in pendingMessages
+        where reachable(msg.accountId) && !live.contains(msg.id) && !liveOutboxSends.contains(msg.id) {
             guard let queue = workQueues[msg.accountId] else {
                 BackgroundSyncLogger.logDebug("[Outbox] No provider for \(msg.accountId) — skipping sent append")
                 continue
@@ -1951,8 +2153,7 @@ extension AccountManager {
     /// - Messages with `sentAt != nil` AND `appendedToSent == false` were sent but the
     ///   Sent folder append didn't complete — keep them for drainPendingSentAppends.
     /// - Messages with `sentAt == nil` and status `sending` were mid-send when the app
-    ///   crashed — reset to `queued` for retry (accepts the small double-send risk for
-    ///   the case where send succeeded but sentAt write didn't).
+    ///   crashed — become `lookThenSend`: looked for in Sent, and sent again only when not there.
     /// - Cleans up orphaned attachment directories that have no matching DB row.
     ///
     /// 🚨 THE DRAIN LATCH IS ACQUIRED HERE, IN THE SAME SYNCHRONOUS RUN AS THE
@@ -1967,13 +2168,13 @@ extension AccountManager {
     /// just claimed and put on the SMTP wire (which must NOT be). `sentAt` does
     /// not separate them — it is stamped only AFTER `provider.send()` returns,
     /// so an in-flight send carries `sentAt == nil` exactly like residue.
-    /// `isDrainingOutbox` is the only thing that separates them: `drainOutbox`
-    /// sets it synchronously, holds it for the whole drain and `await`s
-    /// `sendSingleOutboxMessage` inside that hold (its loop is that function's
-    /// only production caller — the sole other reference is a `#if DEBUG`
-    /// seam), and the NSE never sends.
+    /// Two things together separate them. `isDrainingOutbox`: `drainOutbox` sets
+    /// it synchronously and holds it for the whole round, so no message is
+    /// claimed while this function holds it. `liveOutboxSends`: a send can
+    /// outlast its round (`sendWithinRound`), and its message is in this set
+    /// until it has written its result. The NSE never sends.
     ///
-    /// So the latch is what AUTHORISES the reset, and an authorising latch has
+    /// So the latch and the set are what AUTHORISE the reset, and an authorising latch has
     /// to be observed no later than the write it authorises. Observing it and
     /// then suspending is not enough: `reconcileOutbox`'s first statement is an
     /// `await dbPool.read`, `AccountManager` is an actor, and
@@ -1997,21 +2198,19 @@ extension AccountManager {
     ///
     /// WHAT THE HOLD COSTS, stated as a fail-closed edge rather than hidden: a
     /// drain trigger that fires while reconciliation is running is skipped, and
-    /// a reconciliation that finds a drain in flight returns without
-    /// reconciling. Neither drops an intention. The skipped drain is subsumed by
+    /// a reconciliation that finds a drain in flight runs when that drain ends
+    /// (`outboxReconcileIsDue`). Neither drops an intention. The skipped drain is subsumed by
     /// this function's own trailing `drainOutbox()`, which runs after the latch
-    /// is released and re-reads the table. The skipped reconciliation is
-    /// re-driven by the next reconciliation trigger — the next foreground return
-    /// or launch — which is exactly the recoverability `IOS-OUTBOX-001`
-    /// established; the orphan-attachment sweep it also skips is pure byte
-    /// reclamation and is idempotent on the next pass.
+    /// is released and re-reads the table.
     func reconcileOutbox() async {
         guard !isDrainingOutbox else {
             if DebugModeManager.isLoggingEnabled() {
-                BackgroundSyncLogger.logDebug("[Outbox] Skipped reconcile — a drain owns the outbox; a send may be on the wire")
+                BackgroundSyncLogger.logDebug("[Outbox] Reconcile waits: a drain owns the outbox; a send may be on the wire")
             }
+            outboxReconcileIsDue = true
             return
         }
+        outboxReconcileIsDue = false
         do {
             isDrainingOutbox = true
             defer { isDrainingOutbox = false }
@@ -2027,6 +2226,8 @@ extension AccountManager {
     /// `isDrainingOutbox` across all of it and release it before the trailing
     /// drain; the classification and its writes are otherwise unchanged.
     private func performOutboxReconciliation() async {
+        // Taken before the read: a live send that ends during it has written its own result.
+        let live = liveOutboxSends
         let stale: [OutboxMessage]
         do {
             stale = try await dbPool.read { db in
@@ -2038,14 +2239,16 @@ extension AccountManager {
             return
         }
 
-        for message in stale {
+        for message in stale where !live.contains(message.id) {
             if message.sentAt != nil, message.appendedToSent {
                 await finalizeOutboxMessage(message)
             } else if message.sentAt == nil {
                 // 🚨 NEVER `try?` ON AN OUTBOX STATE TRANSITION (Outbox rule 2).
                 //
-                // This is the crash-recovery transition that makes a row the drain
-                // can see again — `drainOutbox` selects `.queued` only. Swallowing
+                // This is the crash-recovery transition that makes a row the round
+                // can see again. Nobody knows whether the email went out before the app
+                // ended, so it is looked for in Sent first; not counted as a lost answer,
+                // so a big upload broken off twice doesn't wait half an hour. Swallowing
                 // the failure left the row at `.sending` and the `drainOutbox()`
                 // call at the bottom of this function then skipped it, so a message
                 // the user believes is sending sat untouched for the rest of the
@@ -2057,8 +2260,11 @@ extension AccountManager {
                 do {
                     try await retryWrite(dbPool, label: "Outbox") { db in
                         try db.execute(
-                            sql: "UPDATE outboxMessage SET status = ? WHERE id = ?",
-                            arguments: [OutboxStatus.queued.rawValue, message.id])
+                            sql: "UPDATE outboxMessage SET status = ?, errorMessage = NULL, holdUntil = ? WHERE id = ?",
+                            arguments: [
+                                OutboxStatus.lookThenSend.rawValue,
+                                Date().addingTimeInterval(SyncConfig.outboxFirstLookGapSeconds), message.id,
+                            ])
                     }
                 } catch {
                     BackgroundSyncLogger.logDebug("[Outbox] CRITICAL: crash-recovery requeue failed for \(message.id): \(error) — row remains .sending and will NOT drain until the next reconcile")
@@ -2441,7 +2647,7 @@ extension AccountManager {
             // Rolled back: the row, its attachments and the original's marks are
             // as they were, at the status this write read.
             BackgroundSyncLogger.logDebug("[Outbox] not moved to Drafts, still in the Outbox: \(notReturned)")
-            return .refusedNotReturned(willSend: notReturned.status == .queued)
+            return .refusedNotReturned(willSend: notReturned.status == .queued || notReturned.status == .lookThenSend)
         } catch {
             // The write failed before or at its commit, so the row's state was not
             // confirmed: rolled back, nothing changed.

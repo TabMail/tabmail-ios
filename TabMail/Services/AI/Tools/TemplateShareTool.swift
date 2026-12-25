@@ -10,6 +10,16 @@ struct TemplateShareTool: AgentTool, Sendable {
     let name = "template_share"
     private let ctx: ToolContext
 
+    /// The sign-in and the marketplace request; a test puts its own here.
+    var token: @Sendable () async -> String? = {
+        guard case .success(let token) = await TabMailTokenCoordinator.shared.validToken() else { return nil }
+        return token
+    }
+    var send: @Sendable (URLRequest) async throws -> (Data, URLResponse) = { try await sharedEphemeralSession.data(for: $0) }
+
+    /// What the card says when no answer tells whether the template was stored.
+    static let notKnown = "TabMail couldn't confirm that the template was shared. My Shared Templates in Settings shows whether it was."
+
     init(context: ToolContext? = nil) {
         self.ctx = context ?? ToolContext()
     }
@@ -46,7 +56,7 @@ struct TemplateShareTool: AgentTool, Sendable {
         changes.append("By sharing, you agree to our Community Guidelines. Templates must be professional, respectful, and your own work. We reserve the right to reject or remove any template at any time.")
 
         // Show confirmation card
-        let (confirmed, _) = await AgentToolRouter.ActionConfirmation.awaitConfirmation(
+        let (confirmed, card) = await AgentToolRouter.ActionConfirmation.awaitConfirmation(
             action: .templateShare,
             templates: [.init(
                 templateId: templateId,
@@ -68,13 +78,13 @@ struct TemplateShareTool: AgentTool, Sendable {
         // POST to template worker /upload
         let baseURL = BackendConfig.templatesBaseURL
         guard let url = URL(string: "\(baseURL.absoluteString)/upload") else {
+            await MainActor.run { card.failureReason = "The template was not shared." }
             return ToolJSON.string(from: ["error": "Template marketplace is not configured."])
         }
 
-        let token: String
-        switch await TabMailTokenCoordinator.shared.validToken() {
-        case .success(let t): token = t
-        default: return ToolJSON.string(from: ["error": "Authentication not available. Please sign in first."])
+        guard let token = await self.token() else {
+            await MainActor.run { card.failureReason = "The template was not shared." }
+            return ToolJSON.string(from: ["error": "Authentication not available. Please sign in first."])
         }
 
         var body: [String: Any] = [
@@ -94,24 +104,32 @@ struct TemplateShareTool: AgentTool, Sendable {
         request.httpBody = try? JSONSerialization.data(withJSONObject: body)
 
         let data: Data
-        let response: URLResponse
+        let status: Int?
         do {
-            (data, response) = try await sharedEphemeralSession.data(for: request)
-        } catch {
+            let (body, response) = try await send(request)
+            data = body
+            status = (response as? HTTPURLResponse)?.statusCode
+        } catch let error as URLError where error.madeNoConnection {
+            await MainActor.run { card.failureReason = "The template was not shared: TabMail couldn't connect." }
             return ToolJSON.string(from: ["error": "Failed to connect to template marketplace."])
+        } catch {
+            data = Data()
+            status = nil
         }
 
-        guard let httpResponse = response as? HTTPURLResponse else {
-            return ToolJSON.string(from: ["error": "Invalid marketplace response."])
+        // Refused: nothing was stored.
+        if let status, (400..<500).contains(status) {
+            let answer = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+            let sentence = answer?["message"] as? String
+            let reason = sentence.map { "The template was not shared: \($0)" } ?? "The template was not shared."
+            await MainActor.run { card.failureReason = reason }
+            return ToolJSON.string(from: ["error": sentence ?? answer?["error"] as? String ?? "Marketplace returned \(status)"])
         }
-
-        if httpResponse.statusCode != 200 && httpResponse.statusCode != 201 {
-            var errorMsg = "Marketplace returned \(httpResponse.statusCode)"
-            if let errData = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
-                if let msg = errData["message"] as? String { errorMsg = msg }
-                else if let err = errData["error"] as? String { errorMsg = err }
-            }
-            return ToolJSON.string(from: ["error": errorMsg])
+        // No answer, or a server error: the template may have been stored before it. The request isn't repeated: the
+        // marketplace gives a template that came from another author a new id each time, so a repeat could add a second one.
+        guard status == 200 || status == 201 else {
+            await MainActor.run { card.outcome = Self.notKnown }
+            return ToolJSON.string(from: ["error": Self.notKnown + " Tell the user this; do not share it again by yourself."])
         }
 
         let responseData = (try? JSONSerialization.jsonObject(with: data) as? [String: Any]) ?? [:]

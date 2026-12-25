@@ -571,6 +571,10 @@ protocol EmailProvider: Sendable {
     /// - Returns: `true` if the message was appended (or confirmed already present).
     func appendToSentFolder(draft: DraftMessage, sentFolderPath: String?, messageId: String) async throws -> Bool
 
+    /// Looks for the message a send gave exactly this Message-ID: a send whose answer was lost went out if its
+    /// server filed a copy. `queuedAt` is when it entered the Outbox.
+    func lookInSent(messageId: String, sentFolderPath: String, queuedAt: Date) async throws -> SentCopyLook
+
     /// Save a draft using only typed provider-native prior authority.
     func saveDraft(
         _ draft: DraftMessage,
@@ -870,6 +874,9 @@ extension EmailProvider {
 
     /// No server total by default: progress counts stored rows.
     func progressTotal(crawling: Bool) async -> ProgressTotal { .none }
+
+    /// No look by default: the message counts as missing.
+    func lookInSent(messageId: String, sentFolderPath: String, queuedAt: Date) async throws -> SentCopyLook { .missing }
 
     /// The folder list, with no progress total of its own by default.
     func fetchFullSyncFolders() async throws -> [FolderInfo] { try await fetchFolders() }
@@ -1321,6 +1328,12 @@ struct ProviderListingUnconfirmed: Error, CustomStringConvertible, CustomDebugSt
 struct SentCopyIdentity: Sendable, Equatable {
     let providerMessageId: String
     let threadId: String?
+}
+
+/// What a look for a sent message found (`EmailProvider.lookInSent`); the identity as a send's answer gives it.
+enum SentCopyLook: Sendable, Equatable {
+    case missing
+    case found(SentCopyIdentity?)
 }
 
 /// The Sent copy a send named, as the provider's own header listing reads it:

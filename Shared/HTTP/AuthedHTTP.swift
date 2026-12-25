@@ -28,6 +28,14 @@ struct AuthedHTTP: Sendable {
     /// `AuthedHTTP` and `performHTTPRequest` alike, including those of providers
     /// built by code the test does not construct. Nil in production.
     @TaskLocal static var sessionOverride: URLSession?
+    #if DEBUG
+    /// What `HTTPAnswerLost` takes as "the whole request went out" in this scope: a `URLProtocol` stub's metrics
+    /// count no bytes.
+    @TaskLocal static var requestWentOutForTesting: Bool?
+    #endif
+    /// True around a provider's send: the requests in it that carry the email or its files get the limits of a send
+    /// (`sessionForRequest`).
+    @TaskLocal static var sendsEmail = false
     let auth: any AuthSource
     let retry: HTTPRetryPolicy
     let logLabel: String?
@@ -61,8 +69,12 @@ struct AuthedHTTP: Sendable {
         try await request(url: url, method: "GET", body: nil, extraHeaders: extraHeaders)
     }
 
-    func post(_ url: String, body: Data, extraHeaders: [String: String] = [:]) async throws -> Data {
-        try await request(url: url, method: "POST", body: body, extraHeaders: extraHeaders)
+    /// With `reportsLostAnswer`, a request the server may have carried out without saying so throws `HTTPAnswerLost`.
+    func post(
+        _ url: String, body: Data, extraHeaders: [String: String] = [:], reportsLostAnswer: Bool = false
+    ) async throws -> Data {
+        try await request(
+            url: url, method: "POST", body: body, extraHeaders: extraHeaders, reportsLostAnswer: reportsLostAnswer)
     }
 
     func patch(_ url: String, body: Data, extraHeaders: [String: String] = [:]) async throws -> Data {
@@ -170,7 +182,9 @@ struct AuthedHTTP: Sendable {
 
     // MARK: - Internal
 
-    private func request(url: String, method: String, body: Data?, extraHeaders: [String: String]) async throws -> Data {
+    private func request(
+        url: String, method: String, body: Data?, extraHeaders: [String: String], reportsLostAnswer: Bool = false
+    ) async throws -> Data {
         var token = try await currentOrRefresh()
         var result = try await performHTTPRequestWithRetry(
             url: url, method: method, body: body, token: token,
@@ -179,14 +193,16 @@ struct AuthedHTTP: Sendable {
             maxAttempts: retry.maxAttempts, initialDelay: retry.initialDelay,
             session: session,
             logLabel: logLabel,
-            gate: gate
+            gate: gate,
+            reportsLostAnswer: reportsLostAnswer
         )
 
         if result.statusCode == 401 {
             token = try await auth.refresh(rejecting: token)
             result = try await performHTTPRequest(
                 url: url, method: method, body: body, token: token,
-                extraHeaders: extraHeaders, session: session, logLabel: logLabel, gate: gate
+                extraHeaders: extraHeaders, session: session, logLabel: logLabel, gate: gate,
+                reportsLostAnswer: reportsLostAnswer
             )
         }
 
@@ -194,7 +210,14 @@ struct AuthedHTTP: Sendable {
             return data
         }
         onFailure?(method, result.statusCode, result.errorBody)
-        throw HTTPError.networkError(statusCode: result.statusCode)
+        let refusal = HTTPError.networkError(statusCode: result.statusCode)
+        // A server error can come after the work was done. Google says of 500, 502, 503 and 504 alike that the error
+        // "arises while processing the request" (Gmail API, "Resolve errors"). Microsoft says the same of 500, but
+        // of 503 that the request can be repeated (Graph, "Error responses"): `HTTPRetryPolicy.graph` repeats it.
+        if reportsLostAnswer, 500..<600 ~= result.statusCode, !retry.retryableStatusCodes.contains(result.statusCode) {
+            throw HTTPAnswerLost(cause: refusal)
+        }
+        throw refusal
     }
 
     private func currentOrRefresh() async throws -> String {

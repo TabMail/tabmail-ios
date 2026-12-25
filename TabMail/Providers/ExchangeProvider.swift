@@ -1116,8 +1116,8 @@ actor ExchangeProvider: EmailProvider {
     /// lost create answer or an app kill can leave one (`IOS-DRAFT-026`). If the send
     /// was accepted (Graph submits it asynchronously) and only its answer was lost,
     /// the delete finds nothing (a moved item gets a new id) or moves the leftover to
-    /// Deleted Items, and the retry may send it again, as a lost `sendMail` answer
-    /// would (a duplicate, never a drop). Nothing is deleted after an accepted send.
+    /// Deleted Items; `lookInSent` then tells whether the message went out (#2169).
+    /// Nothing is deleted after an accepted send.
     /// Both routes ask Graph to give the message the draft's Message-ID, which the
     /// optimistic Sent row is keyed by (`buildGraphSendPayload(draft:sending:)`).
     /// Neither answer names the Sent Items copy (`sendMail` and `send` answer
@@ -1125,22 +1125,64 @@ actor ExchangeProvider: EmailProvider {
     /// returns `nil` and the copy is matched by that Message-ID.
     @discardableResult
     func send(draft: DraftMessage) async throws -> SentCopyIdentity? {
+        try await AuthedHTTP.$sendsEmail.withValue(true) { try await sendRequests(draft) }
+        return nil
+    }
+
+    private func sendRequests(_ draft: DraftMessage) async throws {
         guard !draft.attachments.isEmpty else {
             let message = buildGraphSendPayload(draft: draft, sending: true)
             let jsonData = try JSONSerialization.data(withJSONObject: ["message": message])
-            let _ = try await request(path: "/sendMail", method: "POST", body: jsonData)
-            return nil
+            let _ = try await request(path: "/sendMail", method: "POST", body: jsonData, reportsLostAnswer: true)
+            return
         }
         let graphId = try await createDraftWithAttachments(draft, sending: true)
         do {
             let encodedId = try Self.encodedGraphPathSegment(graphId, context: "Graph draft message id")
-            _ = try await request(path: "/messages/\(encodedId)/send", method: "POST")
+            _ = try await request(path: "/messages/\(encodedId)/send", method: "POST", reportsLostAnswer: true)
         } catch {
             try? await deleteDraft(identity: .outlook(graphId: graphId))
             throw error
         }
-        return nil
     }
+
+    /// Searches the whole mailbox: Graph answers a send once the message is saved, and moves it to Sent Items
+    /// later. A copy that is still a draft was not sent (a failed `send` moves it to Deleted Items). Reads page after
+    /// page, also past an empty one: "missing" sends the email again. A list without an end throws, which sends nothing.
+    func lookInSent(messageId: String, sentFolderPath: String, queuedAt: Date) async throws -> SentCopyLook {
+        guard let wanted = IMAPProvider.threadingMessageIDs([messageId]).first else { return .missing }
+        var components = URLComponents()
+        components.queryItems = [
+            URLQueryItem(name: "$filter", value: "internetMessageId eq '\(wanted.replacingOccurrences(of: "'", with: "''"))'"),
+            URLQueryItem(name: "$select", value: "isDraft"),
+            URLQueryItem(name: "$top", value: String(GraphAPI.sentLookPageSize)),
+        ]
+        // `URLComponents` leaves "+" as it is, which a server reads as a space.
+        let query = (components.percentEncodedQuery ?? "").replacingOccurrences(of: "+", with: "%2B")
+        var page = try JSONDecoder().decode(GraphSentLook.self, from: await request(path: "/messages?\(query)"))
+        var pages = 1
+        while !page.value.contains(where: { !$0.isDraft }) {
+            guard let link = page.odataNextLink else { return .missing }
+            guard pages < GraphAPI.maxSentLookPages else { throw GraphSentLookIncomplete() }
+            page = try JSONDecoder().decode(GraphSentLook.self, from: await requestAbsolute(url: link))
+            pages += 1
+        }
+        return .found(nil)
+    }
+
+    private struct GraphSentLook: Decodable {
+        struct Copy: Decodable { let isDraft: Bool }
+        let value: [Copy]
+        let odataNextLink: String?
+
+        enum CodingKeys: String, CodingKey {
+            case value
+            case odataNextLink = "@odata.nextLink"
+        }
+    }
+
+    /// The copies of a sent email did not end within `GraphAPI.maxSentLookPages` pages.
+    struct GraphSentLookIncomplete: Error {}
 
     /// Exchange/Graph API auto-saves sent messages to Sent Items — no explicit append needed.
     func appendToSentFolder(draft: DraftMessage, sentFolderPath: String?, messageId: String) async throws -> Bool {
@@ -1341,7 +1383,7 @@ actor ExchangeProvider: EmailProvider {
             attachment, itemPath: "/messages/\(encodedMessageId)",
             post: { path, body in try await self.request(path: path, method: "POST", body: body) },
             rangeRefused: Self.uploadRangeRefusal,
-            session: testSession ?? sharedEphemeralSession, gate: mailboxGate)
+            session: testSession, gate: mailboxGate)
     }
 
     /// Add one file to the Graph item at `itemPath` (a message, `/messages/{id}`, or an event,
@@ -1351,7 +1393,7 @@ actor ExchangeProvider: EmailProvider {
     /// event takes the same two routes: `attachment: createUploadSession` documents "The item
     /// can be a message or event", and `event: post attachments` the single POST). `post`
     /// sends an authenticated POST under the base URL with the caller's own error mapping;
-    /// the range PUTs go through `session` and the mailbox's `gate`. Any failure throws;
+    /// the range PUTs go through `session` (nil: `sessionForRequest`) and the mailbox's `gate`. Any failure throws;
     /// nothing is deleted on this path. One place for the per-file size rule: an Outlook
     /// draft save, an Outlook send and an Outlook split's new part (#563) all add files here.
     ///
@@ -1369,7 +1411,7 @@ actor ExchangeProvider: EmailProvider {
         inline: GraphInlinePlacement? = nil,
         post: @Sendable (_ path: String, _ body: Data) async throws -> Data,
         rangeRefused: @Sendable (_ status: Int, _ body: Data) -> Error,
-        session: URLSession,
+        session: URLSession?,
         gate: HTTPConcurrencyGate
     ) async throws {
         let total = attachment.data.count
@@ -1397,10 +1439,12 @@ actor ExchangeProvider: EmailProvider {
             put.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
             put.setValue("bytes \(offset)-\(end - 1)/\(total)", forHTTPHeaderField: "Content-Range")
             put.httpBody = attachment.data.subdata(in: offset..<end)
+            let session = sessionForRequest(&put, given: session)
+            let request = put
             let answer: Data
             let response: URLResponse
             do {
-                (answer, response) = try await gate.withSlot { try await session.data(for: put) }
+                (answer, response) = try await gate.withSlot { try await session.data(for: request) }
             } catch let error as URLError {
                 // The session URL carries a pre-authenticated token, and a URLError
                 // carries its failing URL into every log line that prints the error
@@ -1779,13 +1823,16 @@ actor ExchangeProvider: EmailProvider {
     /// server-, network- or user-driven — and it must not be copied into any other
     /// switch on that reasoning alone.
     func request(
-        path: String, method: String = "GET", body: Data? = nil, extraHeaders: [String: String] = [:]
+        path: String, method: String = "GET", body: Data? = nil, extraHeaders: [String: String] = [:],
+        reportsLostAnswer: Bool = false
     ) async throws -> Data {
         let url = baseURL + path
         do {
             switch method {
             case "GET": return try await authedHTTP.get(url, extraHeaders: extraHeaders)
-            case "POST": return try await authedHTTP.post(url, body: body ?? Data(), extraHeaders: extraHeaders)
+            case "POST":
+                return try await authedHTTP.post(
+                    url, body: body ?? Data(), extraHeaders: extraHeaders, reportsLostAnswer: reportsLostAnswer)
             case "PATCH": return try await authedHTTP.patch(url, body: body ?? Data(), extraHeaders: extraHeaders)
             case "DELETE": return try await authedHTTP.delete(url, extraHeaders: extraHeaders)
             default: fatalError("ExchangeProvider.request: unsupported HTTP method \(method)")

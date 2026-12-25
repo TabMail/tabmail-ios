@@ -721,6 +721,81 @@ struct CoordinatedToolActionTests {
         #expect(!output.contains("failed_ids"), "got: \(output)")
     }
 
+    /// One request with emails of an ordinary account and of one whose mail service has a server for assistants.
+    @Test("In a mixed request each card ends with its own words, the first before the second comes up, and both kinds are counted together",
+          arguments: [AssistantMailAction.archive, .trash], [false, true])
+    @MainActor
+    func mixedRequestAccepted(action: AssistantMailAction, ordinaryIsGone: Bool) async throws {
+        let (pool, inbox, archive, trash, dir, previous) = try makeTestDB()
+        defer { restoreTestDB(pool: pool, previous: previous, dir: dir); clearOverlay() }
+        clearOverlay()
+        try await pool.writeWithoutTransaction { db in
+            var account = Account(emailAddress: "ann@example.com", displayName: "Ann", provider: .gmail)
+            account.id = "acc-own-server"
+            try account.insert(db)
+        }
+        let ownInbox = Folder(name: "INBOX", path: "INBOX", role: .inbox, accountId: "acc-own-server")
+        let ordinary = makeDurableHeader(folder: inbox, messageId: "m-ordinary")
+        let own = makeDurableHeader(folder: ownInbox, messageId: "m-own")
+        try await pool.writeWithoutTransaction { db in
+            try ownInbox.insert(db)
+            try ordinary.insert(db)
+            try own.insert(db)
+        }
+        let translator = MockChatIdTranslator()
+        await translator.seed(21, realId: own.id)
+        await translator.seed(22, realId: ordinary.id)
+        let server = AssistantMailChangeTests.Server(), chat = AssistantMailChangeTests.Chat()
+        let verb = action == .archive ? "archived" : "deleted"
+        let done = "\(verb.capitalized) this email"
+        let ordinaryWords = ordinaryIsGone
+            ? ["Not \(verb)", "The email was not moved."] : [done, "\(verb.capitalized) 1 email."]
+        func words(_ card: AgentToolRouter.ActionConfirmation) -> [String] {
+            let shown = ActionConfirmationCard(confirmation: card)
+            return [shown.headerText, shown.resultText]
+        }
+        var firstCardAtTheSecond: [String]?
+        chat.onCard = { [unowned chat] card, _ in
+            if card.question != nil {
+                firstCardAtTheSecond = chat.cards.first.map(words)
+            } else if ordinaryIsGone {
+                // The email leaves while its card is up.
+                _ = try? pool.write { db in try MessageHeader.deleteOne(db, key: ordinary.id) }
+            }
+            AssistantMailChangeTests.Chat.allow(card)
+        }
+        let context = ToolContext(db: pool, translator: translator, assistantMail: AssistantMailSupport(
+            mail: { $0.id == "acc-own-server" ? server : nil }, askToSignIn: { _, _ in false }, isActive: { true },
+            sync: { _ in }, undo: { _ in .failed }, readingPause: .zero))
+        let arguments: [String: JSONValue] = ["unique_ids": .array([.int(21), .int(22)])]
+        let invocation = ToolInvocation(uiSink: chat, sessionKey: "mixed-request")
+        let output = action == .archive
+            ? try await EmailArchiveTool(context: context).execute(arguments: arguments, invocation: invocation)
+            : try await EmailDeleteTool(context: context).execute(arguments: arguments, invocation: invocation)
+        await drainWriteQueue()
+
+        #expect(chat.cards.map { $0.question != nil } == [false, true], "the ordinary emails' card comes first")
+        #expect(chat.cards.map { $0.emails.map(\.numericId) } == [[22], [21]])
+        #expect(firstCardAtTheSecond == ordinaryWords, "the first card's words when the second came up")
+        #expect(chat.cards.first.map(words) == ordinaryWords)
+        #expect(chat.cards.last.map { words($0)[0] } == done)
+        #expect(server.answered == ["m-own"])
+        let (rows, operations) = try await pool.read { db in
+            (try MessageHeader.fetchAll(db), try PendingOperation.fetchAll(db))
+        }
+        let place = ordinaryIsGone ? nil : (action == .archive ? archive : trash).path
+        #expect(rows.first { $0.messageId == "m-ordinary" }?.folderPath == place)
+        #expect(rows.first { $0.messageId == "m-own" }?.folderPath == "INBOX", "its own sync moves it")
+        #expect(operations.map(\.accountId) == (ordinaryIsGone ? [] : ["acc1"]))
+        let result = try #require(JSONSerialization.jsonObject(with: Data(output.utf8)) as? [String: Any])
+        #expect(result["success"] as? Bool == !ordinaryIsGone)
+        #expect(result["\(verb)_count"] as? Int == (ordinaryIsGone ? 1 : 2))
+        #expect(result["failed_ids"] as? [Int] == (ordinaryIsGone ? [22] : nil))
+        if !ordinaryIsGone {
+            #expect(result["\(verb)_subjects"] as? [String] == ["Subj m-ordinary", "Subj m-own"])
+        }
+    }
+
     @Test("T4.V8: EmailDeleteTool reports success=false with deleted_count 0 and a pending_ids list — and NO failed_ids — when the admission was refused by an unknown folder epoch")
     func deleteToolReportsPendingNotSuccessAndNotFailure() async throws {
         let (pool, _, _, _, dir, previous) = try makeTestDB()
@@ -751,6 +826,175 @@ struct CoordinatedToolActionTests {
         #expect(output.contains("pending_ids"), "got: \(output)")
         #expect(!output.contains("failed_ids"),
                 "a pending id must NEVER be reported as failed; got: \(output)")
+    }
+
+    /// How the queue answers for the emails of one card, in the order of the card.
+    struct CardCase: Sendable, CustomTestStringConvertible {
+        /// `gone` leaves while the card is up.
+        enum Email: Sendable { case moves, alreadyThere, gone, unknownEpoch }
+        let emails: [Email]
+        /// Without the action's own word, which stands for `%`.
+        let heading: String
+        let line: String
+        var testDescription: String { emails.map { "\($0)" }.joined(separator: ", ") }
+    }
+
+    /// Read as the user reads it: the card's own heading and the line under it.
+    @Test("The card for archiving or deleting says archived or deleted only for emails that are there now, and so does the answer to the assistant", arguments: [
+        CardCase(emails: [.moves], heading: "%d this email", line: "%d 1 email."),
+        CardCase(emails: [.alreadyThere], heading: "%d this email", line: "%d 1 email."),
+        CardCase(emails: [.gone], heading: "Not %d", line: "The email was not moved."),
+        CardCase(emails: [.unknownEpoch], heading: "% not confirmed",
+                 line: "TabMail couldn't confirm that the email was moved."),
+        CardCase(emails: [.moves, .alreadyThere], heading: "%d 2 emails", line: "%d 2 emails."),
+        CardCase(emails: [.alreadyThere, .gone], heading: "%d 1 of 2 emails",
+                 line: "1 of 2 emails was %d. 1 was not moved."),
+        CardCase(emails: [.gone, .gone], heading: "Not %d", line: "The emails were not moved."),
+        CardCase(emails: [.unknownEpoch, .unknownEpoch], heading: "% not confirmed",
+                 line: "TabMail couldn't confirm that the emails were moved."),
+        CardCase(emails: [.moves, .gone, .alreadyThere], heading: "%d 2 of 3 emails",
+                 line: "2 of 3 emails were %d. 1 was not moved."),
+        CardCase(emails: [.unknownEpoch, .moves, .unknownEpoch], heading: "%d 1 of 3 emails",
+                 line: "1 of 3 emails was %d. 2 couldn't be confirmed."),
+        CardCase(emails: [.gone, .unknownEpoch, .gone], heading: "% not confirmed",
+                 line: "2 of 3 emails were not moved. 1 couldn't be confirmed."),
+        CardCase(emails: [.moves, .gone, .unknownEpoch], heading: "%d 1 of 3 emails",
+                 line: "1 of 3 emails was %d. 1 was not moved. 1 couldn't be confirmed."),
+    ], [FolderRole.archive, .trash])
+    @MainActor
+    func cardSaysWhatWasMoved(_ card: CardCase, role: FolderRole) async throws {
+        let (pool, inbox, archive, trash, dir, previous) = try makeTestDB()
+        defer { restoreTestDB(pool: pool, previous: previous, dir: dir); clearOverlay() }
+        clearOverlay()
+        let accountId = "acc-card"
+        let (imapInbox, _) = try seedIMAPAccount(pool: pool, accountId: accountId, inboxEpoch: nil)
+        try await pool.writeWithoutTransaction { db in
+            try Folder(name: "Trash", path: "Trash", role: .trash, accountId: accountId).insert(db)
+        }
+        let translator = MockChatIdTranslator()
+        var gone: [String] = []
+        for (index, email) in card.emails.enumerated() {
+            let header = switch email {
+            case .moves, .gone: makeDurableHeader(folder: inbox, messageId: "m-card-\(index)")
+            case .alreadyThere: makeDurableHeader(folder: role == .archive ? archive : trash, messageId: "m-card-\(index)")
+            case .unknownEpoch: makeIMAPHeader(folder: imapInbox, uid: "\(9200 + index)", observedEpoch: nil)
+            }
+            try await pool.writeWithoutTransaction { db in try header.insert(db) }
+            await translator.seed(index + 1, realId: header.id)
+            if email == .gone { gone.append(header.id) }
+        }
+        let context = ToolContext(db: pool, translator: translator)
+        let leaving = gone
+        let sink = CardAnswerSink(accept: true) {
+            _ = try? await pool.write { db in try MessageHeader.deleteAll(db, keys: leaving) }
+        }
+        let arguments: [String: JSONValue] = ["unique_ids": .array(card.emails.indices.map { .int($0 + 1) })]
+        let output = role == .archive
+            ? try await EmailArchiveTool(context: context).execute(arguments: arguments, invocation: sink.invocation)
+            : try await EmailDeleteTool(context: context).execute(arguments: arguments, invocation: sink.invocation)
+        await drainWriteQueue()
+
+        #expect(sink.cards.count == 1)
+        let shown = ActionConfirmationCard(confirmation: try #require(sink.cards.first))
+        let verb = role == .archive ? "Archive" : "Delete"
+        /// The word starts the text, or stands in it in small letters.
+        func filled(_ text: String) -> String {
+            let word = text.hasPrefix("%") ? verb : verb.lowercased()
+            return text.replacingOccurrences(of: "%", with: word)
+        }
+        #expect(shown.headerText == filled(card.heading))
+        #expect(shown.resultText == filled(card.line))
+        let queued = try await pool.read { db in try PendingOperation.fetchAll(db).filter { $0.type == .move }.count }
+        let expected = card.emails.filter { $0 == .moves }.count
+        #expect(queued == expected, "the queue took exactly the emails that had to move")
+
+        // The assistant is told the same.
+        let result = try #require(JSONSerialization.jsonObject(with: Data(output.utf8)) as? [String: Any])
+        func ids(_ kind: CardCase.Email) -> [Int]? {
+            let found = card.emails.indices.filter { card.emails[$0] == kind }.map { $0 + 1 }
+            return found.isEmpty ? nil : found
+        }
+        let isComplete = ids(.gone) == nil && ids(.unknownEpoch) == nil
+        #expect(result["success"] as? Bool == isComplete)
+        #expect(result["\(verb.lowercased())d_count"] as? Int == expected)
+        #expect(result["already_there_ids"] as? [Int] == ids(.alreadyThere))
+        #expect(result["failed_ids"] as? [Int] == ids(.gone))
+        #expect(result["pending_ids"] as? [Int] == ids(.unknownEpoch))
+        let place = role == .archive ? "archive" : "trash"
+        let alreadyThere = ids(.alreadyThere).map { "\($0.count) email(s) were already in the \(place)" }
+        #expect(result["already_there_message"] as? String == alreadyThere)
+        let warning = ids(.gone).map { "\($0.count) email(s) could not be \(verb.lowercased())d" }
+        #expect(result["warning"] as? String == warning)
+    }
+
+    /// The email's Undo waits for the first move to finish, and then takes the email back to the inbox.
+    @Test("An email whose Undo still waits is not called archived or deleted, on the card or to the assistant",
+          arguments: [FolderRole.archive, .trash], [false, true])
+    @MainActor
+    func waitingUndoIsNotAlreadyThere(role: FolderRole, newId: Bool) async throws {
+        let (pool, _, _, _, dir, previous) = try makeTestDB()
+        defer { restoreTestDB(pool: pool, previous: previous, dir: dir); clearOverlay() }
+        clearOverlay()
+        let manager = AccountManager.shared
+        await manager.clearDeferredMoveSuccessorsForTesting()
+        MessageHeaderRekey.clearAddressHandoffsForTesting()
+        let accountId = "acc-waiting-undo"
+        let (inbox, archive) = try seedIMAPAccount(pool: pool, accountId: accountId, inboxEpoch: 41)
+        let trash = Folder(name: "Trash", path: "Trash", role: .trash, accountId: accountId)
+        let target = role == .archive ? archive : trash
+        let original = makeIMAPHeader(folder: inbox, uid: "101", observedEpoch: 41)
+        var move = PendingOperation(type: .move, messageIds: ["101"], accountId: accountId, folderPath: inbox.path,
+                                    destinationPath: target.path, observedUidValidity: 41)
+        move.status = PendingStatus.inFlight.rawValue
+        move.everAttempted = true
+        let underWay = move
+        try await pool.write { db in
+            try trash.insert(db)
+            try original.insert(db)
+            try MessageHeader.filter(Column("id") == original.id).updateAll(
+                db, Column("folderId").set(to: target.id), Column("folderPath").set(to: target.path),
+                Column("isInInbox").set(to: false), Column("observedUidValidity").set(to: nil as Int?))
+            _ = try underWay.inserted(db)
+        }
+        let undone = await manager.undoMove(
+            accountId: accountId, forwardDestinationPath: target.path, members: [UndoMember(header: original)])
+        try #require(undone == [original.id])
+        try #require(await manager.deferredMoveSuccessorCountForTesting() == 1)
+        var shownId = original.id
+        if newId {
+            // The server's answer has given the row its new address; the Undo is still kept under the old one.
+            let moved = makeIMAPHeader(folder: target, uid: "901", observedEpoch: 41)
+            try await pool.write { db in
+                _ = try MessageHeader.deleteOne(db, key: original.id)
+                try moved.insert(db)
+                MessageHeaderRekey.publishAddressHandoffsAfterCommit([HeaderRekeyRecord(
+                    oldHeaderId: original.id, newHeaderId: moved.id, newProviderMessageId: "901",
+                    newObservedUidValidity: 41)], in: db)
+            }
+            shownId = moved.id
+        }
+
+        let translator = MockChatIdTranslator()
+        await translator.seed(1, realId: shownId)
+        let context = ToolContext(db: pool, translator: translator)
+        let sink = CardAnswerSink(accept: true)
+        let arguments: [String: JSONValue] = ["unique_ids": .array([.int(1)])]
+        let output = role == .archive
+            ? try await EmailArchiveTool(context: context).execute(arguments: arguments, invocation: sink.invocation)
+            : try await EmailDeleteTool(context: context).execute(arguments: arguments, invocation: sink.invocation)
+        await drainWriteQueue()
+        let stillWaits = await manager.deferredMoveSuccessorCountForTesting() == 1
+        await manager.clearDeferredMoveSuccessorsForTesting()
+        MessageHeaderRekey.clearAddressHandoffsForTesting()
+
+        #expect(stillWaits, "setup: the Undo no longer waits")
+        let shown = ActionConfirmationCard(confirmation: try #require(sink.cards.first))
+        #expect(shown.headerText == (role == .archive ? "Not archived" : "Not deleted"))
+        #expect(shown.resultText == "The email was not moved.")
+        let result = try #require(JSONSerialization.jsonObject(with: Data(output.utf8)) as? [String: Any])
+        #expect(result["success"] as? Bool == false)
+        #expect(result["already_there_ids"] == nil)
+        #expect(result["failed_ids"] as? [Int] == [1])
     }
 
     // MARK: - (8) C3 — the captured identity must survive the confirmation wait

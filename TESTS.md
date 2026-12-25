@@ -334,6 +334,11 @@ a card whose turn was stopped takes no tap, and a change that failed says so on 
 removal whatever line breaks its text or the words hold, also when this device does not hold its hidden value, and no other one is
 removed; each card's question and result name what it does.
 `CardAnswerSink` is the chat that answers each card.
+`FailedActionOnCardTests` pins the card's heading and reason for `contacts_delete` and the five template tools, done and not
+done, and for `template_share` also the answers that don't tell which; it is never sent twice.
+`CoordinatedToolActionTests.cardSaysWhatWasMoved` pins the same for `email_archive` and `email_delete` through the mail queue: moved, there
+before, gone, not known, and mixes of them. `waitingUndoIsNotAlreadyThere` pins that an email whose Undo still waits is not
+called archived or deleted, `mixedRequestAccepted` that the first card has its final words when the second comes up.
 
 ## A guest change reaches every item it covers, each from its own guests (#620)
 
@@ -994,6 +999,21 @@ What these tools refuse now is still finished when an earlier version queued it,
 rule and of a series moved to another date put the edit straight into the queue (`queuedRun`, `runQueued`), with no card.
 Tool tests written in the queue's words give them through `WhichOnesArguments`, which turns them into `which_ones`.
 
+## The assistant's archive and delete at Google (ADR-IOS-129)
+
+- `AssistantMailChangeTests`: the loop of the two chat tools with a made-up server. One card and one tap per email, in turn;
+  "Don't allow", a refusal, an unclear answer, Stop, a closed chat and a missing or changed sign-in each send nothing more and
+  say how many emails were not touched. "Nothing was changed" is said only when that is proven; an unclear answer is looked
+  up, and what stays open is said to be open. The user's own change to the same email wins. No case writes a queue row.
+  The card's first line names what is really sent, before and after.
+- `CoordinatedToolActionTests`: a request with emails of both kinds of account changes each its own way after its own yes.
+- `AssistantMailRouteTests`: only the two tools start a change and only the notice's button takes one back; which accounts
+  go this way, with and without the client ID; over the wire, Google's question, its state and the user's answer reach no
+  row, no log and not the assistant, an answer brought along in the arguments is ignored, and the account's own mail
+  connection is not used; ten changes beside a running sync leave one follow-up.
+- `GoogleAssistantMailTests`: the exact tool and labels of each request, which errors prove that nothing was changed, where
+  an email is by its labels alone, and what still goes out at the phone's own limit of calls (ADR-IOS-134).
+
 ## An edit of every occurrence reaches the series
 
 `CalendarSeriesScopeTests.swift` pins the system properties of a series edit (`CalendarSeriesScope`). An
@@ -1224,6 +1244,17 @@ nothing is ever decided about a UID whose numbering is unproven (ADR-IOS-107). C
 - **A listing in which requests failed (all three providers).** It is repeated at once, then daily, until one
   completes with no failed request; an answer that cannot be read does not repeat it. While a repeat is owed the
   account does not read complete (`BackfillProgress.isFullyComplete`). IMAP lists a folder once after its UID walk.
+- **The IMAP walk stops inside a folder (`BackfillStopInsideFolderTests`).** When its time is up or the storage
+  target is reached, each worker finishes the range under way and starts no other; the next call goes on from
+  the saved cursor with no gap and no range asked twice; a folder whose last range is under way completes; new mail
+  is read while the walk stops; after each storage prune the walk loads at most one more range per worker, then
+  nothing until the space used grows; a message whose FETCH always times out does not keep the mail behind it from a
+  walk with an end time, and in one without, the rest of its range comes first.
+- **A higher storage limit brings older mail back (`StorageLimitChangeTests`).** Raised or removed (IMAP and Gmail):
+  the folders are walked again and a worker starts; lowered: only the number is stored; a failed folder reset keeps
+  the old limit; a worker started during the reset is replaced; a walk running under the old limit cannot complete
+  a folder without the removed mail; a prune running under it deletes nothing behind the new walk; emails without
+  text stay marked; the picker in Settings applies the choice this way.
 - **Network.** The daily check waits for a non-expensive network, while a HIGHESTMODSEQ change still
   lists on an expensive one.
 - **Turnover shapes.** A turnover that reuses the same UIDs applies no flags; one that lands between
@@ -1714,6 +1745,14 @@ naming several mailboxes or a group (the first). The list rows assert To/Cc/Bcc 
 only at commas outside quoted-strings, comments and encoded-words. `IMAPFetchMappingAddressTests`
 covers `EmailAddress.sender(of:)` over SwiftMail's structured entries.
 
+## A test's own server — its port is its own, and is given back
+
+A test that needs a real server on the Mac makes its listener with `NWListener.onLoopbackAddress`, which listens on
+`127.0.0.1` itself. A listener that is only limited to the loopback interface can lose its requests to another
+program that listens on `127.0.0.1` with the same port and shares ports. `LoopbackServerPortTests` checks that such a
+program is refused, for that listener and for `FakeIMAPServer`, and that a `FakeIMAPServer` that is stopped and
+released leaves no open port.
+
 ## Database proof harness
 
 `DBProofHarnessTests` keeps the shared query-proof harness (`TabMailTests/Helpers/DBProofHarness.swift`,
@@ -1849,8 +1888,13 @@ other failed handshake (the stand-in for a certificate that does not verify) or 
 on port 465; SwiftMail's own STARTTLS timeout stays queued with no strike. A refused STARTTLS (a 454 too, also one whose
 words repeat the TLS-floor token) is a refused connection: `OutboxServerReplyTests` runs a refusal in the greeting,
 of EHLO and of STARTTLS through the same drain, which ends Failed with the server's words, a 421 at each step, which
-stays queued, a server that never answers, which is a strike (the app's own send limit ends the wait), and a Retry,
-which has three tries again. A server that offers
+stays queued, a server that goes silent in the TLS handshake, which is a strike (the app's own limit on connecting ends
+the wait), and a Retry, which has three tries again.
+`IMAPSendTimeLimitTests` holds an answer for 31 seconds, longer than any limit on a whole send used to be: it is sent. `OutboxSlowSendTests` holds a
+send (and, in one case, the filing of its Sent copy) open past the round's wait: the messages behind it go out on its account and on
+another, repeated returns to the app neither send nor file it again, a cancelled round leaves it running, a freeze of the app ends it and the return sends it again (also when the database refused its result and the round was still open at the return), a return during a round repairs a message nothing sends once the round ends and leaves a running send alone, one that fails later goes
+out with the next round, one whose answer is lost after its round is looked for and sent again by the timer alone, and a look in Sent that hangs holds up no other
+message that waits for one. A server that offers
 `starttls` in lower case is asked for STARTTLS. The stored error text is checked word for word, and
 `FakeSMTPServer.bytesAfterSTARTTLS` shows that after every accepted STARTTLS the client sent only a TLS
 handshake record, never a plain-text AUTH or MAIL FROM. `startTLSUpgradeFailureClassification` pins
@@ -1859,6 +1903,13 @@ upgrade, which no loopback fake can reach without a certificate, the closed conn
 `IMAPTLSFloorErrorTests`, `belowFloorSTARTTLSIsNamed` maps the below-floor alert in SwiftMail's upgrade-failure
 wording to the TLS-floor error, and `floorTokenOutsideTheHandshakeFailureIsNotRelabelled` shows that the token in a
 host name (STARTTLS and 465), a 454 reply, or a refused greeting leaves the error unchanged. `bytesAfterSTARTTLS(count:within:)` waits, bounded, for the fake to keep each connection's bytes, which it does only when the client hangs up.
+`OutboxLostAnswerTests` covers a send whose answer was lost or that the app's end broke off: looked for in Sent, filed
+when found, sent again by itself when not, the growing gap, refusals counted apart, a hanging look, Move to Drafts;
+a send that ends while connecting or signing in goes out again without a look. After a web server's own error: a look
+before every try and before Failed, three sends at most, none within ten seconds of the last. Several such messages get one
+try each per round asked for from outside the Outbox. An app closed during a second try waits ten seconds, no longer.
+`WebSendLostAnswerTests` does the same for Gmail and Outlook: a lost answer told from a broken upload over a real local
+connection, which request of a send can lose it, which server errors count as one, and each provider's look in Sent.
 
 ## Account deletion — the confirmation after sign-out
 

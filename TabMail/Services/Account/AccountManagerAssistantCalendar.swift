@@ -42,15 +42,21 @@ extension AccountManager {
         }
         // A new connection of the same account keeps the list of its calendars.
         guard assistantCalendars[account.id] == nil else { return }
-        let accessToken = makeAssistantAccessor(accountId: account.id) { refreshToken in
-            try await service.refreshGoogleAssistantToken(refreshToken: refreshToken)
-        }
+        let connection = assistantConnection(for: account, service: service)
         assistantCalendars[account.id] = AssistantCalendar(
             provider: GoogleAssistantCalendarProvider(
-                address: { try await Self.googleAddress(of: accessToken, service: service) }, connection: GoogleAssistantConnection(accessToken: accessToken, calls: GoogleAssistantCalls(accountId: account.id)),
+                address: { try await Self.googleAddress(of: connection.accessToken, service: service) }, connection: connection,
                 // Only a tool can ask the user (`CalendarProviderDispatch`), the queue can't.
                 askAboutRead: { _ in nil }),
             account: account)
+    }
+
+    /// The assistant's own connection for this account's calendar and mail, with the assistant's own sign-in.
+    nonisolated func assistantConnection(for account: Account, service: OAuthService) -> GoogleAssistantConnection {
+        let accessToken = makeAssistantAccessor(accountId: account.id) { refreshToken in
+            try await service.refreshGoogleAssistantToken(refreshToken: refreshToken)
+        }
+        return GoogleAssistantConnection(accessToken: accessToken, calls: GoogleAssistantCalls(accountId: account.id))
     }
 
     /// The address Google has for the account the assistant is signed in to.

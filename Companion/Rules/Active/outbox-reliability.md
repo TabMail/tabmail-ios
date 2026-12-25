@@ -21,11 +21,45 @@ Added after the line beginning "9. **Auto-retry then escalate** ":
    the message is a strike, a 4yz ("not now") too, so no message stays `queued` for days without a word. The one exception is 421 (the
    server closes the connection), which keeps it `queued` with no strike. The words of the reply are never read for this;
    they are read only for an error without a reply (`AccountManager.isTransientSendError`). A connection lost after the
-   whole message went out has no reply: the message is sent again (rule 4).
+   whole message went out has no reply: see `lookThenSend` below.
    Since #2110 this holds before the message too: a refusal in the server's greeting, of `EHLO` or of `STARTTLS` (a 454
    too) arrives as `SMTPError.unexpectedResponse` with the reply, and is a strike unless it is 421. It is never a refused
    sign-in. A connection that closes or is lost has no reply and keeps the message `queued`. A server that connects and
-   never answers is a strike: the app ends the send after `SyncConfig.smtpSendTimeoutSeconds`.
+   never answers is a strike: the app ends connecting and signing in after `SyncConfig.smtpConnectTimeoutSeconds` (30 s).
+   This also covers a server that accepts STARTTLS and then says nothing, where SwiftMail waits without a limit.
+   Since #2167 the send after that has no limit as a whole, only SwiftMail's per step (RFC 5321: 3 minutes per 64 KB,
+   10 minutes for the last answer). Never put a limit around the whole send: it ends a big message or a slow
+   server's answer, and the next try delivers the message twice. A round waits for one send at most
+   `SyncConfig.outboxSendWaitSeconds` (30 s), then sends the next message while the slow send continues
+   (`AccountManager.sendWithinRound`), so no send holds up the others or a sync pass. `liveOutboxSends` names the
+   messages being sent: anything that resets a `sending` row or files a Sent copy skips them. When iOS is about
+   to freeze the app, an SMTP send ends, while connecting too (`IMAPProvider.send`), costs no strike, and the return
+   sends the message again. Its result can't be written then, so the return's `reconcileOutbox` does that; when a round
+   still holds the Outbox at the return, it runs as soon as the round ends (`outboxReconcileIsDue`). A send that ends while connecting or signing in has sent nothing of the message: it stays
+   `queued` and never goes through the look below.
+   Since #2167 a message that may already be out is `lookThenSend`: its whole text went out and the answer was lost
+   (`SMTPSendError.acceptance == .ambiguous`), or the app ended while sending it (reconcile). Rule 4 holds, with a look
+   first: after each round `AccountManager.startLooksForLostAnswers` searches Sent for its exact Message-ID. Found: it is
+   stamped `sentAt` and finished like any send. Not found once `holdUntil` has passed: it goes out again by itself. The
+   gap counts from the end of the failed try: 10 s after the first lost answer, then 30 minutes, 1 h, 2 h and so on
+   (`OutboxTries.waitForAnotherSend`); it never ends as Failed, and the user is never asked, since nobody knows more
+   than the app does. An end of the app is not counted and waits 10 s. `retryCount` holds both counts: refusals (rule 9)
+   in the units, lost answers in the tens; read it only through `OutboxTries`. The looks run beside
+   the rounds, one at a time per account, so a slow one holds up no send and no other account's look, and sync waits for at
+   most one on the connection they share. A look that fails changes nothing; each step of it has a time limit. On Gmail and Outlook accounts (#2169) an
+   answer is lost (`HTTPAnswerLost`) only when the whole request went out, by the byte count of its own metrics: an
+   upload that broke off goes out again at once. Gmail replaces our Message-ID, so a send carries its
+   random part, without the domain, in `X-Outgoing-ID` too, and the look reads that line of the messages in Sent since the message was queued; Outlook
+   is searched for the exact Message-ID in the whole mailbox, on every page of the answer, drafts not counted. A server error (5xx) to the request that
+   sends is an `HTTPAnswerLost` too, since the message may be out: Google says of 500, 502, 503 and 504 that the error
+   "arises while processing the request". Outlook's 503 is not, because Microsoft says that request can be repeated. Such
+   an error keeps the count and the rhythm of a refusal: a look at once, then a look and the next try with each round, at
+   least 10 s after the error and with no timer of its own; the third ends as Failed, when Sent doesn't have it. Gmail's 503 is no strike.
+   Only a round asked for from outside the Outbox since the error counts (`outboxAskedAt`): the rounds the Outbox starts
+   for lost answers would let several such messages start each other's tries, all three within a minute.
+   The requests that carry an email being sent, or its files (`AuthedHTTP.sendsEmail`), have no limit as a whole either:
+   they end after 180 s without movement (`HTTPConfig.sendIdleTimeoutSeconds`, which says why no sooner). Every other web
+   request keeps 60 s without movement and 300 s as a whole.
 <!-- COMPANION-CURRENT-NOTE-END -->
 ## Outbox Reliability Rules
 

@@ -28,6 +28,8 @@ final class FakeSMTPServer: @unchecked Sendable {
         /// with these raw bytes instead of a handshake, then close once the
         /// client has.
         case acceptThenAnswerHandshake([UInt8])
+        /// Accept with 220 and never answer the client's TLS bytes.
+        case acceptThenSilence
     }
 
     /// A fatal TLS alert record (type 21, version 3.1, length 2, level fatal,
@@ -230,6 +232,11 @@ final class FakeSMTPServer: @unchecked Sendable {
                 guard more > 0 else { break }
                 received += chunk[0..<more]
             }
+            return false
+        case .acceptThenSilence?:
+            reply(fd, "220 2.0.0 Ready to start TLS\r\n")
+            var chunk = [UInt8](repeating: 0, count: 4096)
+            while recv(fd, &chunk, chunk.count, 0) > 0 {}
             return false
         case nil:
             return true

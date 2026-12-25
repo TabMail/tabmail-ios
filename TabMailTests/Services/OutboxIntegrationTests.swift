@@ -79,7 +79,7 @@ struct ReconcileOutboxCrashRecoveryTests {
                 } else {
                     try dbConn.execute(
                         sql: "UPDATE outboxMessage SET status = ? WHERE id = ?",
-                        arguments: [OutboxStatus.queued.rawValue, msg.id]
+                        arguments: [OutboxStatus.lookThenSend.rawValue, msg.id]
                     )
                 }
             }
@@ -142,8 +142,8 @@ struct ReconcileOutboxCrashRecoveryTests {
         #expect(dirs.isEmpty)
     }
 
-    @Test("sentAt nil + status sending -> reset to queued")
-    func midSendCrashResetsToQueued() throws {
+    @Test("sentAt nil + status sending -> looked for in Sent, then sent")
+    func midSendCrashIsLookedFor() throws {
         let db = try TestDatabase.make()
         try TestDatabase.insertAccount(db)
 
@@ -153,7 +153,7 @@ struct ReconcileOutboxCrashRecoveryTests {
 
         let remaining = try db.read { try OutboxMessage.fetchOne($0, key: id) }
         #expect(remaining != nil)
-        #expect(remaining?.outboxStatus == .queued)
+        #expect(remaining?.outboxStatus == .lookThenSend)
         #expect(dirs.isEmpty)
     }
 
@@ -224,7 +224,7 @@ struct ReconcileOutboxCrashRecoveryTests {
         #expect(msg2?.sentAt != nil)
 
         let msg3 = all.first { $0.id == id3 }
-        #expect(msg3?.outboxStatus == .queued)
+        #expect(msg3?.outboxStatus == .lookThenSend)
     }
 }
 

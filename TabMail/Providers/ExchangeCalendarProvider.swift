@@ -2214,7 +2214,7 @@ actor ExchangeCalendarProvider: CalendarProvider {
                         if GraphAPI.isMessageTooLarge(errorBody: body) { return ExchangeCalendarError.httpError(status, body) }
                         return ExchangeProvider.uploadRangeRefusal(status: status, body: body)
                     },
-                    session: testSession ?? sharedEphemeralSession, gate: mailboxGate)
+                    session: testSession, gate: mailboxGate)
                 added.append(entry)
             } catch ExchangeCalendarError.httpError(let status, let body) where GraphAPI.isMessageTooLarge(errorBody: body) {
                 if DebugModeManager.isLoggingEnabled() {
@@ -2601,7 +2601,7 @@ actor ExchangeCalendarProvider: CalendarProvider {
                         ? ExchangeCalendarError.mailboxFull
                         : ExchangeProvider.uploadRangeRefusal(status: status, body: body)
                 },
-                session: testSession ?? sharedEphemeralSession, gate: mailboxGate)
+                session: testSession, gate: mailboxGate)
         }
         if DebugModeManager.isLoggingEnabled() {
             BackgroundSyncLogger.logDebug("[ExchangeCalendar] split copied \(missing.count) of \(plan.files.count) file(s) onto \(targetId)")

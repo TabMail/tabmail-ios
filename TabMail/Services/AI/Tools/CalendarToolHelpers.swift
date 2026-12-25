@@ -42,15 +42,23 @@ enum CalendarToolHelpers {
     // MARK: - Timezone Resolution
 
     /// Resolve the `timezone` argument for a READ (`CalendarTimeZoneResolver`: an IANA or Windows
-    /// name). With no argument, or one the resolver does not recognize, it is the device's zone; every
-    /// read output names the zone its times are in (`timezone:`), so the reading stays consistent.
-    /// A write resolves the argument with `resolveWriteTimeZone` instead.
-    static func resolveTimeZone(_ arguments: [String: JSONValue]) -> TimeZone {
-        if let tzId = stringArgOpt(arguments, "timezone"),
-           let tz = CalendarTimeZoneResolver.zone(named: tzId, in: .none) {
-            return tz
+    /// name), or the device's zone when there is none. A zone the resolver does not recognize is
+    /// refused, naming it, before anything is read: read in the device's zone, the assistant would
+    /// take the times for the zone it asked for (#773). An event whose own stored zone is unknown is
+    /// still read. A write resolves the argument with `resolveWriteTimeZone` instead.
+    static func resolveTimeZone(_ arguments: [String: JSONValue]) throws -> TimeZone {
+        guard let tzId = stringArgOpt(arguments, "timezone"), !tzId.isEmpty else { return .current }
+        guard let tz = CalendarTimeZoneResolver.zone(named: tzId, in: .none) else { throw UnknownReadTimeZone(name: tzId) }
+        return tz
+    }
+
+    /// A read's `timezone` that names no zone (`resolveTimeZone`).
+    struct UnknownReadTimeZone: Error {
+        let name: String
+        /// What the read tool answers.
+        var answer: String {
+            ToolJSON.string(from: ["error": "The time zone \"\(name)\" is not recognized, so nothing was read. Name the zone by its IANA name (e.g. 'America/Los_Angeles') and call the tool again, or leave timezone out for the user's own time zone."])
         }
-        return .current
     }
 
     /// Resolve the `timezone` argument for a WRITE: the zone the argument names, or `deviceZone`
@@ -113,7 +121,7 @@ enum CalendarToolHelpers {
     // MARK: - Date Range Resolution (matching TB's resolveDateRange)
 
     /// Resolve from_date/to_date arguments into a (startDate, endDate) tuple.
-    /// Uses the specified timezone for interpreting naive ISO strings.
+    /// Naive ISO strings are read in `tz`.
     ///
     /// **Date-only `to_date` is inclusive.** If the LLM passes
     /// `to_date=2026-04-30` (no time component), the user means "include
@@ -122,10 +130,10 @@ enum CalendarToolHelpers {
     /// events with `start < timeMax`, so this makes April 30 events visible.
     /// A full datetime `to_date=2026-04-30T15:00:00` is used verbatim.
     /// Mirrors `EmailSearchTool`'s date-only handling.
-    static func resolveDateRange(_ arguments: [String: JSONValue]) -> (Date, Date) {
+    /// `tz` is the zone the tool resolved from the same arguments (`resolveTimeZone`).
+    static func resolveDateRange(_ arguments: [String: JSONValue], in tz: TimeZone) -> (Date, Date) {
         let fromArg = stringArg(arguments, "from_date")
         let toArg = stringArg(arguments, "to_date")
-        let tz = resolveTimeZone(arguments)
         // When the caller supplied a non-empty `query` but no explicit dates,
         // they are searching by name and almost certainly want to find the
         // event regardless of when it occurs. A 1-day window is wrong here:
@@ -1050,9 +1058,13 @@ enum CalendarToolHelpers {
         return input
     }
 
+    /// The fields a `recurrence` argument takes, each read by a function below.
+    private static let recurrenceFields = ["freq", "interval", "count", "until", "byDay", "byMonthDay", "byMonth", "wkst"]
+
     /// The `FREQ` of a `recurrence` argument, or nil when it sets no rule (no `freq` and no other
     /// field). A `freq` that is not one of RFC 5545's tokens, or other fields without a `freq`,
-    /// is refused (`notSupported`) naming the field and the value, so it is never dropped.
+    /// is refused (`notSupported`) naming the field and the value, so it is never dropped. So is a
+    /// field the tools do not have: left out, the series would repeat more often than asked (#685).
     static func recurrenceFreq(_ rec: [String: JSONValue]) throws -> String? {
         // `other` is what the read tools show for a stored rule's parts the fields cannot express
         // (`CalendarRecurrenceFormat`). It is never written: passed back, it would be dropped and
@@ -1060,6 +1072,10 @@ enum CalendarToolHelpers {
         if let other = rec["other"], !isNullArgument(other) {
             throw CalendarProviderError.notSupported(
                 "recurrence.other has an invalid value \(Self.shownRecurrenceValue(other)): these parts of a stored rule can't be written. On an edit, omit recurrence to keep the stored rule; to create such a series, tell the user to create it in the calendar app")
+        }
+        if let unknown = rec.filter({ !recurrenceFields.contains($0.key) && !isNullArgument($0.value) }).min(by: { $0.key < $1.key }) {
+            throw CalendarProviderError.notSupported(
+                "recurrence.\(unknown.key) (\(Self.shownRecurrenceValue(unknown.value))) is not a field of this tool: it takes \(recurrenceFields.joined(separator: ", ")). If the repeat can't be said in these, tell the user to create it in the calendar app")
         }
         guard let value = rec["freq"], !isNullArgument(value) else {
             if rec.values.allSatisfy(isNullArgument) { return nil }
@@ -1301,35 +1317,22 @@ enum CalendarToolHelpers {
         return "Repeats \(phrase)"
     }
 
-    /// A stored repeat rule (`GCalEvent.recurrence`, its `RRULE:` line) in the card's words, as
-    /// `recurrenceSummary` words a rule given as arguments; nil when there is no `RRULE:` line or its
-    /// `FREQ` is not one RFC 5545 names. A stored `UNTIL` is shown as the day it ends on: a UTC
-    /// date-time in the device's zone, as the card shows the event's dates; a date, or a floating
-    /// date-time, as its own date.
-    static func storedRecurrenceSummary(_ recurrence: [String]) -> String? {
-        guard let line = recurrence.first(where: { $0.uppercased().hasPrefix("RRULE:") }) else { return nil }
-        var fields: [String: String] = [:]
+    /// The stored repeat rule of `series` in the card's words, as `recurrenceSummary` words a rule
+    /// given as arguments; nil when the words would not say when it repeats: no rule, dates of its
+    /// own beside it (`RDATE`), a further rule, or a part the fields can't express (#704). Reads the
+    /// rule as the read tools show it (`CalendarRecurrenceFormat.fields`), in the device's zone, as
+    /// the card shows the event's dates.
+    static func storedRecurrenceSummary(_ series: GCalEvent) -> String? {
+        let lines = series.recurrence ?? []
+        guard lines.allSatisfy({ CalendarRecurrenceFormat.isRuleLine($0) || $0.uppercased().hasPrefix("EXDATE") }),
+              let rule = CalendarRecurrenceFormat.fields(lines, series: series, zone: .current),
+              rule.other.isEmpty, let freq = rule.freq else { return nil }
         var dayParts: [String] = []
-        for part in line.dropFirst("RRULE:".count).split(separator: ";") {
-            let pair = part.split(separator: "=", maxSplits: 1).map { $0.trimmingCharacters(in: .whitespaces).uppercased() }
-            guard pair.count == 2 else { continue }
-            fields[pair[0]] = pair[1]
-            if ["BYDAY", "BYMONTHDAY", "BYMONTH", "WKST"].contains(pair[0]) { dayParts.append("\(pair[0])=\(pair[1])") }
-        }
-        guard let freq = fields["FREQ"].flatMap(validatedRRuleFreq) else { return nil }
-        return recurrenceText(
-            freq: freq, interval: fields["INTERVAL"].flatMap { Int($0) }, dayParts: dayParts,
-            count: fields["COUNT"].flatMap { Int($0) }, until: fields["UNTIL"].map(storedUntilDay))
-    }
-
-    /// A stored `UNTIL` as a `yyyy-MM-dd` day (see `storedRecurrenceSummary`); the value as stored
-    /// when it is neither form.
-    private static func storedUntilDay(_ until: String) -> String {
-        if let instant = FixedDateFormat.formatter("yyyyMMdd'T'HHmmss'Z'", timeZone: .gmt).date(from: until) {
-            return FixedDateFormat.formatter("yyyy-MM-dd", timeZone: .current).string(from: instant)
-        }
-        guard let date = FixedDateFormat.formatter("yyyyMMdd", timeZone: .gmt).date(from: String(until.prefix(8))) else { return until }
-        return FixedDateFormat.formatter("yyyy-MM-dd", timeZone: .gmt).string(from: date)
+        if let days = rule.byDay { dayParts.append("BYDAY=\(days.joined(separator: ","))") }
+        if let days = rule.byMonthDay { dayParts.append("BYMONTHDAY=\(days.map(String.init).joined(separator: ","))") }
+        if let months = rule.byMonth { dayParts.append("BYMONTH=\(months.map(String.init).joined(separator: ","))") }
+        if let wkst = rule.wkst { dayParts.append("WKST=\(wkst)") }
+        return recurrenceText(freq: freq, interval: rule.interval, dayParts: dayParts, count: rule.count, until: rule.until)
     }
 
     /// The confirmation card's line for a delete that removes a repeating series, every occurrence
@@ -1353,7 +1356,7 @@ enum CalendarToolHelpers {
         let note = moved.map {
             "This and every later occurrence will be deleted (from \($0.now), originally \($0.originally)); earlier ones stay."
         } ?? "This and every later occurrence will be deleted; earlier ones stay."
-        guard let rule = storedRecurrenceSummary(series.recurrence ?? []) else { return [note] }
+        guard let rule = storedRecurrenceSummary(series) else { return [note] }
         return [note, "Repeats \(rule)"]
     }
 
@@ -1363,6 +1366,10 @@ enum CalendarToolHelpers {
     /// (`CalendarProvider.endSeries`) and reads nothing else of the delete.
     static let deleteCutKey = "delete_cut_at"
 
+    /// The queued argument naming the version of the event a delete's card showed
+    /// (`GCalEvent.storedVersion`). Set by the delete tool, sent with the delete (#539).
+    static let deleteVersionKey = "delete_version"
+
     /// The delete card's lines for `event`, read before the card. An occurrence names its series in
     /// `recurringEventId` on every provider (a CalDAV occurrence may also carry the series' rule),
     /// and deleting it by its own id does not delete the series: `occurrenceDeleteNote`. A repeating
@@ -1371,7 +1378,7 @@ enum CalendarToolHelpers {
     static func seriesDeleteLines(_ event: GCalEvent) -> [String] {
         if event.recurringEventId?.isEmpty == false { return [occurrenceDeleteNote] }
         guard let recurrence = event.recurrence, !recurrence.isEmpty else { return [] }
-        guard let rule = storedRecurrenceSummary(recurrence) else { return [seriesDeleteNote] }
+        guard let rule = storedRecurrenceSummary(event) else { return [seriesDeleteNote] }
         return [seriesDeleteNote, "Repeats \(rule)"]
     }
 

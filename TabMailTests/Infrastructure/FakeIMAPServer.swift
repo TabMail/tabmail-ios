@@ -714,7 +714,8 @@ final class FakeIMAPServer: @unchecked Sendable {
 
     private var listenFd: Int32 = -1
     private var acceptSource: DispatchSourceRead?
-    private let queue = DispatchQueue(label: "FakeIMAPServer")
+    /// Accepts connections and closes the listening socket. `LoopbackServerPortTests` holds it up.
+    let queue = DispatchQueue(label: "FakeIMAPServer")
     private let stateLock = NSLock()
     private var state: State
     private var clientFds: [Int32] = []
@@ -2149,7 +2150,8 @@ final class FakeIMAPServer: @unchecked Sendable {
         #endif
         addr.sin_family = sa_family_t(AF_INET)
         addr.sin_port = UInt16(port).bigEndian
-        addr.sin_addr.s_addr = INADDR_ANY
+        // The address itself, not any address: see `NWListener.onLoopbackAddress`.
+        addr.sin_addr.s_addr = inet_addr("127.0.0.1")
 
         let bindResult = withUnsafePointer(to: &addr) {
             $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
@@ -2175,14 +2177,11 @@ final class FakeIMAPServer: @unchecked Sendable {
         }
         self.port = Int(UInt16(bigEndian: boundAddr.sin_port))
 
-        let source = DispatchSource.makeReadSource(fileDescriptor: listenFd, queue: queue)
+        let fd = listenFd
+        let source = DispatchSource.makeReadSource(fileDescriptor: fd, queue: queue)
         source.setEventHandler { [weak self] in self?.acceptClient() }
-        source.setCancelHandler { [weak self] in
-            if let fd = self?.listenFd, fd >= 0 {
-                close(fd)
-                self?.listenFd = -1
-            }
-        }
+        // Runs after `stop()`, when the server may be gone already: it closes the descriptor without the server.
+        source.setCancelHandler { close(fd) }
         self.acceptSource = source
         source.resume()
     }

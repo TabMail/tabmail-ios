@@ -74,8 +74,27 @@ struct EmailArchiveTool: AgentTool, Sendable {
             return #"{"error": "none of the specified emails could be found"}"#
         }
 
+        // Emails the assistant changes on a server of its own leave the lists here; the rest is unchanged for the
+        // others. A no to their card ends the whole request.
+        let direct = try await AssistantMailChange.take(
+            .archive, headers: &resolved, numericIds: &resolvedNumericIds, details: &emailDetails,
+            context: ctx, sink: invocation.uiSink)
+        if resolved.isEmpty {
+            let report = await direct.run()
+            var result: [String: Any] = [:]
+            report.add(to: &result, verb: "archived")
+            if !failedIds.isEmpty {
+                result["success"] = false
+                result["failed_ids"] = failedIds
+                result["warning"] = "\(failedIds.count) email(s) could not be found"
+            }
+            guard report.isCancelled else { return ToolJSON.string(from: result) }
+            result["cancelled"] = true
+            throw ToolDeclinedError(output: ToolJSON.string(from: result))
+        }
+
         // Suspend until user confirms or declines (cancellation-safe).
-        let (confirmed, _) = await AgentToolRouter.ActionConfirmation.awaitConfirmation(
+        let (confirmed, card) = await AgentToolRouter.ActionConfirmation.awaitConfirmation(
             action: .archive,
             emails: emailDetails,
             via: invocation.uiSink
@@ -123,7 +142,11 @@ struct EmailArchiveTool: AgentTool, Sendable {
         // must never be reported as `failed`, or the agent may retry it itself
         // and act twice.
         let pendingHeaderIds = admission.pendingIds
-        let terminalHeaderIds = admission.failedIds
+        // What was asked for holds for an email that was there before: neither done now nor failed.
+        let alreadyThereIds = zip(resolvedNumericIds, resolved)
+            .filter { admission.alreadyThereIds.contains($0.1.id) }
+            .map(\.0)
+        let terminalHeaderIds = admission.failedIds.subtracting(admission.alreadyThereIds)
         let acted = zip(resolvedNumericIds, resolved).filter { actedHeaderIds.contains($0.1.id) }
         let pendingIds = zip(resolvedNumericIds, resolved)
             .filter { pendingHeaderIds.contains($0.1.id) }
@@ -132,9 +155,10 @@ struct EmailArchiveTool: AgentTool, Sendable {
             .filter { terminalHeaderIds.contains($0.1.id) }
             .map(\.0)
         failedIds.append(contentsOf: terminalResolvedIds)
+        await EmailDeleteTool.tell(card, about: resolved.map(\.id), admission, action: "Archive", done: "archived")
 
         let subjects = acted.map { $0.1.subject.isEmpty ? "(No subject)" : $0.1.subject }
-        let complete = acted.count == resolved.count
+        let complete = acted.count + alreadyThereIds.count == resolved.count
             && failedIds.isEmpty
             && pendingIds.isEmpty
         var result: [String: Any] = [
@@ -142,6 +166,10 @@ struct EmailArchiveTool: AgentTool, Sendable {
             "archived_count": acted.count,
             "archived_subjects": subjects,
         ]
+        if !alreadyThereIds.isEmpty {
+            result["already_there_ids"] = alreadyThereIds
+            result["already_there_message"] = "\(alreadyThereIds.count) email(s) were already in the archive"
+        }
         if !pendingIds.isEmpty {
             result["pending_ids"] = pendingIds
             result["pending_message"] =
@@ -165,6 +193,8 @@ struct EmailArchiveTool: AgentTool, Sendable {
             result["identity_changed_message"] =
                 "\(identityChangedIds.count) email(s) were NOT archived: the message at that id is no longer the one shown on the confirmation card, so acting on it would have hit the wrong email. Use inbox_read to re-read the mailbox and confirm again with the new ids."
         }
+
+        if !direct.emails.isEmpty { await direct.run().add(to: &result, verb: "archived") }
 
         if DebugModeManager.isLoggingEnabled() {
             BackgroundSyncLogger.logDebug("[EmailArchiveTool] Admitted \(acted.count), pending \(pendingIds.count), terminal \(failedIds.count)")

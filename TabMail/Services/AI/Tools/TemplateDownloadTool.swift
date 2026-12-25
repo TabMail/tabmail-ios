@@ -88,7 +88,7 @@ struct TemplateDownloadTool: AgentTool, Sendable {
         let enabled = templateData["enabled"] as? Bool ?? true
 
         // Show confirmation card
-        let (confirmed, _) = await AgentToolRouter.ActionConfirmation.awaitConfirmation(
+        let (confirmed, card) = await AgentToolRouter.ActionConfirmation.awaitConfirmation(
             action: .templateDownload,
             templates: [.init(
                 templateId: templateId,
@@ -119,7 +119,10 @@ struct TemplateDownloadTool: AgentTool, Sendable {
         let saved = await MainActor.run {
             PromptStore.shared.addTemplate(newTemplate, since: started)
         }
-        guard saved else { return ToolJSON.string(from: ["error": "Could not save the change; try again."]) }
+        guard saved else {
+            await MainActor.run { card.failureReason = "The template was not saved." }
+            return ToolJSON.string(from: ["error": "Could not save the change; try again."])
+        }
 
         // Register in translator for pill rendering
         let numericId = await ctx.translator.toNumericId(localId)

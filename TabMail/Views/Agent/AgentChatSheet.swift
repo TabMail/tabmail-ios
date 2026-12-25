@@ -515,6 +515,19 @@ struct ActionConfirmationCard: View {
                     Text(resultText)
                         .font(.caption)
                         .foregroundStyle(Theme.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                if let undo = confirmation.responseState.undo {
+                    Button {
+                        Task { await undo() }
+                    } label: {
+                        Text("Undo")
+                            .font(.caption)
+                            .fontWeight(.semibold)
+                            .foregroundStyle(Theme.accent)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
                 }
             } else {
                 HStack(spacing: 12) {
@@ -569,6 +582,7 @@ struct ActionConfirmationCard: View {
         case .assistantSignIn: return "Sign in to Google?"
         default: break
         }
+        if let heading = confirmation.responseState.heading { return heading }
         if responded, confirmation.question == nil, failed || confirmation.responseState.outcome == nil {
             if failed {
                 return itemCount == 1
@@ -842,7 +856,7 @@ struct ActionConfirmationCard: View {
     /// (the device's zone as the card is shown): like Google Calendar, the card names a zone
     /// only when it is not the user's own (#753).
     nonisolated static func eventTimezoneLabel(_ event: AgentToolRouter.ActionConfirmation.CalendarEventDetail, deviceZone: TimeZone) -> String? {
-        CalendarEventFormat.timeZoneLabel(eventZone(event), deviceZone: deviceZone)
+        CalendarEventFormat.timeZoneLabel(eventZone(event), deviceZone: deviceZone, at: event.startDate)
     }
 
     private func formatEventTime(_ event: AgentToolRouter.ActionConfirmation.CalendarEventDetail) -> String {

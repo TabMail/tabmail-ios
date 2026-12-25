@@ -36,7 +36,7 @@ struct SyncConfigTests {
         #expect(SyncConfig.connectTimeoutSeconds > 0)
         #expect(SyncConfig.perAccountSyncTimeoutSeconds > 0)
         #expect(SyncConfig.imapLockTimeoutSeconds > 0)
-        #expect(SyncConfig.smtpSendTimeoutSeconds > 0)
+        #expect(SyncConfig.smtpConnectTimeoutSeconds > 0)
         #expect(SyncConfig.pendingOperationTimeoutSeconds > 0)
         #expect(SyncConfig.backgroundPerAccountTimeoutSeconds > 0)
     }

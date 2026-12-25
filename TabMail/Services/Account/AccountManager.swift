@@ -1452,6 +1452,33 @@ actor AccountManager {
     /// Guard for outbox drain (used by AccountManagerOutbox).
     var isDrainingOutbox = false
 
+    /// The Outbox messages this app run is sending right now, from the claim until the Sent copy is filed. A
+    /// send can outlast the round that started it (`sendWithinRound`), so only this tells a message on the wire
+    /// from one an ended app left at `sending`: a round and `reconcileOutbox` never touch these.
+    var liveOutboxSends: Set<String> = []
+    /// The timer for the earliest waiting Outbox message (`drainOutbox`).
+    var outboxWakeUp: Task<Void, Never>?
+    /// The accounts whose Outbox messages are being looked for in Sent right now (`startLooksForLostAnswers`). True once
+    /// a round asked again meanwhile: a look may have begun before its message's wait was over.
+    var lostAnswerLooks: [String: Bool] = [:]
+
+    /// When a round was last asked for from outside the Outbox: a new send or a Retry, a sync, a return to the app, the
+    /// network. Not a round the Outbox starts itself for a lost answer. See `lookForLostAnswer`.
+    var outboxAskedAt = Date.distantPast
+
+    /// The app started or came back while a round held the Outbox, so `reconcileOutbox` had to skip: it runs when
+    /// that round ends. A send that a freeze ended can't write its result (the database refuses writes by then),
+    /// and only `reconcileOutbox` makes its message sendable again.
+    var outboxReconcileIsDue = false
+
+    /// How long a round waits for one send before it goes on (`SyncConfig.outboxSendWaitSeconds`).
+    private(set) var outboxSendWaitSeconds = SyncConfig.outboxSendWaitSeconds
+
+    #if DEBUG
+    func setOutboxSendWaitForTesting(_ seconds: TimeInterval) { outboxSendWaitSeconds = seconds }
+    var outboxIsIdleForTesting: Bool { !isDrainingOutbox && lostAnswerLooks.isEmpty && liveOutboxSends.isEmpty }
+    #endif
+
     /// Guard for calendar operation queue drain (used by AccountManagerCalendarQueue).
     var isDrainingCalendar = false
     /// A drain was asked for while one was running (`drainCalendarQueue`).

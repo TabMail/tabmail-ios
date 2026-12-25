@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import Foundation
+import Synchronization
 
 /// Module config for the shared HTTP layer. Lives here (Shared/) because this
 /// file is compiled into BOTH the main app and the NSE and therefore cannot
@@ -21,6 +22,12 @@ enum HTTPConfig {
     /// (`BackendClient.llmSession`, `SyncConfig.llmResourceTimeoutSeconds`) and
     /// is unaffected.
     static let sharedResourceTimeoutSeconds: TimeInterval = 300
+    /// How long a request that carries an email being sent (`AuthedHTTP.sendsEmail`) may stand still before it ends,
+    /// the same as a send to a mail server. It has no limit as a whole: any limit ends a slow upload that still
+    /// moves, and every new try with it (#2169). Not shorter, because `URLSession` notices an upload's progress only
+    /// about every 2 MB (measured 2026-12-24 against a local server): at 25 kB/s its usual 60 s ended an upload that
+    /// had never stopped.
+    static let sendIdleTimeoutSeconds: TimeInterval = 180
     /// The most one `performHTTPRequestWithRetry` call sleeps across all its
     /// retries, `Retry-After` waits and back-off alike. A retry whose wait would
     /// pass it is not made: the call returns the refusal, and the caller's own
@@ -62,6 +69,25 @@ let sharedEphemeralSession: URLSession = {
     return URLSession(configuration: config, delegate: OwnServerRedirectPolicy.shared, delegateQueue: nil)
 }()
 
+/// `sharedEphemeralSession` without its limit on the whole transfer, for the requests that carry an email being sent.
+let sendingEphemeralSession = withoutTotalLimit(sharedEphemeralSession)
+
+/// A session with `session`'s own settings and the system's limit on the whole transfer (7 days).
+func withoutTotalLimit(_ session: URLSession) -> URLSession {
+    let config = session.configuration
+    config.timeoutIntervalForResource = URLSessionConfiguration.ephemeral.timeoutIntervalForResource
+    return URLSession(configuration: config, delegate: OwnServerRedirectPolicy.shared, delegateQueue: nil)
+}
+
+/// The session for `request`: `given`, else a test's, else the shared one. A request that carries part of an email
+/// being sent also gets the limits of a send. One without a body uploads nothing and keeps the usual limits.
+func sessionForRequest(_ request: inout URLRequest, given: URLSession?) -> URLSession {
+    let given = given ?? AuthedHTTP.sessionOverride
+    guard AuthedHTTP.sendsEmail, request.httpBody != nil else { return given ?? sharedEphemeralSession }
+    request.timeoutInterval = HTTPConfig.sendIdleTimeoutSeconds
+    return given ?? sendingEphemeralSession
+}
+
 /// Result of an HTTP request — success returns data, failure returns nil data + status code.
 struct HTTPRequestResult: Sendable {
     let data: Data?
@@ -96,6 +122,35 @@ func retryAfterSeconds(_ response: URLResponse) -> TimeInterval? {
     return TimeInterval(seconds)
 }
 
+/// The server may have done what the request asked, but didn't say so: the whole request went out and no answer came,
+/// or the answer was a server error of its own (`cause` is then the `HTTPError`; see `AuthedHTTP.request`). Only a
+/// request made with `reportsLostAnswer` throws it; any other throws `cause` itself.
+struct HTTPAnswerLost: Error {
+    let cause: any Error
+}
+
+/// Whether one request went out whole, in the words of its own metrics: they count a body only when all of it was
+/// sent. `requestEndDate` and `didSendBodyData` don't tell: both also call an upload that broke off halfway sent
+/// (measured against a local server, #2169).
+private final class RequestProgress: NSObject, URLSessionTaskDelegate, Sendable {
+    private let bodySize: Int64
+    private let sentWhole = Mutex(false)
+
+    init(bodySize: Int) { self.bodySize = Int64(bodySize) }
+
+    var wentOut: Bool {
+        #if DEBUG
+        if let scripted = AuthedHTTP.requestWentOutForTesting { return scripted }
+        #endif
+        return sentWhole.withLock { $0 }
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didFinishCollecting metrics: URLSessionTaskMetrics) {
+        guard let last = metrics.transactionMetrics.last else { return }
+        sentWhole.withLock { $0 = last.requestStartDate != nil && last.countOfRequestBodyBytesSent >= bodySize }
+    }
+}
+
 /// Execute an HTTP request with Bearer token authentication.
 /// Shared by every REST provider (Gmail, Exchange, Google Calendar, Exchange Calendar, BackendClient).
 /// Handles URL construction, headers, Content-Type for JSON body, and optional error logging.
@@ -108,9 +163,9 @@ func performHTTPRequest(
     extraHeaders: [String: String] = [:],
     session: URLSession? = nil,
     logLabel: String? = nil,
-    gate: HTTPConcurrencyGate? = nil
+    gate: HTTPConcurrencyGate? = nil,
+    reportsLostAnswer: Bool = false
 ) async throws -> HTTPRequestResult {
-    let session = session ?? AuthedHTTP.sessionOverride ?? sharedEphemeralSession
     guard let url = URL(string: urlString) else {
         throw HTTPError.invalidURL(urlString)
     }
@@ -128,10 +183,19 @@ func performHTTPRequest(
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
     }
 
-    let (data, response) = if let gate {
-        try await gate.withSlot { try await session.data(for: req) }
-    } else {
-        try await session.data(for: req)
+    let session = sessionForRequest(&req, given: session)
+    let request = req
+    let progress = reportsLostAnswer ? RequestProgress(bodySize: body?.count ?? 0) : nil
+    let data: Data, response: URLResponse
+    do {
+        (data, response) = if let gate {
+            try await gate.withSlot { try await session.data(for: request, delegate: progress) }
+        } else {
+            try await session.data(for: request, delegate: progress)
+        }
+    } catch {
+        guard let progress, progress.wentOut else { throw error }
+        throw HTTPAnswerLost(cause: error)
     }
     let statusCode = (response as? HTTPURLResponse)?.statusCode ?? 0
     if 200..<300 ~= statusCode {
@@ -174,13 +238,15 @@ func performHTTPRequestWithRetry(
     initialDelay: TimeInterval = 1.0,
     session: URLSession? = nil,
     logLabel: String? = nil,
-    gate: HTTPConcurrencyGate? = nil
+    gate: HTTPConcurrencyGate? = nil,
+    reportsLostAnswer: Bool = false
 ) async throws -> HTTPRequestResult {
     let clock = ContinuousClock()
     var started = clock.now
     var result = try await performHTTPRequest(
         url: urlString, method: method, body: body, token: token,
-        extraHeaders: extraHeaders, session: session, logLabel: logLabel, gate: gate
+        extraHeaders: extraHeaders, session: session, logLabel: logLabel, gate: gate,
+        reportsLostAnswer: reportsLostAnswer
     )
     // How long the last request took, slot wait included: the estimate of the
     // next one that the deadline check below uses.
@@ -219,7 +285,8 @@ func performHTTPRequestWithRetry(
         started = clock.now
         result = try await performHTTPRequest(
             url: urlString, method: method, body: body, token: token,
-            extraHeaders: extraHeaders, session: session, logLabel: logLabel, gate: gate
+            extraHeaders: extraHeaders, session: session, logLabel: logLabel, gate: gate,
+            reportsLostAnswer: reportsLostAnswer
         )
         lastRequest = clock.now - started
         if result.data != nil { return result }

@@ -111,7 +111,7 @@ struct ComposeRecipientWiringTests {
     @Test("The card starts with whom the agent added and the words that led to the draft; the chat tools read the user's contacts")
     func cardStartsFromTheRequest() throws {
         #expect(try Self.source().contains("if let addedByAI { addedRecipients = addedByAI.added.named shownInFull = addedByAI.added.shownInFull ownWords.start(with: addedByAI.ownWords) }"))
-        #expect(try Self.source("TabMail/Services/AI/Tools/ToolContext.swift").contains("self.deviceZoneOverride = nil self.contacts = UserContacts.load }"))
+        #expect(try Self.source("TabMail/Services/AI/Tools/ToolContext.swift").contains("self.deviceZoneOverride = nil self.contacts = UserContacts.load self.assistantMail = .live }"))
     }
 
     /// What a chat's agent turn counts as the user's words, and that both ways a turn runs carry them.

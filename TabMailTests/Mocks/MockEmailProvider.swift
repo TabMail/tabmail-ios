@@ -277,6 +277,14 @@ actor MockEmailProvider: EmailProvider {
     /// reconcile-versus-drain hazard lives, and it cannot be observed from
     /// before/after states.
     var sendHook: (@Sendable () async -> Void)?
+    /// Runs in `appendToSentFolder`, after the call is recorded.
+    var appendHook: (@Sendable () async -> Void)?
+    /// Whether a look in Sent finds the message (`lookInSent`); nil finds nothing.
+    var inSent: (@Sendable (String) async throws -> Bool)?
+    /// "<Message-ID> in <folder>" of every look.
+    private(set) var lookedForInSent: [String] = []
+    /// Since when each look searches.
+    private(set) var lookedSince: [Date] = []
     /// Awaited from INSIDE `disconnect()`, after the call is logged: lets a test hold an account's
     /// teardown on the wire and observe what has already happened while it is parked.
     var disconnectHook: (@Sendable () async -> Void)?
@@ -410,8 +418,15 @@ actor MockEmailProvider: EmailProvider {
     func appendToSentFolder(draft: DraftMessage, sentFolderPath: String?, messageId: String) async throws -> Bool {
         callLog.append("appendToSentFolder(sentFolderPath:\(sentFolderPath ?? "nil"),messageId:\(messageId))")
         appendedToSent.append((draft: draft, sentFolderPath: sentFolderPath, messageId: messageId))
+        if let hook = appendHook { await hook() }
         if let error = appendToSentThrows { throw error }
         return appendToSentResult
+    }
+
+    func lookInSent(messageId: String, sentFolderPath: String, queuedAt: Date) async throws -> SentCopyLook {
+        lookedForInSent.append("\(messageId) in \(sentFolderPath)")
+        lookedSince.append(queuedAt)
+        return try await inSent?(messageId) == true ? .found(sendResult) : .missing
     }
 
     // MARK: - Change reading (ADR-IOS-111)
@@ -559,6 +574,9 @@ actor MockEmailProvider: EmailProvider {
         moveHook = hook
     }
 
+    func setAppendHook(_ hook: (@Sendable () async -> Void)?) { appendHook = hook }
+    func setInSent(_ look: (@Sendable (String) async throws -> Bool)?) { inSent = look }
+
     func setSendHook(_ hook: (@Sendable () async -> Void)?) {
         sendHook = hook
     }
@@ -584,6 +602,10 @@ actor MockEmailProvider: EmailProvider {
         saveDraftHook = nil
         moveHook = nil
         sendHook = nil
+        appendHook = nil
+        inSent = nil
+        lookedForInSent = []
+        lookedSince = []
         disconnectHook = nil
     }
 }

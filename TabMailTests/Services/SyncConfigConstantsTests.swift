@@ -167,9 +167,9 @@ struct SyncConfigConstantsTests {
         #expect(SyncConfig.imapBatchOperationTimeoutSeconds == 30)
     }
 
-    @Test("smtpSendTimeoutSeconds is 30")
-    func smtpSendTimeoutValue() {
-        #expect(SyncConfig.smtpSendTimeoutSeconds == 30)
+    @Test("smtpConnectTimeoutSeconds is 30")
+    func smtpConnectTimeoutValue() {
+        #expect(SyncConfig.smtpConnectTimeoutSeconds == 30)
     }
 
     @Test("pendingOperationTimeoutSeconds is 15")

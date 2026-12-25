@@ -688,8 +688,9 @@ enum SyncConfig {
     /// Safety cap — individual IMAP commands already have NIO-level timeouts (10s for fetchPart,
     /// 30s for SELECT). This catches pathological cases where many parts each timeout sequentially.
     static let imapBatchOperationTimeoutSeconds: TimeInterval = 30
-    /// Timeout for SMTP send (connect + login + send + disconnect). Covers stalled SMTP servers.
-    static let smtpSendTimeoutSeconds: TimeInterval = 30
+    /// How long connecting to an SMTP server and signing in may take. The send after that has no limit as a whole
+    /// (#2167): each of its steps has SwiftMail's own (`SMTPSubmissionTimeouts`), which follow RFC 5321 4.5.3.2.
+    static let smtpConnectTimeoutSeconds: TimeInterval = 30
     /// Hard cap on total LLM HTTP request time (seconds). Uses timeoutIntervalForResource
     /// which caps the entire request regardless of bytes received — prevents stalled
     /// connections from holding semaphore slots for 5-16 minutes (observed in device logs).
@@ -833,6 +834,20 @@ enum SyncConfig {
     /// Task.sleep between iterations — no per-account tracking needed.
     /// 3s ≈ 20/min peak, below every provider's anti-abuse threshold.
     static let outboxMinSendGapSeconds: TimeInterval = 3
+    /// How long an Outbox round waits for one send before it goes on to the next message; the send continues by
+    /// itself. A send has no limit as a whole (#2167): a big message, or a server slow to answer, must not hold
+    /// up the other messages, or the sync passes that wait for the round.
+    static let outboxSendWaitSeconds: TimeInterval = 30
+    /// A send whose answer was lost (`OutboxStatus.lookThenSend`) goes out again when it isn't in Sent: this long
+    /// after the first lost answer, long enough for the server to file its copy.
+    static let outboxFirstLookGapSeconds: TimeInterval = 10
+    /// The gap after the second lost answer; every later one doubles it (`OutboxTries.waitForAnotherSend`).
+    static let outboxLostAnswerGapSeconds: TimeInterval = 30 * 60
+    /// A look for a sent message reads Sent from this long before the message was queued, for a device clock that
+    /// runs ahead of the server's.
+    static let sentLookClockSlackSeconds: TimeInterval = 10 * 60
+    /// Messages per page of that look (`GmailProvider.lookInSent`).
+    static let sentLookPageSize = 100
 
     /// Hard cap on recipient count (To + Cc + Bcc total) in a single compose.
     /// Below every major provider's per-message recipient cap.

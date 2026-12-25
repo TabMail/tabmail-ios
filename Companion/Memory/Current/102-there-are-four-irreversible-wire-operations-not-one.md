@@ -206,6 +206,10 @@ Sources: [Graph `event: delete`](https://learn.microsoft.com/en-us/graph/api/eve
    as Graph and Google. `CalDAVProvider.deleteEvent` itself has no ETag precondition (`If-Match` is
    set on `put`, never on `delete`), no confirmation re-read, and no epoch/identity gate — it
    resolves a URL from the event id and issues the `DELETE`.
+   *(2026-12-24, #539: superseded for the precondition. A delete the assistant's card confirmed carries
+   the ETag the card was read with, sent as `If-Match`; a changed event is refused, not deleted. It is
+   unconditional only when the server gave no strong tag. A `DELETE` that goes through is as
+   irreversible as before.)*
 
    **NOT a range regression — the CONCLUSION survives, the EVIDENCE as originally written does
    not.** ⚠️ **CORRECTED 2026-08-05 (round-10 F5b).** This paragraph said: *"`git diff

@@ -154,7 +154,7 @@ struct OutboxReconcileInFlightSendTests {
 
             // ---- Observations taken while `provider.send` has NOT returned ----
             let during = try outboxRow(pool, outboxId)
-            #expect(during?.outboxStatus != .queued, """
+            #expect(during?.outboxStatus == .sending, """
                 reconciliation returned a row to `.queued` while its SMTP transaction was still on \
                 the wire. `.queued` is the state that says "no send has been attempted": it makes \
                 the row re-claimable by the next drain and, worse, strips the two conditions that \
@@ -300,7 +300,7 @@ struct OutboxReconcileInFlightSendTests {
                 await provider.setSendHook {
                     for _ in 0..<200 {
                         if let row = try? outboxRow(pool, outboxId),
-                           row.outboxStatus == .queued {
+                           row.outboxStatus != .sending {
                             queuedWhileOnTheWire.withLock { $0 = true }
                             break
                         }
