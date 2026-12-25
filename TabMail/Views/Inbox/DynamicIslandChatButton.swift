@@ -203,7 +203,7 @@ struct DynamicIslandChat: View {
         if let newEmail = replyField?.newEmail { return newEmail.sessionKey }
         return "inbox"
     }
-    /// This chat view, among those that can be open at once (`ChatPillState.chatOpened`).
+    /// This chat view, among those that can be open at once (`ChatPillState.chatShows`).
     @State private var place = UUID()
     /// The keys of the thread's chat (`ThreadChatReader.keys`), own key first.
     @State private var threadKeys: [String] = []
@@ -962,12 +962,13 @@ struct DynamicIslandChat: View {
                 resetStatusQueue()
             }
         }
-        .onChange(of: isExpanded ? sessionKey : nil) { previous, key in
-            ChatPillState.shared.chatOpened(key, insteadOf: previous, in: place)
+        // Every key: a newer email can bring the open chat another one, and a question asked under the first still shows.
+        .onChange(of: isExpanded ? chatKeys : []) { _, keys in
+            ChatPillState.shared.chatShows(keys, in: place)
         }
         .onAppear {
             composeHostAppeared = true
-            if isExpanded { ChatPillState.shared.chatOpened(sessionKey, insteadOf: nil, in: place) }
+            if isExpanded { ChatPillState.shared.chatShows(chatKeys, in: place) }
             // Sync isWorking with ActiveAgentTracker on view (re)appearance.
             // .onChange only fires on CHANGES — if the agent started/finished while
             // this view was off-screen, isWorking would be stale.
@@ -981,7 +982,7 @@ struct DynamicIslandChat: View {
         }
         .onDisappear {
             composeHostAppeared = false
-            if isExpanded { ChatPillState.shared.chatOpened(nil, insteadOf: sessionKey, in: place) }
+            if isExpanded { ChatPillState.shared.chatShows([], in: place) }
             // Recording must never outlive its UI: if this pill vanishes while
             // dictating (host view dismissed/torn down), stop the mic and cancel
             // any pending auto-restart so it can't re-arm after removal
