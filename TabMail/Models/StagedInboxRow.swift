@@ -56,6 +56,11 @@ struct StagedInboxRow: Sendable, Equatable {
     /// the header with the summary they belong to. A `var` with a default, like
     /// `observedUidValidity`.
     var privacyValues: String? = nil
+    /// Who else the email went to and where its sender wants answers (`MessageHeader.cc`, `.replyTo`):
+    /// a reply can start from this row before the email's own row is written, and goes to these people.
+    /// `var`s with a default, like `observedUidValidity`.
+    var cc: String = ""
+    var replyTo: String? = nil
 
     /// Matches the eventual GRDB `MessageHeader.id` for this message.
     var headerId: String {
@@ -83,6 +88,8 @@ struct StagedInboxRow: Sendable, Equatable {
             folderPath: folderPath,
             isInInbox: true
         )
+        h.cc = cc
+        h.replyTo = replyTo
         h.rfc822MessageId = rfc822MessageId
         h.threadId = threadId
         h.inReplyTo = inReplyTo

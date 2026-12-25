@@ -4257,7 +4257,9 @@ extension NSEDataBridge.StagedMessage {
             // `0` sentinel (RFC 3501 §2.3.1.1 `nz-number`), so an unreported
             // epoch stays unknown rather than becoming a false trust claim.
             observedUidValidity: SyncEngine.knownUidValidity(observedUidValidity),
-            privacyValues: privacyValues
+            privacyValues: privacyValues,
+            cc: cc,
+            replyTo: replyTo
         )
     }
 
