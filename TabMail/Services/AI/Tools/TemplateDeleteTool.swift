@@ -33,7 +33,7 @@ struct TemplateDeleteTool: AgentTool, Sendable {
         }
 
         // Show confirmation card
-        let (confirmed, _) = await AgentToolRouter.ActionConfirmation.awaitConfirmation(
+        let (confirmed, card) = await AgentToolRouter.ActionConfirmation.awaitConfirmation(
             action: .templateDelete,
             templates: [.init(
                 templateId: templateId,
@@ -56,7 +56,10 @@ struct TemplateDeleteTool: AgentTool, Sendable {
         let saved = await MainActor.run {
             PromptStore.shared.deleteTemplate(id: templateId, since: started)
         }
-        guard saved else { return ToolJSON.string(from: ["error": "Could not save the change; try again."]) }
+        guard saved else {
+            await MainActor.run { card.failureReason = "The template was not deleted." }
+            return ToolJSON.string(from: ["error": "Could not save the change; try again."])
+        }
 
         return ToolJSON.string(from: [
             "success": true,

@@ -582,6 +582,7 @@ struct ActionConfirmationCard: View {
         case .assistantSignIn: return "Sign in to Google?"
         default: break
         }
+        if let heading = confirmation.responseState.heading { return heading }
         if responded, confirmation.question == nil, failed || confirmation.responseState.outcome == nil {
             if failed {
                 return itemCount == 1

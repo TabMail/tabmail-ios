@@ -528,6 +528,8 @@ final class AgentToolRouter {
             /// (a tap is not yet a change), what came of Google's question, or that it isn't known whether the
             /// action was done. A `failureReason` goes before it.
             var outcome: String? = nil
+            /// The heading that goes with `outcome` where neither done nor not done is true of the whole card.
+            var heading: String? = nil
             /// Whether the change was made, set with `outcome`. Nil while that isn't known, and where the card says it in
             /// its own words.
             var isMade: Bool? = nil
