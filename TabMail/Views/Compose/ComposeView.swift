@@ -3326,12 +3326,13 @@ struct ComposeView: View {
     }
 
     @discardableResult
-    private func saveThroughGeneration(_ draft: Draft) async throws -> DraftStore.SaveResult {
+    private func saveThroughGeneration(_ draft: Draft, forSend: Bool = false) async throws -> DraftStore.SaveResult {
         try await admissionCursor.admit { newEpoch, expectedPredecessor in
             try await DraftStore.shared.saveAsync(
                 draft,
                 epoch: newEpoch,
-                expectedPredecessor: expectedPredecessor)
+                expectedPredecessor: expectedPredecessor,
+                forSend: forSend)
         }
     }
 
@@ -3561,6 +3562,9 @@ struct ComposeView: View {
             }
         case .readFailed:
             sendError = "Couldn't save this draft — the database was busy. Try again in a moment."
+            return
+        case .noDraftsFolder:
+            sendError = ComposeDraftGuards.noDraftsFolderMessage
             return
         case .attachmentsNotStaged(let reason):
             sendError = "Failed to save attachments: \(reason)"
@@ -4345,7 +4349,7 @@ struct ComposeView: View {
             if let draftRecord, draftRecord.accountId != snapshot.account.id {
                 DraftSessionRegistry.shared.holdUploadWhileOpen(snapshot.draftId)
             }
-            guard try await saveThroughGeneration(ownedDraft) == .applied else {
+            guard try await saveThroughGeneration(ownedDraft, forSend: true) == .applied else {
                 throw DraftStore.DraftEpochAdmissionError.staleOrReserved
             }
             // Disposition-driven cleanup, AFTER the durable commit

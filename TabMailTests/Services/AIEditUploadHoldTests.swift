@@ -479,7 +479,7 @@ struct AIEditUploadHoldTests {
             let epoch = try #require(moved.instanceEpoch)
             moved.accountId = otherAccount
             moved.updatedAt += 1
-            #expect(try await DraftStore.shared.saveAsync(moved, epoch: epoch, expectedPredecessor: epoch) == .applied)
+            #expect(try await DraftStore.shared.saveAsync(moved, epoch: epoch, expectedPredecessor: epoch, forSend: true) == .applied)
         }
         let entry = try await entry(f, draftId)
         let row = try await send(

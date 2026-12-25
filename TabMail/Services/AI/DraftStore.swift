@@ -72,11 +72,15 @@ actor DraftStore {
     // MARK: - Save
 
     /// PORT — v2final observed-predecessor generation CAS (3f2cc4c34).
+    ///
+    /// `forSend`: the draft goes to the Outbox next, so it may move to an account without a Drafts folder. Every
+    /// other save there throws `AccountManager.NoDraftsFolder` and, rolled back, changes nothing.
     @discardableResult
     static func admitSave(
         _ draft: Draft,
         newEpoch: String,
         expectedPredecessor: String?,
+        forSend: Bool = false,
         db: Database
     ) throws -> SaveResult {
         let observed = try Draft.fetchOne(db, key: draft.id)
@@ -101,7 +105,7 @@ actor DraftStore {
                 sql: "UPDATE draft SET instanceEpoch = ? WHERE id = ?",
                 arguments: [newEpoch, draft.id])
             if draft.accountId != observed.accountId {
-                try moveBetweenDrafts(from: observed, to: draft.accountId, db: db)
+                try moveBetweenDrafts(from: observed, to: draft.accountId, forSend: forSend, db: db)
             }
         }
         return result
@@ -113,9 +117,9 @@ actor DraftStore {
     ///
     /// The server copy is removed only at an address proved to be this draft's
     /// (`AccountManager.provedServerDraftAddress`); one that can't be proved stays as an ordinary
-    /// draft. A new account without a Drafts folder gets no entry and no upload; Save says so when it
-    /// queues its own (`AccountManager.queueDraftSave`).
-    private static func moveBetweenDrafts(from left: Draft, to accountId: String, db: Database) throws {
+    /// draft. A new account without a Drafts folder takes the draft only from Send (`admitSave`), with no
+    /// entry and no upload.
+    private static func moveBetweenDrafts(from left: Draft, to accountId: String, forSend: Bool, db: Database) throws {
         let draftsPath = try AccountManager.draftsFolderPath(db: db, accountId: left.accountId)
         if let draftsPath {
             try removeDraftsEntry(PendingOperation.draftPlaceholderHeaderPK(
@@ -133,7 +137,7 @@ actor DraftStore {
         let admission: AccountManager.DraftsAdmission?
         do {
             admission = try AccountManager.admitDraftToDrafts(db: db, draftId: left.id, accountId: accountId)
-        } catch is AccountManager.NoDraftsFolder {
+        } catch is AccountManager.NoDraftsFolder where forSend {
             admission = nil
         }
         db.afterNextTransaction { _ in
@@ -177,12 +181,13 @@ actor DraftStore {
     nonisolated func saveAsync(
         _ draft: Draft,
         epoch newEpoch: String,
-        expectedPredecessor: String?
+        expectedPredecessor: String?,
+        forSend: Bool = false
     ) async throws -> SaveResult {
         try await AppDatabase.dbPool.write {
             try Self.admitSave(
                 draft, newEpoch: newEpoch,
-                expectedPredecessor: expectedPredecessor, db: $0)
+                expectedPredecessor: expectedPredecessor, forSend: forSend, db: $0)
         }
     }
 

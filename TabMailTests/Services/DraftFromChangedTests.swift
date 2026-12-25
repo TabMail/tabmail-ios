@@ -104,12 +104,23 @@ struct DraftFromChangedTests {
         return await AccountManager.shared.queueDraftSave(draftId: draftId, accountId: account)
     }
 
-    /// The save alone, as Send makes it.
+    /// The save alone, before anything is queued for it.
     private func write(
         _ pool: DatabasePool, _ draftId: String, from account: String, body: String, cursor: ComposeGenerationCursor
     ) async throws {
+        let outcome = try await attempt(pool, draftId, from: account, body: body, cursor: cursor)
+        guard case .committed(_, let savedTo) = outcome else {
+            Issue.record("the save ended as \(outcome)")
+            return
+        }
+        #expect(savedTo == account, "the save names the account picked in From")
+    }
+
+    private func attempt(
+        _ pool: DatabasePool, _ draftId: String, from account: String, body: String, cursor: ComposeGenerationCursor
+    ) async throws -> ComposeDraftSave.Outcome {
         let last = try await pool.read { db in try Draft.fetchOne(db, key: draftId)?.updatedAt } ?? 0
-        let outcome = await ComposeDraftSave.run(
+        return await ComposeDraftSave.run(
             draftId: draftId, accountId: account, attachments: [], now: max(last + 1, Date().timeIntervalSince1970),
             fields: { _ in
                 ComposeDraftSave.Fields(
@@ -121,11 +132,6 @@ struct DraftFromChangedTests {
                     try await DraftStore.shared.saveAsync(draft, epoch: epoch, expectedPredecessor: predecessor)
                 }
             })
-        guard case .committed(_, let savedTo) = outcome else {
-            Issue.record("the save ended as \(outcome)")
-            return
-        }
-        #expect(savedTo == account, "the save names the account picked in From")
     }
 
     private func upload(
@@ -269,6 +275,31 @@ struct DraftFromChangedTests {
         try await expectMoved(f, draftId, body: "Second words")
     }
 
+    /// Copies the running upload can make for a draft that has moved, and the address their removal names: none when
+    /// the answer's number belongs to a folder that was renumbered since, where it may be another email's.
+    @Test("The copy a running upload made is removed only at an address its answer proves", arguments: [
+        (Kind.imap, DraftCreatedAddress.imap(folder: "Drafts", uidValidity: 8, uid: 1), String?.none),
+        (.gmail, .gmail(resourceId: "resource-1", containedMessageId: nil), "resource-1"),
+    ])
+    func copyLeftBehindIsProved(_ kind: Kind, _ answer: DraftCreatedAddress, removed: String?) async throws {
+        let f = try await makeFixture(kind)
+        defer { finish(f) }
+        let draftId = "draft-\(UUID().uuidString)", cursor = newCursor()
+        try await save(f.pool, draftId, from: f.first, body: "First words", cursor: cursor)
+        let mock = MockEmailProvider(saveDraftResult: .created(answer))
+        let (pool, second) = (f.pool, f.second)
+        await mock.setSaveDraftHook { @MainActor in
+            do {
+                try await self.save(pool, draftId, from: second, body: "Second words", cursor: cursor)
+            } catch { Issue.record("the save during the upload failed: \(error)") }
+        }
+        #expect(try await upload(f, draftId, account: f.first, to: mock) == .notApplied)
+        let removals = try await queued(f, .deleteDraft)
+        #expect(removals.flatMap(\.messageIds) == [removed].compactMap(\.self))
+        #expect(removals.allSatisfy { $0.draftDeleteAddressKind == DraftDeleteAddressKind.providerResource.rawValue })
+        try await expectMoved(f, draftId, body: "Second words")
+    }
+
     @Test("Control: an ordinary edit during an upload queues no removal")
     func editDuringAnUpload() async throws {
         let f = try await makeFixture(.gmail)
@@ -323,18 +354,32 @@ struct DraftFromChangedTests {
         #expect(try await entries(f).map(\.id) == ["\(f.first):\(Self.drafts):\(f.kind.copyId(2))"])
     }
 
-    @Test("An account without a Drafts folder: the words are saved, the save says it has no Drafts, and the old copy goes")
-    func newAccountWithoutADraftsFolder() async throws {
+    @Test("Save with an account that has no Drafts folder is refused and changes nothing: the draft stays in the first account's Drafts and on its server",
+          arguments: [true, false])
+    func newAccountWithoutADraftsFolder(uploaded: Bool) async throws {
         let f = try await makeFixture(.imap, secondHasDrafts: false)
         defer { finish(f) }
         let draftId = "draft-\(UUID().uuidString)", cursor = newCursor()
-        try await uploadedDraft(f, draftId: draftId, cursor: cursor)
-        #expect(try await save(f.pool, draftId, from: f.second, body: "Second words", cursor: cursor) == .noDraftsFolder)
-        let draft = try await row(f, draftId)
-        #expect(draft.accountId == f.second && draft.body == "Second words")
-        #expect(try await entries(f).isEmpty)
-        try await expectRemoval(f, ofCopy: 1)
-        #expect(try await queued(f, .saveDraft).isEmpty)
+        if uploaded {
+            try await uploadedDraft(f, draftId: draftId, cursor: cursor)
+        } else {
+            try await save(f.pool, draftId, from: f.first, body: "First words", cursor: cursor)
+        }
+        let (before, listed, waiting) = (try await row(f, draftId), try await entries(f).map(\.id), try await queued(f, .saveDraft).count)
+        #expect(listed.count == 1, "precondition")
+
+        #expect(try await attempt(f.pool, draftId, from: f.second, body: "Second words", cursor: cursor) == .noDraftsFolder)
+        let after = try await row(f, draftId)
+        #expect(after.accountId == f.first && after.body == "First words")
+        #expect(after.serverDraftId == before.serverDraftId && after.serverPushStatus == before.serverPushStatus)
+        #expect((after.serverDraftId != nil) == uploaded, "precondition")
+        #expect(try await entries(f).map(\.id) == listed)
+        #expect(try await queued(f, .deleteDraft).isEmpty, "the only good copy is on its way out")
+        #expect(try await queued(f, .saveDraft).count == waiting)
+
+        // Back on the first account, the same editor saves as before.
+        try await write(f.pool, draftId, from: f.first, body: "Second words", cursor: cursor)
+        #expect(try await row(f, draftId).body == "Second words")
     }
 
     // MARK: - Send
@@ -381,6 +426,30 @@ struct DraftFromChangedTests {
         try await expectRemoval(f, ofCopy: 1)
     }
 
+    @Test("Send works from an account without a Drafts folder: the email is in the Outbox, and the first account's copy goes")
+    func sentFromAnAccountWithoutADraftsFolder() async throws {
+        let f = try await makeFixture(.imap, secondHasDrafts: false)
+        defer { finish(f) }
+        let draftId = "draft-\(UUID().uuidString)", cursor = newCursor()
+        try await uploadedDraft(f, draftId: draftId, cursor: cursor)
+        var sending = try await row(f, draftId)
+        sending.accountId = f.second
+        sending.updatedAt += 1
+        let draft = sending
+        let saved = try await cursor.admit { epoch, predecessor in
+            try await DraftStore.shared.saveAsync(draft, epoch: epoch, expectedPredecessor: predecessor, forSend: true)
+        }
+        #expect(saved == .applied)
+        let queuedSend = try await AccountManager.persistQueuedSend(
+            draft: DraftMessage(to: ["recipient@example.com"], subject: "Quarterly plan", body: "First words"),
+            accountId: f.second, replyToHeaderId: nil, isForward: false, serverDraftId: nil,
+            draftId: draftId, instanceEpoch: cursor.newEpoch)
+        #expect(try await f.pool.read { db in try OutboxMessage.fetchOne(db, key: queuedSend.outboxId) }?.accountId == f.second)
+        #expect(try await entries(f).isEmpty)
+        try await expectRemoval(f, ofCopy: 1)
+        #expect(try await queued(f, .saveDraft).isEmpty)
+    }
+
     @Test("Send names the server copy it replaces only on the account it sends from")
     func copyReplacedBySend() {
         let draft = Draft(
@@ -406,7 +475,7 @@ struct DraftFromChangedTests {
                 + "guard replacedCopy != nil,",
             "if let draftRecord, draftRecord.accountId != snapshot.account.id { "
                 + "DraftSessionRegistry.shared.holdUploadWhileOpen(snapshot.draftId) } "
-                + "guard try await saveThroughGeneration(ownedDraft) == .applied else {",
+                + "guard try await saveThroughGeneration(ownedDraft, forSend: true) == .applied else {",
         ] {
             #expect(source.contains(wiring), "Send lacks `\(wiring)`")
         }

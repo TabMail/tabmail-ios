@@ -260,6 +260,7 @@ struct ComposeAttachmentCarryTests {
         let flat = body.split(whereSeparator: \.isWhitespace).joined(separator: " ")
         let failures = [
             "case .readFailed: sendError = \"Couldn't save this draft — the database was busy. Try again in a moment.\" return",
+            "case .noDraftsFolder: sendError = ComposeDraftGuards.noDraftsFolderMessage return",
             "case .attachmentsNotStaged(let reason): sendError = \"Failed to save attachments: \\(reason)\" return",
             "case .saveFailed(let reason): sendError = \"Failed to save draft: \\(reason)\" return",
             "case .superseded: sendError = \"Failed to save draft: \\(DraftStore.DraftEpochAdmissionError.staleOrReserved.localizedDescription)\" return",

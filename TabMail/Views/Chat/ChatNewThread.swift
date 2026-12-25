@@ -222,6 +222,8 @@ enum ChatNewDraftSave {
             rowAccountId = accountId
         case .readFailed:
             return (.refused(busyMessage), false)
+        case .noDraftsFolder:
+            return (.refused(ComposeDraftGuards.noDraftsFolderMessage), false)
         case .attachmentsNotStaged(let reason):
             return (.refused("The attachments couldn't be saved: \(reason)"), false)
         case .saveFailed(let reason):

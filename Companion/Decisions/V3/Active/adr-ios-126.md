@@ -47,5 +47,7 @@ save on the phone has to stay immediate, so that the edit survives an app that e
   that never reached the server. A draft already on the server keeps the AI edit on Discard (ADR-IOS-096) and uploads it.
 - An upload the queue has already started when an AI edit is saved may still carry that edit.
 - A close SwiftUI does not report leaves the upload waiting until the next launch.
-- A draft moved to an account without a Drafts folder is saved and in no Drafts list; Save says so and compose stays open.
+- A save that would move a draft to an account without a Drafts folder rolls back whole: the draft stays in the first
+  account's Drafts and on its server, Save says so and the editor stays open. Only Send's save may move it there
+  (`admitSave(forSend:)`), since the draft goes to the Outbox next.
 - Until a queued removal has run, a sync of the first account can show the old copy again, as after Discard.
