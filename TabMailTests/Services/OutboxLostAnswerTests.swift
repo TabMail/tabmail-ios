@@ -347,12 +347,18 @@ struct OutboxLostAnswerTests {
 
     @Test("A round that reads the Outbox while a look files a message leaves the Sent copy to the look")
     func roundDuringTheFiling() async throws {
-        let answer = OneShotGate(), isArmed = Flag(), roundEnded = Flag(), filing = DispatchSemaphore(value: 0)
+        let answer = OneShotGate(), roundEnded = Flag(), filing = DispatchSemaphore(value: 0)
+        let isArmed = Flag(), rowsAreNext = Flag(), readAfterTheStamp = Flag()
         // The round has noted which messages are being sent, and reads the rows only once the look has stamped this one.
+        // Held at its BEGIN: a read sees the database as it was right after that, before its SELECT. The round's first
+        // read is of the rows that aren't queued; its second is this one.
         let readsLate: @Sendable (String) -> Void = { sql in
-            guard sql.contains("\"sentAt\" IS NOT NULL"), isArmed.take() else { return }
-            answer.open()
-            _ = filing.wait(timeout: .now() + Self.deadline)
+            if sql.contains("\"status\" <> "), isArmed.take() {
+                rowsAreNext.set(true)
+            } else if sql.hasPrefix("BEGIN DEFERRED"), rowsAreNext.take() {
+                answer.open()
+                readAfterTheStamp.set(filing.wait(timeout: .now() + Self.deadline) == .success)
+            }
         }
         try await Self.withAccount(trace: readsLate) { fixture in
             let looking = OneShotGate()
@@ -372,7 +378,7 @@ struct OutboxLostAnswerTests {
             await looking.wait()
             isArmed.set(true)
             await AccountManager.shared.drainOutbox()
-            #expect(!isArmed.isOn, "precondition: the round read the rows")
+            #expect(readAfterTheStamp.isOn, "precondition: the round read the rows after the look's stamp")
             #expect(try fixture.row(id)?.sentAt != nil, "precondition: the look still files it")
             roundEnded.set(true)
             try await fixture.expectEventually("it was never filed") { try fixture.row(id) == nil }
