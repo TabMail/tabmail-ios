@@ -25,6 +25,10 @@ protocol CalendarProvider: Sendable {
     /// resets them only where the card says so.
     func updateSeries(calendarId: String, eventId: String, event: GCalEventInput, sendUpdates: String, record: SeriesEditRecorder) async throws -> GCalEvent
     func deleteEvent(calendarId: String, eventId: String, sendUpdates: String) async throws
+    /// `deleteEvent`, only while the event is still the `version` a read gave
+    /// (`GCalEvent.storedVersion`): refused (`notSupported`) with nothing deleted when it has changed.
+    /// The default deletes with no such condition: only CalDAV gives a version (#539).
+    func deleteEvent(calendarId: String, eventId: String, version: String?, sendUpdates: String) async throws
 
     /// Update a SINGLE OCCURRENCE of a recurring event (this_only edit_scope).
     /// `recurrenceId` is the start datetime of the target occurrence in naive
@@ -302,6 +306,9 @@ extension CalendarProvider {
     func updateSeries(calendarId: String, eventId: String, event: GCalEventInput, sendUpdates: String, record: SeriesEditRecorder) async throws -> GCalEvent {
         try await updateEvent(calendarId: calendarId, eventId: eventId, event: event, sendUpdates: sendUpdates)
     }
+    func deleteEvent(calendarId: String, eventId: String, version: String?, sendUpdates: String) async throws {
+        try await deleteEvent(calendarId: calendarId, eventId: eventId, sendUpdates: sendUpdates)
+    }
     func updateOccurrence(calendarId: String, eventId: String, recurrenceId: String, recurrenceIdZone: TimeZone, event: GCalEventInput, sendUpdates: String) async throws -> GCalEvent {
         throw CalendarProviderError.notSupported("Editing a single occurrence of a recurring event is not yet supported on this calendar provider. Edit the whole series or use the Thunderbird add-on for fine-grained occurrence edits.")
     }
@@ -403,7 +410,7 @@ enum OccurrenceMatch: Equatable {
 /// parameter says *"when provided, all naive ISO8601 datetime parameters are
 /// interpreted in this timezone instead of the user's device timezone"*, and the
 /// mint site (`CalendarToolHelpers.formatDetailedEvent`) renders `start_iso` in
-/// exactly that zone. So the frame is `CalendarToolHelpers.resolveTimeZone(arguments)`,
+/// exactly that zone. So the frame is `CalendarToolHelpers.resolveWriteTimeZone(arguments)`,
 /// it is carried on the durable operation already, and every provider must read
 /// the naive value in it. Nothing here is a new contract; this is the app finally
 /// honouring a published one.
@@ -2811,6 +2818,9 @@ struct GCalEvent: Codable, Sendable {
     /// (`RecurrenceTail.MissingMonthDay`): Outlook holds it on the month's last day. Nil reads as
     /// RFC 5545's skip. In memory only.
     var recurrenceMissingDay: RecurrenceTail.MissingMonthDay? = nil
+    /// The version of the stored event this was read from, for a delete that must not remove a later
+    /// one (CalDAV's ETag, on an event read by its own id). Nil elsewhere; in memory only.
+    var storedVersion: String? = nil
 
     private enum CodingKeys: String, CodingKey {
         case id, summary, location, description, start, end, attendees, organizer, recurrence

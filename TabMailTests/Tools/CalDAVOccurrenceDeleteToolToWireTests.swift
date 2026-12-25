@@ -41,10 +41,15 @@ enum CalDAVToolWire {
         var confirmations: [AgentToolRouter.ActionConfirmation] = []
         var requestsAtConfirmation: [Int] = []
         private let http: FakeHTTP.Scenario?
-        nonisolated init(http: FakeHTTP.Scenario? = nil) { self.http = http }
+        private let beforeConfirming: (@Sendable () -> Void)?
+        nonisolated init(http: FakeHTTP.Scenario? = nil, beforeConfirming: (@Sendable () -> Void)? = nil) {
+            self.http = http
+            self.beforeConfirming = beforeConfirming
+        }
         func deliverConfirmation(_ confirmation: AgentToolRouter.ActionConfirmation) {
             confirmations.append(confirmation)
             if let http { requestsAtConfirmation.append(http.recordedCalls().count) }
+            beforeConfirming?()
             confirmation.onRespond(true)
         }
     }
@@ -262,6 +267,42 @@ struct CalDAVOccurrenceDeleteToolToWireTests {
         guard requestsAtConfirmation.count == 1 else { return }
         let sentBeforeConfirming = harness.http.recordedCalls().prefix(requestsAtConfirmation[0])
         #expect(!sentBeforeConfirming.contains { $0.method == "DELETE" }, "the DELETE was sent before the user confirmed the card")
+    }
+
+    @Test("an event changed on the server while its delete card is open is not deleted, and the card and the answer say so; asked again, it is",
+          arguments: [true, false])
+    func eventChangedAfterTheCardStays(repeats: Bool) async throws {
+        let harness = try await H.makeHarness(accountId: "caldav-delete-changed-\(repeats)")
+        defer { H.tearDown(harness) }
+        let shown = repeats ? harness.fixture.ics : harness.fixture.ics.replacingOccurrences(of: "RRULE:FREQ=WEEKLY\r\n", with: "")
+        #expect(shown.contains("RRULE") == repeats, "non-vacuity")
+        harness.store.seed(path: W.seriesPath, ics: shown)
+        let changed = shown.replacingOccurrences(of: "SUMMARY:Standup", with: "SUMMARY:Board meeting")
+        #expect(changed != shown, "non-vacuity")
+        let store = harness.store
+        let translator = ChatIdTranslator.createIsolated()
+        let compound = CompoundEventId.make(accountId: harness.accountId, eventId: W.seriesPath)
+        let forModel = await translator.processToolOutputForLLM("event_id: \(compound)")
+        let number = try #require(H.eventIds(in: forModel).first, "\(forModel)")
+        func delete(_ sink: ConfirmingSink) async throws -> String {
+            try await CalendarEventDeleteTool(context: ToolContext(db: harness.pool, translator: translator)).execute(
+                arguments: ["event_id": .string(number), "which_ones": .string("every_one")],
+                invocation: ToolInvocation(uiSink: sink, sessionKey: "caldav-delete-changed-\(repeats)"))
+        }
+
+        let sink = ConfirmingSink(beforeConfirming: { store.replaceOutOfBand(path: W.seriesPath, ics: changed) })
+        let refused = try await delete(sink)
+        await AccountManager.shared.drainCalendarQueue()
+        #expect(store.storedICS(path: W.seriesPath) == changed, "the changed event is not on the server as the other device left it")
+        #expect(refused.contains("changed after this card was shown") && refused.contains("NOT deleted"), "\(refused)")
+        let reasons = await MainActor.run { sink.confirmations.map { $0.responseState.failureReason } }
+        #expect(reasons.count == 1 && reasons.first??.contains("nothing was deleted") == true, "\(reasons)")
+        let ops = try await harness.pool.read { db in try PendingCalendarOperation.fetchAll(db) }
+        #expect(!ops.contains { $0.status != "failed" }, "the delete is still queued: \(ops.map(\.status))")
+
+        let done = try await delete(ConfirmingSink())
+        #expect(done.contains("deleted successfully"), "\(done)")
+        #expect(store.storedICS(path: W.seriesPath) == nil)
     }
 
     @Test("one occurrence of a resource holding only changed occurrences: the card says the rest stays, and the delete is refused with no DELETE sent")

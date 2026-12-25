@@ -1,3 +1,10 @@
+<!-- KNOWN-ISSUES-AMENDMENT-BEGIN -->
+> **FIXED (2026-12-24, #539).** A delete of a whole event now names the version its card showed. The delete tool reads the event
+> before the card (`GCalEvent.storedVersion`, the strong ETag), the queue carries it in the stored arguments (`delete_version`, no
+> column), and `CalDAVClient.delete` sends it as `If-Match`. A 412 on an event that is still there ends the delete as a final,
+> visible refusal (`notSupported`: "changed after this card was shown"), since the user confirmed another version; on one that is
+> gone it is `notFound`, as before. A server that gives no tag, or a weak one, still gets an unconditional delete.
+<!-- KNOWN-ISSUES-AMENDMENT-END -->
 # IOS-CALDAV-001
 
 > Routed from `KNOWN_ISSUES.md` line 1080 during the 2026-08-09 hierarchy split. The exact pre-split source is hash-pinned in [`known-issues-pre-hierarchy-2026-08-09.txt`](../../History/KnownIssues/known-issues-pre-hierarchy-2026-08-09.txt) (`SHA-256 dfa31256dfc43d25d741408ed6e33e2e58ae9984d7cc825a2d59c6c1ae1b6535`).

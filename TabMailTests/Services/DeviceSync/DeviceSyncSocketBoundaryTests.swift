@@ -20,9 +20,8 @@ private final class LoopbackWebSocketServer: @unchecked Sendable {
 
     init() throws {
         let parameters = NWParameters.tcp
-        parameters.requiredInterfaceType = .loopback
         parameters.defaultProtocolStack.applicationProtocols.insert(NWProtocolWebSocket.Options(), at: 0)
-        listener = try NWListener(using: parameters, on: .any)
+        listener = try .onLoopbackAddress(parameters)
     }
 
     /// Starts listening; the port it listens on.

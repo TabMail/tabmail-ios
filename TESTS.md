@@ -1230,6 +1230,12 @@ nothing is ever decided about a UID whose numbering is unproven (ADR-IOS-107). C
 - **A listing in which requests failed (all three providers).** It is repeated at once, then daily, until one
   completes with no failed request; an answer that cannot be read does not repeat it. While a repeat is owed the
   account does not read complete (`BackfillProgress.isFullyComplete`). IMAP lists a folder once after its UID walk.
+- **The IMAP walk stops inside a folder (`BackfillStopInsideFolderTests`).** When its time is up or the storage
+  target is reached, each worker finishes the range under way and starts no other; the next call goes on from
+  the saved cursor with no gap and no range asked twice; a folder whose last range is under way completes; new mail
+  is read while the walk stops; after each storage prune the walk loads at most one more range per worker, then
+  nothing until the space used grows; a message whose FETCH always times out does not keep the mail behind it from a
+  walk with an end time, and in one without, the rest of its range comes first.
 - **Network.** The daily check waits for a non-expensive network, while a HIGHESTMODSEQ change still
   lists on an expensive one.
 - **Turnover shapes.** A turnover that reuses the same UIDs applies no flags; one that lands between
@@ -1719,6 +1725,14 @@ quote followed by a combining mark, an encoded-word inside a quoted-string (lite
 naming several mailboxes or a group (the first). The list rows assert To/Cc/Bcc and Reply-To split
 only at commas outside quoted-strings, comments and encoded-words. `IMAPFetchMappingAddressTests`
 covers `EmailAddress.sender(of:)` over SwiftMail's structured entries.
+
+## A test's own server — its port is its own, and is given back
+
+A test that needs a real server on the Mac makes its listener with `NWListener.onLoopbackAddress`, which listens on
+`127.0.0.1` itself. A listener that is only limited to the loopback interface can lose its requests to another
+program that listens on `127.0.0.1` with the same port and shares ports. `LoopbackServerPortTests` checks that such a
+program is refused, for that listener and for `FakeIMAPServer`, and that a `FakeIMAPServer` that is stopped and
+released leaves no open port.
 
 ## Database proof harness
 

@@ -115,6 +115,27 @@ struct UIDWalkCursorRobustnessTests {
         #expect(await cursor.currentCursor == 50)
     }
 
+    @Test("A split range's halves come at once, or after every new range in a walk with an end time", arguments: [false, true])
+    func halvesOfASplitRange(servesHalvesLast: Bool) async throws {
+        let cursor = UIDWalkCursor(startCursor: 300, chunkSize: 100, servesHalvesLast: servesHalvesLast)
+        let first = try #require(await cursor.nextRange())
+        await cursor.failRangeSmaller(from: first.from, to: first.to)
+
+        var tops: [Int] = []
+        while let range = await cursor.nextRange() {
+            let complete = await cursor.isComplete, place = await cursor.currentCursor
+            #expect(!complete)
+            // The place never passes a half that is still to come.
+            if !tops.contains(250) { #expect(place >= 250) }
+            tops.append(range.to)
+            await cursor.confirmRange(from: range.from, to: range.to)
+        }
+        #expect(tops == (servesHalvesLast ? [200, 100, 300, 250] : [300, 250, 200, 100]))
+        let complete = await cursor.isComplete, pending = await cursor.hasPendingWork, place = await cursor.currentCursor
+        #expect(complete && !pending)
+        #expect(place == 0)
+    }
+
     @Test("Not complete when ranges are in-flight")
     func notCompleteWithInFlight() async {
         let cursor = UIDWalkCursor(startCursor: 10, chunkSize: 10)
