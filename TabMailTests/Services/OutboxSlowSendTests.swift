@@ -52,8 +52,8 @@ struct OutboxSlowSendTests {
         }
     }
 
-    private static func withAccounts(_ body: (Fixture) async throws -> Void) async throws {
-        let (pool, dir, previous) = try FolderEpochTestFixture.makeAppDB()
+    private static func withAccounts(suspends: Bool = false, _ body: (Fixture) async throws -> Void) async throws {
+        let (pool, dir, previous) = try FolderEpochTestFixture.makeAppDB(suspends: suspends)
         defer { InstalledTestDatabaseLifetime.finish(previous: previous, pool: pool, directory: dir) }
         let fixture = Fixture(
             pool: pool,
@@ -253,7 +253,7 @@ struct OutboxSlowSendTests {
 
     @Test("A frozen send whose result could not be saved goes out on this return, though its round is still open")
     func freezeRefusesTheResult() async throws {
-        try await Self.withAccounts { fixture in
+        try await Self.withAccounts(suspends: true) { fixture in
             let resume = { NotificationCenter.default.post(name: Database.resumeNotification, object: nil) }
             defer { resume() }
             let underWay = OneShotGate(), sessions = CallCounter()
