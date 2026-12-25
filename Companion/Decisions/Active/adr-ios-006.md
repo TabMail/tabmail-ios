@@ -9,6 +9,33 @@ it now reads:
 
 > steps that stop when the app comes to the foreground; the Optimize Storage tap in Settings runs the same
 > steps at once while the app is open (#1448, ADR-IOS-121 decision 5). In the note below, "auto_vacuum is NONE" now
+
+**Current note (2026-12-24, #1115): on IMAP the older-mail walk stops inside a folder.** The note of
+2026-11-24 below says a folder once picked is walked until it is complete or the run's time is up. On IMAP
+the time was in fact checked only between folders. Each worker now checks the run's deadline and the 80%
+target before it takes the next UID range, so after either only the ranges under way are finished: at most one
+per worker, and a folder's workers share one connection. No range is handed back: the saved UID cursor (`backfillUidCursor`) already claims only finished ranges, the next
+run goes on from it, and nothing new is stored. Gmail and Exchange already stopped between two pages.
+- **A message whose FETCH always times out** holds the saved place above it, so every run starts there again. In a
+  walk with an end time (the overnight job) the halves of its range (#1006) therefore wait until no new range is
+  left: the message costs the run one timeout before the mail below loads. Halving at once costs one
+  timeout per halving, which could use up every run's time at the same place. A walk with no end time
+  (app open) halves at once, as before, so the message's neighbours usually load there even under a limit (not once the target is reached).
+  *Known limit, an estimate, not measured:* such a run asks each range below the saved place again (a SELECT and a
+  SEARCH; stored messages are not downloaded again). A night on one connection gets no further only once these
+  repeats fill it: after some hundreds of thousands of UIDs on a slow server (0.5 s a round trip), over a million at
+  0.1 s. The mail below that then waits until the app is open.
+- **Effect under a limit:** a large folder stays incomplete at the target, as on Gmail and Exchange, and Sync
+  Status says so. After each prune the walk loads at most one more range per worker. That mail is older than
+  what the prune just removed, so the next prune takes it first. Each range is asked once, so the walk loads no
+  more in total than when it loaded the whole folder at once; only below a message that never loads are ranges
+  asked again, and mail pruned there can load again.
+- **Known gap, kept:** the catch-up's one listing after the walk skips UIDs at or below the prune's cutoff
+  (`CatchUpPruneCutoff`), so under a limit it does not check the part the walk loaded below an earlier cutoff.
+  Dropping the cutoff when the walk completes would load again mail the limit removed during the same walk, and
+  telling the two cutoffs apart would need a new marker.
+
+Tests: `BackfillStopInsideFolderTests`.
 <!-- COMPANION-CURRENT-NOTE-END -->
 
 ## ADR-IOS-006: Storage-Budget Retention with Progressive Crawling
