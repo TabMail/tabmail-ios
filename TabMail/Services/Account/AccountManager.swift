@@ -1437,8 +1437,8 @@ actor AccountManager {
     var liveOutboxSends: Set<String> = []
     /// The timer for the earliest waiting Outbox message (`drainOutbox`).
     var outboxWakeUp: Task<Void, Never>?
-    /// The Outbox messages being looked for in Sent right now (`startLooksForLostAnswers`). True once a round asked
-    /// for another look meanwhile: the running one may have begun before the message's wait was over.
+    /// The accounts whose Outbox messages are being looked for in Sent right now (`startLooksForLostAnswers`). True once
+    /// a round asked again meanwhile: a look may have begun before its message's wait was over.
     var lostAnswerLooks: [String: Bool] = [:]
 
     /// The app started or came back while a round held the Outbox, so `reconcileOutbox` had to skip: it runs when

@@ -163,8 +163,8 @@ struct WebSendLostAnswerTests {
         defer { http.close() }
         http.register(path: "/messages?labelIds=SENT", method: "GET") { request in
             request.url.absoluteString.contains("pageToken=p2")
-                ? .json(raw: #"{"messages":[{"id":"m-3"}]}"#)
-                : .json(raw: #"{"messages":[{"id":"m-1"},{"id":"m-2"}],"nextPageToken":"p2"}"#)
+                ? .json(raw: #"{"messages":[{"id":"m-3","threadId":"t-3"}]}"#)
+                : .json(raw: #"{"messages":[{"id":"m-1","threadId":"t-1"},{"id":"m-2","threadId":"t-2"}],"nextPageToken":"p2"}"#)
         }
         for id in ["m-1", "m-2", "m-3"] {
             // "m-1" is another message TabMail sent; "m-2" one from elsewhere, without the line.

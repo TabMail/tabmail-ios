@@ -923,31 +923,40 @@ extension AccountManager {
     /// sent. Not there, and its wait was over when the look began: it goes out again, by itself, or is Failed when its
     /// tries are used up. A look that fails changes nothing; the next round looks again.
     ///
-    /// Only starts the looks. Each message has its own, beside the rounds, so a slow one holds up no other message.
+    /// Only starts the looks. They run beside the rounds, so a slow one holds up no send, and one at a time per account:
+    /// on a mail server they use the connection that sync and the user's actions share.
     private func startLooksForLostAnswers() async {
-        let waiting = (try? await dbPool.read { db in
-            try OutboxMessage
-                .filter(Column("status") == OutboxStatus.lookThenSend.rawValue && Column("sentAt") == nil)
-                .fetchAll(db)
-        }) ?? []
-        for message in waiting {
-            if lostAnswerLooks[message.id] != nil {
-                lostAnswerLooks[message.id] = true
+        for accountId in Set(await messagesToLookFor().map(\.accountId)) {
+            if lostAnswerLooks[accountId] != nil {
+                lostAnswerLooks[accountId] = true
             } else {
-                lostAnswerLooks[message.id] = false
-                Task { await lookUntilSettled(message) }
+                lostAnswerLooks[accountId] = false
+                Task { await lookForLostAnswers(of: accountId) }
             }
         }
     }
 
-    private func lookUntilSettled(_ message: OutboxMessage) async {
-        var sendsAgain: Bool
+    private func messagesToLookFor() async -> [OutboxMessage] {
+        (try? await dbPool.read { db in
+            try OutboxMessage
+                .filter(Column("status") == OutboxStatus.lookThenSend.rawValue && Column("sentAt") == nil)
+                .fetchAll(db)
+        }) ?? []
+    }
+
+    /// Every step of a look ends by itself, also on a server that stops answering: the mail library limits each
+    /// connection attempt and command, `HTTPConfig` each web request. So an account never stays in `lostAnswerLooks`.
+    private func lookForLostAnswers(of accountId: String) async {
         repeat {
-            lostAnswerLooks[message.id] = false
-            sendsAgain = await lookForLostAnswer(message)
-        } while !sendsAgain && lostAnswerLooks[message.id] == true
-        lostAnswerLooks[message.id] = nil
-        if sendsAgain { await drainOutbox() }
+            lostAnswerLooks[accountId] = false
+            var looked: Set<String> = []
+            // Read again before each look: the one before it can have taken long.
+            while let message = await messagesToLookFor().first(where: { $0.accountId == accountId && !looked.contains($0.id) }) {
+                looked.insert(message.id)
+                if await lookForLostAnswer(message) { Task { await drainOutbox() } }
+            }
+        } while lostAnswerLooks[accountId] == true
+        lostAnswerLooks[accountId] = nil
     }
 
     /// True when the message isn't in Sent and is queued to go out again.

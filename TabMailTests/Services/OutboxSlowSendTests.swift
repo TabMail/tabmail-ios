@@ -39,6 +39,14 @@ struct OutboxSlowSendTests {
             try pool.unsafeRead { try OutboxMessage.fetchOne($0, key: id) }
         }
 
+        func addSentFolders() throws {
+            try pool.writeWithoutTransaction { db in
+                for account in [first, second] {
+                    try Folder(name: "Sent", path: "Sent", role: .sent, accountId: account.id).insert(db)
+                }
+            }
+        }
+
         func expectEventually(
             _ comment: Comment, sourceLocation: SourceLocation = #_sourceLocation, _ condition: () async throws -> Bool
         ) async throws {
@@ -198,6 +206,7 @@ struct OutboxSlowSendTests {
     @Test("An answer lost after the round went on: looked for in Sent, then sent again by the timer alone")
     func answerLostAfterTheRound() async throws {
         try await Self.withAccounts { fixture in
+            try fixture.addSentFolders()
             let answer = OneShotGate(), onTheWire = OneShotGate()
             await fixture.mail.setSendHook(Self.holdFirstCall(until: answer, reached: onTheWire))
             await fixture.mail.setSendThrows(SMTPSendError(phase: .content, acceptance: .ambiguous, reason: .connectionLost))
@@ -220,10 +229,11 @@ struct OutboxSlowSendTests {
         }
     }
 
-    @Test("A look in Sent that hangs holds up no other message that waits for one, on its account or another")
-    func slowLookHoldsUpNoOther() async throws {
+    @Test("One look at a time per account; a slow one holds up no other account, and the next message has its turn")
+    func oneLookAtATimePerAccount() async throws {
         try await Self.withAccounts { fixture in
-            let answer = OneShotGate(), looking = OneShotGate()
+            try fixture.addSentFolders()
+            let answer = OneShotGate(), looking = OneShotGate(), looksForStuck = CallCounter()
             defer { answer.open() }
             let stuck = try fixture.queue("Stuck", on: fixture.first, age: 30)
             let same = try fixture.queue("Same", on: fixture.first, age: 20)
@@ -232,23 +242,31 @@ struct OutboxSlowSendTests {
                 for id in [stuck, same, other] {
                     try db.execute(
                         sql: "UPDATE outboxMessage SET status = ?, sentMessageId = ? WHERE id = ?",
-                        arguments: [OutboxStatus.lookThenSend.rawValue, "<\(id)@example.com>", id])
+                        arguments: [OutboxStatus.lookThenSend.rawValue, "\(id)@example.com", id])
                 }
+                // Looked for first, and still waiting, so that only a second look can find it.
+                try db.execute(
+                    sql: "UPDATE outboxMessage SET holdUntil = ? WHERE id = ?", arguments: [Date().addingTimeInterval(1800), stuck])
             }
             await fixture.mail.setInSent { messageId in
                 guard messageId.contains(stuck) else { return false }
+                guard looksForStuck.next() == 1 else { return true }
                 looking.open()
                 await answer.wait()
-                return true
+                return false
             }
             await AccountManager.shared.drainOutbox()
             await looking.wait()
-            try await fixture.expectEventually("a message waited for another one's look") {
-                try fixture.row(same) == nil && fixture.row(other) == nil
-            }
-            #expect(try fixture.row(stuck)?.outboxStatus == .lookThenSend, "precondition: the first look had ended")
+            try await fixture.expectEventually("another account waited for this one's look") { try fixture.row(other) == nil }
+            // Asks for another look at Stuck, which must not come before Same's first.
+            await AccountManager.shared.drainOutbox()
+            #expect(await fixture.mail.lookedForInSent == ["\(stuck)@example.com in Sent"], "two looks at a time on one account")
+            #expect(try fixture.row(same)?.outboxStatus == .lookThenSend)
             answer.open()
-            try await fixture.expectEventually("the slow look was never finished") { try fixture.row(stuck) == nil }
+            try await fixture.expectEventually("the slow look's account was never finished") {
+                try fixture.row(stuck) == nil && fixture.row(same) == nil
+            }
+            #expect(await fixture.mail.lookedForInSent.prefix(2) == ["\(stuck)@example.com in Sent", "\(same)@example.com in Sent"])
             #expect(await fixture.mail.sentDrafts.map(\.subject) == ["Same"], "a message found in Sent went out again")
             #expect(await fixture.otherMail.sentDrafts.map(\.subject) == ["Other"])
         }

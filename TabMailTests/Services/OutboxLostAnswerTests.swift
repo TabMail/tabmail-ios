@@ -319,6 +319,29 @@ struct OutboxLostAnswerTests {
         }
     }
 
+    @Test("A mail server that says nothing ends the look, and the next round looks again")
+    func silentServer() async throws {
+        try await Self.withAccount { fixture in
+            let server = FakeIMAPServer(mailboxes: ["Sent": []])
+            try server.start()
+            defer { server.stop() }
+            server.holdGreetings()
+            let provider = IMAPProvider(
+                host: "127.0.0.1", port: server.port, username: server.username, password: server.password,
+                smtpHost: "127.0.0.1", smtpPort: 587, useTLS: false)
+            try await TestProviderRegistry.withRegisteredProvider(accountId: fixture.account.id, provider: provider) {
+                let id = try fixture.queue("Lost", status: .lookThenSend)
+                try fixture.change(id, "holdUntil", Date().addingTimeInterval(Self.halfHour))
+                for look in 1...2 {
+                    await AccountManager.shared.drainOutbox()
+                    try await fixture.expectEventually("no look reached the server") { server.heldGreetingCount() >= look }
+                    try await fixture.expectEventually("the look never ended") { await AccountManager.shared.lostAnswerLooks.isEmpty }
+                    #expect(try fixture.row(id)?.outboxStatus == .lookThenSend)
+                }
+            }
+        }
+    }
+
     @Test("An account without a Sent folder has nowhere to look: it goes out again when its wait is over")
     func noSentFolder() async throws {
         try await Self.withAccount(sentFolder: false) { fixture in
@@ -352,7 +375,7 @@ struct OutboxLostAnswerTests {
             #expect(try fixture.row(other) == nil, "a new email waited for the look")
             #expect(Date() > waitEnds, "precondition: the wait outlived the round")
             #expect(try fixture.row(id)?.outboxStatus == .lookThenSend)
-            try await fixture.expectEventually("no second look was asked for") { await AccountManager.shared.lostAnswerLooks[id] == true }
+            try await fixture.expectEventually("no second look was asked for") { await AccountManager.shared.lostAnswerLooks[fixture.account.id] == true }
             answer.open()
             try await fixture.expectEventually("the wait that ended during the look was forgotten") { try fixture.row(id) == nil }
             #expect(await fixture.mail.sentDrafts.map(\.subject) == ["Other", "Lost"])
