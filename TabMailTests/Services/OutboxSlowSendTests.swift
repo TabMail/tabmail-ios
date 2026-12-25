@@ -141,10 +141,9 @@ struct OutboxSlowSendTests {
             #expect(try fixture.row(left)?.outboxStatus == .sending, "the return pushed through the round")
 
             await round.value
-            try await fixture.expectEventually("the message nothing sends stayed at Sending") {
-                try fixture.row(left)?.outboxStatus != .sending
-            }
+            try await fixture.expectEventually("the message nothing sends stayed at Sending") { try fixture.row(left) == nil }
             try await fixture.expectEventually("not in time") { await !AccountManager.shared.isDrainingOutbox }
+            #expect(await fixture.otherMail.sentDrafts.map(\.subject) == ["Left"], "the repaired message didn't go out exactly once")
             #expect(try fixture.row(big)?.outboxStatus == .sending, "a send on the wire was put back")
             #expect(await fixture.mail.sentDrafts.count == 1, "the running send was started a second time")
             #expect(await !AccountManager.shared.outboxReconcileIsDue, "the repair would run without an end")
@@ -307,7 +306,7 @@ struct OutboxSlowSendTests {
                 try await wait()
             } catch {
                 // What SwiftMail reports for a cancelled upload.
-                throw SMTPSendError(phase: .data, acceptance: .notAccepted, reason: .cancelled)
+                throw SMTPSendError(phase: .content, acceptance: .notAccepted, reason: .cancelled)
             }
         }
         func close() async throws {}
