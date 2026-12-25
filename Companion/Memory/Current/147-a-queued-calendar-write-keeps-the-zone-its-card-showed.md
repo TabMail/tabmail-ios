@@ -82,7 +82,9 @@ of a series shifted for everybody else when clocks changed.
   time by an hour when clocks changed in between. `dayMove` reads the new start's date there too: a series put
   in a zone where it falls on another day has its weekday turned, one that keeps its zone does not. A time near
   midnight can then land on another date than the first meeting's in the series' own zone, which the queue refuses:
-  `routeEvery` refuses it before the card (`otherDateInNamedZone`), and it works with no zone named.
+  `routeEvery` refuses it before the card (`otherDateInNamedZone`), and it works with no zone named. `dayMove` refuses
+  the same way a series that does not count days or weeks (`RecurrenceDayShift.turnsWithItsDate`) and is on another
+  date in the zone named: "the first Monday" or "the 30th" there are other days than its meetings'.
 - The card's note about resetting changed meetings is judged on the edit as written (`writeInput`), never on the
   times in the phone's zone: on Google another zone is a new start.
 

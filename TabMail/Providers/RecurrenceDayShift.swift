@@ -119,6 +119,15 @@ enum RecurrenceDayShift {
         return body.split(separator: ";").contains { namedDayParts.contains(name(of: String($0))) }
     }
 
+    /// Whether every meeting of `rrule` goes to another date with its start: it counts days or weeks,
+    /// and names no days but weekdays.
+    static func turnsWithItsDate(_ rrule: String) -> Bool {
+        let body = rrule.uppercased().hasPrefix("RRULE:") ? rrule.dropFirst("RRULE:".count) : Substring(rrule)
+        let parts = body.uppercased().split(separator: ";").map(String.init)
+        return parts.contains { $0 == "FREQ=DAILY" || $0 == "FREQ=WEEKLY" }
+            && parts.map(name(of:)).allSatisfy { $0 == "BYDAY" || !namedDayParts.contains($0) }
+    }
+
     private static func name(of part: String) -> String {
         String(part.prefix { $0 != "=" }).trimmingCharacters(in: .whitespaces).uppercased()
     }

@@ -403,9 +403,9 @@ enum CalendarSeriesScope {
         "This series' time zone isn't one TabMail can read, so its time can't be changed for the whole series."
 
     /// Why a new time in a named zone is refused when the series can't be put in that zone on its own
-    /// dates (`routeEvery`). Left in its own zone it can have the same time.
+    /// dates (`routeEvery`, `dayMove`). Left in its own zone it can have the same time.
     static func otherDateInNamedZone(own: TimeZone) -> String {
-        "put in the time zone named, this repeating event would move to another date where the clocks change; to give it this time in its own time zone (\(own.identifier)), leave out timezone and pass start_iso and end_iso in the user's own time zone"
+        "put in the time zone named, this repeating event would be on other dates; to give it this time in its own time zone (\(own.identifier)), leave out timezone and pass start_iso and end_iso in the user's own time zone"
     }
 
     /// What the assistant is told when an edit of every occurrence gives a new date but names no
@@ -437,8 +437,9 @@ enum CalendarSeriesScope {
     /// The dates are the series' own, in its zone (`GCalEvent.seriesZone`), where its rule repeats.
     ///
     /// Throws `notSupported`, with nothing written: when the dates can't be told (a timed series
-    /// whose zone is not known), and when the rule names its days in a way a move can't carry
-    /// (`RecurrenceDayShift.shifted`).
+    /// whose zone is not known), when the rule names its days in a way a move can't carry
+    /// (`RecurrenceDayShift.shifted`), and when the edit puts the series in a zone where its rule
+    /// would name other days (`RecurrenceDayShift.turnsWithItsDate`).
     ///
     /// The new start's date is read in the zone it is stored in (`dates`), where the turned rule
     /// repeats: a series put in another zone can start on another day there with its time unchanged.
@@ -455,6 +456,14 @@ enum CalendarSeriesScope {
         // Both scopes read the series (`usesSeries`); one not read is refused, never passed.
         let series = try named.readSeries()
         let rules = (series.recurrence ?? []).filter { $0.uppercased().hasPrefix("RRULE:") }
+        let stored = CalendarToolHelpers.keepsOwnZone(args) == false ? zone : nil
+        // Put in a zone where it is on another date, only a series that counts days or weeks goes on
+        // there on its own meetings; "the first Monday" or "the 30th" there are other days.
+        if scope == "all", stored != nil, let own = series.seriesZone, let first = place(series.start),
+           let dates = dates(of: start, and: first, series: series, zone: zone, storedIn: stored), dates.given != dates.place,
+           !rules.allSatisfy(RecurrenceDayShift.turnsWithItsDate) {
+            throw CalendarProviderError.notSupported(otherDateInNamedZone(own: own))
+        }
         guard rules.contains(where: RecurrenceDayShift.namesDays) else { return nil }
         // Whether the date changes is judged on where the occurrence is now; how far the days turn,
         // from its place in the series (its scheduled slot), the frame the new part's rule repeats
@@ -472,7 +481,6 @@ enum CalendarSeriesScope {
         }
         let unknownZone = CalendarProviderError.notSupported(
             "this repeating event repeats on named days, and it can't be told whether the new start (\(start)) keeps its date, as its own time zone is not known; change just that date (which_ones 'one' with recurrence_id)")
-        let stored = CalendarToolHelpers.keepsOwnZone(args) == false ? zone : nil
         guard let now, let current = dates(of: start, and: now, series: series, zone: zone, storedIn: stored) else { throw unknownZone }
         guard current.given != current.place else { return nil }
         guard let slot, let dates = dates(of: start, and: slot, series: series, zone: zone, storedIn: stored),

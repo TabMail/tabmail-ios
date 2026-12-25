@@ -916,14 +916,16 @@ struct MovedEventKeepsItsZoneTests {
     private static func weekly(on date: Date, _ zone: TimeZone) -> String { ["SU", "MO", "TU", "WE", "TH", "FR", "SA"][weekday(date, zone)] }
 
     /// A weekly series kept in Los Angeles, from `first`, and its meeting at `place`, which is at `now`. `arguments` change
-    /// every meeting and name that one; the phone is in `phone`. The rule names its weekday with `namesDay` (Outlook's always does).
+    /// every meeting and name that one; the phone is in `phone`. The rule names its weekday with `namesDay` (Outlook's always does);
+    /// `rule` is another one, on Google and CalDAV.
     private static func change(
-        _ service: Service, first: Date, place: Date, now: Date, namesDay: Bool = false, phone: TimeZone, _ arguments: [String: JSONValue]
+        _ service: Service, first: Date, place: Date, now: Date, namesDay: Bool = false, rule: String? = nil, phone: TimeZone, _ arguments: [String: JSONValue]
     ) async throws -> Stored {
         var arguments = arguments
         arguments["edit_scope"] = .string("all")
         arguments["recurrence_id"] = .string(naive(now, phone))
-        let account = "own-zone-series-\(service.rawValue)", code = weekly(on: first, la)
+        let account = "own-zone-series-\(service.rawValue)"
+        let repeats = "RRULE:" + (rule ?? "FREQ=WEEKLY" + (namesDay ? ";BYDAY=\(weekly(on: first, la))" : ""))
         func wall(_ date: Date) -> String { naive(date, la).replacingOccurrences(of: "[-:]", with: "", options: .regularExpression) }
         switch service {
         case .google:
@@ -938,7 +940,7 @@ struct MovedEventKeepsItsZoneTests {
             let http = FakeHTTP.Scenario()
             defer { http.close() }
             let calendar = FakeGoogleCalendar([
-                event("ser", first, ["recurrence": ["RRULE:FREQ=WEEKLY" + (namesDay ? ";BYDAY=\(code)" : "")]]), instance(first, first), instance(place, now),
+                event("ser", first, ["recurrence": [repeats]]), instance(first, first), instance(place, now),
             ])
             calendar.install(on: http)
             var stored: Stored?
@@ -975,7 +977,7 @@ struct MovedEventKeepsItsZoneTests {
                 "DTSTART;TZID=\(la.identifier):\(wall(start))\nDTEND;TZID=\(la.identifier):\(wall(start.addingTimeInterval(1_800)))\nSUMMARY:Standup"
             }
             let head = "UID:standup-1\nDTSTAMP:\(compact(day(-7)))T000000Z\n"
-            var events = [head + times(first) + "\nRRULE:FREQ=WEEKLY" + (namesDay ? ";BYDAY=\(code)" : "")]
+            var events = [head + times(first) + "\n" + repeats]
             if now != place { events.append(head + "RECURRENCE-ID;TZID=\(la.identifier):\(wall(place))\n" + times(now)) }
             var stored: Stored?
             try await withCalDAV(account, fixture: OccurrenceWireFixture(zone: la, first: first, ics: OccurrenceFixture.ics(events))) { harness, pool in
@@ -1082,6 +1084,54 @@ struct MovedEventKeepsItsZoneTests {
         let zone = named == nil || service == .outlook ? Self.la : Self.newYork
         #expect(stored.start == first.addingTimeInterval(7_200) && stored.zone == zone.identifier, "\(stored)")
         #expect(stored.rule == Self.weekly(on: asked, zone), "\(stored.rule); \(summary(stored.run))")
+    }
+
+    @Test("a monthly series is not put in a zone where it is on another date, and has the new time in its own; where it keeps its date it is",
+          arguments: [Service.google, .calDAV], ["first weekday", "day 30, not named", "day 30, named"])
+    func monthlyInAZoneOnAnotherDate(_ service: Service, day: String) async throws {
+        // 16:00 in Los Angeles moved to 17:00, which is the next morning in Tokyo.
+        let tokyo = try #require(TimeZone(identifier: "Asia/Tokyo")), calendar = Self.calendar(Self.la)
+        let thisMonth = try #require(calendar.dateInterval(of: .month, for: Date())).start
+        func month(_ n: Int) throws -> Date { try #require(calendar.date(byAdding: .month, value: n, to: thisMonth)) }
+        func at(_ hour: Int, _ date: Date) throws -> Date { try #require(calendar.date(bySettingHour: hour, minute: 0, second: 0, of: date)) }
+        let dates: [Date], rule: String
+        if day == "first weekday" {
+            dates = try (1...2).map { n in
+                let start = try month(n)
+                let days = (0..<7).map { start.addingTimeInterval(Double($0) * 86_400 + 43_200) }
+                return try #require(days.first { Self.weekday($0, Self.la) == 1 })
+            }
+            rule = "FREQ=MONTHLY;BYDAY=1MO"
+        } else {
+            // Two months in a row that have a day 30.
+            let months = try (1...4).map(month)
+            let n = try #require((0..<3).first { n in !months[n...n + 1].contains { calendar.component(.month, from: $0) == 2 } })
+            dates = try months[n...n + 1].map { try #require(calendar.date(byAdding: .day, value: 29, to: $0)) }
+            rule = day == "day 30, named" ? "FREQ=MONTHLY;BYMONTHDAY=30" : "FREQ=MONTHLY"
+        }
+        let first = try at(16, dates[0]), meeting = try at(16, dates[1]), asked = try at(17, dates[1])
+        #expect(naive(asked, tokyo).prefix(10) != naive(asked, Self.la).prefix(10))
+        for named in [true, false] {
+            var arguments: [String: JSONValue] = ["start_iso": .string(naive(asked, tokyo)), "end_iso": .string(naive(asked.addingTimeInterval(1_800), tokyo))]
+            if named { arguments["timezone"] = .string(tokyo.identifier) }
+            let stored = try await Self.change(service, first: first, place: meeting, now: meeting, rule: rule, phone: tokyo, arguments)
+            #expect(stored.zone == Self.la.identifier, "\(summary(stored.run))")
+            if named {
+                #expect(stored.run.cards.isEmpty && stored.run.queued.isEmpty && stored.start == first, "\(summary(stored.run))")
+                #expect(stored.run.out.contains(CalendarSeriesScope.otherDateInNamedZone(own: Self.la)), "\(stored.run.out)")
+            } else {
+                let onTheFirst = try at(17, dates[0])
+                #expect(stored.card != nil && stored.start == onTheFirst, "\(String(describing: stored.start)), not \(onTheFirst); \(summary(stored.run))")
+            }
+        }
+        // 11:00 in Los Angeles is on the same date in New York, so the series can be put in that zone.
+        let noon = try at(11, dates[1])
+        let stored = try await Self.change(service, first: first, place: meeting, now: meeting, rule: rule, phone: tokyo, [
+            "start_iso": .string(naive(noon, Self.newYork)), "end_iso": .string(naive(noon.addingTimeInterval(1_800), Self.newYork)),
+            "timezone": .string(Self.newYork.identifier),
+        ])
+        let onTheFirst = try at(11, dates[0])
+        #expect(stored.card != nil && stored.start == onTheFirst && stored.zone == Self.newYork.identifier, "\(summary(stored.run))")
     }
 
     @Test("a meeting moved by hand before is shown at the time it has now, with the note where a new time resets such meetings", arguments: Service.allCases)
