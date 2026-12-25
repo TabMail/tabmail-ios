@@ -309,12 +309,12 @@ struct ComposeSuggestionPersistTests {
         stored.isReplyAll = false
 
         let edited = ComposeDraftGuards.draftToSave(
-            existing: stored, id: "ignored-id", accountId: "ignored-account",
+            existing: stored, id: "ignored-id", accountId: "picked-account",
             recipients: (["to@example.com"], ["cc@example.com"], ["bcc@example.com"]),
             subject: "New subject", body: "new body", replyTo: reply, isForward: true, isReplyAll: true,
             attachmentsDirName: "new-dir", now: now)
         #expect(edited.id == "draft-key")
-        #expect(edited.accountId == Self.accountId)
+        #expect(edited.accountId == "picked-account", "the draft follows its From (#2134)")
         #expect(edited.toJSON == Draft.encodeStringArray(["to@example.com"]))
         #expect(edited.ccJSON == Draft.encodeStringArray(["cc@example.com"]))
         #expect(edited.bccJSON == Draft.encodeStringArray(["bcc@example.com"]))
