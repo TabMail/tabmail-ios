@@ -48,7 +48,8 @@ struct CalendarSearchTool: AgentTool, Sendable {
             maxResults: 250
         )
 
-        if result.events.isEmpty {
+        let events = CalendarToolHelpers.withoutEventsOver(result.events, before: startDate, timeZone: tz)
+        if events.isEmpty {
             if result.unread.isEmpty {
                 return "No calendar events found matching '\(trimmedQuery)' in the requested date range."
             }
@@ -65,15 +66,15 @@ struct CalendarSearchTool: AgentTool, Sendable {
         // capped predecessor series from its open-ended successor — matches
         // TB's calendar_search behavior where the bridge always returns the rule.
         let seriesById = await CalendarToolHelpers.resolveMasterRecurrence(
-            events: result.events, backends: backends
+            events: events, backends: backends
         )
 
-        Task { await CalendarToolHelpers.cacheEventDetailsForPills(result.events, calendarNames: result.calendarNames) }
+        Task { await CalendarToolHelpers.cacheEventDetailsForPills(events, calendarNames: result.calendarNames) }
         // Every page carries the note: each page is its own tool result.
         return CalendarToolHelpers.withUnreadNote(
             paginateAndFormat(
-                events: result.events, calendarNames: result.calendarNames,
-                pageIndex: pageIndex, timeZone: tz, seriesById: seriesById
+                events: events, calendarNames: result.calendarNames,
+                pageIndex: pageIndex, timeZone: tz, seriesById: seriesById, from: startDate
             ),
             unread: result.unread
         )
@@ -82,7 +83,7 @@ struct CalendarSearchTool: AgentTool, Sendable {
     func paginateAndFormat(
         events: [(event: GCalEvent, accountId: String, calendarId: String, accessRole: String?)],
         calendarNames: [String: String], pageIndex: Int, timeZone: TimeZone? = nil,
-        seriesById: [String: GCalEvent] = [:]
+        seriesById: [String: GCalEvent] = [:], from rangeStart: Date? = nil
     ) -> String {
         let totalEvents = events.count
         let totalPages = (totalEvents + Config.eventsPerPage - 1) / Config.eventsPerPage
@@ -97,7 +98,7 @@ struct CalendarSearchTool: AgentTool, Sendable {
         let pageEvents = Array(events[startIdx..<endIdx])
         var output = CalendarToolHelpers.formatGroupedSummary(
             pageEvents, calendarNames: calendarNames, timeZone: timeZone,
-            seriesById: seriesById
+            seriesById: seriesById, from: rangeStart
         )
 
         if totalPages > 1 {

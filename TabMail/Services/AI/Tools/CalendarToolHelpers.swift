@@ -443,16 +443,18 @@ enum CalendarToolHelpers {
         _ events: [(event: GCalEvent, accountId: String, calendarId: String, accessRole: String?)],
         calendarNames: [String: String] = [:],
         timeZone: TimeZone? = nil,
-        seriesById: [String: GCalEvent] = [:]
+        seriesById: [String: GCalEvent] = [:],
+        from rangeStart: Date? = nil
     ) -> String {
         struct DayEntry {
-            let dayKey: String
             let prettyDate: String
             let line: String
+            let isAllDay: Bool
             let sortDate: Date
         }
 
         let tz = timeZone ?? .current
+        let firstDay = rangeStart.map { EKEventStoreHelper.dayKey($0, timeZone: tz) }
         var dayGroups: [String: [DayEntry]] = [:]
         var dayOrder: [String] = []
         var seenDays = Set<String>()
@@ -483,7 +485,16 @@ enum CalendarToolHelpers {
             // all-day date in the display zone, so it goes through the same
             // formatter as timed rows (raw provider digits would not match a
             // locale that formats with non-ASCII numerals).
-            let dk = EKEventStoreHelper.dayKey(headerAnchor, timeZone: tz)
+            let startDay = EKEventStoreHelper.dayKey(headerAnchor, timeZone: tz)
+            let lastDay = Self.lastDay(of: entry.event, startingOn: startDay, timeZone: tz)
+            // An event already under way stands on the first requested day (#2196). A series listed
+            // once because its occurrences are not known keeps its own first date.
+            var dk = startDay
+            var headerDate = headerAnchor
+            if let rangeStart, let firstDay, startDay < firstDay, entry.event.occurrencesNotListed != true {
+                dk = firstDay
+                headerDate = rangeStart
+            }
 
             let isFreeBusy = (entry.accessRole == Self.freeBusyAccessRole)
             // Suppress recur/free marks on freeBusy rows: the title is already
@@ -526,9 +537,14 @@ enum CalendarToolHelpers {
             }()
             let busyMark = (!isFreeBusy && entry.event.transparency == "transparent") ? " [free]" : ""
 
+            // An event over several days names the days it begins and ends, in the Thunderbird
+            // add-on's words (`calendar_search.js`), so its row is never read as one day's.
             let timeRange: String
             if entry.event.isAllDay {
-                timeRange = "All day"
+                timeRange = lastDay == startDay ? "All day" : "All day, \(startDay) to \(lastDay)"
+            } else if let endDate = entry.event.endDate, lastDay != startDay {
+                let endDay = EKEventStoreHelper.dayKey(endDate, timeZone: tz)
+                timeRange = "\(startDay) \(Self.formatHourWithCue(headerAnchor, timeZone: tz)) - \(endDay) \(Self.formatHourWithCue(endDate, timeZone: tz))"
             } else if let endDate = entry.event.endDate {
                 timeRange = "\(Self.formatHourWithCue(headerAnchor, timeZone: tz)) - \(Self.formatHourWithCue(endDate, timeZone: tz))"
             } else {
@@ -548,9 +564,9 @@ enum CalendarToolHelpers {
             let line = "\(timeRange): \(title)\(recurMark)\(busyMark)\tevent_id: \(eventIdOutput)"
 
             let dayEntry = DayEntry(
-                dayKey: dk,
-                prettyDate: EKEventStoreHelper.prettyDate(headerAnchor, timeZone: tz),
+                prettyDate: EKEventStoreHelper.prettyDate(headerDate, timeZone: tz),
                 line: line,
+                isAllDay: entry.event.isAllDay,
                 sortDate: headerAnchor
             )
             dayGroups[dk, default: []].append(dayEntry)
@@ -566,7 +582,8 @@ enum CalendarToolHelpers {
         var output: [String] = []
         for dk in dayOrder {
             guard var entries = dayGroups[dk], !entries.isEmpty else { continue }
-            entries.sort { $0.sortDate < $1.sortDate }
+            // All-day rows lead the day; an event under way sorts by the time it began.
+            entries.sort { $0.isAllDay == $1.isAllDay ? $0.sortDate < $1.sortDate : $0.isAllDay }
             var lines: [String] = []
             lines.append("date: \(entries[0].prettyDate)")
             lines.append("timezone: \(tz.identifier)")
@@ -577,6 +594,39 @@ enum CalendarToolHelpers {
         }
 
         return output.joined(separator: "\n\n")
+    }
+
+    /// The last day `event`, which begins on `startDay`, covers in `timeZone`, as a `dayKey`: the day
+    /// before an all-day event's exclusive end date, or the day of a timed event's last second, so
+    /// one that ends at midnight does not reach into the next day.
+    private static func lastDay(of event: GCalEvent, startingOn startDay: String, timeZone: TimeZone) -> String {
+        let last: String
+        if event.isAllDay {
+            guard let end = event.end?.date, let endDay = allDayAnchor(String(end.prefix(10)), timeZone: .gmt) else { return startDay }
+            last = EKEventStoreHelper.dayKey(endDay.addingTimeInterval(-1), timeZone: .gmt)
+        } else {
+            guard let end = event.endDate else { return startDay }
+            last = EKEventStoreHelper.dayKey(end.addingTimeInterval(-1), timeZone: timeZone)
+        }
+        return max(startDay, last)
+    }
+
+    /// `events` without those that were over before the day of `rangeStart` began: a calendar can
+    /// return one that ended at that midnight, or an all-day one whose days it reads in another zone.
+    /// A series listed once because its occurrences are not known stays.
+    static func withoutEventsOver(
+        _ events: [(event: GCalEvent, accountId: String, calendarId: String, accessRole: String?)],
+        before rangeStart: Date, timeZone: TimeZone
+    ) -> [(event: GCalEvent, accountId: String, calendarId: String, accessRole: String?)] {
+        let firstDay = EKEventStoreHelper.dayKey(rangeStart, timeZone: timeZone)
+        return events.filter { entry in
+            let event = entry.event
+            guard event.occurrencesNotListed != true,
+                  let startDay = event.isAllDay
+                    ? event.start?.date.map({ String($0.prefix(10)) })
+                    : event.startDate.map({ EKEventStoreHelper.dayKey($0, timeZone: timeZone) }) else { return true }
+            return lastDay(of: event, startingOn: startDay, timeZone: timeZone) >= firstDay
+        }
     }
 
     /// Explicit 12-hour cue for a timed grouped-summary entry — `"5 a.m."`,

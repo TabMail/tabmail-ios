@@ -32,7 +32,8 @@ struct CalendarReadTool: AgentTool, Sendable {
             maxResults: 2500
         )
 
-        if result.events.isEmpty {
+        let events = CalendarToolHelpers.withoutEventsOver(result.events, before: startDate, timeZone: tz)
+        if events.isEmpty {
             if result.unread.isEmpty {
                 return "No calendar events found in the requested date range."
             }
@@ -42,14 +43,14 @@ struct CalendarReadTool: AgentTool, Sendable {
             )
         }
 
-        let seriesById = await CalendarToolHelpers.resolveMasterRecurrence(events: result.events, backends: backends)
-        Task { await CalendarToolHelpers.cacheEventDetailsForPills(result.events, calendarNames: result.calendarNames) }
+        let seriesById = await CalendarToolHelpers.resolveMasterRecurrence(events: events, backends: backends)
+        Task { await CalendarToolHelpers.cacheEventDetailsForPills(events, calendarNames: result.calendarNames) }
         let output = CalendarToolHelpers.withUnreadNote(
             CalendarToolHelpers.formatGroupedSummary(
-                result.events, calendarNames: result.calendarNames, timeZone: tz, seriesById: seriesById),
+                events, calendarNames: result.calendarNames, timeZone: tz, seriesById: seriesById, from: startDate),
             unread: result.unread
         )
-        BackgroundSyncLogger.logDebug("[CalendarReadTool] Returning \(result.events.count) events tz=\(tz.identifier)")
+        BackgroundSyncLogger.logDebug("[CalendarReadTool] Returning \(events.count) events tz=\(tz.identifier)")
         // Print the exact tool result the LLM will see, so we can tell whether
         // a "day appears empty" complaint is a tool bug (missing rows) or an
         // LLM rendering bug (rows present but not surfaced to the user).

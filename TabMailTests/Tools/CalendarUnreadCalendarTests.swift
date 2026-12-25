@@ -29,7 +29,7 @@ private let unreadPhrase = "could not be read"
 @Suite("Calendar read tools report a calendar they could not read", .serialized, .processGlobalState)
 struct CalendarUnreadCalendarTests {
 
-    private struct Fixture {
+    struct Fixture {
         let ids: [String]
         let mocks: [MockCalendarProvider]
         var accountA: String { ids[0] }
@@ -45,7 +45,7 @@ struct CalendarUnreadCalendarTests {
     /// Installs a fresh shared database holding `count` active accounts, each with one
     /// primary calendar ("Home" on A, "Work" on every other) and no events, runs `body`,
     /// then restores every global it touched.
-    private func withCalendars(accounts count: Int = 2, _ body: (Fixture) async throws -> Void) async throws {
+    func withCalendars(accounts count: Int = 2, _ body: (Fixture) async throws -> Void) async throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         var config = Configuration()

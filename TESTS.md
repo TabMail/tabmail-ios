@@ -1324,6 +1324,10 @@ naming the field and the value, with nothing sent.
 repeating event in Google, Outlook and iCloud, that an opened date gives the rule too, and that a series that can't be
 read leaves the mark alone after one try. `CalendarMasterRecurrenceTests` pins at most four reads of an account at once.
 
+`CalendarEventUnderWayTests` pins the days of a listing (#2196) through both tools, west of UTC, on it and east of it: an
+event under way stands on the first requested day, one over several days names its dates, one that was over is not listed
+or counted, and a one-day event's row and the order of a day are as before.
+
 `CalendarEditNoChangeTests` pins that a `calendar_event_edit` that names no change opens no card, reads and sends nothing
 in Google, Outlook and iCloud, and tells the assistant which fields change something without repeating what it was given.
 `CalendarUnreadableTimeTests` pins that a start or end `toolInstant` can't read reaches neither the card nor the
