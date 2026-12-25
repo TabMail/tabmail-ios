@@ -95,22 +95,27 @@ struct AccountDetailView: View {
                     .multilineTextAlignment(.trailing)
                     .textContentType(.name)
                 }
-                LabeledContent("Email") {
-                    TextField("Email", text: Binding(
-                        get: { account.emailAddress },
-                        set: { newValue in
-                            // A pasted address can bring spaces or a line break around it.
-                            let address = newValue.trimmingCharacters(in: .whitespacesAndNewlines)
-                            applyAccountField(.emailAddress, value: .text(address)) {
-                                account.emailAddress = address
+                // Google and Microsoft name the address themselves (`AccountManager.storeOwnAddress`).
+                if account.provider == .gmail || account.provider == .outlook {
+                    LabeledContent("Email", value: account.emailAddress)
+                } else {
+                    LabeledContent("Email") {
+                        TextField("Email", text: Binding(
+                            get: { account.emailAddress },
+                            set: { newValue in
+                                // A pasted address can bring spaces or a line break around it.
+                                let address = newValue.trimmingCharacters(in: .whitespacesAndNewlines)
+                                applyAccountField(.emailAddress, value: .text(address)) {
+                                    account.emailAddress = address
+                                }
                             }
-                        }
-                    ))
-                    .multilineTextAlignment(.trailing)
-                    .textContentType(.emailAddress)
-                    .keyboardType(.emailAddress)
-                    .autocorrectionDisabled()
-                    .textInputAutocapitalization(.never)
+                        ))
+                        .multilineTextAlignment(.trailing)
+                        .textContentType(.emailAddress)
+                        .keyboardType(.emailAddress)
+                        .autocorrectionDisabled()
+                        .textInputAutocapitalization(.never)
+                    }
                 }
                 LabeledContent("Provider", value: account.provider.displayName)
                 if let lastSync = account.lastSyncedAt {
@@ -472,6 +477,8 @@ struct AccountDetailView: View {
         account.lastHistoryId = fresh.lastHistoryId
         account.isActive = fresh.isActive
         account.isPrimary = fresh.isPrimary
+        // Not editable for these, and corrected at a connect.
+        if account.provider == .gmail || account.provider == .outlook { account.emailAddress = fresh.emailAddress }
     }
 
     private func reloadFolders() {

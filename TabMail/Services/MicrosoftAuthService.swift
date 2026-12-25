@@ -143,7 +143,7 @@ extension OAuthService {
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         guard (200..<300).contains(status) else { throw OAuthError.noAddress }
         let info = try JSONDecoder().decode(MicrosoftUserInfo.self, from: data)
-        let addresses = [info.mail, info.userPrincipalName].compactMap { $0 }.filter { !$0.isEmpty }
+        let addresses = info.addresses
         guard let email = addresses.first else { throw OAuthError.noAddress }
         return (email, info.displayName ?? email, addresses)
     }
@@ -224,8 +224,11 @@ private struct MicrosoftTokenResponse: Decodable {
     let error: String?
 }
 
-private struct MicrosoftUserInfo: Decodable {
+struct MicrosoftUserInfo: Decodable {
     let mail: String?
     let userPrincipalName: String?
     let displayName: String?
+
+    /// Every address Microsoft gives for the account: the mailbox's, then the sign-in name.
+    var addresses: [String] { [mail, userPrincipalName].compactMap { $0 }.filter { !$0.isEmpty } }
 }

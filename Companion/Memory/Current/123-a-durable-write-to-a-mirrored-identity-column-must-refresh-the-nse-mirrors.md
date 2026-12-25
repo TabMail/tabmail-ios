@@ -1,3 +1,7 @@
+> **Amended 2026-12-25 (#2203):** the address of a Google or Outlook account is no longer edited in Settings. The app writes it itself
+> when it differs from the mailbox's own (`AccountManager.storeOwnAddress`), and refreshes the mirrors in the same step. The address of a mail
+> server account and the IMAP username stay editable, as described below.
+
 <!-- preserved-block-begin -->
 ## A durable write to a mirrored identity column must refresh the NSE identity mirrors (2026-09-02)
 

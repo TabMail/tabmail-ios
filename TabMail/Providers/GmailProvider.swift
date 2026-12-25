@@ -223,8 +223,13 @@ actor GmailProvider: EmailProvider {
 
     func connect() async throws {
         // Validate token by fetching profile
-        let _ = try await request(path: "/profile")
+        let data = try await request(path: "/profile")
+        let address = (try? JSONDecoder().decode(GmailProfile.self, from: data))?.emailAddress ?? ""
+        profileAddresses = address.isEmpty ? [] : [address]
     }
+
+    private var profileAddresses: [String] = []
+    func ownAddresses() -> [String] { profileAddresses }
 
     func disconnect() async throws {
         // No persistent connection — each request uses an ephemeral session.

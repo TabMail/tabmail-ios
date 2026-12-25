@@ -224,6 +224,8 @@ actor AccountManager {
     let syncEngine = SyncEngine(syncFollowUp: { accountId in
         Task { @MainActor in await SyncScheduler.shared.runSyncFollowUp(accountId: accountId) }
     })
+    /// The differing addresses `storeOwnAddress` has asked about since the app started.
+    var ownAddressQuestions: Set<OwnAddressQuestion> = []
     private var _oauthService: OAuthService?
     /// OAuthService is @MainActor (uses ASWebAuthenticationSession).
     /// Created lazily on first use from MainActor context. All callers
@@ -236,6 +238,9 @@ actor AccountManager {
             return service
         }
     }
+    #if DEBUG
+    func setOAuthServiceForTesting(_ service: OAuthService?) { _oauthService = service }
+    #endif
     let backendClient = BackendClient()
 
     /// Per-account OAuth refresh coordinators — shared between mail + calendar providers
@@ -1831,6 +1836,8 @@ actor AccountManager {
             authFailedAccounts.remove(account.id)
             BootProfiler.mark("connectAccount[\(acctTag)]: provider.connect() DONE in \(Int((CFAbsoluteTimeGetCurrent() - connectT0) * 1000))ms")
             liveProviderConnected(account)
+            // Not awaited: neither this connect nor a sync waits for it.
+            Task { await storeOwnAddress(of: account, connected: provider) }
         } catch {
             BootProfiler.mark("connectAccount[\(acctTag)]: provider.connect() FAILED in \(Int((CFAbsoluteTimeGetCurrent() - connectT0) * 1000))ms (auth=\(isAuthError(error)))")
             if isAuthError(error) {

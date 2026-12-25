@@ -19,7 +19,7 @@
    only above 250 events. An edit reads the event first only where it gives one of start and end, or removes everybody;
    once the user has confirmed it, nothing is read for it again.
 4. **The main calendar is the one whose ID is the account's address** (measured). That is the address Google has for the
-   account, asked for once and kept in memory: the one in the app's settings can be edited. A list without the main calendar counts as unreadable:
+   account, asked for once and kept in memory: the one the app has stored can be another one (#2203). A list without the main calendar counts as unreadable:
    only the main calendar is visible by default, so the assistant would say that there are no events.
 5. **Times go out as the clock shows them, with a named time zone.** Google reads a time without a zone in the calendar's
    zone, not the phone's (measured). New events ask for no video meeting.

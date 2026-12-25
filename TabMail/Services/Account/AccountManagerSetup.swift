@@ -1014,8 +1014,8 @@ extension AccountManager {
     /// Installs what `signIn` returns, a new sign-in and the addresses the provider gives for it (never
     /// none), and reconnects. When none of those addresses is the account's own, one that belongs to
     /// another account in the app is refused, and for any other the user is asked: the stored address can
-    /// be edited in Settings and changed at the provider. Until then the installed sign-in stays, and the
-    /// stored address stays in any case.
+    /// have been edited in Settings (once possible) and changed at the provider. Until then the installed
+    /// sign-in stays, and the stored address stays here (`storeOwnAddress` corrects it).
     private func signInAgain(
         to account: Account,
         isSameMailbox: SameMailboxCheck,

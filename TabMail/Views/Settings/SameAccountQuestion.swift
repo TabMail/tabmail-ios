@@ -5,7 +5,7 @@
 import SwiftUI
 
 /// "Is this the same account?": asked while an account is signed in again and the provider gives another
-/// address than the one stored for it. The stored one can be an alias the user typed in, or the address
+/// address than the one stored for it. The stored one can be an alias the user once typed in, or the address
 /// can have been changed at the provider; only the user knows whether both are the same mailbox.
 ///
 /// Only a tap on "Same Mailbox" is a yes. A question nobody can see or answer is a no.
