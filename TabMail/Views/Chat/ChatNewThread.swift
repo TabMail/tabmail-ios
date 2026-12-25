@@ -436,8 +436,9 @@ final class ChatNewThreadModel: Hashable {
     }
 
     /// Picked photos and videos, added in order as each loads (`DraftAttachmentImport.loadPicked`),
-    /// the ones that do not load reported in `failedImports`. Counted as loading at once, so a save
-    /// started now waits for them. Returns the loading, nil for no items.
+    /// the ones that do not load reported in `failedImports`. Each pick loads by itself, so a photo
+    /// that never lands holds up no other pick. Counted as loading at once, so a save started now
+    /// waits for them. Returns the loading, nil for no items.
     @discardableResult
     func addPicked<Item>(
         _ items: [Item],
