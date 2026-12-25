@@ -18,9 +18,7 @@ private final class LoopbackHTTPServer: @unchecked Sendable {
     private var requests: [(method: String, body: Data)] = []
 
     init() throws {
-        let parameters = NWParameters.tcp
-        parameters.requiredInterfaceType = .loopback
-        listener = try NWListener(using: parameters, on: .any)
+        listener = try .onLoopbackAddress()
     }
 
     /// Starts listening; the port it listens on.
