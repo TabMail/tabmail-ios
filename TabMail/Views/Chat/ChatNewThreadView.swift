@@ -44,6 +44,11 @@ struct ChatNewThreadView: View {
     @State private var isLeaving = false
     /// Back waited for photos that are still loading: asks whether to leave without them.
     @State private var asksToLeavePhotos = false
+    /// The compose card waited for photos that are still loading: asks whether to take them off the
+    /// email, with compose's own question (#2181).
+    @State private var loadingQuestion: ComposeLoadingQuestion?
+    /// That question is on the screen, or still leaving it: a card presented then would not open.
+    @State private var loadingQuestionShows = false
     /// "Leave without saving" was chosen: the screen closes with no further save.
     @State private var leavesWithoutSaving = false
     /// Between the screen's opening and its closing; the camera's cover does not close it.
@@ -196,6 +201,18 @@ struct ChatNewThreadView: View {
         } message: {
             Text(Self.photosLoadingMessage)
         }
+        .modifier(ComposeLoadingQuestionAlert(
+            question: $loadingQuestion, outstanding: model.carryGate.outstanding,
+            leaveOut: { _ in model.carryGate.leaveOutLoading() },
+            // As in compose: under a failure the question stays until it is answered, then "Couldn't add" shows.
+            settled: { if model.failedImports.isEmpty { loadingQuestion = nil } },
+            closed: {
+                Task {
+                    await ComposeLoadingQuestionAlert.waitUntilOffScreen()
+                    loadingQuestionShows = false
+                }
+            }))
+        .task(id: cardWaitsForPhotos) { await askAboutLoadingPhotos() }
         .alert("Couldn't add", isPresented: importFailureShown) {
             Button("OK", role: .cancel) {}
         } message: {
@@ -223,7 +240,13 @@ struct ChatNewThreadView: View {
         .onChange(of: cardSendShows) { _, _ in endHeldMessageIfDone() }
         // The field's Send ended with no card up (nothing written, or Stop): the user's bubble
         // goes, and its words are back in the field.
-        .onChange(of: chatWorking) { _, working in if !working { fieldMessage = nil } }
+        // A swap to the last sent email's thread that waited for this one's card can happen.
+        .onChange(of: chatWorking) { _, working in
+            if !working {
+                fieldMessage = nil
+                swapToThread()
+            }
+        }
         // The TabMail panel closing lets a waiting swap to the sent email's thread happen, and
         // takes its opening's mark with it (`ChatReplyField.listensOnOpen`).
         .onChange(of: chatExpanded) { _, open in
@@ -322,8 +345,10 @@ struct ChatNewThreadView: View {
         Binding(get: { saveRefusal != nil }, set: { if !$0 { saveRefusal = nil } })
     }
 
+    /// Once nothing is open over the new email: an alert raised under its sheet closes the sheet and
+    /// never shows, and a waiting card would wait for it for good (#2181).
     private var importFailureShown: Binding<Bool> {
-        Binding(get: { !model.failedImports.isEmpty }, set: { if !$0 { model.failedImports = [] } })
+        Binding(get: { !model.failedImports.isEmpty && !newEmailCovered }, set: { if !$0 { model.failedImports = [] } })
     }
 
     /// The attachments waiting, then the field: the chat's bottom bar.
@@ -362,7 +387,12 @@ struct ChatNewThreadView: View {
                 onAgentCompose: openAgentCompose,
                 // The account picked in "Add recipient"'s From, else the one the chat opened with.
                 composeFromAccountId: model.account?.id,
-                composeHostCovered: newEmailCovered)
+                composeHostCovered: newEmailCovered,
+                // A card, the field's or the agent's, waits until every photo picked is in it or the
+                // user took it off (`askAboutLoadingPhotos`). Stop ends the wait, and no card opens.
+                // The photo picker closes and hands over its selection in one update, before `addPicked`
+                // counts it (measured): the selection holds the card for that update.
+                composeHostHoldsCard: model.holdsCard || !photoPickerItems.isEmpty || backComesFirst || loadingQuestionShows)
             // Drag the field up: it swells under the finger and opens the TabMail panel, as a
             // thread's field does (`ChatThreadView`). The swell grows the field's glass upward and
             // is taken back out of the layout here, so nothing moves under the drag.
@@ -412,6 +442,29 @@ struct ChatNewThreadView: View {
         guard !Task.isCancelled, fieldMessage != nil else { return }
         fieldMessage?.written = true
         try? await Task.sleep(for: .seconds(ChatSuggestionConfig.writtenHold))
+    }
+
+    /// Back is saving or asking, a refused save is up, or the chat is closing: no compose card opens
+    /// and nothing is asked about its photos meanwhile.
+    private var backComesFirst: Bool {
+        isLeaving || asksToLeavePhotos || saveRefusal != nil || leavesWithoutSaving
+    }
+
+    /// A compose card this chat asked for waits for photos, with nothing else on the screen: one
+    /// alert shows at a time, never over a sheet, and Back asks about the photos itself.
+    private var cardWaitsForPhotos: Bool {
+        model.carryGate.outstanding > 0 && AgentToolRouter.shared.holdsCompose(askedBy: model.sessionKey)
+            && model.failedImports.isEmpty && !backComesFirst && !newEmailCovered
+    }
+
+    /// The card's wait for loading photos: after `ChatViewConfig.newEmailPhotoWaitSeconds`, since one
+    /// may never land, it asks as compose's Send does. "Remove them" opens the card without them;
+    /// "Keep waiting" opens it once they are in. Looks again after the wait: Stop takes the card out
+    /// of the router's queue, which tells no view.
+    private func askAboutLoadingPhotos() async {
+        guard cardWaitsForPhotos, await !model.photosSettle(), !Task.isCancelled, cardWaitsForPhotos else { return }
+        loadingQuestionShows = true
+        loadingQuestion = .init(purpose: .send, loading: model.carryGate.loading)
     }
 
     /// The card's send shows in the chat: its outbox bubble, or its Sent copy.
@@ -570,8 +623,9 @@ struct ChatNewThreadView: View {
 
     /// The sent email's copy is in the Sent folder: the chat becomes its thread for good, once
     /// nothing is open over the new email (a card, a picker, "Add recipient" or the TabMail panel,
-    /// which the field's drag opens at will), which the change would take down. The panel is kept
-    /// out of `newEmailCovered`, which also decides whether a compose card may present. The thread
+    /// which the field's drag opens at will), nor a next email being written or its card waiting for
+    /// a photo (`chatWorking`: only this chat's pill takes that card), which the change would take
+    /// down. The panel is kept out of `newEmailCovered`, which also decides whether a compose card may present. The thread
     /// is read first (`readThread`), so it shows whole from its first frame.
     /// Once the chat is the thread, a copy other than the one it shows (the server's, which replaced
     /// the optimistic copy) is read for the thread to take in place: nothing over it is taken down.
@@ -580,7 +634,7 @@ struct ChatNewThreadView: View {
         if let shown = reopened ?? thread {
             guard followsSend, copy != shown.viewModel.messageId else { return }
         } else {
-            guard !newEmailCovered, !chatExpanded else { return }
+            guard !newEmailCovered, !chatExpanded, !chatWorking else { return }
         }
         readingCopy = copy
     }
@@ -607,7 +661,7 @@ struct ChatNewThreadView: View {
             reopened = read
             return
         }
-        guard !newEmailCovered, !chatExpanded else { return }
+        guard !newEmailCovered, !chatExpanded, !chatWorking else { return }
         thread = read
     }
 
@@ -666,11 +720,13 @@ struct ChatNewThreadView: View {
                 return
             }
             let outcome = await model.saveIfNeeded()
-            isLeaving = false
+            // A chat that leaves stays `isLeaving`, so no waiting card opens as it closes (#2181).
             switch outcome {
-            case .saved: if model.failedImports.isEmpty { dismiss() }
+            case .saved: if model.failedImports.isEmpty { dismiss() } else { isLeaving = false }
             // Under an item that could not be added, the next Back saves again and says why.
-            case .refused(let message): if model.failedImports.isEmpty { saveRefusal = message }
+            case .refused(let message):
+                isLeaving = false
+                if model.failedImports.isEmpty { saveRefusal = message }
             }
         }
     }
@@ -683,12 +739,13 @@ struct ChatNewThreadView: View {
         isLeaving = true
         Task {
             let outcome = await model.saveIfNeeded(waitsForPhotos: false)
-            isLeaving = false
             switch outcome {
             case .saved:
                 model.leavesOutLoadingPhotos = true
                 dismiss()
-            case .refused(let message): saveRefusal = message
+            case .refused(let message):
+                isLeaving = false
+                saveRefusal = message
             }
         }
     }

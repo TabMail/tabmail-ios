@@ -508,6 +508,34 @@ struct ChatNewThreadTests {
         #expect(model.carryGate.outstanding == 0)
     }
 
+    /// "Remove them" as Send asks (#2181).
+    @Test("Photos taken off the email while they load never join it, are not reported and are not loaded; a later pick joins")
+    func leftOutPhotosNeverJoin() async {
+        let model = ChatNewThreadModel(account: nil)
+        let (release, releaseNow) = AsyncStream<Void>.makeStream()
+        var asked: [String] = []
+        let slow = model.addPicked(["slow", "never asked for"]) { item in
+            asked.append(item)
+            for await _ in release { break }
+            return (data: nil as Data?, type: UTType.png as UTType?)
+        }
+        while asked.isEmpty { await Task.yield() }
+        #expect(model.holdsCard, "a card waits for them")
+        model.carryGate.leaveOutLoading()
+        #expect(!model.holdsCard, "and no longer once they are off the email")
+        let later = model.addPicked(["later"]) { item in
+            (data: Data(item.utf8) as Data?, type: UTType.png as UTType?)
+        }
+        await later?.value
+        releaseNow.yield(())
+        await slow?.value
+        let contents = model.attachments.map(\.data)
+        #expect(contents == [Data("later".utf8)])
+        #expect(model.failedImports.isEmpty, "a photo the user removed is not reported as failed")
+        #expect(asked == ["slow"], "the next one of a removed pick is not loaded")
+        #expect(!model.holdsCard)
+    }
+
     /// The picker opens with its selection ticked and hands all of it over again (#2178).
     @Test("The new email's picker forgets what it handed over before it loads, so the next pick brings only its own")
     func pickerSelectionClearsAtHandOver() throws {
@@ -517,6 +545,9 @@ struct ChatNewThreadTests {
         let flat = code.split(whereSeparator: \.isWhitespace).joined(separator: " ")
         #expect(flat.contains("private func addPicked(_ items: [PhotosPickerItem]) { guard !items.isEmpty else { return } photoPickerItems = [] model.addPicked(items) { item in (try await item.loadTransferable(type: Data.self), item.supportedContentTypes.first) } }"))
         #expect(flat.contains(".onChange(of: photoPickerItems) { _, items in addPicked(items) }"))
+        // The picker is closed in the update that brings its selection, before a photo counts as
+        // loading: a card waiting for the picker would open without it (#2181).
+        #expect(flat.contains("composeHostHoldsCard: model.holdsCard || !photoPickerItems.isEmpty || backComesFirst || loadingQuestionShows)"))
     }
 
     @Test("A picked item is named by the attachments already there when it lands")
@@ -656,7 +687,7 @@ struct ChatNewThreadTests {
         #expect(Self.count(".background(ChatBackSwipeGate { [model] in !model.savesBeforeLeaving })", in: view) == 1,
                 "the system's back swipes go back only with nothing to save (ios#1891)")
         #expect(Self.count("Button { leave() } label:", in: view) == 1)
-        #expect(Self.count("let outcome = await model.saveIfNeeded() isLeaving = false switch outcome { case .saved: if model.failedImports.isEmpty { dismiss() } // Under an item that could not be added, the next Back saves again and says why. case .refused(let message): if model.failedImports.isEmpty { saveRefusal = message } }", in: view) == 1)
+        #expect(Self.count("switch outcome { case .saved: if model.failedImports.isEmpty { dismiss() } else { isLeaving = false } // Under an item that could not be added, the next Back saves again and says why. case .refused(let message): isLeaving = false if model.failedImports.isEmpty { saveRefusal = message } }", in: view) == 1)
         #expect(Self.count("if phase == .background { Task { await saveInBackground() } }", in: view) == 1)
         #expect(Self.count("Button(\"Leave without saving\", role: .destructive) { leaveWithoutSaving() }", in: view) == 1)
         #expect(Self.count(".onAppear { opened() }", in: view) == 1)
@@ -753,11 +784,11 @@ struct ChatNewThreadTests {
         // the panel stays out of `newEmailCovered`, which also decides whether a compose card presents.
         // On the thread already, the copy that replaced the shown one is read for the thread to
         // take in place, so nothing over it waits or is taken down.
-        #expect(Self.count("guard let copy = cardSend?.sentCopyId else { return } if let shown = reopened ?? thread { guard followsSend, copy != shown.viewModel.messageId else { return } } else { guard !newEmailCovered, !chatExpanded else { return } } readingCopy = copy }", in: view) == 1)
+        #expect(Self.count("guard let copy = cardSend?.sentCopyId else { return } if let shown = reopened ?? thread { guard followsSend, copy != shown.viewModel.messageId else { return } } else { guard !newEmailCovered, !chatExpanded, !chatWorking else { return } } readingCopy = copy }", in: view) == 1)
         // The thread is read before the swap, and the swap checks again after the read: the panel or a
         // cover that opened meanwhile still holds it (`readThread`). A replacement's read goes to the
         // thread instead.
-        #expect(Self.count("if thread != nil { guard read.viewModel.message != nil else { return } reopened = read return } guard !newEmailCovered, !chatExpanded else { return } thread = read }", in: view) == 1)
+        #expect(Self.count("if thread != nil { guard read.viewModel.message != nil else { return } reopened = read return } guard !newEmailCovered, !chatExpanded, !chatWorking else { return } thread = read }", in: view) == 1)
         #expect(Self.count(".onChange(of: chatExpanded) { _, open in if !open { panelOpenedByUser = false swapToThread() } }", in: view) == 1)
         #expect(Self.count("showsAddRecipient || showsCamera || showsPhotoPicker || showsFilePicker || agentCompose != nil }", in: view) == 1)
     }

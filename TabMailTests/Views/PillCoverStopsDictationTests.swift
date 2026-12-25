@@ -62,6 +62,7 @@ struct PillCoverStopsDictationTests {
     final class Model {
         var expanded = true
         var covered = false
+        var holdsCard = false
     }
 
     struct Host: View {
@@ -74,7 +75,8 @@ struct PillCoverStopsDictationTests {
                 Spacer()
                 DynamicIslandChat(
                     message: message, isExpanded: $model.expanded,
-                    replyField: inChat ? ChatReplyField() : nil, composeHostCovered: model.covered)
+                    replyField: inChat ? ChatReplyField() : nil, composeHostCovered: model.covered,
+                    composeHostHoldsCard: model.holdsCard)
             }
             .environment(\.hasTabMailSession, true)
         }
@@ -159,9 +161,11 @@ struct PillCoverStopsDictationTests {
         }
     }
 
-    /// Hosts the open pill with no automatic start, taps its mic, then brings the host's cover up.
-    /// Returns whether the pill's dictation was listening after the tap, and after the cover.
-    private func listening(inChat: Bool) async throws -> (afterTap: Bool, afterCover: Bool) {
+    /// Hosts the open pill with no automatic start, taps its mic, then brings the host's cover up
+    /// (`change`). Returns whether the pill's dictation was listening after the tap, and after that.
+    private func listening(
+        inChat: Bool, then change: @escaping (Model) -> Void = { $0.covered = true }
+    ) async throws -> (afterTap: Bool, afterCover: Bool) {
         try await hosted(inChat: inChat, autoDictation: false, expanded: true) { model, view, made in
             let mic = HostedAccessibility.elements(under: view).first { $0.accessibilityLabel == "Dictate" }
             let labels = HostedAccessibility.labels(in: view)
@@ -171,7 +175,7 @@ struct PillCoverStopsDictationTests {
             let afterTap = made.anyListening
 
             // The host's card or sheet comes up over the pill.
-            model.covered = true
+            change(model)
             try await Task.sleep(for: .milliseconds(300))
             return (afterTap, made.anyListening)
         }
@@ -204,6 +208,14 @@ struct PillCoverStopsDictationTests {
         let result = try await listening(inChat: true)
         #expect(result.afterTap, "the mic's tap starts the dictation")
         #expect(!result.afterCover, "the cover ends it")
+    }
+
+    /// A new email's chat holds its card back while a picked photo loads (#2181).
+    @Test("In the chat view, a host that only holds its card back leaves the pill's dictation running")
+    func holdingTheCardKeepsDictating() async throws {
+        let result = try await listening(inChat: true, then: { $0.holdsCard = true })
+        #expect(result.afterTap, "the mic's tap starts the dictation")
+        #expect(result.afterCover, "nothing covers the pill, so it goes on")
     }
 
     @Test("On the email screen, a card or sheet coming up ends the pill's live dictation")

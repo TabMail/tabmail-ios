@@ -489,14 +489,13 @@ struct ChatNewThreadScreenTests {
                     // Read here: hiding the chat saved the reopened draft with its new recipient.
                     let before = try await sends ? nil : row(fixture, model.draftId)
                     if sends {
-                        _ = try await Self.sendFromTheCard("Lunch on Friday?", screen: screen, fixture: fixture)
+                        _ = try await Self.sendFromTheCard("Lunch on Friday?", removingPhoto: true, screen: screen, fixture: fixture)
                     } else {
-                        try await Self.discardFromTheCard(screen: screen)
+                        try await Self.discardFromTheCard(removingPhoto: true, screen: screen)
                     }
                     try await Self.waitUntil { Self.topPresented(screen) == nil && model.words.isEmpty }
                     try await Self.settle()
                     #expect(model.words.isEmpty, "control: the chat went on to the next email")
-                    #expect(model.carryGate.outstanding == 1, "control: the photo is still loading")
                     photo.release()
                     await photo.loading?.value
                     try await Self.settle()
@@ -625,7 +624,7 @@ struct ChatNewThreadScreenTests {
                     let savedRow = try await row(fixture, model.draftId)
                     #expect(savedRow?.toArray.isEmpty == false, "control: the background saved the draft to Maria")
                     screen.stage.phase = .active
-                    _ = try await Self.sendFromTheCard("Lunch on Friday?", screen: screen, fixture: fixture)
+                    _ = try await Self.sendFromTheCard("Lunch on Friday?", removingPhoto: true, screen: screen, fixture: fixture)
                     try await Self.waitUntil { try await row(fixture, model.draftId) == nil }
                     let discarded = try await row(fixture, model.draftId)
                     #expect(discarded == nil, "control: the send discarded the draft")
@@ -636,6 +635,198 @@ struct ChatNewThreadScreenTests {
                     #expect(Self.alert(screen) == nil, "no refused save is shown: \(String(describing: Self.alert(screen)?.message))")
                     let later = try await row(fixture, model.draftId)
                     #expect(later == nil, "and no draft comes back")
+                }
+            }
+        }
+    }
+
+    enum PhotoEnd: CaseIterable { case removed, keptWaiting, landsUnderTheQuestion, failsUnderTheQuestion, landsInTime, failsInTime }
+
+    /// The bug (#2181): the card opened without the photo, said nothing, and its Send was ready.
+    @Test("Send while a photo loads opens no card without it unless the user removes it", arguments: PhotoEnd.allCases)
+    func sendWaitsForALoadingPhoto(_ end: PhotoEnd) async throws {
+        #expect(HostedAccessibility.isAvailable, "control: accessibility automation is available")
+        try await HostedAccessibility.withAutomation {
+            try await Self.withChatView(true) {
+                try await withCardSend { _, model, screen in
+                    let fails = end == .failsUnderTheQuestion || end == .failsInTime
+                    let photo = Self.heldPhoto(fails ? nil : Data([7]), on: model)
+                    #expect(ThreadChatTests.type("Lunch on Friday?", in: screen.view), "control: the field takes words")
+                    try await Self.waitUntil { model.words == "Lunch on Friday?" }
+                    try await Self.settle()
+                    #expect(HostedAccessibility.activate("chatSend", in: screen.view), "the field's Send takes a tap")
+                    try await Self.waitUntil { AgentToolRouter.shared.holdsCompose(askedBy: model.sessionKey) }
+                    #expect(AgentToolRouter.shared.holdsCompose(askedBy: model.sessionKey), "the email is written and its card waits")
+                    #expect(Self.topPresented(screen) == nil, "nothing is asked at once")
+
+                    switch end {
+                    case .landsInTime:
+                        photo.release()
+                    case .failsInTime:
+                        photo.release()
+                        try await Self.pressOKOnTheFailedPhoto(screen)
+                    case .removed:
+                        try Self.press("Remove it", on: await Self.photoQuestion(screen))
+                    case .keptWaiting:
+                        try Self.press("Keep waiting", on: await Self.photoQuestion(screen))
+                        try await Task.sleep(for: .seconds(ChatViewConfig.newEmailPhotoWaitSeconds + 0.5))
+                        #expect(Self.topPresented(screen) == nil, "still no card, and it is not asked twice")
+                        photo.release()
+                    case .landsUnderTheQuestion:
+                        _ = try await Self.photoQuestion(screen)
+                        photo.release()
+                    case .failsUnderTheQuestion:
+                        let question = try await Self.photoQuestion(screen)
+                        photo.release()
+                        await photo.loading?.value
+                        try await Self.settle()
+                        #expect(Self.alert(screen) === question, "the question stays until it is answered")
+                        try Self.press("Keep waiting", on: question)
+                        try await Self.pressOKOnTheFailedPhoto(screen)
+                    }
+
+                    try await Self.waitUntil { Self.card(screen) != nil }
+                    let card = try #require(Self.card(screen), "the card opens")
+                    let joins = end != .removed && !fails
+                    @MainActor func holdsThePhoto() -> Bool { HostedAccessibility.labels(in: card.view).contains { $0.contains("photo_1") } }
+                    try await Self.waitUntil { holdsThePhoto() == joins }
+                    #expect(holdsThePhoto() == joins, "the card holds the photo only when it landed")
+                    photo.release()
+                    await photo.loading?.value
+                    #expect(model.attachments.count == (joins ? 1 : 0), "a removed photo never joins the email")
+                    #expect(model.words == "Lunch on Friday?", "the words stay")
+                    card.presentingViewController?.dismiss(animated: false)
+                    try await Self.waitUntil { Self.topPresented(screen) == nil }
+                }
+            }
+        }
+    }
+
+    @Test("Stop while the card waits for a photo, before the question or after it, opens no card and asks nothing; the words and the photo stay",
+          arguments: [false, true])
+    func stopEndsTheWaitForAPhoto(afterTheQuestion: Bool) async throws {
+        #expect(HostedAccessibility.isAvailable, "control: accessibility automation is available")
+        try await HostedAccessibility.withAutomation {
+            try await Self.withChatView(true) {
+                try await withCardSend { _, model, screen in
+                    let photo = Self.heldPhoto(Data([7]), on: model)
+                    #expect(ThreadChatTests.type("Lunch on Friday?", in: screen.view), "control: the field takes words")
+                    try await Self.waitUntil { model.words == "Lunch on Friday?" }
+                    try await Self.settle()
+                    #expect(HostedAccessibility.activate("chatSend", in: screen.view), "the field's Send takes a tap")
+                    if afterTheQuestion {
+                        try Self.press("Keep waiting", on: await Self.photoQuestion(screen))
+                    } else {
+                        try await Self.waitUntil { AgentToolRouter.shared.holdsCompose(askedBy: model.sessionKey) }
+                        #expect(AgentToolRouter.shared.holdsCompose(askedBy: model.sessionKey), "control: the card waits")
+                    }
+                    try await Self.settle()
+                    // An answered question leaves the screen a moment later.
+                    try await Self.waitUntil { Self.topPresented(screen) == nil }
+                    #expect(Self.topPresented(screen) == nil, "control: nothing is asked as Stop is tapped")
+                    #expect(HostedAccessibility.activate("chatStop", in: screen.view), "Stop takes a tap")
+                    try await Self.waitUntil { Self.fieldText(in: screen.view) == "Lunch on Friday?" }
+                    #expect(Self.fieldText(in: screen.view) == "Lunch on Friday?", "the words are back in the field")
+                    try await Task.sleep(for: .seconds(ChatViewConfig.newEmailPhotoWaitSeconds + 0.5))
+                    #expect(Self.topPresented(screen) == nil, "a stopped send asks nothing about its photo")
+                    if afterTheQuestion {
+                        #expect(HostedAccessibility.activate("chatSend", in: screen.view), "the field's Send takes a tap again")
+                        try Self.press("Remove it", on: await Self.photoQuestion(screen))
+                        try await Self.waitUntil { Self.card(screen) != nil }
+                        let card = try #require(Self.card(screen), "the next Send asks again, and its card opens")
+                        card.presentingViewController?.dismiss(animated: false)
+                        try await Self.waitUntil { Self.topPresented(screen) == nil }
+                        photo.release()
+                        await photo.loading?.value
+                        return
+                    }
+                    photo.release()
+                    await photo.loading?.value
+                    try await Self.settle()
+                    try await Self.settle()
+                    #expect(Self.topPresented(screen) == nil, "no card and no question")
+                    #expect(model.attachments.count == 1, "the photo waits above the field for the next Send")
+                }
+            }
+        }
+    }
+
+    @Test("With one photo failed and one still loading, the failure is shown alone first; the question about the other comes after it")
+    func failedPhotoIsShownBeforeTheQuestion() async throws {
+        #expect(HostedAccessibility.isAvailable, "control: accessibility automation is available")
+        try await HostedAccessibility.withAutomation {
+            try await Self.withChatView(true) {
+                try await withCardSend { _, model, screen in
+                    let bad = Self.heldPhoto(nil, on: model)
+                    let slow = Self.heldPhoto(Data([7]), on: model)
+                    try await Self.sendAndWaitForThePhoto(model, screen)
+                    bad.release()
+                    try await Self.waitUntil { Self.alert(screen)?.title == "Couldn't add" }
+                    let failure = try #require(Self.alert(screen), "the failed photo is shown")
+                    try await Task.sleep(for: .seconds(ChatViewConfig.newEmailPhotoWaitSeconds + 0.5))
+                    #expect(Self.alert(screen) === failure && failure.title == "Couldn't add", "nothing is asked over it")
+                    try Self.press("OK", on: failure)
+                    try Self.press("Remove it", on: await Self.photoQuestion(screen))
+                    try await Self.waitUntil { Self.card(screen) != nil }
+                    let card = try #require(Self.card(screen), "then the card opens")
+                    slow.release()
+                    await slow.loading?.value
+                    #expect(model.attachments.isEmpty)
+                    card.presentingViewController?.dismiss(animated: false)
+                    try await Self.waitUntil { Self.topPresented(screen) == nil }
+                }
+            }
+        }
+    }
+
+    enum BackEnd: CaseIterable { case asksAndStays, asksAndLeaves, leavesInTime, refusedAndStays, refusedAndLeaves }
+
+    /// The photo landing lets the card go; under Back's own alert, or as the chat closes, it must not open.
+    @Test("A card waiting for a photo does not open under Back's question or a refused save, nor as the chat closes", arguments: BackEnd.allCases)
+    func backComesBeforeTheWaitingCard(_ end: BackEnd) async throws {
+        #expect(HostedAccessibility.isAvailable, "control: accessibility automation is available")
+        let router = AgentToolRouter.shared
+        try await HostedAccessibility.withAutomation {
+            try await Self.withChatView(true) {
+                let refuses = end == .refusedAndStays || end == .refusedAndLeaves
+                try await withCardSend(refusingSaves: refuses) { _, model, screen in
+                    let photo = Self.heldPhoto(Data([7]), on: model)
+                    try await Self.sendAndWaitForThePhoto(model, screen)
+                    if refuses {
+                        screen.stage.phase = .background
+                        try await Self.waitUntil { Self.alert(screen)?.title == "This draft couldn't be saved" }
+                        screen.stage.phase = .active
+                    } else {
+                        #expect(HostedAccessibility.activate(ChatNewThreadView.backId, in: screen.view), "Back takes a tap")
+                        if end != .leavesInTime {
+                            try await Self.waitUntil { Self.alert(screen)?.title == ChatNewThreadView.photosLoadingTitle }
+                        }
+                    }
+                    let up = Self.alert(screen)
+                    #expect((up != nil) == (end != .leavesInTime), "control: Back's alert is up, or it still waits")
+                    photo.release()
+                    await photo.loading?.value
+                    #expect(await !Self.takesACard(for: .seconds(1)), "no card is taken")
+                    #expect(Self.card(screen) == nil && (end == .leavesInTime || Self.alert(screen) === up), "the alert stays alone")
+
+                    switch end {
+                    case .asksAndStays, .refusedAndStays:
+                        try Self.press("Stay", on: try #require(up))
+                        try await Self.waitUntil { Self.card(screen) != nil }
+                        let card = try #require(Self.card(screen), "the card opens once the user stays")
+                        #expect(model.attachments.count == 1, "with the photo")
+                        card.presentingViewController?.dismiss(animated: false)
+                        try await Self.waitUntil { Self.topPresented(screen) == nil }
+                    case .asksAndLeaves, .refusedAndLeaves:
+                        // The photo has landed: only the leaving itself still holds the card.
+                        try Self.press(refuses ? "Leave without saving" : "Leave without them", on: try #require(up))
+                        #expect(await !Self.takesACard(for: .seconds(1)), "no card opens as the chat closes")
+                        fallthrough
+                    case .leavesInTime:
+                        try await Self.waitUntil { screen.stage.pushed == nil }
+                        #expect(screen.stage.pushed == nil, "the chat leaves")
+                        #expect(!router.holdsCompose(askedBy: model.sessionKey), "and its request ends with it")
+                    }
                 }
             }
         }
@@ -705,8 +896,16 @@ struct ChatNewThreadScreenTests {
                 let refusal = try #require(Self.alert(screen), "the refusal is shown")
                 #expect(refusal.message == ChatNewDraftSave.notQueuedMessage)
                 #expect(screen.stage.pushed === model && model.words == "Refused", "the chat and its words stay")
-                try Self.press("Leave without saving", on: refusal)
+                try Self.press("Stay", on: refusal)
+                try await Self.waitUntil { Self.alert(screen) == nil }
+                try await Self.settle()
+                #expect(HostedAccessibility.activate(ChatNewThreadView.backId, in: screen.view), "Back takes a tap again")
+                try await Self.waitUntil { Self.alert(screen)?.title == ChatNewThreadView.photosLoadingTitle }
+                try Self.press("Leave without them", on: try #require(Self.alert(screen), "and asks again"))
+                try await Self.waitUntil { Self.alert(screen)?.title == "This draft couldn't be saved" }
+                try Self.press("Leave without saving", on: try #require(Self.alert(screen), "the refusal is shown again"))
                 try await Self.waitUntil { screen.stage.pushed == nil }
+                #expect(screen.stage.pushed == nil, "and leaves")
                 photo.release()
             }
         }
@@ -1129,6 +1328,104 @@ struct ChatNewThreadScreenTests {
         }
         try await withComposeTool(on: fixture) {
             try await ownCardKeepsItsAnswerDownScreen(fixture: fixture, backend: backend, hold: hold)
+        }
+    }
+
+    @Test("A card the agent opens from the panel waits for a loading photo as the field's does")
+    func agentsCardWaitsForALoadingPhoto() async throws {
+        #expect(HostedAccessibility.isAvailable, "control: accessibility automation is available")
+        try await HostedAccessibility.withAutomation {
+            try await Self.withChatView(true) {
+                let fixture = try fixture()
+                defer { finish(fixture) }
+                let hold = DispatchSemaphore(value: 0)
+                defer { for _ in 0..<4 { hold.signal() } }
+                let backend = ChatComposeRoutingTests.Backend(asksForNewEmail: true, holdsChatTurns: hold)
+                ChatPillState.shared.aiService = backend.service
+                defer {
+                    ChatPillState.shared.aiService = .shared
+                    backend.http.close()
+                    AgentToolRouter.shared.resetComposeQueueForTesting()
+                }
+                try await withComposeTool(on: fixture) {
+                    let model = ChatNewThreadModel(account: fixture.account, queueDraftSave: { _, _ in .queued })
+                    try await withScreen(model) { screen in
+                        let photo = Self.heldPhoto(Data([7]), on: model)
+                        try await ThreadChatTests.openPanel(in: screen.view)
+                        #expect(ThreadChatTests.type("Write to Sam about lunch", in: screen.view), "control: the panel takes words")
+                        try await Self.settle()
+                        #expect(HostedAccessibility.activate("chatSend", in: screen.view), "control: the panel's Send takes a tap")
+                        hold.signal()
+                        try Self.press("Remove it", on: await Self.photoQuestion(screen))
+                        try await Self.waitUntil { Self.card(screen) != nil }
+                        let card = try #require(Self.card(screen), "the card opens once the photo is off the email")
+                        photo.release()
+                        await photo.loading?.value
+                        #expect(model.attachments.isEmpty, "the removed photo never joins")
+                        card.presentingViewController?.dismiss(animated: false)
+                        try await Self.waitUntil { Self.topPresented(screen) == nil }
+                    }
+                }
+            }
+        }
+    }
+
+    @Test("With Add recipient open, the agent's waiting card asks nothing about its photo, nor says that it failed, until the sheet closes",
+          arguments: [false, true])
+    func questionWaitsForTheChatsOwnSheet(photoFails: Bool) async throws {
+        #expect(HostedAccessibility.isAvailable, "control: accessibility automation is available")
+        try await HostedAccessibility.withAutomation {
+            try await Self.withChatView(true) {
+                let fixture = try fixture()
+                defer { finish(fixture) }
+                let hold = DispatchSemaphore(value: 0)
+                defer { for _ in 0..<4 { hold.signal() } }
+                let backend = ChatComposeRoutingTests.Backend(asksForNewEmail: true, holdsChatTurns: hold)
+                ChatPillState.shared.aiService = backend.service
+                defer {
+                    ChatPillState.shared.aiService = .shared
+                    backend.http.close()
+                    AgentToolRouter.shared.resetComposeQueueForTesting()
+                }
+                try await withComposeTool(on: fixture) {
+                    let model = ChatNewThreadModel(account: fixture.account, queueDraftSave: { _, _ in .queued })
+                    try await withScreen(model) { screen in
+                        let photo = Self.heldPhoto(photoFails ? nil : Data([7]), on: model)
+                        try await ThreadChatTests.openPanel(in: screen.view)
+                        #expect(ThreadChatTests.type("Write to Sam about lunch", in: screen.view), "control: the panel takes words")
+                        try await Self.settle()
+                        #expect(HostedAccessibility.activate("chatSend", in: screen.view), "control: the panel's Send takes a tap")
+                        try await Self.waitUntil { backend.chatTurns.count == 1 }
+                        #expect(HostedAccessibility.activate("chatClose", in: screen.view), "control: the panel's close takes a tap")
+                        try await Self.waitUntil { !HostedAccessibility.identifiers(in: screen.view).contains("chatClose") }
+                        #expect(try #require(Self.names(in: screen.view)).accessibilityActivate())
+                        try await Self.waitUntil { Self.sheetIsUp(screen) }
+                        let sheet = try #require(Self.topPresented(screen), "control: Add recipient is open")
+                        hold.signal()
+                        try await Self.waitUntil { AgentToolRouter.shared.holdsCompose(askedBy: model.sessionKey) }
+                        #expect(AgentToolRouter.shared.holdsCompose(askedBy: model.sessionKey), "control: the card waits")
+                        if photoFails {
+                            photo.release()
+                            await photo.loading?.value
+                        }
+                        try await Task.sleep(for: .seconds(ChatViewConfig.newEmailPhotoWaitSeconds + 0.5))
+                        #expect(Self.topPresented(screen) === sheet, "nothing is asked over the sheet, and it stays")
+                        let cancel = HostedAccessibility.elements(under: sheet.view).first { $0.accessibilityLabel == "Cancel" }
+                        #expect(try #require(cancel, "the sheet has Cancel").accessibilityActivate(), "Cancel takes a tap")
+                        if photoFails {
+                            try await Self.pressOKOnTheFailedPhoto(screen)
+                        } else {
+                            try Self.press("Remove it", on: await Self.photoQuestion(screen))
+                        }
+                        try await Self.waitUntil { Self.card(screen) != nil }
+                        let card = try #require(Self.card(screen), "the card opens after the answer")
+                        photo.release()
+                        await photo.loading?.value
+                        card.presentingViewController?.dismiss(animated: false)
+                        try await Self.waitUntil { Self.topPresented(screen) == nil }
+                    }
+                }
+            }
         }
     }
 
@@ -2100,6 +2397,7 @@ struct ChatNewThreadScreenTests {
     private func withCardSend(
         counting statements: StatementCount? = nil,
         reopening makeDraft: (@MainActor (Fixture) async throws -> Draft)? = nil,
+        refusingSaves: Bool = false,
         _ body: @MainActor (Fixture, ChatNewThreadModel, Screen) async throws -> Void
     ) async throws {
         let fixture = try statements.map { try self.fixture(counting: $0) } ?? self.fixture()
@@ -2128,6 +2426,8 @@ struct ChatNewThreadScreenTests {
         let model: ChatNewThreadModel
         if let draft = try await makeDraft?(fixture) {
             model = ChatNewThreadModel(reopening: draft, account: fixture.account, queueDraftSave: { _, _ in .queued })
+        } else if refusingSaves {
+            model = ChatNewThreadModel(account: fixture.account, queueDraftSave: { _, _ in .refused })
         } else {
             model = ChatNewThreadModel(account: fixture.account)
         }
@@ -2139,13 +2439,17 @@ struct ChatNewThreadScreenTests {
     /// until it has queued the email (a compose still binding its draft ignores a tap). Returns the
     /// send's outbox row once the card has gone, its hold moved an hour on, so the test, not the
     /// clock, ends its Undo window.
-    private static func sendFromTheCard(_ words: String, screen: Screen, fixture: Fixture) async throws -> OutboxMessage {
+    /// `removingPhoto`: a photo is still loading, and the question is answered with "Remove it".
+    private static func sendFromTheCard(
+        _ words: String, removingPhoto: Bool = false, screen: Screen, fixture: Fixture
+    ) async throws -> OutboxMessage {
         #expect(ThreadChatTests.type(words, in: screen.view), "control: the field takes words")
         try await waitUntil { fieldText(in: screen.view) == words }
         try await settle()
         #expect(HostedAccessibility.activate("chatSend", in: screen.view), "the field's Send takes a tap")
-        try await waitUntil { topPresented(screen) != nil }
-        let card = try #require(topPresented(screen), "the card opens over the chat")
+        if removingPhoto { try press("Remove it", on: await photoQuestion(screen)) }
+        try await waitUntil { card(screen) != nil }
+        let card = try #require(card(screen), "the card opens over the chat")
         func sendEnabled() -> Bool {
             HostedAccessibility.elements(under: card.view).contains {
                 HostedAccessibility.identifier(of: $0) == ComposeView.sendButtonId && !$0.accessibilityTraits.contains(.notEnabled)
@@ -2172,12 +2476,13 @@ struct ChatNewThreadScreenTests {
     }
 
     /// Opens the card on the field's words, closes it and answers Discard.
-    private static func discardFromTheCard(screen: Screen) async throws {
+    private static func discardFromTheCard(removingPhoto: Bool = false, screen: Screen) async throws {
         try await waitUntil { fieldText(in: screen.view)?.isEmpty == false }
         try await settle()
         #expect(HostedAccessibility.activate("chatSend", in: screen.view), "the field's Send takes a tap")
-        try await waitUntil { topPresented(screen) != nil }
-        let card = try #require(topPresented(screen), "the card opens over the chat")
+        if removingPhoto { try press("Remove it", on: await photoQuestion(screen)) }
+        try await waitUntil { card(screen) != nil }
+        let card = try #require(card(screen), "the card opens over the chat")
         func written() -> Bool {
             HostedAccessibility.elements(under: card.view).contains {
                 HostedAccessibility.identifier(of: $0) == ComposeView.sendButtonId && !$0.accessibilityTraits.contains(.notEnabled)
@@ -2403,6 +2708,58 @@ struct ChatNewThreadScreenTests {
             try await Self.settle()
             #expect(recorder.calls.count == 1, "the close tried no save of its own")
             #expect(!DraftSessionRegistry.shared.isActive(model.draftId))
+        }
+    }
+
+    @Test("The sent email's copy arriving while the next email's card waits for its photo waits too: the card opens with the photo, and once it has closed, or Stop ended the wait, the chat is that email's thread",
+          arguments: [false, true])
+    func sentCopyWaitsForTheNextEmailsCard(stops: Bool) async throws {
+        #expect(HostedAccessibility.isAvailable, "control: accessibility automation is available")
+        try await HostedAccessibility.withAutomation {
+            try await Self.withChatView(true) {
+                try await withCardSend { fixture, _, screen in
+                    // A chat an earlier test closed can still answer; only this one changes its email.
+                    let earlier = Set(Self.newEmailModels().map { ObjectIdentifier($0) })
+                    let sent = try await Self.sendFromTheCard("Lunch on Friday?", screen: screen, fixture: fixture)
+                    try await Self.waitUntil { Self.hasUndo(screen) }
+                    let changed = Self.newEmailModels().filter { !earlier.contains(ObjectIdentifier($0)) }
+                    #expect(changed.count == 1, "control: only this chat went on: \(changed.count)")
+                    let next = try #require(changed.first, "control: the chat went on to the next email")
+                    let photo = Self.heldPhoto(Data([7]), on: next)
+                    try await Self.sendAndWaitForThePhoto(next, screen)
+
+                    let messageId = try #require(sent.sentMessageId, "control: the row names its Message-ID")
+                    let copy = Self.sentFolderHeader("screen-sent-copy-waiting-card-\(stops)", rfc822MessageId: EmailFilter.normalizeMessageId(messageId))
+                    try await fixture.pool.write { try copy.insert($0) }
+                    let question = try await Self.photoQuestion(screen)
+                    #expect(!Self.isThread(screen), "the photo is asked about in the next email's own chat")
+                    try Self.press("Keep waiting", on: question)
+                    // Longer than the swap takes with nothing waiting (`sentCopyTurnsTheChatIntoItsThread`).
+                    for _ in 0..<30 {
+                        if Self.isThread(screen) { break }
+                        try await Task.sleep(for: .milliseconds(100))
+                    }
+                    #expect(!Self.isThread(screen), "the swap waits while the card does")
+
+                    if stops {
+                        #expect(HostedAccessibility.activate("chatStop", in: screen.view), "Stop takes a tap")
+                        try await Self.waitUntil { Self.isThread(screen) }
+                        #expect(Self.isThread(screen), "with no card to come, the chat is the sent email's thread")
+                        #expect(next.words == "Lunch on Friday?", "the next email keeps its words for its draft")
+                        photo.release()
+                        await photo.loading?.value
+                        return
+                    }
+                    photo.release()
+                    await photo.loading?.value
+                    try await Self.waitUntil { Self.card(screen) != nil }
+                    let card = try #require(Self.card(screen), "the card opens once the photo is in")
+                    #expect(next.attachments.count == 1, "with the photo")
+                    card.presentingViewController?.dismiss(animated: false)
+                    try await Self.waitUntil { Self.isThread(screen) }
+                    #expect(Self.isThread(screen), "with the card closed, the chat is the sent email's thread")
+                }
+            }
         }
     }
 
@@ -3190,6 +3547,54 @@ struct ChatNewThreadScreenTests {
 
     private static func alert(_ screen: Screen) -> UIAlertController? {
         topPresented(screen) as? UIAlertController
+    }
+
+    /// The compose card over the chat, never an alert.
+    private static func card(_ screen: Screen) -> UIViewController? {
+        let top = topPresented(screen)
+        return top is UIAlertController ? nil : top
+    }
+
+    /// Types words and taps Send with a photo loading; returns once the written card waits for it.
+    private static func sendAndWaitForThePhoto(_ model: ChatNewThreadModel, _ screen: Screen) async throws {
+        #expect(ThreadChatTests.type("Lunch on Friday?", in: screen.view), "control: the field takes words")
+        try await waitUntil { model.words == "Lunch on Friday?" }
+        // Right after an earlier email's card closed, Send is off for a moment.
+        try await waitUntil {
+            HostedAccessibility.elements(under: screen.view).contains {
+                HostedAccessibility.identifier(of: $0) == "chatSend" && !$0.accessibilityTraits.contains(.notEnabled)
+            }
+        }
+        #expect(HostedAccessibility.activate("chatSend", in: screen.view), "the field's Send takes a tap")
+        try await waitUntil { AgentToolRouter.shared.holdsCompose(askedBy: model.sessionKey) }
+        #expect(AgentToolRouter.shared.holdsCompose(askedBy: model.sessionKey), "control: the card waits")
+    }
+
+    /// Whether any screen takes a compose card within `time`: it is on its way or on screen.
+    private static func takesACard(for time: Duration) async -> Bool {
+        let end = ContinuousClock.now + time
+        while ContinuousClock.now < end {
+            if AgentToolRouter.shared.composeAwaitingAppear || AgentToolRouter.shared.isComposeUp { return true }
+            try? await Task.sleep(for: .milliseconds(20))
+        }
+        return false
+    }
+
+    /// "Couldn't add" is up alone, with the card still waiting; its OK is pressed.
+    private static func pressOKOnTheFailedPhoto(_ screen: Screen) async throws {
+        try await waitUntil { alert(screen)?.title == "Couldn't add" }
+        let failure = try #require(alert(screen), "the failure is shown before the card")
+        #expect(failure.title == "Couldn't add")
+        #expect(await !takesACard(for: .milliseconds(500)), "the card waits until it is seen")
+        try press("OK", on: failure)
+    }
+
+    /// The question asked before the card opens, about one photo still loading.
+    private static func photoQuestion(_ screen: Screen) async throws -> UIAlertController {
+        try await waitUntil { alert(screen)?.title == "A photo is still loading" }
+        let question = try #require(alert(screen), "the photo is asked about")
+        #expect(question.title == "A photo is still loading")
+        return question
     }
 
     private static func presentedLabels(_ screen: Screen) -> [String] {

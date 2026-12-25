@@ -61,6 +61,15 @@ existed in shipped v1.6.38; the broader ingress and disposition census closed th
    hands all of it over again, so compose and a new email's chat clear the selection as they take it, before the
    photos load. Each pick loads by itself: a photo that never lands holds up no other pick, and a photo that is
    there at once may join before one picked earlier.
+10. A new email's chat opens no compose card while a photo picked there still loads (2026-12-24, #2181): the
+   card takes the attachments as it opens, so it left the photo out without a word. The written card, the
+   field's or the agent's, waits in the router (`ChatNewThreadModel.holdsCard`; not as a
+   covered host, which would stop dictation), and after `ChatViewConfig.newEmailPhotoWaitSeconds` the chat asks compose's Send question. "Remove
+   them" opens it without them, "Keep waiting" once they are in, and Stop ends the wait with no card. A photo
+   that failed is shown before the card opens. The card also waits while Back saves or asks, a refused save is up, or
+   the chat closes (`backComesFirst`), and in the one update in which the photo picker is closed and its selection not
+   yet counted (`photoPickerItems`); and the question, and "Couldn't add", wait until the chat's own sheet or
+   picker has closed (an alert raised under the sheet closed it and never showed).
 
 **Rationale.** Completeness cannot be inferred from the current array length because the original
 expected set lives in asynchronous work, not in the draft row. One explicit completion authority
