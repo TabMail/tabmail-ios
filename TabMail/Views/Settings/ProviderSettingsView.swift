@@ -323,11 +323,11 @@ enum BYOKProviderInfo {
     static func zdrDisclaimer(_ raw: String) -> String {
         switch raw {
         case "openai":
-            return "Your key and prompts go directly to OpenAI. By default OpenAI doesn't train on API data but keeps 30-day abuse-monitoring logs. True zero retention requires an enterprise agreement."
+            return "Your key and prompts go to OpenAI through TabMail's servers, which don't store them. By default OpenAI doesn't train on API data but keeps 30-day abuse-monitoring logs. True zero retention requires an enterprise agreement."
         case "anthropic":
-            return "Your key and prompts go directly to Anthropic. API traffic is not used for training. Logs are retained ~30 days."
+            return "Your key and prompts go to Anthropic through TabMail's servers, which don't store them. API traffic is not used for training. Logs are retained ~30 days."
         case "google":
-            return "Your key and prompts go directly to Google. Only the paid Gemini API tier guarantees no training — free-tier keys may be used to improve Google's models."
+            return "Your key and prompts go to Google through TabMail's servers, which don't store them. Only the paid Gemini API tier guarantees no training — free-tier keys may be used to improve Google's models."
         default:
             return ""
         }
