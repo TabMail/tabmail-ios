@@ -259,6 +259,7 @@ struct CalendarSetupView: View {
                 account.calendarOnly = true
                 let acct = account
                 try await AppDatabase.dbPool.write { db in try acct.insert(db) }
+                EmailFilter.invalidateUserEmailCache()
                 try await manager.installOAuthCredentials(accountId: account.id, tokens: tokens)
                 try await manager.connectAccount(account)
                 dismiss()
@@ -288,6 +289,7 @@ struct CalendarSetupView: View {
                 account.calendarOnly = true
                 let acct = account
                 try await AppDatabase.dbPool.write { db in try acct.insert(db) }
+                EmailFilter.invalidateUserEmailCache()
                 try await manager.installOAuthCredentials(accountId: account.id, tokens: tokens)
                 try await manager.connectAccount(account)
                 dismiss()

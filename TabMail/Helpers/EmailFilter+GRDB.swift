@@ -31,7 +31,8 @@ extension EmailFilter {
         return emails.contains(lower)
     }
 
-    /// Invalidate the cached user emails (call when accounts are added/removed).
+    /// Invalidate the cached user emails. Called once an account's row is written (added, removed, its
+    /// address changed), never before: a read in between would keep the old set.
     static func invalidateUserEmailCache() {
         _cachedUserEmails.withLock { $0 = nil }
     }
