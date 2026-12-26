@@ -69,6 +69,16 @@ struct DraftUploadedWithoutAddressTests {
             Issue.record("the upload never left the queue")
         }
 
+        /// The server refused an upload and the queue has stopped, its save still in it.
+        func waitForRefusedUpload() async throws {
+            for _ in 0..<500 {
+                let quiet = await AccountManager.shared.pendingQueueIsQuiescentForTesting()
+                if server.consumedInjectedFailureCount() > 0 && quiet { return }
+                try await Task.sleep(for: .milliseconds(20))
+            }
+            Issue.record("no upload was refused")
+        }
+
         func draft(_ id: String) async throws -> Draft? {
             try await pool.read { db in try Draft.fetchOne(db, key: id) }
         }
@@ -154,7 +164,11 @@ struct DraftUploadedWithoutAddressTests {
             draft.body = "First words, and more"
             draft.updatedAt += 5
             try await world.save(draft)
-            #expect(world.copies == 1, "control: the edit is not on the server")
+            try await world.waitForRefusedUpload()
+            let waiting = try await world.pool.read { db in try PendingOperation.fetchCount(db) }
+            #expect(waiting == 1, "control: the refused save is still queued")
+            // With an address the old copy goes before the new one is sent.
+            #expect(world.copies == (kind == .withUIDPLUS ? 0 : 1), "control: the edit is not on the server")
             world.server.stopFailingCommands(containing: "APPEND")
 
             try await world.updateTheApp()

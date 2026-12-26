@@ -324,7 +324,7 @@ struct DraftsGoneFromServerTests {
 
     // MARK: - What is never removed
 
-    @Test("A draft with words that aren't on the server stays, and its server copy isn't even asked about",
+    @Test("A draft with words that aren't on the server, or whose copy there has no known address, stays, and its server copy isn't even asked about",
           arguments: [nil, "dirty", "pushing", "unconfirmed"])
     func wordsNotUploadedStay(status: String?) async throws {
         try await ChangeApplyTests.withWorld { w in

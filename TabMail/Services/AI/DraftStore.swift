@@ -701,8 +701,8 @@ actor DraftStore {
     /// `pushDraftToServer` RETURN `.terminalUnconfirmed` — a normal return — so
     /// `AccountManager.executeSingleOp`'s SUCCESS path ran
     /// `PendingOperation.deleteOne` and the user's Save intention was retired
-    /// after ONE attempt, on an ordinary mobile network drop. Nothing re-enqueues
-    /// on `serverPushStatus` (`IOS-DRAFT-011` states that outright), so only a
+    /// after ONE attempt, on an ordinary mobile network drop. Nothing but an app
+    /// update re-enqueues on `serverPushStatus` (`IOS-DRAFT-011`), so only a
     /// later authored edit could create a fresh producer. That is outside the four
     /// exits: a thrown call is none of (1) provider success, (2) a provider-
     /// AUTHORITATIVE stale/no-op verdict, (3) inverse annihilation, (4) a proven
