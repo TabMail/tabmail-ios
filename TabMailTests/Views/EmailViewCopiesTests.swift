@@ -154,6 +154,11 @@ struct EmailViewCopiesTests {
             let unread = try await Self.readStates([thread.newest, thread.newestCopy])
             #expect(unread[thread.newest.id] == false)
             #expect(unread[thread.newestCopy.id] == false, "Unread takes the copy too")
+            vm.toggleRead()
+            await AccountManager.shared.awaitWriteQueueDrain()
+            let again = try await Self.readStates([thread.newest, thread.newestCopy])
+            #expect(again[thread.newest.id] == true)
+            #expect(again[thread.newestCopy.id] == true, "a later Read takes the copy again")
         }
     }
 
@@ -176,6 +181,36 @@ struct EmailViewCopiesTests {
             let unread = try await Self.readStates([thread.earlier, thread.earlierCopy])
             #expect(unread[thread.earlier.id] == false)
             #expect(unread[thread.earlierCopy.id] == false, "the card's Unread takes the copy too")
+            vm.toggleReadForThread(try #require(vm.threadMessages.first { $0.id == thread.earlier.id }))
+            await AccountManager.shared.awaitWriteQueueDrain()
+            let again = try await Self.readStates([thread.earlier, thread.earlierCopy])
+            #expect(again[thread.earlier.id] == true)
+            #expect(again[thread.earlierCopy.id] == true, "the card's later Read takes the copy again")
+        }
+    }
+
+    @Test("An email without a Message-ID that the user set to Unread is left alone by the screen's own mark; another is read",
+          arguments: [nil, ""] as [String?])
+    func emailWithoutMessageIDStaysUnread(storedMessageId: String?) async throws {
+        try await withThread { thread, pool in
+            let rows = [("105", 500.0), ("106", 400.0)].map { uid, secondsAgo in
+                var row = Self.header(uid, rfc: "", inReplyTo: thread.newest.rfc822MessageId, secondsAgo: secondsAgo)
+                row.rfc822MessageId = storedMessageId
+                return row
+            }
+            try await pool.write { db in for row in rows { try row.insert(db) } }
+            let vm = try await Self.openedViewModel(thread.newest, pool: pool)
+            let tapped = rows[0].id
+            for _ in 0..<2 {
+                vm.toggleReadForThread(try #require(vm.threadMessages.first { $0.id == tapped }, "the email is a card"))
+            }
+            let shown = vm.threadMessages.filter { $0.rfc822MessageId == storedMessageId && !$0.isRead }
+            try #require(Set(shown.map(\.id)) == Set(rows.map(\.id)), "control: both are shown, unread")
+            for row in shown { vm.markReadAsShown(row) }
+            await AccountManager.shared.awaitWriteQueueDrain()
+            let states = try await Self.readStates(rows)
+            #expect(states[tapped] == false, "the user's Unread stays")
+            #expect(states[rows[1].id] == true, "an email the user left alone is read")
         }
     }
 }

@@ -1272,6 +1272,7 @@ actor AccountManager {
                 if cycle.isReadBaseline == nil { cycle.isReadBaseline = baseline }
                 cycle.isReadTarget = target
                 mutation.isRead = target
+                if target { UserUnread.forget(id) } else { UserUnread.note(id) }
             case .isFlagged(let target, let baseline):
                 if cycle.isFlaggedBaseline == nil { cycle.isFlaggedBaseline = baseline }
                 cycle.isFlaggedTarget = target

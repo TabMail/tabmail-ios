@@ -605,6 +605,8 @@ final class UndoService {
                         actionTag: .some(member.sourceActionTag)
                     )
                 )
+                // Counts from the tap, not from the queued work below (#1021).
+                if member.wasMarkedRead { UserUnread.note(member.originalHeaderId) }
                 BackgroundSyncLogger.logInbox(
                     "[RoleActionTrace] undo phase=overlayRecorded "
                         + "action=\(actionID.uuidString) "

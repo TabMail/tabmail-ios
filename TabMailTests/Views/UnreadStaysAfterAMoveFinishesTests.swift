@@ -20,7 +20,7 @@ import UIKit
 @MainActor
 struct UnreadStaysAfterAMoveFinishesTests {
 
-    private struct World {
+    struct World {
         let pool: DatabasePool
         let accountId: String
         let server: FakeIMAPServer
@@ -49,7 +49,7 @@ struct UnreadStaysAfterAMoveFinishesTests {
 
     private struct TimedOut: Error { let what: String }
 
-    private static func waitUntil(_ what: String, seconds: Double = 3, _ condition: () async throws -> Bool) async throws {
+    static func waitUntil(_ what: String, seconds: Double = 3, _ condition: () async throws -> Bool) async throws {
         let deadline = Date().addingTimeInterval(seconds)
         while !(try await condition()) {
             guard Date() < deadline else { throw TimedOut(what: what) }
@@ -73,7 +73,7 @@ struct UnreadStaysAfterAMoveFinishesTests {
     private nonisolated static let newest = "newest@example.com"
     private nonisolated static let reply = "reply@example.com"
 
-    private static func message(uid: Int, id: String, from: String, answering: String?, hoursAgo: Double) -> FakeIMAPServer.Message {
+    static func message(uid: Int, id: String, from: String, answering: String?, hoursAgo: Double) -> FakeIMAPServer.Message {
         let date = FixedDateFormat.formatter("EEE, dd MMM yyyy HH:mm:ss Z", timeZone: .gmt)
             .string(from: Date().addingTimeInterval(-hoursAgo * 3_600))
         let answer = answering.map { "In-Reply-To: <\($0)>\r\nReferences: <\($0)>\r\n" } ?? ""
@@ -83,7 +83,7 @@ struct UnreadStaysAfterAMoveFinishesTests {
     }
 
     /// An account whose emails came from a full sync against a mail server.
-    private func withSyncedAccount(
+    func withSyncedAccount(
         inbox: [FakeIMAPServer.Message], projects: [FakeIMAPServer.Message], _ body: (World) async throws -> Void
     ) async throws {
         let server = FakeIMAPServer(mailboxes: ["INBOX": inbox, "Projects": projects, "Archive": [], "Trash": []])
@@ -146,7 +146,7 @@ struct UnreadStaysAfterAMoveFinishesTests {
     }
 
     /// Archives every email of the folder from its list, and leaves the first move waiting for the server's answer.
-    private func archiveAll(_ path: String, showing count: Int, in world: World) async throws {
+    func archiveAll(_ path: String, showing count: Int, in world: World) async throws {
         let folder = try await world.folder(path)
         let list = InboxViewModel(folders: [folder], selection: folder.role == .inbox ? .unified(.inbox) : .folder(folder))
         try await Self.waitUntil("\(path) to show its emails", seconds: 10) {
@@ -160,7 +160,7 @@ struct UnreadStaysAfterAMoveFinishesTests {
     }
 
     /// The server answers the waiting move; the queue then runs empty.
-    private func finishTheMoves(in world: World) async throws {
+    func finishTheMoves(in world: World) async throws {
         world.server.releaseHeldCommand(containing: "UID MOVE")
         await AccountManager.shared.drainPendingQueue()
         try await EscapedDrainTransport.awaitPendingQueueSettled(pool: world.pool)
@@ -187,11 +187,11 @@ struct UnreadStaysAfterAMoveFinishesTests {
         #expect(world.server.flags(in: path, rfc822MessageId: rfc822MessageId)?.contains("\\Seen") == true)
     }
 
-    private static func bubbles(in view: UIView) -> [String] {
+    static func bubbles(in view: UIView) -> [String] {
         HostedAccessibility.elements(under: view).compactMap(\.accessibilityLabel).filter { $0.contains("said: ") || $0.contains("replied ") }
     }
 
-    private func perform(_ action: String, onBubbleOf sender: String, in view: UIView) -> Bool {
+    func perform(_ action: String, onBubbleOf sender: String, in view: UIView) -> Bool {
         for element in HostedAccessibility.elements(under: view)
         where element.accessibilityLabel?.hasPrefix("\(sender) ") == true {
             guard let custom = element.accessibilityCustomActions?.first(where: { $0.name == action }) else { continue }
@@ -204,7 +204,7 @@ struct UnreadStaysAfterAMoveFinishesTests {
     }
 
     /// Opens the email's screen in a window, as a tap in its folder does.
-    private func withScreen(_ screen: some View, _ body: (UIView) async throws -> Void) async throws {
+    func withScreen(_ screen: some View, _ body: (UIView) async throws -> Void) async throws {
         try await HostedAccessibility.withAutomation {
             let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
             let window = UIWindow(windowScene: scene)

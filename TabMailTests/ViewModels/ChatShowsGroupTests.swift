@@ -108,7 +108,7 @@ struct ChatShowsGroupTests {
 
         // Opening the chat reads each email as it shows (`ChatThreadView.noteMembers`).
         await vm.markReadOnOpenIfNeeded()
-        for member in members where member.id != opened.id { vm.markReadIfNeeded(member) }
+        for member in members where member.id != opened.id { vm.markReadAsShown(member) }
 
         let ids = [opened.id, other.id]
         try await waitUntil("both emails to be read in the database") {
