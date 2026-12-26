@@ -548,7 +548,8 @@ serializer that writes recipients:
   (`IMAPCommand.reopensClosedConnection`, false for LOGOUT), and it closes every connection even on error.
 - Collision check: every app `logout()` call is `try?`, so no caller depends on the old reconnect.
 - App and NSE pin `d286942929e361e73215fcc1418d01791f3b2826` (#951, PR #955). The related cancellation
-  behaviour (a cancelled in-flight command closes the channel before any LOGOUT) is tracked in #954.
+  behaviour (a cancelled in-flight command closes the channel before any LOGOUT) is an accepted
+  limitation (#954, `IOS-UI-009`).
 
 ## 2026-11-28 — a failed SMTP STARTTLS upgrade keeps its cause
 
