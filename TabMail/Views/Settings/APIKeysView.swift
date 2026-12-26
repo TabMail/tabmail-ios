@@ -18,8 +18,8 @@ import SwiftUI
 struct APIKeysView: View {
     @State private var demoStore = DemoModeStore.shared
     @State private var catalog: BYOKModelCatalog?
-    /// The provider rejected the key of the current bundle, so automatic AI is held (`AIRequestLimits`).
-    @State private var keyRejected = false
+    /// What the current keys the provider rejected pause (`AIRequestLimits`); nil with none rejected.
+    @State private var rejectedLine: String?
 
     var body: some View {
         Form {
@@ -37,9 +37,9 @@ struct APIKeysView: View {
                         .foregroundStyle(.secondary)
                 }
 
-                if keyRejected {
+                if let rejectedLine {
                     Section {
-                        Text("Your API key was rejected by its provider. Automatic AI is paused until you change the key or the model, or fix it with the provider and come back here.")
+                        Text(rejectedLine)
                             .font(.footnote)
                             .foregroundStyle(.red)
                     }
@@ -69,7 +69,21 @@ struct APIKeysView: View {
     }
 
     private func readKeyRejected() {
-        keyRejected = AIRequestLimits.shared.isRejected(AIService.shared.byokBundle)
+        rejectedLine = Self.rejectedLine(AIRequestLimits.shared, AIService.shared.byokBundle)
+    }
+
+    /// Which automatic AI runs on which model: `ActiveAIQueue.AIJob.JobType.byokTier`.
+    nonisolated static func rejectedLine(_ limits: AIRequestLimits, _ byok: BYOKConfig?) -> String? {
+        switch (light: limits.isRejected(byok, tier: "background"), heavy: limits.isRejected(byok, tier: "interactive")) {
+        case (false, false):
+            nil
+        case (true, false):
+            "The API key for your Light model was rejected by its provider. Automatic summaries and tags are paused until you change the key or the model, or fix it with the provider and come back here."
+        case (false, true):
+            "The API key for your Heavy model was rejected by its provider. Prepared replies are paused until you change the key or the model, or fix it with the provider and come back here."
+        case (true, true):
+            "Your API key was rejected by its provider. Automatic AI is paused until you change the key or the model, or fix it with the provider and come back here."
+        }
     }
 
     private func loadCatalogIfNeeded() async {

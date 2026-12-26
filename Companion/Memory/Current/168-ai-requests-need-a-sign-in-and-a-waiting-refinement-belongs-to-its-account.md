@@ -57,7 +57,8 @@ The backend answers HTTP 200 with a `final` event whose `error_code` is `byok_ra
   interactive). `JobType.byokTier` is the one place that says so; `executeJob` passes it on as `AIRequestLimits.queueTier`. The mail
   queue holds, wakes and lets one go first per config, so two tiers with the same config share one wait. A new automatic
   prompt on the interactive tier has to set `queueTier`; an answer from another tier is logged.
-- A rejected key stops a learning entry only when it is the key of the entry's own tier. The mail queue holds all its jobs for a
-  rejected key of either tier.
+- A rejected key stops only what runs on its own tier (ios#2249): a learning entry waits, and the mail queue drops that tier's
+  waiting jobs (`dropJobsOfRejectedKeys`), so that it still counts as done and new mail's reminders come. The next repopulation
+  finds an email by its missing part and asks only for that part. Settings > API Keys names the key and what it pauses.
 - A new AI queue sets `queueJob` around its sends, and treats `BYOKRateLimitedError` and `BYOKKeyRejectedError` as no failure of
   its entry.
