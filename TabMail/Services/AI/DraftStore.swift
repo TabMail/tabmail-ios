@@ -31,8 +31,9 @@ actor DraftStore {
     /// the wire and I do not know how it ended" is an UNKNOWN, which clause 2 makes
     /// retryable.
     enum PushDisposition: Sendable, Equatable {
+        /// The server has the copy and the row its address; a row edited meanwhile stays `"dirty"`.
         case completed
-        /// A replacement/edit won the exact Stage A/B CAS. This producer is stale.
+        /// The row is gone, moved, or no longer this attempt's. This producer is stale.
         case notApplied
     }
 
@@ -447,6 +448,8 @@ actor DraftStore {
         /// not proved (see the IMAP arm of `applyPushCompletion`). Always nil for a
         /// provider with no epoch space.
         let observedUidValidity: Int?
+        /// The draft's row when it was saved again during the upload, with words newer than the copy's.
+        let savedAgain: Draft?
     }
 
     /// PORT — reduced v2final `PushCompletion.advanced` plus its independent
@@ -544,19 +547,31 @@ actor DraftStore {
         db: Database
     ) throws -> PushCompletion {
         let current = try Draft.fetchOne(db, key: context.draftId)
-        if let current, current.accountId != context.accountId, case .created(let address) = outcome {
-            // The draft moved to another account while this upload ran (`moveBetweenDrafts`): the
-            // copy it just made is no row's, so it goes too.
+        // The copy just made belongs to a draft only while a row carries the Message-ID this upload made; otherwise its
+        // removal is queued, at the exact address the answer named (#1291). An account's removal or a reset takes the
+        // account in the same write, and keeps the copy, as a failed read does. The removed copy goes the way a sent
+        // or discarded draft's known copy goes, also when From was changed and changed back; for a draft now on another
+        // account, the way `moveBetweenDrafts` removes one.
+        if case .created(let address) = outcome, current?.rfc822MessageId != context.freshRfc,
+           (try? Account.fetchOne(db, key: context.accountId)) != nil {
+            let movedAway = current.map { $0.accountId != context.accountId } ?? false
             try removeCopyLeftBehind(
-                address, context: context, draftsFolderPath: draftsFolderPath, db: db)
+                address, asKnownCopy: !movedAway, context: context, draftsFolderPath: draftsFolderPath, db: db)
         }
         guard var draft = current,
               draft.accountId == context.accountId,
               draft.instanceEpoch == context.instanceEpoch,
-              draft.pushAttemptVersion == context.postAPushAttemptVersion,
-              draft.serverPushStatus == "pushing",
               draft.rfc822MessageId == context.freshRfc else {
             return PushCompletion(applied: false, migration: nil)
+        }
+        let isUnchanged = draft.pushAttemptVersion == context.postAPushAttemptVersion
+            && draft.serverPushStatus == "pushing"
+        if !isUnchanged {
+            // Saved again meanwhile: the row keeps its newer words, still to be uploaded, and takes the address of the
+            // copy just made, so that the next upload replaces it, or the send's end or Discard removes it (#1291).
+            guard draft.serverPushStatus == "dirty", case .created = outcome else {
+                return PushCompletion(applied: false, migration: nil)
+            }
         }
         // The Gmail copy this attempt replaced, whose message id keys its Drafts
         // entry; read before the arms below overwrite it.
@@ -629,7 +644,7 @@ actor DraftStore {
                 throw ProviderError.actionIdentityResolutionFailed(
                     "draft provider returned an address from the wrong namespace")
             }
-            draft.serverPushStatus = "pushed"
+            if isUnchanged { draft.serverPushStatus = "pushed" }
             draft.serverCopyNamesParent = context.copyNamesParent
             try draft.update(db)
 
@@ -671,16 +686,20 @@ actor DraftStore {
                     oldHeaderId: oldHeaderId,
                     newHeaderId: "\(context.accountId):\(draftsFolderPath):\(realMessageId)",
                     newMessageId: realMessageId,
-                    observedUidValidity: addressEpoch))
+                    observedUidValidity: addressEpoch,
+                    savedAgain: isUnchanged ? nil : draft))
         }
     }
 
-    /// Queue the removal of the copy an upload made for a draft that has moved to another account.
+    /// Queue the removal of the copy an upload made for a draft that has moved to another account or, `asKnownCopy`,
+    /// is gone: then Gmail deletes the draft itself, as after a send and Discard, not the message in it.
     private static func removeCopyLeftBehind(
-        _ created: DraftCreatedAddress, context: StageAContext, draftsFolderPath: String, db: Database
+        _ created: DraftCreatedAddress, asKnownCopy: Bool, context: StageAContext, draftsFolderPath: String,
+        db: Database
     ) throws {
         let identity: DraftDeleteIdentity = switch created {
         case .imap(let folder, let uidValidity, let uid): .imap(folder: folder, uidValidity: uidValidity, uid: uid)
+        case .gmail(let resourceId, _) where asKnownCopy: .gmail(resourceId: resourceId)
         case .gmail(let resourceId, let messageId):
             messageId.map { .gmailContainedMessage(messageId: $0) } ?? .gmail(resourceId: resourceId)
         case .outlook(let graphId): .outlook(graphId: graphId)
@@ -815,7 +834,8 @@ actor DraftStore {
 
     /// PORT — exact pre-A initialDraft/payload + StageAContext shape. Stage A
     /// revalidates generation/version/status before provider I/O; Stage B applies
-    /// only the exact post-A version/status/generation/fresh-RFC completion.
+    /// only to the row that still has this attempt's generation and Message-ID; one saved again meanwhile takes the
+    /// copy's address and stays `"dirty"`.
     ///
     /// `accountId` is the account the upload was queued for, whose server `provider` is. A draft that
     /// has moved to another account since (`moveBetweenDrafts`) has its own upload queued there, so
@@ -1064,7 +1084,8 @@ actor DraftStore {
         // second write failed), and an action on that row had no address to use.
         // If this write throws, the completion rolls back with the migration and
         // the save is retried (the existing one-stray cost, see above).
-        let (completion, rekeyed, move) = try await AppDatabase.dbPool.write { db -> (PushCompletion, Bool, HeaderRekeyRecord?) in
+        let (completion, rekeyed, move, newerWords) = try await AppDatabase.dbPool.write {
+            db -> (PushCompletion, Bool, HeaderRekeyRecord?, AccountManager.DraftsAdmission?) in
             let completion = try Self.applyPushCompletion(
                 context: context,
                 outcome: outcome,
@@ -1072,11 +1093,20 @@ actor DraftStore {
                 draftsFolderPath: draftsFolderPath,
                 db: db)
             guard completion.applied, let migration = completion.migration else {
-                return (completion, false, nil)
+                return (completion, false, nil, nil)
             }
             let (rekeyed, move) = try Self.migrateExactPlaceholder(
                 migration, freshRfc: context.freshRfc, db: db)
-            return (completion, rekeyed, move)
+            // A sync may have listed the copy before this answer came. That entry stays, with the older words,
+            // which a Drafts listing never refreshes, so it gets the newer ones as a save would write them (#1291).
+            var newerWords: AccountManager.DraftsAdmission?
+            if let draft = migration.savedAgain,
+               let entry = try MessageHeader.fetchOne(db, key: migration.newHeaderId) {
+                newerWords = try AccountManager.writeDraftsEntry(
+                    for: draft, accountId: context.accountId, instanceEpoch: context.instanceEpoch,
+                    folderPath: draftsFolderPath, nativeHeader: entry, db: db)
+            }
+            return (completion, rekeyed, move, newerWords)
         }
 
         guard completion.applied else { return .notApplied }
@@ -1096,6 +1126,7 @@ actor DraftStore {
                     [ContentKey(rawValue: migration.oldHeaderId)],
                     stores: [.searchIndex, .body])
             }
+            if let newerWords { await AccountManager.shared.finishDraftsAdmission(newerWords) }
             NotificationCenter.default.post(name: .inboxDataDidChange, object: nil)
         }
         return .completed

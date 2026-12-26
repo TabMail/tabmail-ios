@@ -1614,9 +1614,10 @@ final class AccountOperationExecutor {
                   !instanceEpoch.isEmpty else { return .allMembers }
             // 🚨 EVERY DISPOSITION THAT REACHES THIS LINE IS A RETIREMENT, so
             // `pushDraftToServer` must only RETURN for an outcome that is one of the
-            // four exits. It returns `.completed` (exit 1) and `.notApplied` (exit 3
-            // — a newer authored edit or generation replacement won the Stage A/B
-            // CAS, so this producer is genuinely stale). A THROWN provider call is
+            // four exits. It returns `.completed` (exit 1; the row of a draft saved
+            // again meanwhile stays "dirty" for that save's own upload) and
+            // `.notApplied` (exit 3 — the draft is gone, moved or another one by now,
+            // so this producer is genuinely stale). A THROWN provider call is
             // none of them, and it now propagates from here into the classifier
             // below, which requeues the op — restoring shipped `07a4bb703`. It used
             // to be swallowed into a `.terminalUnconfirmed` return, which retired the

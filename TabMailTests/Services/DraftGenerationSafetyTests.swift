@@ -236,10 +236,11 @@ struct DraftGenerationSafetyTests {
             runtimeKind: .outlook, draftsFolderPath: "Drafts")
 
         let live = try await fixture.0.read { try Draft.fetchOne($0, key: initial.id) }
-        #expect(result == .notApplied)
         #expect(live?.body == "authored during push")
         #expect(live?.serverPushStatus == "dirty")
-        #expect(live?.serverDraftId == nil)
+        // An edited draft takes the address of the copy just made, which its next upload replaces (#1291).
+        #expect(result == (mutation == .edit ? .completed : .notApplied))
+        #expect(live?.serverDraftId == (mutation == .edit ? "mock-draft-id" : nil))
         #expect(live?.instanceEpoch == (mutation == .edit ? "E1" : "E2"))
     }
 

@@ -2792,6 +2792,37 @@ extension AccountManager {
         }
         guard let folderPath else { throw NoDraftsFolder() }
 
+        // A draft already uploaded has its Drafts entry under the server copy's
+        // own key once the push completes (`DraftStore.applyPushCompletion`): the
+        // exact provider-native header id `queueDraftDelete` also derives from
+        // `serverDraftId`, except on Gmail, whose entry is keyed by the copy's
+        // message id (`serverDraftMessageId`). Update that entry rather than adding
+        // a placeholder beside it. The stored address is reused only when
+        // it is proved to name this folder's copy (mailbox and UIDVALIDITY on
+        // IMAP); otherwise the draft's own placeholder is used and any header
+        // under that UID, which may now be another message, is left untouched.
+        let nativeHeaderId = try provedServerDraftHeaderId(
+            for: draft, accountId: accountId, folderPath: folderPath, db: db)
+        let nativeHeader = try nativeHeaderId.flatMap { try MessageHeader.fetchOne(db, key: $0) }
+        let admission = try writeDraftsEntry(
+            for: draft, accountId: accountId, instanceEpoch: instanceEpoch, folderPath: folderPath,
+            nativeHeader: nativeHeader, db: db)
+
+        var saveDraftOp = PendingOperation.draftSave(
+            draftId: draft.id,
+            accountId: accountId,
+            folderPath: folderPath,
+            instanceEpoch: instanceEpoch)
+        try saveDraftOp.insert(db)
+        return admission
+    }
+
+    /// Write the draft's words into its entry of the Drafts list, with its body, inside the caller's write:
+    /// `nativeHeader`, the entry of its copy on the server, or its own placeholder.
+    static func writeDraftsEntry(
+        for draft: Draft, accountId: String, instanceEpoch: String, folderPath: String,
+        nativeHeader: MessageHeader?, db: Database
+    ) throws -> DraftsAdmission {
         let folderId = "\(accountId):\(folderPath)"
         let placeholderMessageId = PendingOperation.draftPlaceholderMessageId(
             draftId: draft.id, instanceEpoch: instanceEpoch)
@@ -2810,19 +2841,6 @@ extension AccountManager {
         let to = RecipientEntry(draft.toArray).headerText
         let cc = RecipientEntry(draft.ccArray).headerText
         let bcc = RecipientEntry(draft.bccArray).headerText
-
-        // A draft already uploaded has its Drafts entry under the server copy's
-        // own key once the push completes (`DraftStore.applyPushCompletion`): the
-        // exact provider-native header id `queueDraftDelete` also derives from
-        // `serverDraftId`, except on Gmail, whose entry is keyed by the copy's
-        // message id (`serverDraftMessageId`). Update that entry rather than adding
-        // a placeholder beside it. The stored address is reused only when
-        // it is proved to name this folder's copy (mailbox and UIDVALIDITY on
-        // IMAP); otherwise the draft's own placeholder is used and any header
-        // under that UID, which may now be another message, is left untouched.
-        let nativeHeaderId = try provedServerDraftHeaderId(
-            for: draft, accountId: accountId, folderPath: folderPath, db: db)
-        let nativeHeader = try nativeHeaderId.flatMap { try MessageHeader.fetchOne(db, key: $0) }
         let entryHeaderId = nativeHeader?.id ?? placeholderHeaderId
 
         var header = try nativeHeader
@@ -2861,13 +2879,6 @@ extension AccountManager {
             contentKey: ContentKey(rawValue: entryHeaderId),
             htmlContent: MessageBody.plainTextToHTML(draft.body)
         ).save(db)
-
-        var saveDraftOp = PendingOperation.draftSave(
-            draftId: draft.id,
-            accountId: accountId,
-            folderPath: folderPath,
-            instanceEpoch: instanceEpoch)
-        try saveDraftOp.insert(db)
 
         return DraftsAdmission(
             record: FTSHeaderRecord(
