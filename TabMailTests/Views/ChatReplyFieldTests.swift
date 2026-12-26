@@ -223,6 +223,18 @@ struct ChatReplyFieldTests {
         #expect(Self.count("AIWorkingRule.", in: text) == 4, "no inline copy of the rule")
     }
 
+    @Test("The Triage card's tag and the email screen's tag shimmer only while a reply is still to come")
+    func tagShimmerWiring() throws {
+        let triage = try Self.code("TabMail/Views/Inbox/TriageCardView.swift")
+        #expect(Self.count("var showShimmer: Bool { message.actionTag != nil && !message.isReplyProcessed && AISubscriptionGate.shared.isActive }", in: triage) == 1,
+                "the Triage card reads the snapshot's value")
+        #expect(Self.count(".aiWorkingShimmer(active: showShimmer)", in: triage) == 1)
+        #expect(Self.count(".aiWorkingShimmer(", in: triage) == 1, "one shimmer on the card")
+        let screen = try Self.code("TabMail/Views/Message/MessageCardView.swift")
+        #expect(Self.count(".aiWorkingShimmer(active: MessageViewHelpers.showShimmer(message))", in: screen) == 1, "the email screen's tag")
+        #expect(Self.count(".aiWorkingShimmer(", in: screen) == 1, "one shimmer on the screen")
+    }
+
     @Test("The row's rule is the working bubble while the reply is written, never the ghost")
     func suggestionPhaseWritingNeverReady() {
         var email = Self.header("w1")

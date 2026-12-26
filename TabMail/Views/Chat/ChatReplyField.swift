@@ -110,8 +110,8 @@ struct ChatReplyField {
     /// Inbox with an AI source on), else nothing. Never `.ready`: the ghost is only the suggestion
     /// the chat shows (`shown`, gated by "Writing your email" and an open compose card). A stored
     /// suggestion that `shown` would show without those gates gives no working bubble either, so
-    /// an open card hides the row until it closes. A filtered email's empty-reply sentinel counts as
-    /// processed, so it never writes. Keyed by the newest email alone, so a new email that arrives
+    /// an open card hides the row until it closes. A filtered email's empty-reply sentinel, and an
+    /// email confirmed to have no content, count as processed, so they never write. Keyed by the newest email alone, so a new email that arrives
     /// above a ready ghost, tagged or not yet, puts the row back to `.writing` until its own
     /// suggestion is stored.
     static func suggestionPhase(
@@ -121,7 +121,7 @@ struct ChatReplyField {
         guard shown(newest: newest, usersTurn: usersTurn, onlyTo: onlyTo, sendingAccountId: sendingAccountId) == nil,
               !usersTurn, onlyTo == nil, sendsAsOwnAccount(newest, sendingAccountId),
               !EmailFilter.isNoReply(newest.fromAddress),
-              AIWorkingRule.isWorking(tagged: newest.actionTag != nil, replyProcessed: newest.suggestion != nil,
+              AIWorkingRule.isWorking(tagged: newest.actionTag != nil, replyProcessed: ActiveAIQueue.replyDone(newest, forChat: false),
                                       inInbox: newest.isInInbox, aiSourceEnabled: aiSourceEnabled,
                                       subscribed: subscribed) else { return nil }
         return .writing
