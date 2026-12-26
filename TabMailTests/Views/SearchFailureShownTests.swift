@@ -209,6 +209,37 @@ struct SearchFailureShownTests {
         }
     }
 
+    @Test("The page repairs an entry left behind by an email that moved")
+    func entryLeftBehindIsRepaired() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("search-index-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let index = SearchIndex(directoryForTesting: directory, statementTraceForTesting: { _ in })
+        try await index.initialize()
+
+        try await withPage(index: index) { page in
+            // The Gmail account's email is in the Archive; its entry still says Inbox, where this page searches.
+            let account = try #require(try await page.pool.read { db in
+                try Account.filter(Column("provider") == AccountProvider.gmail.rawValue).fetchOne(db)
+            })
+            let email = MessageHeader(
+                messageId: "1", subject: Self.query, from: "Maria", fromAddress: "maria@example.com", to: Self.sam,
+                date: Date(), snippet: "", folderId: "\(account.id):Archive", accountId: account.id, folderPath: "Archive",
+                isInInbox: false)
+            try FolderEpochTestFixture.insertFolder(accountId: account.id, path: "Archive", role: .archive, pool: page.pool)
+            try await page.pool.write { db in try email.insert(db) }
+            let left = "\(account.id):INBOX:1"
+            _ = try await index.indexHeaders([FTSHeaderRecord(
+                contentKey: ContentKey(rawValue: left), headerId: left, messageId: "1", subject: Self.query,
+                from: "maria@example.com", to: Self.sam, dateMs: Int64(Date().timeIntervalSince1970 * 1000),
+                folderId: "\(account.id):INBOX")])
+            try await submit(Self.query, in: page)
+
+            let present = ContentKey(rawValue: email.id)
+            #expect(await waitUntilAsync { (try? await index.isIndexed(contentKey: present)) == true })
+            #expect(try await !index.isIndexed(contentKey: ContentKey(rawValue: left)))
+        }
+    }
+
     @Test("Searching the same text again keeps saying only this iPhone was searched")
     func sameTextAgainKeepsTheNote() async throws {
         try await withPage { page in

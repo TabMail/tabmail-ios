@@ -2531,8 +2531,12 @@ actor SearchIndex {
             args.append(limit)
             let rows = try Row.fetchAll(db, sql: sql, arguments: StatementArguments(args))
             return rows.map { row in
-                FTSSearchResult(
-                    contentKey: row["headerId"], messageId: "",
+                // `message_meta` holds no message id; it is the key's last part. A moved Gmail or Outlook email is
+                // looked up by it (`SearchView.localFTSResolution`). A new draft's stand-in id has ":" in it, so
+                // its last part finds nothing.
+                let key: String = row["headerId"]
+                return FTSSearchResult(
+                    contentKey: ContentKey(rawValue: key), messageId: key.components(separatedBy: ":").last ?? "",
                     snippet: "", rank: 0, dateMs: row["dateMs"]
                 )
             }

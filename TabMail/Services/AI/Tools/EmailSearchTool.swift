@@ -88,7 +88,18 @@ struct EmailSearchTool: AgentTool, Sendable {
         let searchMs = Int((CFAbsoluteTimeGetCurrent() - searchStart) * 1000)
         BackgroundSyncLogger.logDebug("[EmailSearchTool] email_search: FTS returned \(hits.count) items in \(searchMs)ms")
 
-        let total = hits.count
+        // The emails the hits lead to, by the user's own search step: a hit whose email moved leads to it where it is
+        // now, and a hit without an email is left out (#2270). Two hits for one email are listed once, at the better
+        // place. Before the pages are cut, so a page is full and the total counts emails.
+        let resolution = try await ctx.db.read { db in
+            try SearchView.localFTSResolution(hits, activeFolderIds: nil, logging: false, db: db)
+        }
+        var listed = Set<String>()
+        let emails = resolution.emails.filter { listed.insert($0.header.id).inserted }
+        // After the pages' texts are read below: `hitColumns` finds a hit's row by the id the search returned.
+        defer { SearchView.repairDriftedEntries(resolution.rekeyHeals, in: SearchIndex.shared) }
+
+        let total = emails.count
         BackgroundSyncLogger.logDebug("[EmailSearchTool] email_search: \(total) items total (sort=\(sort.rawValue))")
 
         // Log top results for debugging
@@ -115,27 +126,16 @@ struct EmailSearchTool: AgentTool, Sendable {
         let safePage = min(max(pageIndex - 1, 0), totalPages - 1)
         let start = safePage * Config.pageSize
         let end = min(start + Config.pageSize, total)
-        let slice = Array(hits[start..<end])
+        let slice = Array(emails[start..<end])
 
-        // Resolve headers from GRDB and format matching TB's formatMailList
+        // Format matching TB's formatMailList
         let translator = ctx.translator
-        let rows = try await SearchIndex.shared.hitColumns(slice, maxUTF16Units: sources.excerptSourceMaximumUnits)
+        let rows = try await SearchIndex.shared.hitColumns(slice.map(\.hit), maxUTF16Units: sources.excerptSourceMaximumUnits)
         var blocks: [String] = []
 
-        for hit in slice {
-            // 🚨 STAGE E1 — DAY-ONE BREAKAGE, already known to the plan. `hit.contentKey`
-            // addresses an FTS row; both uses below treat it as a `messageHeader.id`
-            // (primary-key fetch, and the agent-facing numeric-id translation that later
-            // round-trips back into `MessageHeader.fetchOne`). Byte-identical today; at
-            // E1 every UID-addressed account's agent search resolves no header and the
-            // numeric ids it hands the model point at nothing.
-            let ftsKeyAsHeaderId = hit.contentKey.rawValue
-            // Fetch header for full metadata
-            let header: MessageHeader? = try await ctx.db.read { db in
-                try MessageHeader.fetchOne(db, key: ftsKeyAsHeaderId)
-            }
-
-            let numericId = await translator.toNumericId(ftsKeyAsHeaderId)
+        for email in slice {
+            let (hit, header) = (email.hit, email.header)
+            let numericId = await translator.toNumericId(header.id)
             var lines: [String] = []
             lines.append("unique_id: \(numericId)")
 
@@ -149,28 +149,19 @@ struct EmailSearchTool: AgentTool, Sendable {
             } else {
                 snippet = sources.notes.excerptWithheld
             }
-            if let header {
-                lines.append("date: \(ToolFormatters.formatDate(header.date))")
-                lines.append("from: \(ToolFormatters.formatFrom(header))")
-                lines.append("subject: \(header.subject.isEmpty ? "(No subject)" : header.subject)")
-                lines.append("has_attachments: \(header.hasAttachments ? "yes" : "no")")
-                lines.append("currently_tagged_for: \(header.actionTag?.rawValue ?? "")")
-                lines.append("replied: \(header.isReplied ? "yes" : "no")")
-                // TB formatMailList: search results use FTS snippet, not blurb/todos
-                if !snippet.isEmpty {
-                    lines.append("search snippet: \(snippet)")
-                }
-            } else {
-                // Fallback to FTS data when header missing
-                let date = Date(timeIntervalSince1970: Double(hit.dateMs) / 1000)
-                lines.append("date: \(ToolFormatters.formatDate(date))")
-                if !snippet.isEmpty {
-                    lines.append("search snippet: \(snippet)")
-                }
+            lines.append("date: \(ToolFormatters.formatDate(header.date))")
+            lines.append("from: \(ToolFormatters.formatFrom(header))")
+            lines.append("subject: \(header.subject.isEmpty ? "(No subject)" : header.subject)")
+            lines.append("has_attachments: \(header.hasAttachments ? "yes" : "no")")
+            lines.append("currently_tagged_for: \(header.actionTag?.rawValue ?? "")")
+            lines.append("replied: \(header.isReplied ? "yes" : "no")")
+            // TB formatMailList: search results use FTS snippet, not blurb/todos
+            if !snippet.isEmpty {
+                lines.append("search snippet: \(snippet)")
             }
 
             blocks.append(lines.joined(separator: "\n\n"))
-            BackgroundSyncLogger.logDebug("[EmailSearchTool] registered id=\(numericId) → headerId=...\(ftsKeyAsHeaderId.suffix(30))")
+            BackgroundSyncLogger.logDebug("[EmailSearchTool] registered id=\(numericId) → headerId=...\(header.id.suffix(30))")
         }
 
         let body = blocks.joined(separator: "\n\n")

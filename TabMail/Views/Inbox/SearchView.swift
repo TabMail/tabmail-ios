@@ -1076,21 +1076,7 @@ struct SearchView: View {
             }
         }
 
-        // Fire-and-forget: re-key drifted FTS entries to the current GRDB id so the
-        // index self-repairs for all consumers. Re-key first, THEN realign the
-        // scoping folderId (rekeyHeaders only moves the id, not meta.folderId).
-        if !resolution.rekeyHeals.isEmpty {
-            let heals = resolution.rekeyHeals
-            Task {
-                try? await searchIndex.rekeyHeaders(
-                    heals.map { (oldKey: ContentKey(rawValue: $0.old), newKey: ContentKey(rawValue: $0.new),
-                                 newMessageId: $0.newMessageId) })
-                for heal in heals {
-                    try? await searchIndex.updateFolderIds(
-                        contentKeys: [ContentKey(rawValue: heal.new)], newFolderId: heal.newFolderId)
-                }
-            }
-        }
+        Self.repairDriftedEntries(resolution.rekeyHeals, in: searchIndex)
 
         if logging {
             BackgroundSyncLogger.logDebug("[Search] ftsResultsToSearchResults: in=\(ftsResults.count) out=\(resolution.results.count) healedDrift=\(resolution.healedDrift) droppedNoHeader=\(resolution.droppedNoHeader) droppedOutOfScope=\(resolution.droppedOutOfScope) scope=\(scope == nil ? "ALL" : "\(scope!.count) folders")")
@@ -1100,6 +1086,26 @@ struct SearchView: View {
         }
 
         return resolution.results
+    }
+
+    /// Fire-and-forget: re-key drifted FTS entries to the current GRDB id so the
+    /// index self-repairs for all consumers. Re-key first, THEN realign the
+    /// scoping folderId (rekeyHeaders only moves the id, not meta.folderId).
+    /// While iOS has the databases suspended every write is refused, and the entry
+    /// waits for the next search that finds it. Suspended between the two steps, it
+    /// has its new id and keeps the old scoping folder.
+    @discardableResult
+    nonisolated static func repairDriftedEntries(_ heals: [LocalFTSRekeyHeal], in searchIndex: SearchIndex) -> Task<Void, Never>? {
+        guard !heals.isEmpty else { return nil }
+        return Task {
+            try? await searchIndex.rekeyHeaders(
+                heals.map { (oldKey: ContentKey(rawValue: $0.old), newKey: ContentKey(rawValue: $0.new),
+                             newMessageId: $0.newMessageId) })
+            for heal in heals {
+                try? await searchIndex.updateFolderIds(
+                    contentKeys: [ContentKey(rawValue: heal.new)], newFolderId: heal.newFolderId)
+            }
+        }
     }
 
     /// Resolve one ranked FTS page under one asynchronous raw-pool reader
@@ -1187,6 +1193,7 @@ struct SearchView: View {
             }
         }
 
+        var emails: [LocalFTSEmail] = []
         let results: [SearchResult] = ftsResults.compactMap { ftsResult in
             // 🚨 STAGE E1 — DAY-ONE BREAKAGE, already known to the plan.
             // `ftsResult.contentKey` addresses an FTS row; the very next line uses
@@ -1254,6 +1261,7 @@ struct SearchView: View {
             }
 
             let accountEmail = accountsById[header.accountId]?.emailAddress ?? ""
+            emails.append(LocalFTSEmail(hit: ftsResult, header: header))
 
             return SearchResult(
                 source: .local,
@@ -1279,6 +1287,7 @@ struct SearchView: View {
 
         return LocalFTSResolution(
             results: results,
+            emails: emails,
             staleCorrections: staleCorrections,
             rekeyHeals: rekeyHeals,
             droppedNoHeader: droppedNoHeader,
@@ -1664,8 +1673,16 @@ struct LocalFTSRekeyHeal: Sendable, Equatable {
     let newFolderId: String
 }
 
+/// One search hit and the email it leads to.
+struct LocalFTSEmail: Sendable {
+    let hit: FTSSearchResult
+    let header: MessageHeader
+}
+
 struct LocalFTSResolution: Sendable {
     let results: [SearchResult]
+    /// The emails behind `results`, in the same order, for the assistant's search.
+    let emails: [LocalFTSEmail]
     let staleCorrections: [LocalFTSFolderCorrection]
     let rekeyHeals: [LocalFTSRekeyHeal]
     let droppedNoHeader: Int
@@ -1674,7 +1691,7 @@ struct LocalFTSResolution: Sendable {
     let noHeaderSamples: [String]
 
     static let empty = LocalFTSResolution(
-        results: [], staleCorrections: [], rekeyHeals: [],
+        results: [], emails: [], staleCorrections: [], rekeyHeals: [],
         droppedNoHeader: 0, droppedOutOfScope: 0, healedDrift: 0,
         noHeaderSamples: []
     )

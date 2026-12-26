@@ -55,6 +55,7 @@ struct EmailSearchToolDateTests {
         let pool = try DatabasePool(path: dir.appendingPathComponent("test.sqlite").path)
         defer { TestDatabaseTeardown.retire(pool: pool, directory: dir) }
         _ = try AppDatabase(dbPool: pool) // the schema the tool reads headers from
+        try await SearchHitEmails.store(records, in: pool)
         let tool = EmailSearchTool(context: ToolContext(db: pool, translator: MockChatIdTranslator()))
         try await body(tool, marker, dates)
     }

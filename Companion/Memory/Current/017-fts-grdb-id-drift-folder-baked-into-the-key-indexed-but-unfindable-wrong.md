@@ -4,6 +4,12 @@
 > gives a message a new id on every move (ADR-IOS-068, ADR-IOS-081, Memory 108), so recovering an
 > Outlook hit by `(accountId, messageId)` after a move finds nothing under the old id. The body is
 > kept as written.
+>
+> **Two more (2026-12-26, #2270).** A removal the notification extension saw
+> (`NSEDataBridge.mergeInboxRemovals`) left its search entry behind; it now goes with the text. And the
+> heal below served the inbox search screen only: the assistant's `email_search` listed a left-over
+> entry under an id that could not be opened. It now resolves its hits with the same step
+> (`SearchView.localFTSResolution`, `repairDriftedEntries`).
 <!-- COMPANION-CURRENT-NOTE-END -->
 
 ### FTS↔GRDB id drift (folder baked into the key) — "indexed but unfindable" / wrong-subject class
