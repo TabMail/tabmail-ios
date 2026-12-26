@@ -624,7 +624,7 @@ actor GoogleCalendarProvider: CalendarProvider {
         repeat {
             var path = "/users/me/calendarList?maxResults=250"
             if let token = pageToken {
-                path += "&pageToken=\(token)"
+                path += "&pageToken=\(StrictPercentEncoding.component(token) ?? token)"
             }
             let data = try await request(path: path)
             let response = try JSONDecoder().decode(GCalCalendarListResponse.self, from: data)

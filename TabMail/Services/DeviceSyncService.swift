@@ -130,7 +130,7 @@ final class DeviceSyncService: NSObject, URLSessionWebSocketDelegate {
     /// never the sign-in token.
     nonisolated static func socketURL(webSocketBase: String, pass: String) -> URL? {
         guard var components = URLComponents(string: webSocketBase) else { return nil }
-        components.queryItems = [URLQueryItem(name: "pass", value: pass)]
+        components.setQuery([URLQueryItem(name: "pass", value: pass)])
         return components.url
     }
 

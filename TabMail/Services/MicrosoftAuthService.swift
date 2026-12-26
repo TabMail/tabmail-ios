@@ -60,7 +60,7 @@ extension OAuthService {
         if let loginHint, !loginHint.isEmpty {
             queryItems.append(URLQueryItem(name: "login_hint", value: loginHint))
         }
-        components.queryItems = queryItems
+        components.setQuery(queryItems)
 
         let authURL = components.url!
         BackgroundSyncLogger.logDebug("[OAuth] Microsoft authURL: \(LoggableURL.address(authURL))")

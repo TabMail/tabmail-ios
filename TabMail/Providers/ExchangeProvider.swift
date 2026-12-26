@@ -1156,13 +1156,12 @@ actor ExchangeProvider: EmailProvider {
     func lookInSent(messageId: String, sentFolderPath: String, queuedAt: Date) async throws -> SentCopyLook {
         guard let wanted = IMAPProvider.threadingMessageIDs([messageId]).first else { return .missing }
         var components = URLComponents()
-        components.queryItems = [
+        components.setQuery([
             URLQueryItem(name: "$filter", value: "internetMessageId eq '\(wanted.replacingOccurrences(of: "'", with: "''"))'"),
             URLQueryItem(name: "$select", value: "isDraft"),
             URLQueryItem(name: "$top", value: String(GraphAPI.sentLookPageSize)),
-        ]
-        // `URLComponents` leaves "+" as it is, which a server reads as a space.
-        let query = (components.percentEncodedQuery ?? "").replacingOccurrences(of: "+", with: "%2B")
+        ])
+        let query = components.percentEncodedQuery ?? ""
         var page = try JSONDecoder().decode(GraphSentLook.self, from: await request(path: "/messages?\(query)"))
         var pages = 1
         while !page.value.contains(where: { !$0.isDraft }) {

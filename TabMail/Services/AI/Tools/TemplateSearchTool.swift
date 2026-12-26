@@ -104,11 +104,7 @@ struct TemplateSearchTool: AgentTool, Sendable {
             if !token.isEmpty {
                 let params = Self.marketplaceQueryItems(arguments: arguments, invocation: invocation)
 
-                let baseURL = BackendConfig.templatesBaseURL
-                var components = URLComponents(string: "\(baseURL.absoluteString)/list")
-                components?.queryItems = params
-
-                if let url = components?.url {
+                if let url = TemplateMarketplaceClient.listURL(server: BackendConfig.templatesBaseURL, params) {
                     var request = URLRequest(url: url)
                     request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
 

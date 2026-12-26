@@ -9,12 +9,18 @@ import Foundation
 actor TemplateMarketplaceClient {
     static let shared = TemplateMarketplaceClient()
 
-    private var baseURL: URL { BackendConfig.templatesBaseURL }
+    /// Read per request: the dev servers setting picks the server.
+    private let server: @Sendable () -> URL
+    private var baseURL: URL { server() }
     private let session = sharedEphemeralSession
     private let validToken: @Sendable () async -> TabMailTokenCoordinator.RefreshResult
 
-    init(validToken: @escaping @Sendable () async -> TabMailTokenCoordinator.RefreshResult = { await TabMailTokenCoordinator.shared.validToken() }) {
+    init(
+        validToken: @escaping @Sendable () async -> TabMailTokenCoordinator.RefreshResult = { await TabMailTokenCoordinator.shared.validToken() },
+        server: @escaping @Sendable () -> URL = { BackendConfig.templatesBaseURL }
+    ) {
         self.validToken = validToken
+        self.server = server
     }
 
     // MARK: - Response Types
@@ -130,23 +136,29 @@ actor TemplateMarketplaceClient {
 
     // MARK: - API Methods
 
+    /// The address of the template list, for these screens and the assistant's template search.
+    nonisolated static func listURL(server: URL, _ items: [URLQueryItem]) -> URL? {
+        var components = URLComponents(url: server.appending(path: "/list"), resolvingAgainstBaseURL: false)
+        components?.setQuery(items)
+        return components?.url
+    }
+
     func listTemplates(
         sort: SortOrder = .popular,
         search: String? = nil,
         limit: Int = 20,
         offset: Int = 0
     ) async throws -> ListResponse {
-        var components = URLComponents(url: baseURL.appending(path: "/list"), resolvingAgainstBaseURL: false)!
-        components.queryItems = [
+        var items = [
             URLQueryItem(name: "sort", value: sort.rawValue),
             URLQueryItem(name: "limit", value: String(limit)),
             URLQueryItem(name: "offset", value: String(offset)),
         ]
         if let search, !search.isEmpty {
-            components.queryItems?.append(URLQueryItem(name: "search", value: search))
+            items.append(URLQueryItem(name: "search", value: search))
         }
 
-        var request = URLRequest(url: components.url!)
+        var request = URLRequest(url: Self.listURL(server: baseURL, items)!)
         request.httpMethod = "GET"
         try await applyAuth(&request)
 
