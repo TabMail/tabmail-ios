@@ -200,12 +200,10 @@ actor PushClient {
         accountEmail: String
     ) -> URL {
         var components = URLComponents(url: baseURL.appending(path: "/register-account-device"), resolvingAgainstBaseURL: false)!
-        components.queryItems = [
+        components.setQuery([
             URLQueryItem(name: "deviceId", value: deviceId),
             URLQueryItem(name: "accountEmail", value: accountEmail),
-        ]
-        components.percentEncodedQuery = components.percentEncodedQuery?
-            .replacingOccurrences(of: "+", with: "%2B")
+        ])
         return components.url!
     }
 
@@ -307,7 +305,7 @@ actor PushClient {
             throw PushError.noAuthToken
         }
         var components = URLComponents(url: baseURL.appending(path: "/register-device"), resolvingAgainstBaseURL: false)!
-        components.queryItems = [URLQueryItem(name: "deviceId", value: deviceId)]
+        components.setQuery([URLQueryItem(name: "deviceId", value: deviceId)])
 
         var request = URLRequest(url: components.url!)
         request.httpMethod = "DELETE"

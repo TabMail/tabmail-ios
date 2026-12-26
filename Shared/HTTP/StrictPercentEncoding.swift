@@ -10,10 +10,10 @@ import Foundation
 /// which split a field, and `+`, which a form reader turns into a space.
 ///
 /// The one definition of that set for the app and the notification service
-/// extension: Graph ids and search text, Gmail search, the Gmail drafts.list
-/// and history.list page tokens, Google Calendar search and the OAuth token form
-/// bodies encode through it. Gmail messages.list page tokens and label ids are
-/// still interpolated as they come.
+/// extension: Graph ids and search text, Gmail search, page tokens and label ids,
+/// Google Calendar search and its list of calendars, and the OAuth token form
+/// bodies encode through it. An address built from `URLComponents` takes its
+/// query through `setQuery` below.
 enum StrictPercentEncoding {
     static let unreserved = CharacterSet(
         charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~")
@@ -32,5 +32,14 @@ enum StrictPercentEncoding {
             pairs.append("\(name)=\(value)")
         }
         return Data(pairs.joined(separator: "&").utf8)
+    }
+}
+
+extension URLComponents {
+    /// Makes `items` the query, each value arriving as it is. Setting `queryItems` alone leaves "+" bare, which a
+    /// server reads as a space (#529).
+    mutating func setQuery(_ items: [URLQueryItem]) {
+        queryItems = items
+        percentEncodedQuery = percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
     }
 }

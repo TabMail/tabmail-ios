@@ -336,8 +336,8 @@ actor GmailProvider: EmailProvider {
             let encoded = q.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? q
             path = "/messages?q=\(encoded)&maxResults=\(limit)"
         } else {
-            // folder is the label ID (path), passed directly
-            path = "/messages?labelIds=\(folder)&maxResults=\(limit)"
+            // folder is the label ID (path)
+            path = "/messages?labelIds=\(Self.queryValue(folder))&maxResults=\(limit)"
         }
 
         let data = try await request(path: path)
@@ -846,7 +846,7 @@ actor GmailProvider: EmailProvider {
     func lookInSent(messageId: String, sentFolderPath: String, queuedAt: Date) async throws -> SentCopyLook {
         guard let wanted = Self.sentMessageIdValue(messageId) else { return .missing }
         let after = Int(queuedAt.timeIntervalSince1970 - SyncConfig.sentLookClockSlackSeconds)
-        let firstPage = "/messages?labelIds=\(sentFolderPath)&maxResults=\(SyncConfig.sentLookPageSize)&q=after:\(after)"
+        let firstPage = "/messages?labelIds=\(Self.queryValue(sentFolderPath))&maxResults=\(SyncConfig.sentLookPageSize)&q=after:\(after)"
         var path: String? = firstPage
         while let current = path {
             let page = try await listMessageIds(path: current, preservingBadRequestBody: false)
@@ -859,7 +859,7 @@ actor GmailProvider: EmailProvider {
                 } ?? false
                 if isIt { return .found(SentCopyIdentity(providerMessageId: copy.id, threadId: copy.threadId)) }
             }
-            path = page.nextPageToken.map { "\(firstPage)&pageToken=\($0)" }
+            path = page.nextPageToken.map { "\(firstPage)&pageToken=\(Self.queryValue($0))" }
         }
         return .missing
     }
@@ -1244,6 +1244,11 @@ actor GmailProvider: EmailProvider {
         return matches
     }
 
+    /// A label id or page token as one value of a list's address: Google promises no alphabet for either (#528).
+    nonisolated private static func queryValue(_ value: String) -> String {
+        StrictPercentEncoding.component(value) ?? value
+    }
+
     nonisolated private static func strictEncodedPath(
         _ path: String,
         queryItems: [(name: String, value: String)]
@@ -1356,7 +1361,7 @@ actor GmailProvider: EmailProvider {
             requestPath = "/messages?maxResults=\(limit)&q=\(encoded)"
         } else {
             let encodedQuery = "before:\(beforeEpoch)".addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? "before:\(beforeEpoch)"
-            requestPath = "/messages?labelIds=\(folder)&maxResults=\(limit)&q=\(encodedQuery)"
+            requestPath = "/messages?labelIds=\(Self.queryValue(folder))&maxResults=\(limit)&q=\(encodedQuery)"
         }
         let data = try await request(path: requestPath)
         let listResponse = try JSONDecoder().decode(GmailMessageListResponse.self, from: data)
@@ -1439,7 +1444,7 @@ actor GmailProvider: EmailProvider {
             let encoded = q.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? q
             path = "/messages?maxResults=\(pageSize)&q=\(encoded)"
         } else {
-            path = "/messages?labelIds=\(folder)&maxResults=\(pageSize)"
+            path = "/messages?labelIds=\(Self.queryValue(folder))&maxResults=\(pageSize)"
             if let q = window?.query {
                 path += "&q=\(q.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? q)"
             }
@@ -1455,7 +1460,7 @@ actor GmailProvider: EmailProvider {
         // in a label that is also in Trash or Spam is not missing there (#540).
         if window != nil, spamTrashFolderIds.contains(folder) { path += "&includeSpamTrash=true" }
         if let token = pageToken {
-            path += "&pageToken=\(token)"
+            path += "&pageToken=\(queryValue(token))"
         }
         return path
     }
@@ -1468,7 +1473,7 @@ actor GmailProvider: EmailProvider {
         let encoded = q.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? q
         var path = "/messages?maxResults=\(pageSize)&q=\(encoded)&includeSpamTrash=true"
         if let token = pageToken {
-            path += "&pageToken=\(token)"
+            path += "&pageToken=\(queryValue(token))"
         }
         return path
     }
@@ -1492,7 +1497,7 @@ actor GmailProvider: EmailProvider {
             requestPath = "/messages?maxResults=\(limit)&q=\(encoded)"
         } else {
             let encodedQuery = "before:\(beforeEpoch)".addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? "before:\(beforeEpoch)"
-            requestPath = "/messages?labelIds=\(folder)&maxResults=\(limit)&q=\(encodedQuery)"
+            requestPath = "/messages?labelIds=\(Self.queryValue(folder))&maxResults=\(limit)&q=\(encodedQuery)"
         }
         let data = try await request(path: requestPath)
         let listResponse = try JSONDecoder().decode(GmailMessageListResponse.self, from: data)
