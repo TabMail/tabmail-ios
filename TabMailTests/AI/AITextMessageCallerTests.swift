@@ -143,7 +143,7 @@ struct AITextMessageCallerTests {
         /// `summarized`: the email already has its summary and action, so opening it asks only
         /// for the reply.
         init(fromAddress: String = "sender@example.com", replyTextMessage: String? = nil, summarized: Bool = false,
-             messageId: String = "1", provider: AccountProvider = .imap) throws {
+             messageId: String = "1", provider: AccountProvider = .imap, cc: String = "", bcc: String = "") throws {
             (pool, dir, previous) = try FolderEpochTestFixture.makeAppDB()
             account = try FolderEpochTestFixture.makeAccount(id: "acc1", provider: provider, pool: pool)
             try FolderEpochTestFixture.insertFolder(accountId: "acc1", path: "INBOX", role: .inbox, pool: pool)
@@ -152,6 +152,8 @@ struct AITextMessageCallerTests {
                 to: "acc1@example.com", date: Date(), snippet: "snippet", folderId: "acc1:INBOX",
                 accountId: "acc1", folderPath: "INBOX", isInInbox: true)
             header.rfc822MessageId = Self.rfc
+            header.cc = cc
+            header.bcc = bcc
             header.replyTextMessage = replyTextMessage
             if summarized {
                 header.summaryBlurb = "An earlier summary."

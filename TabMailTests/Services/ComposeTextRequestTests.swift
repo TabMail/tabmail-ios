@@ -99,7 +99,7 @@ struct ComposeTextRequestTests {
             senderName: "Alex Kim", senderEmail: "alex@example.com", mode: ComposeTextMode.followup.rawValue,
             compositionPrompt: "Keep it short.", kbText: "I work on the test team.",
             relatedDate: "2026-11-26 01:10 (Thursday)", relatedSubject: "Test", relatedFrom: "Alex Kim <alex@example.com>",
-            relatedTo: "Sam Lee <sam@example.com>", relatedCc: "", bodyText: bodyText)
+            relatedTo: "Sam Lee <sam@example.com>", relatedCc: "Kim Park <kim@example.com>", bodyText: bodyText)
     }
 
     static func service(_ backend: Backend) -> AIService {
@@ -145,7 +145,7 @@ struct ComposeTextRequestTests {
             #expect(message["related_subject"] as? String == "Test")
             #expect(message["related_from"] as? String == "Alex Kim <alex@example.com>")
             #expect(message["related_to"] as? String == "Sam Lee <sam@example.com>")
-            #expect(message["related_cc"] as? String == "")
+            #expect(message["related_cc"] as? String == "Kim Park <kim@example.com>")
             // Nothing anywhere in the request wraps the words in an instruction.
             let wire = String(decoding: try JSONSerialization.data(withJSONObject: request), as: UTF8.self)
             #expect(!wire.contains("with request:") && !wire.contains("Reply to email with subject"), "no instruction around the words")

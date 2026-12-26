@@ -38,7 +38,7 @@ struct StoredAnswerWritersTests {
         AITestSetting.set(aiOff: false)
         let answered = try await service.processReply(
             messageId: "100", rfc822MessageId: nil, accountEmail: "recipient@example.com", subject: "Sign in",
-            from: "Sender", fromAddress: "sender@example.com", to: "recipient@example.com", date: Date(),
+            from: "Sender", fromAddress: "sender@example.com", to: "recipient@example.com", cc: "", date: Date(),
             bodyText: Caller.passwordText, htmlContent: nil, userName: "Recipient", kbText: "", compositionPrompt: "",
             askPeer: false)
         let reply = try #require(answered)

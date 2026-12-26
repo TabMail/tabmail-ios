@@ -10,8 +10,9 @@ import Foundation
 /// choice has been made and AI is not opted out; a missing value never turns AI on.
 ///
 /// A third value says whether the person has answered a text that names an email's recipients.
-/// It never turns AI on or off: it only decides whether that text is shown once
-/// (`asksAboutRecipients`).
+/// It never turns AI on or off: it decides whether that text is shown once
+/// (`asksAboutRecipients`), and whether prepared replies and the assistant's forwards tell the
+/// original email's Cc (`AIService.originalCc`).
 ///
 /// This is the only file that names the keys and the only place that knows the rule. Every
 /// other reader goes through `AIService.isAIOff` (app) or `NSEState.isAIDisabled` (extension),

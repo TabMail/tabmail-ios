@@ -160,7 +160,7 @@ extension AIService {
         messages.append(userMessage)
 
         BackgroundSyncLogger.logDebug("[AIService] sendChatMessage: \(messages.count) messages (system + \(historyMessages.count) session turns + user)")
-        BackgroundSyncLogger.logDebug("[AIService]   userName=\(userName), kbLen=\(kbText.text.count), userTextLen=\(userText.count)")
+        BackgroundSyncLogger.logDebug("[AIService]   userNameLen=\(userName.count), kbLen=\(kbText.text.count), userTextLen=\(userText.count)")
 
         // Send via completions — server-side tools (search_web, date_to_day) auto-execute in backend
         // Uses Direct variant: agent chat is user-initiated and should not wait behind background AI.

@@ -67,6 +67,14 @@ actor AIService {
         Task { await resume() }
     }
 
+    /// The Cc line of the email that a prepared reply or the assistant's forward is about, as the
+    /// request tells it: whole, once the person has answered a text that names an email's
+    /// recipients; empty until then. Read live, for each request. The other compose requests
+    /// (`ComposeEditContext.make`) told it before that text was added, and don't wait for it.
+    static func originalCc(_ cc: String) -> String {
+        AIConsentPolicy.isRecipientsTextAnswered(in: optOutStore) ? cc : ""
+    }
+
     /// Whether AI backend calls are disabled (`isAIOff`).
     var disableLLMCalls: Bool {
         Self.isAIOff

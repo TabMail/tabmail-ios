@@ -576,6 +576,7 @@ extension AccountManager {
         let hasSummary = message.summaryBlurb != nil && message.summaryBlurb?.isEmpty == false
         let hasReply = message.suggestion != nil
         let toRecipients = message.to
+        let ccRecipients = message.cc
         // T4.V7: the `folderPath` job-start snapshot is GONE — every AI-cache
         // write-through below keys off the RE-RESOLVED row (`msg.folderPath`), so a
         // snapshot copy would only be a way to key X's result under a stale path.
@@ -587,7 +588,7 @@ extension AccountManager {
             (try Account.fetchAll(db).map(\.emailAddress), try Folder.fetchOne(db, key: message.folderId)?.role)
         }) ?? ([], nil)
         let recipientStatus = PromptVariables.classifyRecipientStatus(
-            toField: toRecipients, ccField: message.cc, fromField: message.fromAddress,
+            toField: toRecipients, ccField: ccRecipients, fromField: message.fromAddress,
             claimEmails: [account.emailAddress], suppressEmails: allAccountEmails
         )
         // The user's own email (a copy to themselves, or from another of their accounts) is asked
@@ -835,6 +836,7 @@ extension AccountManager {
                         from: from,
                         fromAddress: fromAddress,
                         to: toRecipients,
+                        cc: ccRecipients,
                         date: date,
                         bodyText: plainText,
                         htmlContent: htmlContent,

@@ -66,7 +66,7 @@ extension AIService {
         // Log the prompt variables for debugging: lengths only, never their text
         BackgroundSyncLogger.logDebug("[AIService] generateReply: === PROMPT VARS ===")
         BackgroundSyncLogger.logDebug("[AIService]   mode=precache_reply")
-        BackgroundSyncLogger.logDebug("[AIService]   user_name=\(userName)")
+        BackgroundSyncLogger.logDebug("[AIService]   user_name len=\(userName.count)")
         BackgroundSyncLogger.logDebug("[AIService]   user_composition_prompt len=\(compositionPrompt.text.count)")
         BackgroundSyncLogger.logDebug("[AIService]   recipients_formatted len=\(recipientsFormatted.count)")
         BackgroundSyncLogger.logDebug("[AIService]   current_subject len=\(replySubject.count)")
@@ -181,6 +181,7 @@ extension AIService {
         from: String,
         fromAddress: String,
         to: String,
+        cc: String,
         date: Date,
         bodyText: String,
         htmlContent: String?,
@@ -192,8 +193,8 @@ extension AIService {
         BackgroundSyncLogger.logDebug("[AIService] processReply START for \(messageId)")
         BackgroundSyncLogger.logDebug("[AIService]   subject length=\(subject.count)")
         BackgroundSyncLogger.logDebug("[AIService]   from length=\(from.count) fromAddress length=\(fromAddress.count)")
-        BackgroundSyncLogger.logDebug("[AIService]   to length=\(to.count)")
-        BackgroundSyncLogger.logDebug("[AIService]   userName=\(userName)")
+        BackgroundSyncLogger.logDebug("[AIService]   to length=\(to.count) cc length=\(cc.count)")
+        BackgroundSyncLogger.logDebug("[AIService]   userName length=\(userName.count)")
         BackgroundSyncLogger.logDebug("[AIService]   bodyText length=\(bodyText.count)")
         BackgroundSyncLogger.logDebug("[AIService]   compositionPrompt length=\(compositionPrompt.text.count)")
         BackgroundSyncLogger.logDebug("[AIService]   kbText length=\(kbText.text.count)")
@@ -251,7 +252,7 @@ extension AIService {
             relatedSubject: subject,
             relatedFrom: fromFormatted,  // "Name <email>" like TB's related_from
             relatedTo: to,
-            relatedCc: ""  // iOS MessageHeader doesn't store CC; empty for now (matches TB when ccList is empty)
+            relatedCc: Self.originalCc(cc)  // like TB's related_cc: the header as stored, whole
         )
 
         if let reply, !reply.shown.body.isEmpty {

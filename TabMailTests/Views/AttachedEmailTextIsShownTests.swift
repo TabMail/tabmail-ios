@@ -189,10 +189,11 @@ struct AttachedEmailTextIsShownTests {
         #expect(try await shown(stored, sheet: true, filename: "next.eml").contains("Words of the next one."))
     }
 
+    /// The line below the quote would be an answer between two quotes if the quote of the email inside counted.
     @Test("The opened attached email's own quote is folded when an email inside it has a quote too")
     func quoteWithAnEmailInside() async throws {
         let html = try Self.stored([Self.part("1", "<p>Outer words.</p>")]
-            + Self.email("2", Self.filename, "<p>Inner answer.</p><div>On Mon, Sam wrote:</div><blockquote>Older words.</blockquote>")
+            + Self.email("2", Self.filename, "<p>Inner answer.</p><div>On Mon, Sam wrote:</div><blockquote>Older words.</blockquote><p>Sent from my phone.</p>")
             + Self.email("2.2", "inside.eml", "<p>Words of the email inside.</p><blockquote>Its quote.</blockquote>"))
         let folded = try await shown(html, sheet: true)
         #expect(folded.contains("Inner answer."))

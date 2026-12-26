@@ -800,6 +800,7 @@ struct AISettingAppliesToEveryRequestTests {
     func onlyThePolicyNamesTheKeys() throws {
         let root = DiagnosticPrintGateTests.repositoryRoot()
         var literals: Set<String> = []
+        var recipientsKeyNames: Set<String> = []
         var keyNames: Set<String> = []
         for folder in ["TabMail", "Shared", "TabMailNotificationService"] {
             let enumerator = try #require(FileManager.default.enumerator(at: root.appendingPathComponent(folder), includingPropertiesForKeys: nil))
@@ -813,9 +814,12 @@ struct AISettingAppliesToEveryRequestTests {
                 if lines.contains(where: { $0.range(of: keyPattern, options: .regularExpression) != nil }) {
                     keyNames.insert(relative)
                 }
+                if lines.contains(where: { $0.contains("recipientsTextAnsweredKey") }) { recipientsKeyNames.insert(relative) }
             }
         }
         #expect(literals == ["Shared/AI/AIConsentPolicy.swift"])
+        #expect(recipientsKeyNames == ["Shared/AI/AIConsentPolicy.swift", "TabMail/App/ScreenshotMode.swift"],
+                "read it through AIConsentPolicy.isRecipientsTextAnswered")
         #expect(keyNames.isSubset(of: Self.keyNamingFiles), "read the setting through AIService.isAIOff: \(keyNames.subtracting(Self.keyNamingFiles).sorted())")
         // The request and queue paths that read it decide only through the predicate.
         for path in [
