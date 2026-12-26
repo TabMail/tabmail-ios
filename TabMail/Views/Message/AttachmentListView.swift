@@ -147,6 +147,8 @@ struct AttachmentListView: View {
                                     .foregroundStyle(Theme.textSecondary)
                             }
                         }
+                        // A plain button's empty space takes no tap by itself.
+                        .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     .disabled(downloadingSection != nil)
@@ -158,6 +160,8 @@ struct AttachmentListView: View {
                                 .foregroundStyle(Theme.accent)
                                 .padding(.leading, 10)
                         }
+                        // In a List row a button of the default style takes the whole row's tap; borderless keeps it to the button.
+                        .buttonStyle(.borderless)
                     }
                 }
                 .padding(.vertical, 8)

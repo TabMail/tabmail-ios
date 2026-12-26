@@ -646,7 +646,7 @@ struct MarkdownChatText: View {
 
     // MARK: - URL Handling
 
-    private func handleExternalURL(_ url: URL) {
+    func handleExternalURL(_ url: URL) {
         BackgroundSyncLogger.logDebug("[AIChatDebug] External URL tapped: \(LoggableURL.origin(url))")
         // Safety net: pills should be intercepted by the sentinel pipeline before
         // they ever reach AttributedString as a markdown link. If one slips through
@@ -657,12 +657,8 @@ struct MarkdownChatText: View {
             BackgroundSyncLogger.logDebug("[AIChatDebug] Absorbed stray tabmail:// URL — pill should have rendered as chip")
             return
         }
-        if url.scheme == "mailto", let email = url.absoluteString.dropFirst("mailto:".count).removingPercentEncoding, !email.isEmpty {
-            NotificationCenter.default.post(
-                name: .contactPillComposeTapped,
-                object: nil,
-                userInfo: ["email": email, "name": ""]
-            )
+        if let request = MailtoRequest.parse(url) {
+            NotificationCenter.default.post(name: .contactPillComposeTapped, object: nil, userInfo: request.toUserInfo())
             return
         }
         guard url.scheme == "http" || url.scheme == "https" else { return }

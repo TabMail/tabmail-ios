@@ -724,7 +724,7 @@ struct MessageCardView: View {
                         .padding(.horizontal)
                     // The user's retry, in both hosts: the chat's card has no pull to refresh
                     // (ios#1797), and this is the call the pull makes in the inbox detail.
-                    // Borderless, as every button in a List row: only the button takes the tap.
+                    // Borderless: in a List row a button of the default style takes the whole row's tap.
                     Button("Retry") {
                         Task { await viewModel.refetchBody() }
                     }
