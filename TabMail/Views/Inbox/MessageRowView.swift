@@ -220,7 +220,7 @@ struct MessageRowView: View {
                                     .controlSize(.mini)
                             }
                         }
-                    } else if AIWorkingRule.classifies(tagged: effectiveTag != nil, inInbox: message.isInInbox,
+                    } else if AIWorkingRule.classifies(tagged: effectiveTag != nil || (threadInfo?.allMembersTagged ?? message.isTagGivenUp), inInbox: message.isInInbox,
                                                        aiSourceEnabled: anyAISourceEnabled) {
                         Spacer(minLength: 4)
                         ProgressView()

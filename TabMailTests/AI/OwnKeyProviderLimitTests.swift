@@ -57,7 +57,7 @@ struct OwnKeyProviderLimitTests {
 
     /// The provider: how it answers now, and when each request came, with its body.
     nonisolated final class Provider: Sendable {
-        enum Mode: Sendable { case answers, limits(wait: Int?), rejects, rejectsOnly(String), writes(rejecting: String?), fails(String?), failsFor(String), breaks, holds, holdsThenLimits(wait: Int), holdsThenCutsOff }
+        enum Mode: Sendable { case gives(@Sendable (_ body: String, _ tier: String) -> FakeHTTP.CannedResponse), answers, limits(wait: Int?), rejects, rejectsOnly(String), writes(rejecting: String?), fails(String?), failsFor(String), breaks, holds, holdsThenLimits(wait: Int), holdsThenCutsOff }
         private let mode: Mutex<Mode>
         private let calls = Mutex<[(at: Date, body: String)]>([])
         let gate = DispatchSemaphore(value: 0)
@@ -72,6 +72,7 @@ struct OwnKeyProviderLimitTests {
                 // The backend's own choice (`byok_tier` in its `systemPromptTiers.json`).
                 let tier = body.contains(#""system_prompt_compose""#) ? "interactive" : "background"
                 switch self.mode.withLock({ $0 }) {
+                case .gives(let answer): return answer(body, tier)
                 case .answers: return OwnKeyProviderLimitTests.answered(tier)
                 case .limits(let wait): return OwnKeyProviderLimitTests.refusal("byok_rate_limited", wait: wait, notes: notes, tier: tier)
                 case .rejects: return OwnKeyProviderLimitTests.refusal("byok_key_rejected", notes: notes, tier: tier)
@@ -588,6 +589,142 @@ struct OwnKeyProviderLimitTests {
                 #expect(drained.value == 1)
                 #expect(await queue.isIdle)
             }
+        }
+    }
+
+    /// The model writes `answer` for the part asked with `prompt`, and every other part as it should.
+    private static func unreadable(_ prompt: String, _ answer: String) -> Provider.Mode {
+        .gives { body, tier in
+            guard body.contains("\"\(prompt)\"") else { return written(for: body, tier: tier) }
+            let final: [String: Any] = ["assistant": answer, "byok_routed": true, "byok_provider": "anthropic", "byok_tier": tier]
+            return stream(String(decoding: (try? JSONSerialization.data(withJSONObject: final)) ?? Data(), as: UTF8.self))
+        }
+    }
+
+    @Test("an answer that came but can't be read is asked for once: not again by itself, at a sync start or at a return; the other parts are written, no work is shown, and AI turned on again asks once more",
+          .timeLimit(.minutes(1)), arguments: [
+              ("system_prompt_summary", ""), ("system_prompt_summary", #"{"summary":"","todos":[]}"#), ("system_prompt_action", ""),
+              ("system_prompt_action", #"{"action":"follow up"}"#), ("system_prompt_compose", ""), ("system_prompt_compose", "Here it is."),
+              ("system_prompt_compose", #"{"subject":"Re: Plans"}"#)])
+    func anUnreadableAnswerIsAskedForOnce(prompt: String, answer: String) async throws {
+        try await withEnv(Self.unreadable(prompt, answer)) { env in
+            let provider = env.provider
+            let asked = { @Sendable () -> Int in provider.bodies.count { $0.contains("\"\(prompt)\"") } }
+            try await withMailQueue(env, emails: 1) { queue in
+                func row() async throws -> MessageHeader { try #require(try await env.pool.read { try MessageHeader.fetchOne($0) }) }
+                func parts(_ row: MessageHeader) -> [Bool] { [row.summaryBlurb != nil, row.actionTag != nil, row.cachedReply != nil] }
+                // A tag is chosen from the summary, so without one there is none.
+                let expected = switch prompt {
+                case "system_prompt_summary": [false, false, true]
+                case "system_prompt_action": [true, false, true]
+                default: [true, true, false]
+                }
+                await queue.launchForTesting(aiService: env.service)
+                try await arrives { let now = try await row(); return asked() > 0 && parts(now) == expected }
+                try await Task.sleep(for: .milliseconds(3500))
+                #expect(asked() == 1, "left alone: \(asked())")
+                await queue.repopulateFromDatabase()
+                try await Task.sleep(for: .milliseconds(1500))
+                #expect(asked() == 1, "a sync start: \(asked())")
+                await queue.cancelAllInFlight()
+                await queue.repopulateFromDatabase()
+                try await Task.sleep(for: .milliseconds(2500))
+                #expect(asked() == 1, "a return: \(asked())")
+                let now = try await row()
+                #expect(parts(now) == expected)
+                #expect(await queue.isIdle)
+                let id = now.id
+                let isReply = prompt == "system_prompt_compose"
+                #expect(queue.givenUp.tags.contains(id) == !isReply)
+                #expect(queue.givenUp.texts.contains(id) == (prompt == "system_prompt_summary"))
+                #expect(queue.givenUp.replies.contains(id) == isReply)
+
+                provider.set(.writes(rejecting: nil))
+                await queue.aiReenabled(chatViewActive: false)
+                let complete = try await reached(10) { parts(try await row()) == [true, true, true] }
+                #expect(complete, "AI turned on again asks for it once more")
+                #expect(queue.givenUp == AIGivenUp())
+            }
+        }
+    }
+
+    @Test("a chat text that can't be read does not end the tag of an email that has its summary", .timeLimit(.minutes(1)))
+    func aStoredSummaryKeepsItsTag() async throws {
+        try await withEnv(Self.unreadable("system_prompt_summary", "")) { env in
+            try await withMailQueue(env, emails: 1) { queue in
+                let id = try await env.pool.write { db in
+                    var row = try #require(try MessageHeader.fetchOne(db))
+                    row.summaryBlurb = "Budget wanted"
+                    try row.update(db)
+                    return row.id
+                }
+                _ = await queue.admitOrUpgrade(ActiveAIQueue.AIJob(
+                    headerId: id, accountId: "limit", jobType: .summary, windowExempt: true, forChat: true))
+                await queue.launchForTesting(aiService: env.service)
+                try await arrives { queue.givenUp.texts.contains(id) }
+                #expect(queue.givenUp.tags.isEmpty)
+                let ended = await queue.unreadableJobs.map(\.jobType)
+                #expect(ended == [.summary])
+            }
+        }
+    }
+
+    @Test("every part given up tells the shown email to look again, and so does AI turned on again", .timeLimit(.minutes(1)))
+    func givingUpIsAnnounced() async throws {
+        let nothing = Provider.Mode.gives { _, tier in
+            Self.stream(#"{"assistant":"","byok_routed":true,"byok_provider":"anthropic","byok_tier":"\#(tier)"}"#)
+        }
+        try await withEnv(nothing) { env in
+            try await withMailQueue(env, emails: 1) { queue in
+                let id = try #require(try await env.pool.read { try MessageHeader.fetchOne($0)?.id })
+                // No part is written here, so only the ends of the jobs can post.
+                let ends = ArchiveAISummaryTests.DataChangeRecorder()
+                await queue.launchForTesting(aiService: env.service)
+                try await arrives { queue.givenUp.texts.contains(id) && queue.givenUp.replies.contains(id) }
+                try await arrives { ends.ids.count { $0 == id } >= 2 }
+
+                env.provider.set(.holds)
+                let again = ArchiveAISummaryTests.DataChangeRecorder()
+                await queue.aiReenabled(chatViewActive: false)
+                #expect(again.ids == [id], "AI turned on again")
+                #expect(queue.givenUp == AIGivenUp())
+            }
+        }
+    }
+
+    /// An error line without a code, beside an empty text.
+    nonisolated static let failsWithAText = Provider.Mode.gives { _, tier in
+        stream(#"{"assistant":"","error":"internal_error",\#(usage),"byok_routed":true,"byok_provider":"anthropic","byok_tier":"\#(tier)"}"#)
+    }
+
+    @Test("a request that got no answer is asked again: the provider fails, with and without a code or beside an empty text, or the server does",
+          .timeLimit(.minutes(1)), arguments: [Provider.Mode.fails(nil), .fails("byok_other"), failsWithAText, .breaks])
+    func noAnswerIsAskedAgain(_ mode: Provider.Mode) async throws {
+        try await withEnv(mode) { env in
+            let provider = env.provider
+            try await withMailQueue(env, emails: 1) { queue in
+                await queue.launchForTesting(aiService: env.service)
+                for prompt in ["system_prompt_summary", "system_prompt_compose"] {
+                    let again = try await reached(10) { provider.bodies.count { $0.contains("\"\(prompt)\"") } > 1 }
+                    #expect(again, "\(prompt)")
+                }
+                #expect(await queue.unreadableJobs.isEmpty)
+            }
+        }
+    }
+
+    @Test("an opened email keeps its summary when its tag can't be read")
+    func anUnreadableTagKeepsTheSummary() async throws {
+        try await withEnv(Self.unreadable("system_prompt_action", "")) { env in
+            let none = PrivacyEncodedText(text: "", values: .empty)
+            let result = try await env.service.process(
+                messageId: "opened", rfc822MessageId: nil, accountEmail: "me@example.com", subject: "Plans", from: "Sender",
+                fromAddress: "sender@example.com", date: Date(), bodyText: "Can you send the budget?", htmlContent: nil,
+                hasExistingAction: false, userName: "Me", kbText: none, actionPrompt: none, recipientStatus: "", isSentByUser: false)
+            let (summary, action, _) = try #require(result)
+            #expect(summary.blurb == "Budget wanted")
+            #expect(action == nil)
+            #expect(env.provider.count == 2, "control: both were asked")
         }
     }
 

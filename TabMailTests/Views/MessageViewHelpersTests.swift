@@ -124,7 +124,7 @@ struct MessageViewHelpersTests {
         header.cachedReply = nil
         // Shimmer requires an active subscription gate; default is closed.
         AISubscriptionGate.shared.openGate()
-        #expect(MessageViewHelpers.showShimmer(header) == true)
+        #expect(MessageViewHelpers.showShimmer(header, givenUp: AIGivenUp()) == true)
     }
 
     @Test("showShimmer false when no tag")
@@ -133,7 +133,7 @@ struct MessageViewHelpersTests {
         try TestDatabase.insertAccount(db)
         try TestDatabase.insertFolder(db)
         let header = try TestDatabase.insertMessageHeader(db)
-        #expect(MessageViewHelpers.showShimmer(header) == false)
+        #expect(MessageViewHelpers.showShimmer(header, givenUp: AIGivenUp()) == false)
     }
 
     @Test("showShimmer false when tag exists and cached reply exists")
@@ -143,7 +143,7 @@ struct MessageViewHelpersTests {
         try TestDatabase.insertFolder(db)
         var header = try TestDatabase.insertMessageHeader(db, actionTag: .reply)
         header.cachedReply = "Some reply text"
-        #expect(MessageViewHelpers.showShimmer(header) == false)
+        #expect(MessageViewHelpers.showShimmer(header, givenUp: AIGivenUp()) == false)
     }
 
     // MARK: - ActionTagDisplay (ADR-IOS-036 retained-tag display gate)

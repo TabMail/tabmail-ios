@@ -22,7 +22,7 @@ same AI result, kept as long as the email itself is shown.
    due_time, content}, text_message}` and the precomputed reply as `{subject, body, text_message}`.
    `AIResponseParser.parseSummaryResponse` / `parseReplyResponse` read that object and nothing else;
    the labelled-text parsers (`extractSection`, `AIService.parseComposeResponse`) are deleted. A reply
-   that is not the object is no result (nil blurb / nil reply), retried like a failed call. The stored
+   that is not the object is no result (nil blurb / nil reply), not asked for again in this process since ios#2265 (memory 168). The stored
    shapes are unchanged (todos `• a • b`, one-line blurb, HH:MM reminder time, reminder only with content).
 3. **Storage.** `MessageHeader` and `MessageAICache` gain `summaryTextMessage` and `replyTextMessage`
    (`v105_addAITextMessages`, nullable, no backfill; numbered after main's newest,
@@ -201,7 +201,7 @@ same AI result, kept as long as the email itself is shown.
    suspension recovery, does not clear it: a sync cannot change the model's answer. The set starts
    empty in a new process, and AI re-enable (`ActiveAIQueue.aiReenabled`) empties it; nothing else
    clears it. So the bound is one model call per email per process; AI re-enable asks again. Its
-   bubble reads "Summarizing" until then. Deleting the text-message requirement would leave older
+   bubble shows the subject alone until then (`ActiveAIQueue.givenUp`, ios#2265). Deleting the text-message requirement would leave older
    summaries without one for good, and dropping the retry would end it for a failed call too, so
    the bound is the fix (tests: `ChatSummaryExecutionTests.textlessChatSummaryIsNotAskedAgainBySyncStarts`,
    a launch and a push wake through `repopulateFromDatabase`, and
@@ -441,7 +441,8 @@ same AI result, kept as long as the email itself is shown.
    and each carry beside its fixture (`ChangeApplyTests`, `PlaceholderCopyRekeyTests`,
    `RFC822IdentityMergeGuardTests`).
    The inbox row shows the text message when the chat view is on (`MessageSnapshot.preview`).
-   A bubble with no text message yet reads "Summarizing"; an email with nothing to summarize is
+   A bubble with no text message yet reads "Summarizing", and shows the subject alone once none is coming any
+   more (ios#2265); an email with nothing to summarize is
    done without one (`MessageHeader.noContentSummary`, which `summaryDone` counts as done), so its
    bubble shows that line instead (`ChatThread.Item.textMessage`), never a spinner that cannot end.
    The chat shows the whole thread, all the way back (decided 2026-11-06): it comes from

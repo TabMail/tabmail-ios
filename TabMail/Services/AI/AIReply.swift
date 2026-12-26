@@ -135,6 +135,7 @@ extension AIService {
 
         guard let text = response.assistant, !text.isEmpty else {
             BackgroundSyncLogger.logDebug("[AIService] Reply: no assistant text in response (errorLen=\(response.error?.count ?? 0))")
+            try response.refuseUnreadable()
             return nil
         }
 
@@ -142,9 +143,10 @@ extension AIService {
         BackgroundSyncLogger.logDebug("[AIService] generateReply: raw response (len=\(text.count))")
         #endif
 
-        // The reply JSON (body + text message); not that object = no reply this time (retried).
+        // The reply JSON (body + text message).
         guard let parsed = AIResponseParser.parseReplyResponse(text) else {
             BackgroundSyncLogger.logDebug("[AIService] Reply: response is not the reply JSON (\(text.count) chars)")
+            try response.refuseUnreadable()
             return nil
         }
         #if DEBUG
@@ -154,6 +156,7 @@ extension AIService {
         guard let encoded = response.privacyEncoded?.assistant else { return AnsweredReply(plain: parsed) }
         guard let stored = AIResponseParser.parseReplyResponse(encoded.text) else {
             BackgroundSyncLogger.logDebug("[AIService] Reply: stored form is not the reply JSON (\(encoded.text.count) chars)")
+            try response.refuseUnreadable()
             return nil
         }
         return AnsweredReply(shown: parsed, stored: stored, values: encoded.values)

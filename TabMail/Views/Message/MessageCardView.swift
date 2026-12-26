@@ -642,7 +642,7 @@ struct MessageCardView: View {
                 .padding(.horizontal, 6)
                 .padding(.vertical, 2)
                 .actionTagButtonStyle(color: Theme.tagColor(tag))
-                .aiWorkingShimmer(active: MessageViewHelpers.showShimmer(message))
+                .aiWorkingShimmer(active: MessageViewHelpers.showShimmer(message, givenUp: viewModel.givenUp))
                 .padding(.horizontal, 6)
                 .padding(.vertical, 6)
                 .contentShape(Rectangle())

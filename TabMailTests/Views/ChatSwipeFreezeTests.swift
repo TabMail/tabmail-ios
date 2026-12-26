@@ -223,6 +223,7 @@ extension ChatThreadViewLifecycleTests {
     /// body landed and its summary asked for. `body` gets the chat's view, the newest email, and
     /// a way to run the summary as the queue's drain does.
     private func withSummarizingChat(
+        textMessage: String = freezeText,
         _ body: @MainActor (UIView, MessageHeader, @MainActor () async -> Void, @MainActor () -> Void) async throws -> Void
     ) async throws {
         let saved = ChatSummaryQueueTests.SavedChatViewState()
@@ -235,8 +236,10 @@ extension ChatThreadViewLifecycleTests {
         let newest = headers[1]
         let key = ContentKey(rawValue: newest.id)
         try await ChatSummaryExecutionTests.index(newest, body: nil)
-        let http = ChatSummaryExecutionTests.summaryBackend(textMessage: Self.freezeText)
+        let http = ChatSummaryExecutionTests.summaryBackend(textMessage: textMessage)
         func cleanUp() async {
+            // The next case has the same emails: it asks for them again.
+            await queue.aiReenabled(chatViewActive: false)
             await queue.clearForTesting()
             await ActiveEmbeddingQueue.shared.clearForTesting()
             await queue.setDispatchSuppressedForTesting(false)
@@ -328,6 +331,36 @@ extension ChatThreadViewLifecycleTests {
                 try await Self.waitFor { summarized() }
                 #expect(summarized(), "settled, the summary shows: \(labels().prefix(12))")
                 #expect(!summarizing())
+            }
+        }
+    }
+
+    @Test("A bubble whose summary came without its text stops showing work, but not under a swipe; a text that comes later is shown")
+    func noWorkOnceTheTextIsNotComing() async throws {
+        #expect(HostedAccessibility.isAvailable, "control: the test can read the hosted chat")
+        try await HostedAccessibility.withAutomation {
+            try await withSummarizingChat(textMessage: "") { view, newest, summarize, _ in
+                @MainActor func shows(_ words: String) -> Bool { HostedAccessibility.labels(in: view).contains { $0.hasSuffix("said: \(words)") } }
+                let pan = FreezePan()
+                Self.swipe(.began, on: newest.id, pan: pan)
+                Self.swipe(.changed, on: newest.id, pan: pan)
+                await summarize()
+                #expect(ActiveAIQueue.shared.givenUp.texts.contains(newest.id), "control: the text is no longer asked for")
+                try await Task.sleep(for: .seconds(2))
+                #expect(shows("Dinner 1, summarizing"), "under the finger, the bubble is unchanged")
+                Self.swipe(.ended, on: newest.id, pan: pan)
+                try await Self.waitFor { shows("Dinner 1") }
+                #expect(shows("Dinner 1") && !shows("Dinner 1, summarizing"), "settled, the subject alone")
+
+                let text = Self.freezeText
+                try await AppDatabase.rawPool.write { db in
+                    var row = try #require(try MessageHeader.fetchOne(db, key: newest.id))
+                    row.summaryTextMessage = text
+                    try row.update(db)
+                }
+                NotificationCenter.default.post(name: .messageDataDidChange, object: newest.id)
+                try await Self.waitFor { shows(Self.freezeText) }
+                #expect(shows(Self.freezeText), "the text is shown once it is there")
             }
         }
     }

@@ -25,7 +25,7 @@ struct AIActionRecipientStatusRequestTests {
             http.register(path: "/completions/chat", method: "POST") { request in
                 let assistant = Self.firstMessage(request.body)["content"] as? String == "system_prompt_action"
                     ? #"{"action":"archive"}"#
-                    : "A short summary."
+                    : #"{"summary":"A short summary."}"#
                 let final = (try? JSONSerialization.data(withJSONObject: ["assistant": assistant])) ?? Data()
                 let stream = "event: final\ndata: " + String(decoding: final, as: UTF8.self) + "\n\n"
                 return .bytes(Data(stream.utf8), contentType: "text/event-stream")

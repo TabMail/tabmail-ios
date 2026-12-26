@@ -143,7 +143,7 @@ struct PrivacyExchange: Sendable {
     }
 
     /// The answer as the caller's reader reads it, restored. A JSON answer comes back re-encoded for the caller's
-    /// parser; one the caller's own reader cannot decode comes back nil (no answer), so its placeholders never reach
+    /// parser; one the caller's own reader cannot decode comes back nil, so its placeholders never reach
     /// the caller.
     func restore(answer: String, sent: Sent) throws -> String? {
         try resolve(answer: answer, sent: sent)?.restored

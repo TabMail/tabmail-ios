@@ -11,7 +11,7 @@ struct ThreadDisplayInfo {
     let memberCount: Int
     let threadTag: ActionTag?
     let hasUnread: Bool
-    /// True when every inbox member of this thread has an actionTag.
+    /// True when every inbox member of this thread has an actionTag, or gets none any more (`isTagGivenUp`).
     /// When false, the spinner should still show even if threadTag is non-nil
     /// (one member got tagged but others are still processing).
     let allMembersTagged: Bool
@@ -41,7 +41,7 @@ struct ThreadGroup: Identifiable, Equatable {
     func displayInfo(showsRecipients: Bool) -> ThreadDisplayInfo? {
         guard isThread else { return nil }
         let inboxMembers = members.filter({ $0.isInInbox })
-        let allTagged = inboxMembers.allSatisfy { $0.actionTag != nil }
+        let allTagged = inboxMembers.allSatisfy { $0.actionTag != nil || $0.isTagGivenUp }
         let anyStillProcessing = inboxMembers.contains { $0.actionTag != nil && !$0.isReplyProcessed }
         let union = UserLabel.union(members.map(\.userLabels))
         return ThreadDisplayInfo(

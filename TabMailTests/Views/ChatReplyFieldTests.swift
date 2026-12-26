@@ -146,7 +146,7 @@ struct ChatReplyFieldTests {
     private static func phase(_ email: MessageHeader, usersTurn: Bool = false, onlyTo: [ChatThread.Person]? = nil,
                               sendingAccountId: String? = nil, aiOn: Bool = true, subscribed: Bool = true) -> ChatSuggestionPhase? {
         ChatReplyField.suggestionPhase(newest: email, usersTurn: usersTurn, onlyTo: onlyTo, sendingAccountId: sendingAccountId,
-                                       aiSourceEnabled: aiOn, subscribed: subscribed)
+                                       aiSourceEnabled: aiOn, subscribed: subscribed, givenUp: AIGivenUp())
     }
 
     @Test("Writing is the inbox row's AI-is-working rule on the newest email: each case")
@@ -212,7 +212,7 @@ struct ChatReplyFieldTests {
         let text = try Self.source("TabMail/Views/Inbox/MessageRowView.swift")
         #expect(Self.count("AIWorkingRule.anyAISourceEnabled( demoHidesAI: DemoModeStore.shared.hidesAIContent, optedOutAllAI: optOutAllAI, deviceSyncAuto: DeviceSyncService.shared.isAutoEnabled, subscribed: AISubscriptionGate.shared.isActive)", in: text) == 1,
                 "the row's AI source is the shared rule, demo included")
-        #expect(Self.count("AIWorkingRule.classifies(tagged: effectiveTag != nil, inInbox: message.isInInbox, aiSourceEnabled: anyAISourceEnabled)", in: text) == 1,
+        #expect(Self.count("AIWorkingRule.classifies(tagged: effectiveTag != nil || (threadInfo?.allMembersTagged ?? message.isTagGivenUp), inInbox: message.isInInbox, aiSourceEnabled: anyAISourceEnabled)", in: text) == 1,
                 "the single row's spinner")
         #expect(Self.count("let replyProcessed = threadInfo.map { !$0.anyMemberStillProcessingReply } ?? message.isReplyProcessed", in: text) == 1,
                 "a thread is processed only when no member still awaits its reply")
@@ -230,9 +230,64 @@ struct ChatReplyFieldTests {
                 "the Triage card reads the snapshot's value")
         #expect(Self.count(".aiWorkingShimmer(active: showShimmer)", in: triage) == 1)
         #expect(Self.count(".aiWorkingShimmer(", in: triage) == 1, "one shimmer on the card")
+        #expect(Self.count("} else if message.isInInbox && !message.isTagGivenUp && anyAISourceEnabled { Spacer(minLength: 4) ProgressView()", in: triage) == 1,
+                "its spinner only while a tag is still to come")
+        #expect(Self.count("} else if message.isInInbox && !message.isTagGivenUp && anyAISourceEnabled { Theme.textSecondary.opacity(0.2)", in: triage) == 1,
+                "and its gray stripe")
         let screen = try Self.code("TabMail/Views/Message/MessageCardView.swift")
-        #expect(Self.count(".aiWorkingShimmer(active: MessageViewHelpers.showShimmer(message))", in: screen) == 1, "the email screen's tag")
+        #expect(Self.count(".aiWorkingShimmer(active: MessageViewHelpers.showShimmer(message, givenUp: viewModel.givenUp))", in: screen) == 1, "the email screen's tag")
         #expect(Self.count(".aiWorkingShimmer(", in: screen) == 1, "one shimmer on the screen")
+    }
+
+    /// The rows, a thread's row, the email screen and the chat's working bubble, by what the queue has given up on.
+    @Test("An email the AI queue has given up on shows no work; what is still to come does", .processGlobalState)
+    func noWorkOnceGivenUp() throws {
+        let gate = AIGateTestState()
+        defer { gate.restore() }
+        AISubscriptionGate.shared.openGate()
+        let queue = ActiveAIQueue.shared
+        func untagged() -> MessageHeader { Self.header("givenup-\(UUID().uuidString)") }
+        func giveUp(_ email: MessageHeader, _ part: ActiveAIQueue.AIJob.JobType, summarized: Bool = false) {
+            queue.tellGivenUp(ActiveAIQueue.AIJob(headerId: email.id, accountId: email.accountId, jobType: part), summarized: summarized)
+        }
+        func working(_ email: MessageHeader) -> Bool {
+            ChatReplyField.suggestionPhase(newest: email, usersTurn: false, onlyTo: nil, sendingAccountId: nil,
+                                           aiSourceEnabled: true, subscribed: true, givenUp: queue.givenUp) == .writing
+        }
+
+        for part in [ActiveAIQueue.AIJob.JobType.summary, .action] {
+            let email = untagged()
+            #expect(working(email) && !MessageSnapshot(from: email).isTagGivenUp, "control: its tag is still to come")
+            giveUp(email, .reply)
+            #expect(working(email) && !MessageSnapshot(from: email).isTagGivenUp, "a reply says nothing about the tag")
+            giveUp(email, part)
+            #expect(!working(email) && MessageSnapshot(from: email).isTagGivenUp, "no tag comes")
+            #expect(queue.givenUp.texts.contains(email.id) == (part == .summary), "its bubble in the chat")
+        }
+        let textless = untagged()
+        giveUp(textless, .summary, summarized: true)
+        #expect(queue.givenUp.texts.contains(textless.id), "no text message comes")
+        #expect(working(textless) && !MessageSnapshot(from: textless).isTagGivenUp, "its summary is stored, so its tag still comes")
+
+        var tagged = untagged()
+        tagged.actionTag = .reply
+        giveUp(tagged, .action)
+        #expect(working(tagged) && MessageViewHelpers.showShimmer(tagged, givenUp: queue.givenUp) && !MessageSnapshot(from: tagged).isReplyProcessed,
+                "a tag says nothing about the reply")
+        giveUp(tagged, .reply)
+        #expect(!working(tagged) && !MessageViewHelpers.showShimmer(tagged, givenUp: queue.givenUp) && MessageSnapshot(from: tagged).isReplyProcessed)
+
+        // A thread's row waits for each of its emails.
+        let waits = untagged(), over = untagged()
+        giveUp(over, .action)
+        func allTagged(_ emails: [MessageHeader]) throws -> Bool {
+            let members = emails.map { MessageSnapshot(from: $0) }
+            let thread = ThreadGroup(id: "t", representative: members[0], memberCount: members.count, allSenders: [], threadTag: .reply,
+                                     hasUnread: false, members: members)
+            return try #require(thread.displayInfo(showsRecipients: false)).allMembersTagged
+        }
+        #expect(try !allTagged([tagged, over, waits]))
+        #expect(try allTagged([tagged, over]))
     }
 
     @Test("The row's rule is the working bubble while the reply is written, never the ghost")
@@ -845,7 +900,7 @@ struct ChatReplyFieldTests {
         // The working bubble: the inbox row's rule, never while the agent works on the field's request.
         #expect(Self.count("guard knowsReplyAudience, !chatWorking else { return nil }", in: text) == 1,
                 "no working bubble before the thread and accounts load, or while the agent works")
-        #expect(Self.count("return ChatReplyField.suggestionPhase(newest: newest, usersTurn: usersTurn, onlyTo: replyTarget.only, sendingAccountId: sender?.id, aiSourceEnabled: aiSourceEnabled, subscribed: subscribed)", in: text) == 1,
+        #expect(Self.count("return ChatReplyField.suggestionPhase(newest: newest, usersTurn: usersTurn, onlyTo: replyTarget.only, sendingAccountId: sender?.id, aiSourceEnabled: aiSourceEnabled, subscribed: subscribed, givenUp: viewModel.givenUp)", in: text) == 1,
                 "the working bubble is the row's rule as it is (it never yields the ghost)")
         #expect(Self.count("let aiSourceEnabled = AIWorkingRule.anyAISourceEnabled( demoHidesAI: DemoModeStore.shared.hidesAIContent, optedOutAllAI: optOutAllAI, deviceSyncAuto: DeviceSyncService.shared.isAutoEnabled, subscribed: subscribed)", in: text) == 1,
                 "the chat reads the inbox row's AI-source rule")

@@ -160,3 +160,10 @@ config's `detection.random` (`PrivacyRandomDetector`), so Thunderbird and Voice 
 Trade-off: a long name with a timestamp, a product code of mixed letters and digits, and the words of a path holding an
 id are hidden too, and restored in the answer; a random value under 16 letters and digits with no listed prefix, and a
 key in short groups, stay visible unless a cue finds them.
+
+**Amendment (2026-12-26) — answers that can't be decoded.** A JSON answer the caller's reader cannot decode now reaches
+the caller as an empty text, not as no answer (this replaces "reaches the caller as no answer" in the 2026-12-10
+amendment). An answer did come, so asking for it again is not a retry of a lost request: the queue ends that job as it
+ends one whose answer to an unfiltered request can't be read (ios#2265). A filter failure or an unresolved answer stays
+an error. Trade-off: one such answer costs the user that email's summary, tag or reply until the email is opened, AI is
+turned on again or the app starts again.

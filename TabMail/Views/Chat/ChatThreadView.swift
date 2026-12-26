@@ -854,6 +854,7 @@ struct ChatThreadView: View {
             isGroup: thread.isGroup,
             extras: context.extras[item.id],
             isHighlighted: highlightedId == item.id,
+            isSummarizing: !viewModel.givenUp.texts.contains(item.id),
             actions: bubbleSwipeButtons(item, thread: thread) + chatSwipeButtons(offersArchive: offersArchive).map { button in
                 ChatSwipeButton(title: "\(button.title) chat", systemImage: button.systemImage, tint: button.tint, action: button.action)
             },
@@ -1428,7 +1429,8 @@ struct ChatThreadView: View {
             deviceSyncAuto: DeviceSyncService.shared.isAutoEnabled, subscribed: subscribed)
         return ChatReplyField.suggestionPhase(newest: newest, usersTurn: usersTurn, onlyTo: replyTarget.only,
                                               sendingAccountId: sender?.id,
-                                              aiSourceEnabled: aiSourceEnabled, subscribed: subscribed)
+                                              aiSourceEnabled: aiSourceEnabled, subscribed: subscribed,
+                                              givenUp: viewModel.givenUp)
     }
 
     /// The tutorial's move in this chat, if it holds the practice email.

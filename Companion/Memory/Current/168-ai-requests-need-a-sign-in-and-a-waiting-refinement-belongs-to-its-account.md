@@ -62,3 +62,23 @@ The backend answers HTTP 200 with a `final` event whose `error_code` is `byok_ra
   finds an email by its missing part and asks only for that part. Settings > API Keys names the key and what it pauses.
 - A new AI queue sets `queueJob` around its sends, and treats `BYOKRateLimitedError` and `BYOKKeyRejectedError` as no failure of
   its entry.
+
+## An answer that came but can't be read ends its job (ios#2265)
+
+The backend asks the model again by itself for a summary, a tag or a reply it can't read, and then answers with an empty text and
+no error. So the app asks once: `CompletionsResponse.refuseUnreadable` throws `UnreadableAnswerError` when a text came with neither
+`error` nor `error_code`, and `ActiveAIQueue.giveUp` retires the job for the process (`unreadableJobs`), like one the privacy filter
+refused. AI turned on again or a new process asks once more; opening the email asks past the queue.
+
+- No answer at all (connection, 5xx, a limit, a rejected key, any `error` or `error_code`) is not an unreadable one: it keeps the
+  queue's pauses, without a cap. A new failure of the backend must carry an error, or the job ends.
+- `ActiveAIQueue.givenUp` tells the views. The row, the Triage card, the email screen and the chat show no work for a tag, a reply or
+  a bubble's text message that is given up (a summary answered without its text message included). Without a summary no tag comes either.
+  It is a value, not observed: a view reads it again with the email at `.messageDataDidChange`, so the interaction freeze holds it too.
+- On the opened-email path an unreadable tag does not discard the summary read with it (`AIService.process`).
+- The answer to a request with hidden values counts too: `BackendClient.restored` hands one its reader can't decode on as an empty
+  text, never as no answer (nil), or it would be asked for again.
+- A summary given up ends its chained tag job with it, unless a summary is stored: the tag is read from the summary, so the job could
+  only wait. With a stored summary the tag is still asked for.
+- A reply that uses up its tool rounds without an answer ends with an error, so it keeps the queue's pauses: the chat relies on that
+  error.

@@ -1114,7 +1114,8 @@ extension BackendClient {
         let assistant = try response.assistant.flatMap { try answer($0) }
         let refinedKB = try response.refined_kb.map { try text($0) }
         var restored = CompletionsResponse(
-            assistant: assistant?.restored,
+            // An answer its reader can't decode is an empty text, not no answer (`refuseUnreadable`).
+            assistant: response.assistant == nil ? nil : assistant?.restored ?? "",
             token_usage: response.token_usage,
             error: side(response.error),
             refined_kb: refinedKB?.restored,

@@ -40,7 +40,7 @@ enum AIResponseParser {
     /// "content"}, "text_message": ".."}`, the reminder fields null for none. The stored shapes are
     /// unchanged: todos as one bullet-joined line ("• a • b"), the blurb on one line, a reminder only
     /// with content, its time only as HH:MM. A reply that is not that object gives an all-nil result,
-    /// which the callers treat as no summary (retried later).
+    /// which the callers treat as no summary.
     static func parseSummaryResponse(_ text: String) -> SummaryResult {
         guard let object = jsonObject(text) else {
             return SummaryResult(blurb: nil, todos: nil, reminderDate: nil, reminderTime: nil, reminderContent: nil, textMessage: nil)
@@ -66,7 +66,7 @@ enum AIResponseParser {
 
     /// Parse the precache reply JSON: `{"subject": "..", "body": "..", "text_message": "..",
     /// "change_command": ".."}`. Nil when
-    /// it is not that object or has no body; the caller treats that as no reply (retried later).
+    /// it is not that object or has no body; the caller treats that as no reply.
     static func parseReplyResponse(_ text: String) -> ReplyResult? {
         guard let object = jsonObject(text), let body = (object["body"] as? String).flatMap(nonEmpty) else { return nil }
         return ReplyResult(body: body, textMessage: (object["text_message"] as? String).flatMap(nonEmpty),
