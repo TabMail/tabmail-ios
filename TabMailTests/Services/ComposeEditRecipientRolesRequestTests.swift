@@ -4,6 +4,7 @@
 
 import Testing
 import Foundation
+import GRDB
 @testable import TabMail
 
 /// Invariant: the compose edit request the backend receives keeps every recipient's role.
@@ -167,11 +168,55 @@ struct ComposeEditRecipientRolesRequestTests {
         }
     }
 
+    /// ios#1180: who else got the email is told with it, as Thunderbird does: a forward's request once
+    /// the person has answered a text that names an email's recipients, a reply's as before. Its Bcc
+    /// never is.
+    @Test("The assistant's reply and forward tell who the email was copied to, and never its Bcc",
+          arguments: [DefaultTool.reply, .forward], [true, false])
+    func originalCcReachesTheRequest(_ tool: DefaultTool, recipientsTextAnswered: Bool) async throws {
+        try await withAIEnabled {
+            if !recipientsTextAnswered { AITestSetting.setRecipientsTextUnanswered() }
+            let backend = Backend()
+            let service = AIService(backendClient: BackendClient(llmSession: backend.http.session))
+            let cc = "\"Poe, Dana\" <dana@example.com>, kim@example.com"
+            _ = try await Self.runDefaultTool(tool, service: service, originalCc: cc, originalBcc: Self.blind)
+
+            let messages = backend.messages
+            #expect(messages.count == 1)
+            guard messages.count == 1 else { return }
+            let told = recipientsTextAnswered || tool == .reply
+            #expect(messages[0]["related_cc"] as? String == (told ? cc : ""))
+            #expect(messages[0]["related_to"] as? String == "test@example.com")
+            let wire = backend.http.recordedCalls().compactMap(\.body).map { String(decoding: $0, as: UTF8.self) }
+            #expect(wire.count == 1 && wire.allSatisfy { !$0.contains(Self.blind) })
+            if !told { #expect(wire.allSatisfy { !$0.contains("dana@example.com") }) }
+        }
+    }
+
+    /// The person's own AI edit told it before (the compose screen's text and the chat field's), as
+    /// the assistant's reply did, so none of them waits for that answer.
+    @Test("The compose screen's own AI edit tells who the email was copied to, answered or not", arguments: [true, false])
+    func composeScreenKeepsTheCc(recipientsTextAnswered: Bool) async throws {
+        try await withAIEnabled {
+            if !recipientsTextAnswered { AITestSetting.setRecipientsTextUnanswered() }
+            let db = try TestDatabase.make()
+            try TestDatabase.insertAccount(db)
+            try TestDatabase.insertFolder(db)
+            var header = try TestDatabase.insertMessageHeader(db)
+            header.cc = "kim@example.com"
+            let context = ComposeEditContext.make(
+                recipients: ComposeDraftGuards.Recipients(), account: nil, mode: "edit_reply", related: header, relatedBodyText: nil, compositionPrompt: "", kbText: "")
+            #expect(context.relatedCc == "kim@example.com")
+        }
+    }
+
     /// Runs `tool`, built with no `composeEdit:`, on an email from Sam while the chat's AI service
     /// is `service`, closes the compose card it opens, and returns the card's body. The chat's
     /// service is put back after.
     @MainActor
-    private static func runDefaultTool(_ tool: DefaultTool, service: AIService) async throws -> String? {
+    private static func runDefaultTool(
+        _ tool: DefaultTool, service: AIService, originalCc: String = "", originalBcc: String = ""
+    ) async throws -> String? {
         ChatPillState.shared.aiService = service
         defer { ChatPillState.shared.aiService = .shared }
         let db = try TestDatabase.make()
@@ -185,6 +230,10 @@ struct ComposeEditRecipientRolesRequestTests {
             from: Self.primary, fromAddress: Self.primary,
             to: "test@example.com"
         )
+        try await db.write { db in
+            _ = try MessageHeader.filter(key: header.id)
+                .updateAll(db, Column("cc").set(to: originalCc), Column("bcc").set(to: originalBcc))
+        }
         await translator.seed(header.id, as: 21)
         let request = JSONValue.string("Say Friday works")
         let task = Task { @MainActor () -> String in

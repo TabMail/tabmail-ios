@@ -203,7 +203,7 @@ struct EmailComposeTool: AgentTool, Sendable {
             let fromFormatted = header.fromAddress.isEmpty ? header.from : "\(header.from) <\(header.fromAddress)>"
             relatedFrom = fromFormatted
             relatedTo = header.to
-            relatedCc = ""  // iOS MessageHeader doesn't store CC
+            relatedCc = AIService.originalCc(header.cc)
             bodyText = relatedBodyText ?? header.snippet
         } else {
             relatedDate = ""

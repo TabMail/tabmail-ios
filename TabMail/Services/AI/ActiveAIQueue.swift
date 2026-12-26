@@ -1975,6 +1975,7 @@ actor ActiveAIQueue {
                 from: message.from,
                 fromAddress: message.fromAddress,
                 to: message.to,
+                cc: message.cc,
                 date: message.date,
                 bodyText: plainText,
                 htmlContent: nil,

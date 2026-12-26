@@ -78,7 +78,7 @@ struct DebugLogsNoUserTextFenceTests {
         "summary", "blurb", "todos", "summaryBlurb", "summaryTodos",
         "title", "description", "displayname", "location", "entry", "matches", "replacement",
         "to", "cc", "bcc", "from", "recipients", "recipientsFormatted",
-        "relatedFrom", "relatedTo", "relatedCc", "givenName", "familyName", "fromAddress",
+        "relatedFrom", "relatedTo", "relatedCc", "givenName", "familyName", "fromAddress", "userName",
         "head", "removedLine", "args",
         "processed", "replyText", "newSubject", "newBody", "editHistoryJSON", "html", "chunk", "bodyTag",
         // A thread id without the provider's own id is built from the subject
@@ -631,6 +631,8 @@ struct DebugLogsNoUserTextFenceTests {
         "gl('[X] ' + JSON.stringify(t));",
         "il('[X] ' + el.innerText);",
         #"BackgroundSyncLogger.logDebug("[X] bodyTag='\(bodyTag)'")"#,
+        #"BackgroundSyncLogger.logDebug("[X]   userName=\(userName), kbLen=\(kbText.text.count)")"#,
+        #"BackgroundSyncLogger.logDebug("[X]   user_name=\(userName)")"#,
         #"BackgroundSyncLogger.logDebug("[X] Skipping: \(resp.properties["displayname"] ?? resp.href)")"#,
     ])
     func flagsText(line: String) {

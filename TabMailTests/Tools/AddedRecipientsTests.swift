@@ -235,12 +235,16 @@ struct AddedRecipientsToolTests {
         let translator = MockChatIdTranslator()
         let header: MessageHeader
 
-        init() async throws {
+        init(cc: String = "") async throws {
             router = AgentToolRouter()
             let db = try TestDatabase.make()
             try TestDatabase.insertAccount(db)
             try TestDatabase.insertFolder(db)
-            header = try TestDatabase.insertMessageHeader(db, messageId: "added1", subject: "Agenda")
+            var inserted = try TestDatabase.insertMessageHeader(db, messageId: "added1", subject: "Agenda")
+            inserted.cc = cc
+            let email = inserted
+            try await db.write { try email.update($0) }
+            header = email
             await translator.seed(header.id, as: 7)
             context = ToolContext(db: db, translator: translator, router: router, contacts: { [AddedRecipientsToolTests.kim] })
         }
@@ -312,6 +316,32 @@ struct AddedRecipientsToolTests {
         let plain = try await request(
             EmailReplyTool(context: second.context), ["unique_id": .int(7), "body": .string("No")], words: words, in: second)
         #expect(plain.added?.added == AddedRecipients())
+    }
+
+    /// The model reads who the email was copied to (ios#1180). Whoever it takes from there without the
+    /// user's word is named like anyone else.
+    @Test("Someone the AI takes from the email's own Cc is named, in a forward and in a reply")
+    func takenFromTheOriginalCc() async throws {
+        let dana = "dana@example.com", line = "Dana Poe <dana@example.com>"
+        let first = try await Fixture(cc: line)
+        let forward = try await request(
+            EmailForwardTool(context: first.context),
+            ["unique_id": .int(7), "to": .array([.string("kim@example.com")]), "cc": .array([.string(line)]),
+             "body": .string("For you")],
+            words: said("forward this to Kim"), in: first)
+        #expect(forward.added?.added.named == [.init(role: .cc, address: dana)])
+        let second = try await Fixture(cc: line)
+        let reply = try await request(
+            EmailReplyTool(context: second.context),
+            ["unique_id": .int(7), "add_recipients": .array([.string(line)]), "body": .string("Yes")],
+            words: said("say yes"), in: second)
+        #expect(reply.added?.added.named == [.init(role: .to, address: dana)], "Reply All's own Cc is not named, the added To is")
+        // An open plain reply, whose edit copies them in.
+        let before = ComposeDraftGuards.Recipients().filling(
+            to: RecipientEntry(["sam@example.com"]), cc: RecipientEntry([String]()), bcc: RecipientEntry([String]()))
+        let edited = before.applying(to: nil, cc: RecipientDelta(adds: RecipientEntry([line]), removes: []), bcc: nil)
+        let found = await AddedRecipients.find(in: edited, since: .draft(before), words: ["make it shorter"]) { [] }
+        #expect(found.named == [.init(role: .cc, address: dana)])
     }
 
     @Test("The card takes it from the request")

@@ -16,6 +16,13 @@ enum AITestSetting {
         AIConsentPolicy.recordChoice(aiEnabled: !aiOff, in: AIService.optOutStore)
     }
 
+    /// AI on by an answer to a text that didn't name an email's recipients: `set(aiOff: false)`
+    /// without that part of the answer.
+    static func setRecipientsTextUnanswered() {
+        set(aiOff: false)
+        AIService.optOutStore.removeObject(forKey: AIConsentPolicy.recipientsTextAnsweredKey)
+    }
+
     /// Removes every value: the state before the AI choice is made, as after an install.
     static func clear() {
         for key in keys { AIService.optOutStore.removeObject(forKey: key) }

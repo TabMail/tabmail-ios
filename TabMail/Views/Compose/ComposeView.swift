@@ -2914,6 +2914,7 @@ struct ComposeView: View {
                 from: reply.from,
                 fromAddress: reply.fromAddress,
                 to: reply.to,
+                cc: reply.cc,
                 date: reply.date,
                 bodyText: bodyText,
                 htmlContent: body?.htmlContent,
