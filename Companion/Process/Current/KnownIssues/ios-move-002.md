@@ -1,4 +1,10 @@
 <!-- KNOWN-ISSUES-AMENDMENT-BEGIN -->
+> **Amendment (2026-12-26): Archive in the inbox list on an email the app is just storing can be refused
+> (seen only with a held step, 0 of 100 in normal use).** The list looks the email up in the database
+> and then among the pushed emails that are not stored yet (`InboxViewModel.lookupMessage`). When the
+> email is stored between the two looks and the next merge has already replaced that list, neither has
+> it: nothing is moved, and the row comes back, so the user sees it and can archive it again. Accepted.
+>
 > **Amendment (2026-12-25): a new second copy outside the Inbox can come later than 30 seconds (read in
 > the code, not measured).** For 30 seconds after an action no listing stores an email with that
 > Message-ID (`recentlyCompleted`). The listing stores the folder's counters all the same, so on a server

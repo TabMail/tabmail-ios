@@ -934,7 +934,7 @@ struct ChatThreadView: View {
     /// by its own row (ADR-IOS-068 D4). Copies place no Unread line and ask for no summary.
     private func noteCopies() {
         for copy in viewModel.threadCopies where seenIds.insert(copy.id).inserted {
-            viewModel.markReadIfNeeded(copy)
+            viewModel.markReadAsShown(copy)
         }
     }
 
@@ -1047,7 +1047,7 @@ struct ChatThreadView: View {
                 // skip the read flip. Carries the opener's identity check.
                 Task { await viewModel.markReadOnOpenIfNeeded() }
             } else {
-                viewModel.markReadIfNeeded(member)
+                viewModel.markReadAsShown(member)
             }
         }
     }

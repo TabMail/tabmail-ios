@@ -1558,6 +1558,14 @@ same AI result, kept as long as the email itself is shown.
    to Unread was read again, here and on the server, when the server confirmed an earlier move of it. An
    email no posted move names is new to the screen, and is read as usual. Tests:
    `UnreadStaysAfterAMoveFinishesTests`.
+   *Amended 2026-12-25 (ios#1021):* what the user taps wins over the automatic mark. A screen (the chat,
+   the email screen) that marks an email read because it shows it (`markReadOnOpenIfNeeded`,
+   `markReadAsShown`) leaves alone an email that the user set to Unread since the screen was opened, in a
+   list, on a screen, or by an Undo from its tap on (the Undo on the notice of an assistant's change: once
+   its move back has succeeded), and a copy of it, also one that loads or arrives later. `UserUnread` keeps the order of those taps in memory, as a running number and an entry per
+   email, which follows a posted move. A Read tapped
+   later, and opening the email anew, read it. Expanding a card is a tap and still reads. Tests:
+   `UnreadWinsOverMarkOnOpenTests`.
    **Product choices of the swipes:** Unread from here skips the user's own emails. Decided
    2026-11-15. A bubble has no full swipe: this follows the 2026-11-04 swipe rules.
    *Amended 2026-11-25 (simulator check of the whole branch):* a bubble has a full swipe, which

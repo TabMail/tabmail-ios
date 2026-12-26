@@ -94,7 +94,10 @@ extension AccountManager {
             BackgroundSyncLogger.logDebug("[AssistantMail] Undo failed: \(error.textFreeSummary)")
             return .failed
         }
-        if undo.marksUnread { try? await provider.markUnread(ids: [undo.messageId], folder: undo.to) }
+        if undo.marksUnread {
+            ids.forEach(UserUnread.note)
+            try? await provider.markUnread(ids: [undo.messageId], folder: undo.to)
+        }
         Task { await syncAfterAssistantChange(undo.account) }
         return .done
     }

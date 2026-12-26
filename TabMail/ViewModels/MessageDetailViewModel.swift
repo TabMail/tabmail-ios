@@ -241,6 +241,11 @@ final class MessageDetailViewModel {
     /// every row it holds was read after it. Never raised: a row the view
     /// re-reads after a reset of its folder only refuses, until it is reopened.
     let openStamp = FolderResetGeneration.current()
+
+    /// The user's Unread taps up to this open: the screen's own marks as read leave an email with a
+    /// later one alone (`UserUnread`, #1021).
+    private let unreadTapsAtOpen = UserUnread.current()
+
     /// Each card's row as it was before this view's first pending move of it, kept from
     /// the move's recording until its queued move has run, so a refused move
     /// (`.messageMovesRefused`) puts the card back where it was.
@@ -3248,7 +3253,7 @@ final class MessageDetailViewModel {
         // any await — eliminates the perceived "popped back to inbox, row
         // still unread" beat.
         if let msg = self.message {
-            guard !msg.isRead else { return }
+            guard !msg.isRead, !UserUnread.wasSet(msg.id, after: unreadTapsAtOpen) else { return }
             // C3 — the seeded row is the ADDRESS's current occupant (an NSE staged
             // row matched by composite id, or an earlier resolve), so it needs the
             // same witness check as the resolved one below. Refusing leaves the
@@ -3283,7 +3288,7 @@ final class MessageDetailViewModel {
             return msg
         }
         guard let msg = resolved else { return }
-        guard !msg.isRead else { return }
+        guard !msg.isRead, !UserUnread.wasSet(msg.id, after: unreadTapsAtOpen) else { return }
         // C3 — this resolve is the one the opening gesture's proof was discarded
         // before. `resolveMessageAsync` walks PK → cross-folder, both of which
         // answer "what is at (or near) this address now", never "is this the
@@ -3321,6 +3326,23 @@ final class MessageDetailViewModel {
     func markReadIfNeeded(_ msg: MessageHeader) {
         guard !msg.isRead else { return }
         toggleReadForThread(msg)
+    }
+
+    /// Marks an email read because the open screen shows it, not because the user tapped: an email
+    /// that the user has set to Unread since the screen was opened stays unread, and so does a copy
+    /// of it, also one that came after the tap.
+    func markReadAsShown(_ msg: MessageHeader) {
+        guard !msg.isRead, !userSetUnread(msg) else { return }
+        toggleReadForThread(msg)
+    }
+
+    /// The user has set `msg`, or an email of this screen that it is a copy of, to Unread since the
+    /// screen was opened. The Message-ID picks only among the rows the screen holds, as in `copies(of:)`.
+    private func userSetUnread(_ msg: MessageHeader) -> Bool {
+        let messageId = msg.rfc822MessageId ?? ""
+        let shown = messageId.isEmpty ? [] : ([message].compactMap(\.self) + threadMessages + threadCopies)
+        return ([msg] + shown.filter { $0.rfc822MessageId == messageId })
+            .contains { UserUnread.wasSet($0.id, after: unreadTapsAtOpen) }
     }
 
     /// Toggle read/unread for a thread message (not the focused message).
@@ -3367,7 +3389,7 @@ final class MessageDetailViewModel {
     func noteOpenedCopies() {
         guard let message else { return }
         for copy in copies(of: message) where notedOpenedCopyIds.insert(copy.id).inserted {
-            markReadIfNeeded(copy)
+            markReadAsShown(copy)
         }
     }
 

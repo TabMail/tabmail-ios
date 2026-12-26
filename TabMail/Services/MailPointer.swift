@@ -131,6 +131,7 @@ struct MailPointerMoves: Sendable, Equatable {
     /// write, in order.
     @MainActor static func publish(_ moves: MailPointerMoves) {
         guard !moves.isEmpty else { return }
+        UserUnread.follow(moves.rows)
         ChatPillState.shared.followRekeyedEmails(moves.rows)
         post(moves)
     }

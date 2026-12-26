@@ -906,8 +906,11 @@ struct AssistantMailChangeTests {
         AccountManager.shared.removeOverlayEntries(ids: [headerId])
 
         await provider.setMoveThrows(URLError(.timedOut))
+        let before = UserUnread.current()
         #expect(await AccountManager.shared.undoAssistantChange(undo) == .failed, "the move failed")
         #expect(await provider.markedUnreadIds.isEmpty, "what wasn't moved back isn't marked either")
+        let nothingNoted = !UserUnread.wasSet(headerId, after: before)
+        #expect(nothingNoted, "nor counts as the user's Unread")
         await provider.setMoveThrows(nil)
 
         #expect(await AccountManager.shared.undoAssistantChange(undo) == .done)
@@ -917,6 +920,12 @@ struct AssistantMailChangeTests {
         #expect(moved.map(\.from) == ["TRASH", "TRASH"])
         #expect(moved.map(\.to) == ["INBOX", "INBOX"])
         #expect(await provider.markedUnreadIds.map(\.ids) == [["m1"]])
+        // An open screen can still show the email where it was before the Undo.
+        for shownId in [headerId, MessageIdentity.headerId(accountId: id, folderPath: "TRASH", messageId: "m1")] {
+            let isTheUsers = UserUnread.wasSet(shownId, after: before)
+            #expect(isTheUsers, "\(shownId): an open screen's own mark as read leaves it alone (#1021)")
+            UserUnread.forget(shownId)
+        }
         await AccountManager.shared.unregisterProviderForTesting(accountId: id)
     }
 
