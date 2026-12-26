@@ -908,6 +908,43 @@ struct ChatNewEmailRequestHostedTests {
         }
     }
 
+    @Test("A link in an answer opens the new email with every Cc and Bcc it names on screen; opening and closing it sends nothing and saves nothing")
+    func linkInAnAnswer() async throws {
+        #expect(HostedAccessibility.isAvailable, "control: accessibility automation is available")
+        try await HostedAccessibility.withAutomation { try await linkInAnAnswerBody() }
+    }
+
+    private func linkInAnAnswerBody() async throws {
+        try await withScreen { seed in
+            NavigationStack { ChatThreadView(messageId: seed.email.id) }
+        } body: { screen in
+            try await ThreadChatTests.wait { ThreadChatTests.shows("Ann Example", in: screen.view) }
+            try await ThreadChatTests.settle()
+            #expect(screen.topPresented() == nil, "control: nothing is presented over the chat")
+            let url = try #require(URL(string:
+                "mailto:maria@example.com?cc=sam@example.com&bcc=alex@example.com,kim@example.com&subject=Hello%20there&body=One%0D%0ATwo"))
+            MarkdownChatText(content: "").handleExternalURL(url)
+            try await ThreadChatTests.wait { Self.presentedNewEmail(screen) != nil }
+            let shown = try #require(Self.presentedNewEmail(screen), "the link opens the new email")
+            #expect(Self.labels(of: ChatNewThreadView.hintId, in: shown) == ["New email to maria."])
+            #expect(Self.labels(of: ChatNewThreadView.ccLineId, in: shown) == ["Cc: sam."])
+            #expect(Self.labels(of: ChatNewThreadView.bccLineId, in: shown) == ["Bcc: alex and kim."], "nobody is added unseen")
+            #expect(HostedAccessibility.labels(in: shown).contains("Hello there"), "the subject")
+            let words = Self.fieldText(in: shown)
+            #expect(words?.contains("One") == true && words?.contains("Two") == true, "the words wait in the field: \(words ?? "none")")
+            try await ThreadChatTests.settle()
+            let sentWhileOpen = try await screen.pool.read { db in try OutboxMessage.fetchCount(db) }
+            #expect(sentWhileOpen == 0, "opening a link sends nothing")
+            #expect(HostedAccessibility.activate(ChatNewThreadView.backId, in: shown), "Back takes a tap")
+            try await ThreadChatTests.wait { screen.topPresented() == nil }
+            #expect(screen.topPresented() == nil, "Back closes it")
+            try await ThreadChatTests.settle()
+            let (sentAfter, drafts) = try await screen.pool.read { db in (try OutboxMessage.fetchCount(db), try Draft.fetchCount(db)) }
+            #expect(sentAfter == 0, "nor does closing it")
+            #expect(drafts == 0, "nothing changed since the link: nothing in Drafts")
+        }
+    }
+
     // MARK: - A reopened draft
 
     @Test("A reopened draft's chat shows the draft's own subject, Cc and Bcc")

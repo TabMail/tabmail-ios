@@ -334,6 +334,8 @@ struct SummaryBubbleView: View {
                     .fontWeight(.medium)
                     .foregroundStyle(Theme.accent)
             }
+            // In a List row a button of the default style takes the whole row's tap; borderless keeps it to the button.
+            .buttonStyle(.borderless)
         }
         .padding(.vertical, 8)
         .padding(.horizontal, 10)

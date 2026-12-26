@@ -2,6 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import Combine
 import Testing
 import Foundation
 @testable import TabMail
@@ -415,5 +416,70 @@ struct SentinelPipelineTests {
         guard rows.count == 2, rows[1].count == 2 else { return }
         #expect(rows[1][1].contains("\u{E000}0\u{E001}"))
         #expect(!rows[1][1].contains("tabmail://"))
+    }
+}
+
+/// A link in an answer of the assistant (ios#1257).
+@MainActor
+@Suite("MarkdownChatText: a mailto link", .serialized, .processGlobalState)
+struct MarkdownChatTextMailtoTests {
+    private func requests(_ link: String) throws -> [MailtoRequest] {
+        var received: [MailtoRequest?] = []
+        let observer = NotificationCenter.default.publisher(for: .contactPillComposeTapped)
+            .sink { received.append(MailtoRequest.from(userInfo: $0.userInfo)) }
+        defer { observer.cancel() }
+        MarkdownChatText(content: "").handleExternalURL(try #require(URL(string: link)))
+        return received.compactMap(\.self)
+    }
+
+    @Test("keeps its recipients, Cc, Bcc, subject and text apart, whatever the case of its scheme",
+          arguments: ["mailto", "MAILTO"])
+    func keepsEveryField(scheme: String) throws {
+        let requests = try requests("\(scheme):sam@example.com?cc=kim@example.com&bcc=lee@example.com&subject=Lunch%20plans&body=Are%20you%20free")
+        #expect(requests == [MailtoRequest(
+            to: ["sam@example.com"], cc: ["kim@example.com"], bcc: ["lee@example.com"], subject: "Lunch plans", body: "Are you free")])
+    }
+
+    @Test("with only an address asks for a new email to it; with none it asks for nothing")
+    func addressOnly() throws {
+        #expect(try requests("mailto:sam%2Bwork@example.com") == [MailtoRequest(to: ["sam+work@example.com"])])
+        #expect(try requests("mailto:?subject=Lunch").isEmpty)
+    }
+
+    @Test("keeps everyone it names, in each field")
+    func severalRecipients() throws {
+        let requests = try requests(
+            "mailto:sam@example.com,%22Doe,%20John%22%20%3Cjohn@example.com%3E?to=ann@example.com&cc=kim@example.com,bo@example.com&bcc=lee@example.com&bcc=cy@example.com")
+        try #require(requests.count == 1)
+        func addresses(_ field: [String]) -> [String] { RecipientEntry(field).recipients.map(\.address) }
+        #expect(addresses(requests[0].to) == ["sam@example.com", "john@example.com", "ann@example.com"])
+        #expect(addresses(requests[0].cc) == ["kim@example.com", "bo@example.com"])
+        #expect(addresses(requests[0].bcc) == ["lee@example.com", "cy@example.com"])
+    }
+
+    @Test("keeps the text's line breaks and reads encoded characters; a plus sign stays one")
+    func encodedText() throws {
+        let requests = try requests("mailto:sam@example.com?subject=Tea%20%26%20cake%20100%25%20%2B%20caf%C3%A9&body=One%0D%0ATwo%0A%0AThree+four%3F")
+        #expect(requests == [MailtoRequest(to: ["sam@example.com"], subject: "Tea & cake 100% + café", body: "One\r\nTwo\n\nThree+four?")])
+    }
+
+    @Test("that is empty asks for nothing", arguments: ["mailto:", "mailto:?", "mailto:%20", "mailto:?to=&cc=&bcc=", "mailto:?body=Hello"])
+    func emptyLink(link: String) throws {
+        #expect(try requests(link).isEmpty)
+    }
+
+    @Test("of another kind asks for no new email")
+    func otherLink() throws {
+        #expect(try requests("tel:+15550100").isEmpty)
+        #expect(MailtoRequest.parse(try #require(URL(string: "https://example.com/page?to=sam@example.com"))) == nil)
+    }
+
+    @Test("that is broken asks for a new email with what can be read: a name with no address is no recipient")
+    func brokenLink() throws {
+        let noAddress = try requests("mailto:Sam?subject=Lunch")
+        #expect(noAddress == [MailtoRequest(to: ["Sam"], subject: "Lunch")])
+        #expect(RecipientEntry(["Sam"]).recipients.isEmpty)
+        #expect(try requests("mailto:a%zz@example.com") == [MailtoRequest(to: ["a%zz@example.com"])])
+        #expect(try requests("mailto:sam@example.com?subject=%FF&body") == [MailtoRequest(to: ["sam@example.com"], subject: "", body: "")])
     }
 }

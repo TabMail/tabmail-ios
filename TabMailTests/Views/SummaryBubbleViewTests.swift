@@ -287,4 +287,30 @@ struct SummaryBubbleViewTests {
         )
         #expect(mode == .content)
     }
+
+    /// The bubble is a List row's content, where a button of the default style takes the whole
+    /// row's tap: a tap on the words started the summary again (ios#1799).
+    @Test("only the Retry button of a failed summary takes the tap")
+    func retryIsBorderless() throws {
+        let bubble = try ChatNewEmailRequestTests.source("TabMail/Views/Message/SummaryBubbleView.swift")
+        let start = try #require(bubble.range(of: "private var failedBubble: some View"))
+        let end = try #require(bubble.range(of: ".padding(.vertical", range: start.upperBound..<bubble.endIndex))
+        let row = String(bubble[start.upperBound..<end.lowerBound])
+        #expect(ChatNewEmailRequestTests.count("Button {", in: row) == 1)
+        #expect(ChatNewEmailRequestTests.count(".buttonStyle(.borderless)", in: row) == 1)
+    }
+
+    /// An attachment's row in the same List: the share button of a downloaded one took the taps on the card around it,
+    /// and the row's empty part, between the name and the icon, opened nothing.
+    @Test("an attachment opens from its name, its icon and the space between them, and only the share button shares it")
+    func attachmentRowTaps() throws {
+        let list = try ChatNewEmailRequestTests.source("TabMail/Views/Message/AttachmentListView.swift")
+        let start = try #require(list.range(of: "open(attachment) } label: { HStack(spacing: 10)"))
+        let end = try #require(list.range(of: ".background(Theme.cardBackground)", range: start.upperBound..<list.endIndex))
+        let row = String(list[start.upperBound..<end.lowerBound])
+        let share = try #require(row.range(of: "ShareLink("))
+        let ofTheLabel = ".contentShape(Rectangle()) } .buttonStyle(.plain)"
+        #expect(ChatNewEmailRequestTests.count(ofTheLabel, in: String(row[..<share.lowerBound])) == 1)
+        #expect(ChatNewEmailRequestTests.count(".buttonStyle(.borderless)", in: String(row[share.lowerBound...])) == 1)
+    }
 }
