@@ -78,7 +78,7 @@ struct DemoAccountDashboardView: View {
                             .foregroundStyle(.green)
                     }
                     Button {
-                        AIService.recordAIChoice(aiEnabled: false, resume: {})
+                        AIService.recordAIChoice(aiEnabled: false, recipientsNamed: false, resume: {})
                     } label: {
                         Label("Turn off AI", systemImage: "xmark.circle")
                     }

@@ -36,6 +36,24 @@ enum PendingDeepLinkStore {
     }
 }
 
+/// A `mailto:` link opened while a launch page covers the inbox (`AIRecipientsView`): the inbox opens
+/// it when it appears (`InboxView`).
+enum PendingMailtoStore {
+    private static let pending = Mutex<MailtoRequest?>(nil)
+
+    static func store(_ request: MailtoRequest) {
+        pending.withLock { $0 = request }
+    }
+
+    static func consume() -> MailtoRequest? {
+        pending.withLock { value in
+            let copy = value
+            value = nil
+            return copy
+        }
+    }
+}
+
 /// Cold-start-safe queue for consent-error notification taps. When the user
 /// taps a `provider=consent_error` notification from the lock screen (app
 /// terminated), `NotificationDelegate.didReceive` posts

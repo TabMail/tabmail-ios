@@ -806,7 +806,7 @@ struct AISettingAppliesToEveryRequestTests {
             for case let url as URL in enumerator where url.pathExtension == "swift" {
                 let relative = String(url.standardizedFileURL.path.dropFirst(root.standardizedFileURL.path.count + 1))
                 let lines = Self.codeLines(try String(contentsOf: url, encoding: .utf8))
-                if lines.contains(where: { $0.contains(#""privacy_opt_out_all_ai""#) || $0.contains(#""hasSeenAIConsent""#) }) {
+                if lines.contains(where: { $0.contains(#""privacy_opt_out_all_ai""#) || $0.contains(#""hasSeenAIConsent""#) || $0.contains(#""aiRecipientsTextAnswered""#) }) {
                     literals.insert(relative)
                 }
                 let keyPattern = #"\b(optOutAllAIKey|aiChoiceMadeKey|completedChoiceKey|optOutKey)\b"#

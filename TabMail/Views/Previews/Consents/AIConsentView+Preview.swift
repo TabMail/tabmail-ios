@@ -8,4 +8,8 @@ import SwiftUI
 #Preview("AIConsentView") {
     AIConsentView(onComplete: { _ in })
 }
+
+#Preview("AIRecipientsView") {
+    AIRecipientsView(onComplete: { _ in })
+}
 #endif

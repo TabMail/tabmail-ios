@@ -1604,6 +1604,15 @@ example.org, example.net or a `.example` name): that data is shown in App Store 
 promo videos from a public repository. It also checks the three screenshot accounts stay three
 distinct addresses.
 
+## AI: a text that names an email's recipients
+
+`AIRecipientsPageTests` checks the one-time page (ADR-IOS-038, amendment 2026-12-25): every combination of the AI choice,
+the opt-out and the answer; asked again while unanswered with AI still on; either answer settles it, and No Thanks turns
+AI off; a person who said no is asked only after AI is turned on; a first answer covers it, the demo's off switch
+doesn't, and clearing the choice clears it. Hosted: the AI screen's line, the page's lines in order, and each button's
+answer. A `mailto:` link opened while the page is up is kept, and `ChatNewEmailRequestTests` opens it once as the list
+appears. Where the page stands among the launch screens is a source check on `RootView`.
+
 ## Chat view — the new look choice
 
 `TabMailSessionStoreTests.newLookChoiceOnlyForAnExistingInstall` drives the launch check

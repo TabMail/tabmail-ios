@@ -302,7 +302,7 @@ struct AIChoiceComesBeforeAnyRequestTests {
         let resumed = ResumeCount()
 
         AIService.recordAIChoice(aiEnabled: aiEnabled, in: store) { resumed.add() }
-        #expect(store.writes == [AIConsentPolicy.optOutKey, AIConsentPolicy.completedChoiceKey])
+        #expect(store.writes == [AIConsentPolicy.optOutKey, AIConsentPolicy.recipientsTextAnsweredKey, AIConsentPolicy.completedChoiceKey])
         #expect(store.object(forKey: AIConsentPolicy.optOutKey) as? Bool == !aiEnabled)
         #expect(AIConsentPolicy.isDisabled(in: store) == !aiEnabled)
 
