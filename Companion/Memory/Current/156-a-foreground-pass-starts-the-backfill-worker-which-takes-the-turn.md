@@ -50,4 +50,5 @@ again.
 Earlier precedent: `IMAPChangeCondstoreTests.foregroundPass` calls `resetBackfill` after `engine.sync`.
 
 The product side of the same window (a pull that succeeds can leave "Unable to refresh mail" up while
-a worker's slice holds the turn) is ios#1346.
+a worker's slice holds the turn) is ios#1346, accepted
+(`IOS-UI-009`).

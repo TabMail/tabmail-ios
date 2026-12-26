@@ -10,9 +10,9 @@ import GRDB
 /// `MessageAICache.actionTag`, and Device Sync probe state. We no longer
 /// write `tm_*` IMAP keywords / Gmail labels / Graph categories.
 ///
-/// `imapKeyword` / `fromIMAPKeyword` are retained as **legacy helpers** for
-/// test fixtures and any one-off migration reads; production code does not
-/// call them.
+/// `imapKeyword` is retained as a **legacy helper** for test fixtures;
+/// production code does not call it. `fromIMAPKeyword` reads an action from
+/// text the app did not write itself.
 enum ActionTag: String, Codable, CaseIterable, Sendable {
     case reply   = "reply"
     case none    = "none"
@@ -36,8 +36,8 @@ enum ActionTag: String, Codable, CaseIterable, Sendable {
     /// cross-instance tag sync. Retained so tests + migration reads compile.
     var imapKeyword: String { "tm_\(rawValue)" }
 
-    /// Legacy: parse an ActionTag out of an IMAP keyword / Gmail label name.
-    /// Retained so tests + migration reads compile.
+    /// The action a word names, with or without the older `tm_` prefix; nil for a word the
+    /// app doesn't know. The notification extension's staged action is read with it (#1159).
     static func fromIMAPKeyword(_ keyword: String) -> ActionTag? {
         let plain = keyword.hasPrefix("tm_") ? String(keyword.dropFirst(3)) : keyword
         return ActionTag(rawValue: plain)
