@@ -974,3 +974,33 @@ Save, as before.
   there to delete it." A failed read refuses too. This closes the way through an uploaded copy named under #1689.
 
 **Tests:** `DraftEntryDeletionTests`, `DraftDeleteRefusalNoticeTests`, `DraftsAdmissionAndOutboxCancelBehaviorTests`.
+
+### A saved reply is found after its email moved (#1569, 2026-12-26)
+
+A Gmail or Outlook email, and one on a mail server without a Message-ID, is keyed by its own address
+(`stableId == messageId`). An Outlook move gives the email a new Graph id, so Reply or Forward built a new per-email
+key, found no draft and started an empty one. The draft stayed in Drafts under its old key.
+
+**Decision.** The draft keeps its key. Its stored parent already follows a move whose destination the server proved
+(`MessageHeaderRekey.finishMove`), so when no draft is saved under the present key, `ComposeDraftKey.resolve` takes the
+newest per-email draft of the same kind that names this email (`draftSavedBeforeTheMove`):
+- **One read more, only then:** a range on the primary key over the kept drafts of the original's account and kind,
+  at most once per Reply or Forward tap. No migration, no index, nothing stored.
+- **It must be this email's draft** by the check a send runs on its parent (`Draft.acceptsReplyTargetHit`): on a mail
+  server another email can take a UID after a reset.
+- **A move leaves another email's draft behind.** After a renumbering a draft can still name the UID an email has now.
+  `finishMove` used to give it that email's new address and numbering, which wiped out the proof that it was another
+  email's: Reply would have opened it, and opened from Drafts it took the wrong original. It now carries only a draft
+  whose stored numbering doesn't prove another one; an unknown numbering on either side follows, as before. A row in the
+  Outbox needs no such check: a send touches its original only when the Message-IDs agree (`resolveOriginalMessage`).
+- A draft the Outbox holds, or one open in a compose now, isn't opened again; the reply starts empty, as before. Of
+  several drafts the newest opens and the others stay in Drafts; an older one isn't tried when the newest can't be opened.
+
+**Rejected:** renaming the draft's key on a move. The Outbox, the queued uploads and the compose chat store that key, so
+the move's transaction would rewrite four tables, possibly under an open compose, for the same result.
+
+Not covered, `IOS-DRAFT-027`: a move made in another mail app, a move whose new address the server didn't prove or to a
+folder whose numbering isn't known (an email without a Message-ID on a mail server), and a just-sent email's placeholder replaced by the server's copy.
+
+**Tests:** `SavedReplyAfterAMoveTests`; with the real move `FinishTheMoveLocallyGraphTests` and
+`QueueCoreInvariantTests.finishedMoveLeavesAnotherEmailsReplyDraft`.

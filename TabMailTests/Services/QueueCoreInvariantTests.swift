@@ -1297,6 +1297,48 @@ struct QueueCoreInvariantTests {
         #expect(after.otherReply?.replyToProviderMessageId == "78")
     }
 
+    /// The server renumbered the folder, and another email got the number a saved reply names. When that email
+    /// moves, the reply stays behind: its stored numbering proves it answers a different email. A reply saved for
+    /// the email that moves follows it, and Reply opens it; so does one when either numbering is unknown.
+    @Test("A finished move takes along only the reply draft of its own email, not one saved under an earlier numbering",
+          arguments: [(41, 42, false), (42, 42, true), (nil, 42, true), (41, nil, true)] as [(Int?, Int?, Bool)])
+    func finishedMoveLeavesAnotherEmailsReplyDraft(draftEpoch: Int?, moveEpoch: Int?, follows: Bool) async throws {
+        let fixture = try fixture(accountId: "acc-move-renumbered")
+        defer { finish(fixture) }
+        let old = try seedHeader(
+            fixture, messageId: "77", folderPath: "Archive", keyedFromFolderPath: "INBOX", epoch: nil)
+        let replyId = Draft.draftKey(replyTo: "\(fixture.accountId):77", isForward: false, newId: nil)
+        try await fixture.pool.write { db in
+            try Self.replyDraft(
+                id: replyId, accountId: fixture.accountId, replyingTo: old.id, providerId: "77",
+                uidValidity: draftEpoch).insert(db)
+        }
+        let op = PendingOperation(
+            type: .move, messageIds: ["77"], accountId: fixture.accountId,
+            folderPath: "INBOX", destinationPath: "Archive", observedUidValidity: moveEpoch)
+
+        let outcome = try await fixture.pool.write { db in
+            try MessageHeaderRekey.finishMove(
+                op, destinations: [ProvenDestinationAddress(
+                    sourceProviderId: "77", destinationProviderId: "5", destinationUidValidity: 42)],
+                addressChangesOnMove: true, accountScopedIds: false, copiedNothing: false, db: db)
+        }
+
+        let newId = try #require(outcome.applied.first?.newHeaderId, "precondition: the move re-keyed the row")
+        let after = try await fixture.pool.read { db in
+            let email = try #require(try MessageHeader.fetchOne(db, key: newId))
+            let draft = try #require(try Draft.fetchOne(db, key: replyId))
+            let original = try Draft.resolveReplyToHeader(
+                draftKey: replyId, replyToId: draft.replyToId, isForward: false,
+                expectedProviderMessageId: draft.replyToProviderMessageId,
+                expectedUidValidity: draft.replyToUidValidity, db: db)
+            return (opened: try ComposeDraftKey.resolve(reply: email, isForward: false, db: db), original: original?.id)
+        }
+        let ownKey = Draft.draftKey(replyTo: "\(fixture.accountId):5", isForward: false, newId: nil)
+        #expect(after.opened == (follows ? replyId : ownKey), "Reply on the moved email opens")
+        #expect(after.original == (follows ? newId : nil), "the draft, opened from Drafts, quotes")
+    }
+
     // MARK: - T11 — the address space decides where the row is, and who follows it
 
     /// **THE PROPERTY: on an account-scoped provider the re-key follows the

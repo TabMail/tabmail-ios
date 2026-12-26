@@ -2395,7 +2395,8 @@ struct ComposeView: View {
             // stableId (rfc822MessageId for IMAP, messageId for Gmail/Exchange) so the
             // draft key survives IMAP folder moves. It is provisional: the load asks
             // whether an Outbox row holds that row, or whether the row there replies to
-            // another email (#1602), and if so moves this compose to a key of its own
+            // another email (#1602), and if so moves this compose to a key of its own,
+            // or to the key of a draft saved before the email moved (#1569)
             // (`resolveDraftKeyBeforeLoad`). Once the load has started,
             // a repeated appear keeps the key it has.
             draftId = Draft.draftKey(replyTo: ComposeDraftKey.parentKey(of: reply), isForward: isForward, newId: nil)
@@ -3001,7 +3002,8 @@ struct ComposeView: View {
     /// #1684: a reply or forward opened without an explicit draft never binds a draft
     /// row an Outbox row holds (`ComposeDraftKey.resolve`). The per-email key was set
     /// and registered on appear; when the Outbox holds that row, or the row saved there
-    /// replies to another email (#1602), this compose moves to a key of its own,
+    /// replies to another email (#1602), this compose moves to a key of its own; when the
+    /// draft was saved before the email moved (#1569), it moves to that draft's key,
     /// registering the new id and unregistering the old one in the same main-actor step.
     private func resolveDraftKeyBeforeLoad(reply: MessageHeader) async -> DraftKeyResolution {
         let forward = isForward
@@ -3023,7 +3025,7 @@ struct ComposeView: View {
         guard !lifecycleTracker.hasDisappeared else { return .closedBeforeResolution }
         if resolved != draftId {
             if DebugModeManager.isLoggingEnabled() {
-                BackgroundSyncLogger.logDebug("[ComposeView] draft key: the per-email row is held or replies to another email, using a key of its own")
+                BackgroundSyncLogger.logDebug("[ComposeView] draft key: not the per-email key (held, another email's, or saved before a move)")
             }
             DraftSessionRegistry.shared.register(resolved)
             DraftSessionRegistry.shared.unregister(draftId)

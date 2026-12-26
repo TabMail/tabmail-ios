@@ -246,6 +246,60 @@ struct FinishTheMoveLocallyGraphTests {
         await finish(f)
     }
 
+    // MARK: - The saved reply or forward of a moved email
+
+    /// **THE PROPERTY (#1569): Reply, or Forward, on an email opens the draft already saved for
+    /// that email, also after the email was archived.** The move gives an Outlook email a new
+    /// id, and the draft's key is made of that id.
+    @Test("Reply and Forward on an archived Outlook email open the draft saved before", arguments: [false, true])
+    @MainActor
+    func savedDraftIsFoundAfterTheMove(isForward: Bool) async throws {
+        let rfc = "graph-saved-draft@example.com"
+        let server = StatefulExchangeActionServer(messages: [
+            .init(rfc822MessageId: rfc, providerMessageId: "graph-1", folderId: Self.source),
+        ])
+        defer { server.close() }
+        let f = try fixture(accountId: "graph-address-saved-draft")
+        await register(server.provider(), f)
+        let email = try seedHeader(f, graphId: "graph-1", rfc: rfc)
+
+        let words = "the words written before the move"
+        let key = try await f.pool.write { db in
+            let key = try ComposeDraftKey.resolve(reply: email, isForward: isForward, db: db)
+            let now = Date().timeIntervalSince1970
+            var draft = Draft(
+                id: key, accountId: email.accountId,
+                toJSON: "[\"sender@example.com\"]", ccJSON: "[]", bccJSON: "[]",
+                subject: "Re: Hello", body: words, replyToId: email.id,
+                isForward: isForward, editHistoryJSON: nil, createdAt: now, updatedAt: now)
+            draft.replyToProviderMessageId = email.messageId
+            draft.replyToUidValidity = email.observedUidValidity
+            try draft.insert(db)
+            return key
+        }
+        #expect(try await bodyOpened(f, for: email, isForward: isForward) == words, "control: before the move it opens")
+
+        await AccountManager.shared.move([email], to: Self.firstDestination)
+        try await drainToQuiescence(f)
+
+        let moved = try #require(try rows(f).first)
+        #expect(moved.messageId != "graph-1", "control: the move gave the email a new id")
+        let saved = try await f.pool.read { db in try Draft.fetchOne(db, key: key) }
+        #expect(saved?.replyToId == moved.id, "control: the saved draft names the email at its new address")
+        #expect(try await bodyOpened(f, for: moved, isForward: isForward) == words)
+        #expect(try await bodyOpened(f, for: moved, isForward: !isForward) == nil, "the other kind has no draft")
+
+        await finish(f)
+    }
+
+    /// The words Reply or Forward on `email` opens with, nil when it starts a new draft: the key
+    /// compose binds, then the row it reads there (`ComposeView.loadDraftOrPrepopulate`).
+    private func bodyOpened(_ fixture: Fixture, for email: MessageHeader, isForward: Bool) async throws -> String? {
+        try await fixture.pool.read { db in
+            try Draft.fetchOne(db, key: ComposeDraftKey.resolve(reply: email, isForward: isForward, db: db))?.body
+        }
+    }
+
     // MARK: - Non-vacuity, the other side
 
     /// **THE ANCHOR: the same two gestures on a tenant whose Graph ids do NOT
