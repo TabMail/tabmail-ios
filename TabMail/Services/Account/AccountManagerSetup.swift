@@ -174,6 +174,7 @@ extension AccountManager {
             try row.insert(db)
             return row
         }
+        EmailFilter.invalidateUserEmailCache()
         NotificationCenter.default.post(name: .backgroundDataDidChange, object: nil)
         try await install(stored)
         return stored
@@ -296,6 +297,7 @@ extension AccountManager {
             if !hasPrimary { toInsert.isPrimary = true }
             try toInsert.insert(db)
         }
+        EmailFilter.invalidateUserEmailCache()
         NotificationCenter.default.post(name: .backgroundDataDidChange, object: nil)
 
         // The extension resolves a push through the shared identity mirrors and
@@ -381,6 +383,7 @@ extension AccountManager {
             if !hasPrimary { toInsert.isPrimary = true }
             try toInsert.insert(db)
         }
+        EmailFilter.invalidateUserEmailCache()
         NotificationCenter.default.post(name: .backgroundDataDidChange, object: nil)
 
         // The extension resolves a push through the shared identity mirrors and
@@ -544,6 +547,7 @@ extension AccountManager {
         try await dbPool.write { db in
             try acct.insert(db)
         }
+        EmailFilter.invalidateUserEmailCache()
 
         // Set up CalDAV. Unlike addICloudAccount, the calendar IS the account
         // here (calendar-only, no email), so a CalDAV failure must fail the
@@ -577,6 +581,7 @@ extension AccountManager {
             // return rather than once per launch. Re-derive so the address does
             // not keep naming a deleted account id until the next pass.
             NSEDataBridge.mirrorAccountIdentity()
+            EmailFilter.invalidateUserEmailCache()
             throw setupError
         }
 
@@ -662,6 +667,7 @@ extension AccountManager {
             NSEDataBridge.mirrorAccountIdentity()
             throw error
         }
+        EmailFilter.invalidateUserEmailCache()
         // The delete committed, the account's chat words with it: the store forgets them too (ADR-IOS-117).
         await ChatFieldWords.shared.forgetAccount(acctId)
         AssistantAsksFirst.forget(accountId: acctId)

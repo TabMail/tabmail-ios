@@ -230,6 +230,7 @@ final class AccountFieldPersistenceStore {
                 throw AccountFieldPersistenceError.accountMissing
             }
         }
+        if field == .emailAddress { EmailFilter.invalidateUserEmailCache() }
     }
 
     private func enqueue(
