@@ -44,6 +44,7 @@ struct EmailSearchToolSortTests {
         let pool = try DatabasePool(path: dir.appendingPathComponent("test.sqlite").path)
         defer { TestDatabaseTeardown.retire(pool: pool, directory: dir) }
         _ = try AppDatabase(dbPool: pool) // the schema the tool reads headers from
+        try await SearchHitEmails.store(records, in: pool)
         try await body(EmailSearchTool(context: ToolContext(db: pool, translator: MockChatIdTranslator())), marker)
     }
 
@@ -52,7 +53,7 @@ struct EmailSearchToolSortTests {
         return try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
     }
 
-    /// The dates of the listed results, in order (no header is stored, so each is the index's date).
+    /// The dates of the listed results, in order (each email has its index entry's date).
     private func dates(_ result: String) throws -> [String] {
         let list = try #require(try object(result)["results"] as? String)
         return list.components(separatedBy: "\n").filter { $0.hasPrefix("date: ") }.map { String($0.dropFirst(6)) }

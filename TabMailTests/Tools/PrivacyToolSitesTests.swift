@@ -412,8 +412,8 @@ struct PrivacyToolSitesTests {
 
     // MARK: - email_search through the tool
 
-    /// Indexes `records` (with a body each) into the shared index, runs `body` with a tool reading headers from an
-    /// empty database, then removes them.
+    /// Indexes `records` (with a body each) into the shared index, runs `body` with a tool reading headers from a
+    /// database that holds their emails, then removes them.
     static func withSearch(_ records: [(FTSHeaderRecord, String)], _ body: (EmailSearchTool) async throws -> Void) async throws {
         let keys = records.map(\.0.contentKey)
         defer { Task { try? await SearchIndex.shared.removeMessages(contentKeys: keys) } }
@@ -424,6 +424,7 @@ struct PrivacyToolSitesTests {
         let pool = try DatabasePool(path: directory.appendingPathComponent("test.sqlite").path)
         defer { TestDatabaseTeardown.retire(pool: pool, directory: directory) }
         _ = try AppDatabase(dbPool: pool)
+        try await SearchHitEmails.store(records.map(\.0), in: pool)
         try await body(EmailSearchTool(context: ToolContext(db: pool, translator: MockChatIdTranslator())))
     }
 

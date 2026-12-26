@@ -2946,7 +2946,9 @@ enum NSEDataBridge {
         // every archive/delete/move performed on another device arrives here. Without
         // the release, Stage D would turn it into a recurring push-driven body leak
         // that nothing reclaims: since #1433 the stale-body evict reads only bodies
-        // whose header exists (`HTMLCachePair`).
+        // whose header exists (`HTMLCachePair`). The search entry goes with the body,
+        // as in `SyncEngine.removeHeadersFromFTS`: left behind, the assistant's email
+        // search named an email it could not open (#2270).
         var releasedContentKeys: [ContentKey] = []
 
         do {
@@ -3026,7 +3028,7 @@ enum NSEDataBridge {
             // reader/writer slots 8 QoS levels below MainActor's `.userInitiated`
             // (25) — the exact gap that stalls the render thread. Never lower this.
             Task.detached(priority: .medium) {
-                await MessageContentStore.releaseUnowned(keys, stores: .body)
+                await MessageContentStore.releaseUnowned(keys, stores: [.searchIndex, .body])
             }
         }
 

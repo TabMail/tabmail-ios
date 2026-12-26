@@ -109,22 +109,21 @@ struct SearchSnippetMarksTests {
         let pool = try DatabasePool(path: dir.appendingPathComponent("test.sqlite").path)
         defer { TestDatabaseTeardown.retire(pool: pool, directory: dir) }
         _ = try AppDatabase(dbPool: pool)
-        // The first hit has its header, so the tool writes its header lines; the second has none and takes the
-        // fallback branch. Both write the snippet.
         var account = Account(emailAddress: "test@example.com", displayName: "Test", provider: .gmail)
         account.id = "test_snippet_marks"
         let folder = Folder(name: "INBOX", path: "INBOX", role: .inbox, accountId: account.id)
-        let header = MessageHeader(messageId: "m0", subject: "Plan [draft] kinkajou", from: "A", fromAddress: "a@example.com",
-                                   to: "b@example.com", date: Date(timeIntervalSince1970: Double(fixture.from) / 1000),
-                                   snippet: "", folderId: "\(account.id):INBOX", accountId: account.id, folderPath: "INBOX",
-                                   isInInbox: true)
-        let headerKey = fixture.keys.first
-        #expect(header.id == headerKey)
+        let headers = (0..<2).map { i in
+            MessageHeader(messageId: "m\(i)", subject: "Plan [draft] kinkajou", from: "A", fromAddress: "a@example.com",
+                          to: "b@example.com", date: Date(timeIntervalSince1970: Double(fixture.from) / 1000),
+                          snippet: "", folderId: "\(account.id):INBOX", accountId: account.id, folderPath: "INBOX",
+                          isInInbox: true)
+        }
+        #expect(headers.map(\.id) == fixture.keys)
         let accountRow = account
         try await pool.write { db in
             try accountRow.insert(db)
             try folder.insert(db)
-            try header.insert(db)
+            for header in headers { try header.insert(db) }
         }
         let tool = EmailSearchTool(context: ToolContext(db: pool, translator: MockChatIdTranslator()))
         let output = try await PrivacyToolHarness.output(of: tool, arguments: ["query": .string("kinkajou"), "from_date": .string("2098-01-01"),
@@ -135,7 +134,7 @@ struct SearchSnippetMarksTests {
         let results = try #require(object["results"] as? String)
         let allLines = results.components(separatedBy: "\n")
         let subjects = allLines.filter { $0.hasPrefix("subject: ") }
-        #expect(subjects == ["subject: Plan [draft] kinkajou"])
+        #expect(subjects == ["subject: Plan [draft] kinkajou", "subject: Plan [draft] kinkajou"])
         let lines = allLines.filter { $0.hasPrefix("search snippet: ") }
         #expect(lines == ["search snippet: Plan [draft] kinkajou", "search snippet: Plan [draft] kinkajou"])
         #expect(!output.contains("\\u0001"))

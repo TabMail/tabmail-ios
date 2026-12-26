@@ -34,3 +34,26 @@ everywhere.
 (listing and query), `MemorySearchToolTests.historyListsAndSearchesOneHundred`,
 `SearchSortTests.searchWithNoLimitKeepsOneHundred`; the date-sort tool test now writes 120 days, more
 than one fetch.
+
+### The pages hold emails, not search entries (2026-12-26, #2270)
+
+`email_search` resolves its up to 100 hits with the step the inbox search screen uses
+(`SearchView.localFTSResolution`) before it cuts the pages. A hit whose Gmail or Outlook email sits at
+another address leads to the email there, and its entry is repaired after the page's texts are read
+(`SearchView.repairDriftedEntries`; refused while iOS has the databases suspended, so the next search
+does it). A hit without an email is left out, and an email two hits lead to is listed once, at the
+better place. So a page is full, and `totalItems` counts emails. Before, each hit was listed under its
+entry's id: an entry left behind was an email the assistant could not open.
+
+It runs fewer statements: two for all hits (one more per Gmail or Outlook account with a miss) instead of
+one per listed hit. It reads up to 100 email rows where it read up to 20, all by their id. A search of only
+dates finds a moved email too: its hits carry the message id from the end of their key. The filters, the order, the limit of 100 hits and the fields of a result are
+unchanged. Fewer than 100 emails can be listed when entries were left behind; the search is not run
+again to fill up. The first search that repairs entries can move an email over a page edge for the next
+page, once.
+
+Such entries came from `NSEDataBridge.mergeInboxRemovals`: a removal the notification extension saw
+released the email's text and kept its search entry. It releases both now, as
+`SyncEngine.removeHeadersFromFTS` does.
+
+**Tests:** `SearchEntryOfARemovedEmailTests`.
