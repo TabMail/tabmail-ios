@@ -570,6 +570,13 @@ struct ChatReplyCompose: Equatable {
 /// screen): the request carries the card exactly, so where it opens decides nothing in it. The host
 /// gives only the screen it records for a reply's or a forward's Undo (`openedOn`).
 extension AgentToolRouter.ComposeRequest {
+    /// The subject the assistant wrote for a forward, always with one "Fwd:" in front. Nil when it wrote none:
+    /// the card then opens with the original's (`ComposeView.prepopulate`).
+    private var writtenForwardSubject: String? {
+        guard let subject, !ThreadUtils.normalizeSubject(subject).isEmpty else { return nil }
+        return ThreadUtils.forwardSubject(for: subject)
+    }
+
     /// `account`: the sender the card opens with: a new email's, or the one a chat picked for a reply
     /// or forward (nil: the email's own account). `openedOn`: the screen the compose was opened on
     /// (`ComposeView.openedOn`): the chat's `composeScreen(answering:)`; nil on any other screen.
@@ -601,7 +608,7 @@ extension AgentToolRouter.ComposeRequest {
         case .forward:
             ComposeView(
                 replyTo: replyTo, suggestedBody: body, account: account, isForward: true, prefillTo: to, prefillCc: cc, prefillBcc: bcc,
-                openedOn: openedOn, onAgentOutcome: onOutcome)
+                prefillSubject: writtenForwardSubject, openedOn: openedOn, onAgentOutcome: onOutcome)
         }
     }
 }
