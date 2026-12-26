@@ -32,6 +32,10 @@
 > grant-level OAuth codes (signalled one step earlier, by the accessor). What retires an operation is
 > unchanged: `isCalendarAuthError` still claims the three grant-level codes alone; the three new codes
 > keep the change queued. Detail: `ios-queue-009.md`, #659 amendment.
+>
+> **Amendment (2026-12-26, tabmail-ios #702): the residual below about the picker is closed for these accounts.** An
+> iCloud or calendar-only account whose calendar refuses the password is asked for the new one in the calendar settings
+> ("Update Password"); see IOS-CAL-007's amendment of the same day.
 <!-- KNOWN-ISSUES-AMENDMENT-END -->
 
 ## Status

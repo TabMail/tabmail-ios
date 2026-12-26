@@ -32,6 +32,11 @@
 > `createdAt`), so an undismissed banner goes with it (accepted as harmless). The OAuth/CalDAV auth notes
 > above are unchanged; a CalDAV auth retirement now reaches the user like any other terminal failure,
 > but no re-authentication prompt is raised. Tests: `LateCalendarFailureBannerTests`.
+
+> **Amendment (2026-12-26, tabmail-ios #702): the calendar settings ask for the new password.** Round 18c (below) gave
+> every password account whose calendar needs sign-in a link to the calendar setup screen. An iCloud or calendar-only
+> account now gets "Update Password" there, the same prompt as on a mail account's own page; only a calendar added to a
+> mail server account, which may have a password of its own, still gets the link. Test: `AccountPasswordUpdateTests`.
 <!-- KNOWN-ISSUES-AMENDMENT-END -->
 
 ## Status

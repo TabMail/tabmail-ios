@@ -47,5 +47,9 @@ had an empty `.imap, .icloud, .caldav` arm, so the button did nothing.
   fenced by `TLSOverrideDebugFenceTests`), so `AccountPasswordUpdateTests` drives the calendar check
   against a `FakeHTTP` CalDAV server that accepts one password.
   `KeychainHelper.failNextSaveForTesting(key:)` (DEBUG only, same fence) fails one save to one key.
-- **Not changed.** The calendar picker's "add the calendar account again" text for password accounts
-  (`CalendarPickerView`) still points at the setup screen.
+- **The calendar picker asks there too (2026-12-26, #702).** `CalendarPickerView` shows the same prompt
+  (`View.passwordPrompt(for:update:)`, one modifier for both screens) for an account whose calendar signs in with the
+  account's own password: iCloud and calendar-only accounts (`canUpdatePassword`). A calendar added to a mail server
+  account may have a password of its own, which `updatePassword` leaves alone, so that account still gets the setup
+  screen. The prompt names the password by the calendar's server (`CalendarProvider.passwordName`): an iCloud calendar
+  added on its own belongs to a `.caldav` account, and iCloud wants an app-specific password there too.

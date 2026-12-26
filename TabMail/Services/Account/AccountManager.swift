@@ -1902,8 +1902,7 @@ actor AccountManager {
         // `var failedAccounts = Set<String>()` is tested before the provider
         // lookup, and the CalDAV auth arm inserts into it, so an account with dead
         // credentials makes at most ONE wire attempt per drain pass.
-        // The COLUMN stays in the schema (migrations are immutable, and a future
-        // credential re-entry flow is the thing that would read it) — it is simply
+        // The COLUMN stays in the schema (migrations are immutable) — it is simply
         // no longer written and no longer read.
 
         guard let password = KeychainHelper.loadString(key: "caldav_password_\(config.id)") else {

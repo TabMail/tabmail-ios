@@ -10,11 +10,9 @@ struct AccountDetailView: View {
     @Environment(NavigationStore.self) private var navigationStore
     private var manager: AccountManager { AccountManager.shared }
     private var state: AccountManagerState { AccountManagerState.shared }
-    @State private var showPasswordPrompt = false
     /// The account as it was when the password prompt opened; the update works
     /// from it.
     @State private var passwordPromptAccount: Account?
-    @State private var newPassword = ""
     @State private var isReauthenticating = false
     @State private var reauthError: String?
     @State private var sameAccount = SameAccountQuestion()
@@ -405,16 +403,7 @@ struct AccountDetailView: View {
         } message: {
             Text(resetError ?? "")
         }
-        .alert("Update Password", isPresented: $showPasswordPrompt) {
-            SecureField("New Password", text: $newPassword)
-            Button("Cancel", role: .cancel) {
-                newPassword = ""
-                passwordPromptAccount = nil
-            }
-            Button("Update") { updatePassword() }
-        } message: {
-            Text(PasswordPrompt.message(for: passwordPromptAccount ?? account))
-        }
+        .passwordPrompt(for: $passwordPromptAccount) { updatePassword($0, for: $1) }
         .alert("Re-authentication Failed", isPresented: Binding(
             get: { reauthError != nil },
             set: { if !$0 { reauthError = nil } }
@@ -521,7 +510,6 @@ struct AccountDetailView: View {
             case .password:
                 Button {
                     passwordPromptAccount = account
-                    showPasswordPrompt = true
                 } label: {
                     Label("Update Password", systemImage: "key")
                 }
@@ -535,12 +523,7 @@ struct AccountDetailView: View {
         }
     }
 
-    private func updatePassword() {
-        let password = newPassword
-        newPassword = ""
-        guard let promptAccount = passwordPromptAccount else { return }
-        passwordPromptAccount = nil
-        guard !password.isEmpty else { return }
+    private func updatePassword(_ password: String, for promptAccount: Account) {
         isReauthenticating = true
         Task {
             if let line = await AccountReauthAlert.line(
@@ -762,8 +745,44 @@ enum AccountReauthAlert {
 /// The password prompt's copy.
 enum PasswordPrompt {
     /// Names the password the account signs in with (an app-specific password
-    /// for iCloud) and who it is for.
-    static func message(for account: Account) -> String {
-        "Enter the new \(account.provider.passwordName) for \(account.imapUsername ?? account.emailAddress)."
+    /// for iCloud) and who it is for. `calendar` is the account's calendar where
+    /// that is what signs in: an iCloud calendar can belong to a CalDAV account.
+    static func message(for account: Account, calendar: (any CalendarProvider)? = nil) -> String {
+        "Enter the new \(calendar?.passwordName ?? account.provider.passwordName) for \(account.imapUsername ?? account.emailAddress)."
+    }
+
+    /// The prompt itself, open while `account` is set.
+    fileprivate struct Alert: ViewModifier {
+        @Binding var account: Account?
+        let calendar: (Account) -> (any CalendarProvider)?
+        let update: (String, Account) -> Void
+        @State private var newPassword = ""
+
+        func body(content: Content) -> some View {
+            content.alert("Update Password", isPresented: Binding(
+                get: { account != nil },
+                set: { if !$0 { account = nil } }
+            ), presenting: account) { account in
+                SecureField("New Password", text: $newPassword)
+                Button("Cancel", role: .cancel) { newPassword = "" }
+                Button("Update") {
+                    let password = newPassword
+                    newPassword = ""
+                    if !password.isEmpty { update(password, account) }
+                }
+            } message: { account in
+                Text(PasswordPrompt.message(for: account, calendar: calendar(account)))
+            }
+        }
+    }
+}
+
+extension View {
+    /// Asks for the new password of `account` while it is set, and hands a typed one to `update` with that account.
+    func passwordPrompt(
+        for account: Binding<Account?>, calendar: @escaping (Account) -> (any CalendarProvider)? = { _ in nil },
+        update: @escaping (String, Account) -> Void
+    ) -> some View {
+        modifier(PasswordPrompt.Alert(account: account, calendar: calendar, update: update))
     }
 }

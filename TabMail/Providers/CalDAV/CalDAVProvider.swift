@@ -68,9 +68,12 @@ actor CalDAVProvider: CalendarProvider {
     private let calendarHomeURL: URL
     private let serverBaseURL: URL
 
-    nonisolated var calendarAppName: String {
-        serverBaseURL.host?.contains("icloud.com") == true ? "iCloud Calendar" : CalendarSeriesRefusal.unnamedCalendar
-    }
+    private nonisolated var isICloud: Bool { serverBaseURL.host?.contains("icloud.com") == true }
+
+    nonisolated var calendarAppName: String { isICloud ? "iCloud Calendar" : CalendarSeriesRefusal.unnamedCalendar }
+
+    /// iCloud's, also for an iCloud calendar added on its own, whose account is a plain CalDAV one (#702).
+    nonisolated var passwordName: String? { isICloud ? AccountProvider.icloud.passwordName : nil }
 
     /// Cached ETag per resource URL for update conflict detection.
     private var etagCache: [String: String] = [:]

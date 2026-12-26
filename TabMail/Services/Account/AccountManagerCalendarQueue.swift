@@ -1705,9 +1705,8 @@ extension AccountManager {
     ///
     /// What this predicate is still FOR: labelling the auth arm's log line
     /// `CalDAV` vs `OAuth`. It is deliberately kept rather than deleted — the two
-    /// failures need different remedies (re-enter an app-specific password vs.
-    /// re-run an OAuth grant) and a future credential re-entry flow is the thing
-    /// that would consume it.
+    /// failures need different remedies (re-enter the password vs. re-run an
+    /// OAuth grant).
     static func isCalDAVAuthError(_ error: Error) -> Bool {
         if case CalDAVError.authFailed = error { return true }
         return false
