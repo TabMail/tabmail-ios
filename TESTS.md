@@ -328,7 +328,7 @@ the PATCH body the fake calendar received:
 `AskBeforeSavingTests` pins ADR-IOS-024's 2026-12-23 amendment: `contacts_add`, `kb_add`, `kb_del` and turning web search on save
 only after an accepting tap, with nothing changed before it, on a decline or with no chat; the card shows every field and
 the whole entry as stored; what changed while the card was up stays; a reminder shows its saved text and date as a line
-in the chat; an entry is one line whatever line break its text holds, and ordinary text stays as written;
+in the chat; a reminder and an entry are found by their words in the typed or plain form (`ReminderStoredTextTests` for an email's); an entry is one line whatever line break its text holds, and ordinary text stays as written;
 a hidden value stays hidden in the entry and in the requests that send it; a contact is saved and changed as its card shows; only a contact the user let it save counts as the assistant's;
 a card whose turn was stopped takes no tap, and a change that failed says so on its card; an entry or a reminder is found for
 removal whatever line breaks its text or the words hold, also when this device does not hold its hidden value, and no other one is

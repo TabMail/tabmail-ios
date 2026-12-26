@@ -104,6 +104,22 @@ struct ReminderStoredTextTests {
         }
     }
 
+    @Test("reminder_del finds an email's reminder written with a curly apostrophe or a no-break space, by the same words or plain ones",
+          arguments: [("\u{2019}s bill ", "'s bill "), ("\u{A0}", " ")], [true, false])
+    func deleteMatchesTheTypedForm(gap: (typed: String, plain: String), plainWords: Bool) async throws {
+        try await withReminder(gap: gap.typed, second: true) { tag, defaults in
+            let words = "Pay 482913\(plainWords ? gap.plain : gap.typed)for \(tag)"
+            let output = try await DisabledRemindersStore.withTestDefaults(defaults) {
+                Task { try await PrivacyToolHarness.output(of: ReminderDelTool(), arguments: ["text": .string(words)],
+                                                           sink: CardAnswerSink(accept: nil)) }
+            }.value
+            #expect(output.contains("snoozed"), "\(output)")
+            let map = try JSONDecoder().decode([String: DisabledRemindersStore.DisabledEntry].self,
+                                               from: try #require(defaults.data(forKey: "disabled_reminders_v2")))
+            #expect(map.count == 1, "only the named one")
+        }
+    }
+
     @Test("reminder_del turns off only the one email's reminder its words name", arguments: [
         ("482913 for ", "snoozed"), ("for ", "be more specific"), ("Pay Sam for ", "No reminder found"),
     ])

@@ -374,6 +374,41 @@ struct AskBeforeSavingTests {
         }
     }
 
+    /// What a person or a model may write in place of plain punctuation, and the plain form.
+    nonisolated static let typedForms: [(typed: String, plain: String)] = [
+        ("Kim\u{2019}s question", "Kim's question"), ("the \u{201C}blue\u{201D} form", "the \"blue\" form"),
+        ("form\u{A0}7", "form 7"), ("wait\u{2026} then call", "wait... then call"),
+    ]
+
+    @Test("reminder_del finds a reminder typed with a curly apostrophe or a no-break space, by the same words or plain ones",
+          arguments: typedForms, [true, false])
+    func reminderFoundInItsTypedForm(form: (typed: String, plain: String), plainWords: Bool) async throws {
+        try await withTag { tag in
+            let other = "- [Reminder] \(tag) pay rent."
+            await seed("- [Reminder] \(tag) \(form.typed).\n\(other)")
+            #expect(lines(tag).count == 2, "control: both are there, one as typed")
+            let sink = CardAnswerSink(accept: nil)
+            _ = try await ReminderDelTool().execute(
+                arguments: ["text": .string("\(tag) \(plainWords ? form.plain : form.typed)")], invocation: sink.invocation)
+            #expect(lines(tag) == [other])
+            #expect(sink.notices == ["Reminder removed: \(tag) \(form.typed)."], "the chat shows it as it was typed")
+        }
+    }
+
+    @Test("kb_del finds an entry typed with a curly apostrophe or a no-break space, by the same words or plain ones",
+          arguments: typedForms, [true, false])
+    func entryFoundInItsTypedForm(form: (typed: String, plain: String), plainWords: Bool) async throws {
+        try await withTag { tag in
+            let other = "- [Pinned] \(tag) likes tea."
+            await seed("- [Pinned] \(tag) \(form.typed).\n\(other)")
+            #expect(lines(tag).count == 2, "control: both are there, one as typed")
+            _ = try await KBDelTool().execute(
+                arguments: ["statement": .string("[Pinned] \(tag) \(plainWords ? form.plain : form.typed)")],
+                invocation: CardAnswerSink(accept: true).invocation)
+            #expect(lines(tag) == [other])
+        }
+    }
+
     @Test("kb_del removes only an entry that is the whole statement")
     func removeMatchesOneEntry() async throws {
         try await withTag { tag in

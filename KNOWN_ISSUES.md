@@ -492,4 +492,5 @@ audit/provenance files remain documentation-only. The future app-owned ATS image
 - Retired mapping: `IOS-AI-004` [#2](https://github.com/TabMail/tabmail-ios/issues/2) — accepted on 2026-08-17 as the bounded recent-Inbox product policy; PR #39's durable exception is deliberately retired
 - Retired mapping: `IOS-QUEUE-010` [#17](https://github.com/TabMail/tabmail-ios/issues/17) — reclassified `not-defect` on 2026-08-14 after the actor-isolation re-audit; close on GitHub when this correction is accepted
 - Retired mapping: `IOS-TEST-001` [#19](https://github.com/TabMail/tabmail-ios/issues/19) — repaired in tests on 2026-08-14; close on GitHub when the PR is accepted
+- Accepted limitation, no record: [#2171](https://github.com/TabMail/tabmail-ios/issues/2171) — closed as *not planned* on 2026-12-25. A knowledge base entry that an older version passed on without its hidden value (Thunderbird 1.12.2, for one) stays without it when the entry is saved again, or gets a second line when it is saved with the placeholder. It repairs itself once a device that has the value connects; the current versions send the value on.
 <!-- KNOWN-ISSUES-AMENDMENT-END -->
