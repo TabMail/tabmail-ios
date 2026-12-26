@@ -248,7 +248,7 @@ struct TabMailSettingsView: View {
                 } header: {
                     Text("AI Provider")
                 } footer: {
-                    Text("Choosing a provider other than TabMail sends requests directly to that provider on your own API key and can incur significant API costs. We strongly recommend TabMail's built-in models unless you have a special pricing agreement with the provider.")
+                    Text("Choosing a provider other than TabMail runs your requests on your own API key with that provider and can incur significant API costs. We strongly recommend TabMail's built-in models unless you have a special pricing agreement with the provider.")
                 }
                 .id(Self.aiProviderAnchorID)
             }
