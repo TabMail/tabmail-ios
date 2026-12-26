@@ -1469,8 +1469,10 @@ extension AccountManager {
                 .filter(Column("type") == OperationType.move.rawValue)
                 .filter(Column("status") != PendingStatus.cancelled.rawValue)
                 .fetchAll(db)
+            // Only the two folders of this move: a move out of a third is another email's, or this
+            // email's own earlier one (`undoMove`).
             let related = activeMoves.filter {
-                !Set($0.messageIds).isDisjoint(with: idSet)
+                [folderPath, destinationPath].contains($0.folderPath) && !Set($0.messageIds).isDisjoint(with: idSet)
             }
             let exactOpposites = related.filter { op in
                 op.messageIds.count == ids.count
@@ -2446,8 +2448,18 @@ extension AccountManager {
                     .filter(Column("status") != PendingStatus.cancelled.rawValue)
                     .fetchAll(db)
 
+                // A move out of a third folder is never this one: on IMAP it is another email's
+                // with the same number (#1281), elsewhere this email's own earlier move or an
+                // earlier Undo's way back, which the queue runs first. On IMAP a move out of the
+                // source folder is this email's only while the row's id still names that folder:
+                // once a move has gone through, the number is another folder's.
+                let idsAtSource = isIMAP ? Set(members.filter {
+                    $0.originalHeaderId == MessageIdentity.headerId(
+                        accountId: accountId, folderPath: sourcePath, messageId: $0.providerMessageId)
+                }.map(\.providerMessageId)) : providerIdSet
                 let related = activeMoves.filter {
-                    !Set($0.messageIds).isDisjoint(with: providerIdSet)
+                    ($0.folderPath == forwardDestinationPath && !Set($0.messageIds).isDisjoint(with: providerIdSet))
+                        || ($0.folderPath == sourcePath && !Set($0.messageIds).isDisjoint(with: idsAtSource))
                 }
                 let relatedSummary = related.map { operation in
                     let operationId = String(operation.id.prefix(8))

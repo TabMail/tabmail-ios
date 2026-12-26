@@ -1692,6 +1692,19 @@ happens to the view that asked for it, and a report it did not take says nothing
     the old sheet again from the closed popover, which UIKit refuses; the reopened notice stays
     open with nothing on it (and after an old refusal), and its own report's Cancel closes it.
 
+## Undo knows a waiting move by its folder too
+
+On IMAP an email's number counts only within its folder (ios#1281). `UndoProviderIdentitySafetyTests` queues two moves
+with the same number from two folders and undoes them in both orders, moves an email back by hand beside the other's
+waiting move, and undoes an email moved twice. On Gmail and Outlook it undoes two waiting moves of one email one after
+the other, and two finished ones. A later move out of the folder the email went to still refuses the Undo.
+`UndoDestructiveActionTests.finishedMoveIsNotTheSourceFoldersNumber` undoes a finished move while the source folder's
+email with the new number is moved itself. The rows and waiting moves are written by the tests.
+
+`UndoSameNumberInTwoFoldersTests` brings the first case about as a person does: a sync against a mock mail server gives
+two emails the same number in two folders, the lists' own actions move both while the server is slow or the phone is
+offline, and Undo takes the second one back.
+
 ## A stale move never redirects a deferred Undo after a folder reset
 
 `FolderResetGenerationTests.staleMoveNeverRedirectsADeferredUndoOfTheReplacement` runs the real

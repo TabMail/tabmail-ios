@@ -6,9 +6,9 @@
 
 ## Status
 
-📋 **ACCEPTED LIMITATION (2026-12-22, #1330, #1310, #1284, #1591, #1592; 2026-12-25, #2209, #1044).** Seven
-rare glitches that only show something wrong, not fixed (the standing rule for harmless display
-glitches). None of them writes, moves, sends, deletes or marks an email.
+📋 **ACCEPTED LIMITATION (2026-12-22, #1330, #1310, #1284, #1591, #1592; 2026-12-25, #2209, #1044, #818, #1282,
+#1298).** Ten rare glitches that only show something wrong, not fixed (the standing rule for
+harmless display glitches). None of them writes, moves, sends, deletes or marks an email.
 
 ## Subsystem and search terms
 
@@ -16,9 +16,9 @@ Inbox sync line "Checking"; `AccountManager.foregroundSyncOne`; `setSyncPhase(.c
 `clearSyncPhases`; chat arrival rise; `onScrollGeometryChange` re-pin; removed account's progress;
 `SyncEngine.updateBackfillProgressForAccount`; `clearBackfillProgress`; incomplete-results warning;
 `DynamicIslandChatButton`; "Sent" bubble beside the email; `ChatSendBubbles`; `MailPointerMove.sent`;
-`InboxErrorBanner`; refusal for now inside a reconnect; gray chat link; `ChatIdTranslator.remapRealId`; `isRetiredPill`; #1330; #1310; #1284; #1591; #1592; #2209; #1044
+`InboxErrorBanner`; refusal for now inside a reconnect; gray chat link; `ChatIdTranslator.remapRealId`; `isRetiredPill`; Undo offered for a refused move; `UndoService.push`; `AccountManager.move`; "Some messages were not moved back."; `markReadBeforeRoleMove`; #1330; #1310; #1284; #1591; #1592; #2209; #1044; #818; #1282; #1298
 
-## The seven cases
+## The ten cases
 
 - **"Checking" in the sync line (#1330).** A sync start writes "Checking" before it is known whether
   it will run, and a poll clears the phase of every account at its end. So the line can say
@@ -44,8 +44,20 @@ Inbox sync line "Checking"; `AccountManager.foregroundSyncOne`; `setSyncPhase(.c
   unique, so the first then turns gray, opens nothing and stays gray. The other link still opens the
   email. Storing "same as that link" would give the table a second meaning that every later change
   must honour.
+- **Undo is offered for a delete that was refused (#818).** On IMAP, an email just archived has no
+  number in the Archive until the server has answered. A delete there in that time is refused and
+  the email stays, but the Undo toast shows. Tapping it says "Nothing was moved back.", which is
+  right. Brought about in a test: a full sync from a mock mail server, then the lists' own actions,
+  with the server's answer held back.
+- **A notice after a conversation's Undo (#1282).** The same, for a conversation of which one email
+  is refused: Undo brings the deleted one back (one command per folder and UIDVALIDITY since #1851)
+  and still says "Some messages were not moved back.", although both are where they were before.
+  Brought about the same way.
+- **Several accounts' emails stay unread (#1298).** Deleting or archiving emails of several accounts
+  marks them read in one write, so one account's refusal would leave the others unread; they are
+  moved all the same. Seen only in a test that forces the refusal.
 
 ## Why accepted, not fixed
 
-Each needs two things to happen within moments of each other. Each corrects itself or is gone after
-reopening the chat or the app, except the gray link, whose email the other link still opens. A report of one of them showing often would reopen it.
+Each needs two things to happen within moments of each other, or, in #1298, a refusal nobody has seen. Each corrects itself or is gone after
+reopening the chat or the app, except the gray link, whose email the other link still opens, and the unread mark. A report of one of them showing often would reopen it.

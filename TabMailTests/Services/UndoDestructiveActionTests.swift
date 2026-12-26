@@ -272,7 +272,8 @@ struct UndoDestructiveActionTests {
     @Test("A requeued move that was already attempted is never annihilated")
     @MainActor
     func aRequeuedMoveThatWasAlreadyAttemptedIsNeverAnnihilated() async throws {
-        let fixture = try install(provider: .imap)
+        // Gmail: the id stays the same whether or not the attempt reached the server.
+        let fixture = try install(provider: .gmail)
         defer { uninstall(fixture) }
         let member = try seedDrainedMove(fixture, destinationUid: "205")
         try await fixture.pool.write { db in
@@ -316,7 +317,7 @@ struct UndoDestructiveActionTests {
     @Test("Undo leaves tag operations queued beside the move untouched")
     @MainActor
     func undoLeavesTagOperationsQueuedBesideTheMoveUntouched() async throws {
-        let fixture = try install(provider: .imap)
+        let fixture = try install(provider: .gmail)
         defer { uninstall(fixture) }
         let member = try seedDrainedMove(fixture, destinationUid: "205")
         try await fixture.pool.write { db in
@@ -339,6 +340,40 @@ struct UndoDestructiveActionTests {
         #expect(ops[0].type == .setTag)
         #expect(ops[0].status == PendingStatus.queued.rawValue)
         #expect(ops[0].tagValue == ActionTag.reply.rawValue)
+    }
+
+    /// A finished IMAP move names the email by its number in Archive. The email with that number in INBOX is another one.
+    @Test("Undo of a finished IMAP move leaves the move of the source folder's email with that number alone", arguments: [
+        ("Archive", PendingStatus.queued), ("Archive", .inFlight), ("Trash", .queued),
+    ])
+    @MainActor
+    func finishedMoveIsNotTheSourceFoldersNumber(goesTo: String, status: PendingStatus) async throws {
+        let fixture = try install(provider: .imap)
+        defer { uninstall(fixture) }
+        let member = try seedDrainedMove(fixture, destinationUid: "900", rfc822: "undone@example.com")
+        let otherMove = try await fixture.pool.write { db in
+            var move = PendingOperation(
+                type: .move, messageIds: ["900"], accountId: fixture.accountId, folderPath: "INBOX",
+                destinationPath: goesTo, observedUidValidity: Self.sourceEpoch)
+            move.status = status.rawValue
+            try move.insert(db)
+            return move.id
+        }
+
+        await undo(fixture, [member])
+
+        let ops = try await operations(fixture)
+        let other = ops.first { $0.id == otherMove }
+        #expect(other?.status == status.rawValue, "the other email's move was taken back")
+        #expect(other?.destinationPath == goesTo)
+        let back = ops.filter { $0.id != otherMove }
+        #expect(back.map(\.messageIds) == [["900"]], "one move back is queued")
+        #expect(back.first?.folderPath == "Archive")
+        #expect(back.first?.destinationPath == "INBOX")
+        #expect(back.first?.observedUidValidity == Self.destinationEpoch)
+        let restored = try await row(fixture, id: member.id)
+        #expect(restored?.folderPath == "INBOX")
+        #expect(restored?.observedUidValidity == nil, "the email took the other one's address")
     }
 
     // MARK: - The queued inverse names the destination address
