@@ -277,8 +277,7 @@ struct BodyQueueStuckAccountTests {
     // MARK: - The background job
 
     /// The job also waits for these lists, which the whole test process shares. The unit-test app never loads the
-    /// embedding model, so an entry an earlier test left in one of the embedding lists is never worked on, and the
-    /// wait would not end (#2154).
+    /// embedding model, so an entry an earlier test left in one of the embedding lists is never worked on (#2154).
     private static func emptyTheOtherLists() async {
         await ActiveAIQueue.shared.clearForTesting()
         await BackfillEmbeddingQueue.shared.cancelAllInFlight()

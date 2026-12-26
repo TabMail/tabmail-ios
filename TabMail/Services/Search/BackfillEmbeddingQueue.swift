@@ -141,7 +141,9 @@ actor BackfillEmbeddingQueue {
         let t0 = CFAbsoluteTimeGetCurrent()
         var lastHeartbeat = t0
         while true {
-            if storage.isEmpty && storage.activeJobs == 0 { break }
+            // Without the search model nothing queued can run (`dispatchBatch`): asked on every turn, so a model that has
+            // loaded meanwhile still gets its work waited for, and one that is missing never holds the background job.
+            if storage.activeJobs == 0 && (storage.isEmpty || EmbeddingService.shared == nil) { break }
             if Task.isCancelled { break }
             try? await Task.sleep(for: .milliseconds(200))
             let now = CFAbsoluteTimeGetCurrent()
@@ -151,6 +153,12 @@ actor BackfillEmbeddingQueue {
                 lastHeartbeat = now
             }
         }
+    }
+
+    /// The search model has loaded: starts what was queued before (`dispatchBatch` does nothing without the model).
+    /// Only what waits here; no read.
+    func modelLoaded() {
+        if storage.pendingCount > 0 { scheduleDispatch() }
     }
 
     // MARK: - Dispatch
@@ -349,4 +357,11 @@ actor BackfillEmbeddingQueue {
             BackgroundSyncLogger.logDebug("[BackfillEmbeddingQueue] Drain-time repopulate failed: \(error)")
         }
     }
+}
+
+// MARK: - Test hooks
+
+extension BackfillEmbeddingQueue {
+    /// Current queue depth for tests.
+    func _testQueueDepth() -> Int { storage.count }
 }

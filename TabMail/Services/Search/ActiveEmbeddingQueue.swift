@@ -81,6 +81,12 @@ actor ActiveEmbeddingQueue {
         storage.clearAll()
     }
 
+    /// The search model has loaded: starts what was queued before (`dispatchBatch` does nothing without the model).
+    /// Only what waits here; no read.
+    func modelLoaded() {
+        if storage.pendingCount > 0 { scheduleDispatch() }
+    }
+
     // MARK: - Dispatch
 
     private func scheduleDispatch() {

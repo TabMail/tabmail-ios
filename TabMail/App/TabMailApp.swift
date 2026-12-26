@@ -58,6 +58,10 @@ struct TabMailApp: App {
         BootProfiler.mark("EmbeddingService.initialize() START (CoreML ~45MB, .utility, post-first-paint)")
         initialize()
         BootProfiler.mark("EmbeddingService.initialize() DONE")
+        // What was queued before the model was there would otherwise wait for the next new entry.
+        await ActiveEmbeddingQueue.shared.modelLoaded()
+        await BackfillEmbeddingQueue.shared.modelLoaded()
+        await BackfillMemoryEmbeddingQueue.shared.modelLoaded()
     }
 
     #if DEBUG
