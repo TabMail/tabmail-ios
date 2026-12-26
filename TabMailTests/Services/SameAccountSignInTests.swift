@@ -565,13 +565,16 @@ struct SameAccountSignInTests {
 
     /// Presses `title` as the user does (`ChatAISummariesNoticeHostedTests.pressOK`).
     @MainActor
-    private static func press(_ title: String, on alert: UIAlertController) throws {
+    static func press(_ title: String, on alert: UIAlertController, then done: @escaping () -> Void = {}) throws {
         typealias Handler = @convention(block) (UIAlertAction) -> Void
         let action = try #require(alert.actions.first { $0.title == title })
         try #require(action.responds(to: NSSelectorFromString("handler")))
         let block = try #require(action.value(forKey: "handler") as AnyObject?)
         let handler = unsafeBitCast(block, to: Handler.self)
-        alert.dismiss(animated: false) { handler(action) }
+        alert.dismiss(animated: false) {
+            handler(action)
+            done()
+        }
     }
 
     /// `body` with a screen that shows and on which a sign-in was started. Each question gets its own: one asked in the
@@ -658,7 +661,7 @@ struct SameAccountSignInTests {
             .hasPrefix("await sameAccount.ask(account: address, signedInAs: $0)"))
         // Both ways to sign in again on that page: they sync after it, and show a failed sign-in.
         for (function, steps) in [
-            ("private func updatePassword() {", [
+            ("private func updatePassword(_ password: String, for promptAccount: Account) {", [
                 "signIn: { try await manager.updatePassword(password, for: promptAccount) }",
                 "sync: { try await manager.syncAccount(promptAccount) }",
                 "failed: { AccountReauthAlert.passwordUpdateLine(for: $0, host: promptAccount.imapHost ?? \"\") }",
@@ -720,7 +723,7 @@ struct SameAccountSignInTests {
     // MARK: - Grant Access in the calendar settings
 
     @MainActor
-    private static func picker(loads: @escaping @Sendable () -> Void = {}) -> CalendarPickerModel {
+    static func picker(loads: @escaping @Sendable () -> Void = {}) -> CalendarPickerModel {
         CalendarPickerModel(defaults: UserDefaults(suiteName: "grant-access-\(UUID().uuidString)")!) {
             loads()
             return []

@@ -168,9 +168,9 @@ final class CalendarPickerModel {
     /// `accounts.allSatisfy { !$0.isLoading }`.
     var loaded = false
 
-    /// The account "Grant Access" is signing in again.
+    /// The account "Grant Access" or "Update Password" is signing in again.
     private(set) var reauthingAccountId: String?
-    /// Why the last "Grant Access" did not complete, for the alert.
+    /// Why the last "Grant Access" or "Update Password" did not complete, for the alert.
     var reauthError: String?
     let sameAccount = SameAccountQuestion()
 
@@ -321,6 +321,18 @@ final class CalendarPickerModel {
         }
     }
 
+    /// "Update Password": sign in to `account` with the new `password`, then load the calendars again.
+    func updatePassword(_ password: String, for account: Account) async {
+        reauthingAccountId = account.id
+        defer { reauthingAccountId = nil }
+        do {
+            try await AccountManager.shared.updatePassword(password, for: account)
+            await loadData()
+        } catch {
+            reauthError = AccountReauthAlert.passwordUpdateLine(for: error, host: account.imapHost ?? "")
+        }
+    }
+
     /// One account's `listCalendars()` result, in the three shapes the UI renders.
     private struct LoadOutcome: Sendable {
         var calendars: [GCalCalendar] = []
@@ -451,6 +463,7 @@ struct CalendarPickerView: View {
     /// work — so the throwaway instances `@State` builds on parent re-renders
     /// cost nothing (cf. `InboxViewModelHolder`, where they did not).
     @State private var model = CalendarPickerModel()
+    @State private var passwordPromptAccount: Account?
     /// Trigger re-render when a visibility toggle is flipped. The truth lives
     /// in `CalendarVisibilityStore` (UserDefaults); this counter just nudges
     /// SwiftUI to re-evaluate the per-row bindings.
@@ -604,22 +617,10 @@ struct CalendarPickerView: View {
                             VStack(alignment: .leading, spacing: 8) {
                                 Label("Calendar Access Required", systemImage: "exclamationmark.triangle.fill")
                                     .foregroundStyle(Palette.archive)
-                                // 🚨 THE CONTROL MUST MATCH WHAT THE APP CAN ACTUALLY DO.
-                                // This section used to render "Grant Access" for EVERY
-                                // provider, but `grantCalendarAccess` only drives an OAuth
-                                // sign-in, which the `.imap / .icloud / .caldav` accounts
-                                // don't have. For those accounts the button reloaded the same
-                                // failing state and returned, so the user was told what was
-                                // wrong, handed a control, and got nothing: a UI that lies
-                                // about its own capability. Registered as `IOS-CAL-007`.
-                                //
-                                // These credentials are app-specific passwords the user holds;
-                                // there is no token this app can refresh on their behalf. The
-                                // honest surface is the setup flow that already accepts a new
-                                // one — the same `CalendarSetupView` this screen links to from
-                                // its toolbar and its empty state. Building a bespoke
-                                // credential re-entry sheet here is product work and is
-                                // deliberately NOT done.
+                                // The control must match what the app can do (`IOS-CAL-007`): an
+                                // OAuth account signs in again, an account whose calendar signs in
+                                // with its own password is asked for the new one, and a calendar
+                                // added to a mail account with a password of its own is added again.
                                 if Self.canReauthInPlace(entry.account.provider) {
                                     Text("Re-sign in to grant calendar access.")
                                         .font(.caption)
@@ -632,6 +633,21 @@ struct CalendarPickerView: View {
                                                 .controlSize(.small)
                                         } else {
                                             Text("Grant Access")
+                                        }
+                                    }
+                                    .disabled(model.reauthingAccountId != nil)
+                                } else if Self.canUpdatePassword(entry.account) {
+                                    Text(PasswordPrompt.message(for: entry.account, calendar: entry.provider))
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                    Button {
+                                        passwordPromptAccount = entry.account
+                                    } label: {
+                                        if model.reauthingAccountId == entry.account.id {
+                                            ProgressView()
+                                                .controlSize(.small)
+                                        } else {
+                                            Text("Update Password")
                                         }
                                     }
                                     .disabled(model.reauthingAccountId != nil)
@@ -728,6 +744,11 @@ struct CalendarPickerView: View {
             Text(model.reauthError ?? "")
         }
         .asks(model.sameAccount)
+        .passwordPrompt(for: $passwordPromptAccount, calendar: { account in
+            model.accounts.first { $0.id == account.id }?.provider
+        }) { password, account in
+            Task { await model.updatePassword(password, for: account) }
+        }
         .task {
             // NOT `await model.loadData()`. See `startLoad()`: one spurious
             // disappear from the collapsed-split-view transition cancels a
@@ -748,11 +769,11 @@ struct CalendarPickerView: View {
     /// Whether TabMail can itself re-grant calendar access for this provider.
     ///
     /// True only for the OAuth providers, where `grantCalendarAccess` drives a
-    /// real token refresh. The password-based providers authenticate with an
-    /// app-specific password the user holds — there is nothing this app can
+    /// real token refresh. The password-based providers authenticate with a
+    /// password the user holds — there is nothing this app can
     /// refresh on their behalf, so the "Grant Access" affordance MUST NOT be
-    /// offered for them (`IOS-CAL-007`); the caller renders the setup-flow link
-    /// instead. Keep this predicate and `AccountManager.reauthenticateOAuth`'s switch
+    /// offered for them (`IOS-CAL-007`); the caller asks for the new password
+    /// (`canUpdatePassword`) or renders the setup-flow link instead. Keep this predicate and `AccountManager.reauthenticateOAuth`'s switch
     /// in step: a provider that returns true here and is refused there is exactly
     /// the inert button this exists to prevent.
     static func canReauthInPlace(_ provider: AccountProvider) -> Bool {
@@ -762,5 +783,12 @@ struct CalendarPickerView: View {
         case .imap, .icloud, .caldav:
             return false
         }
+    }
+
+    /// Whether `AccountManager.updatePassword` covers this account's calendar for certain. Not for a calendar added
+    /// to a mail server account: it may have a password of its own, which that update leaves alone.
+    static func canUpdatePassword(_ account: Account) -> Bool {
+        account.provider.signInMethod == .password
+            && (account.calendarOnly || account.provider.mailAndCalendarShareOnePassword)
     }
 }

@@ -10,6 +10,8 @@ import CryptoKit
 protocol CalendarProvider: Sendable {
     /// What the user calls this calendar, for "You can do it in …". Default: "your calendar app".
     nonisolated var calendarAppName: String { get }
+    /// What the server calls the password it wants, when it isn't the account's plain password. Default: nil.
+    nonisolated var passwordName: String? { get }
 
     func listCalendars() async throws -> [GCalCalendar]
     func primaryCalendarId() async throws -> String
@@ -305,6 +307,7 @@ enum CalendarProviderError: Error {
 // compiling while letting newly-aware providers override.
 extension CalendarProvider {
     nonisolated var calendarAppName: String { CalendarSeriesRefusal.unnamedCalendar }
+    nonisolated var passwordName: String? { nil }
     nonisolated func withoutQuestions() -> any CalendarProvider { self }
     nonisolated func keepsOwnZone(repeats: Bool, scope: String) -> Bool { false }
     func resetNote(_ note: String, calendarId: String, seriesId: String, series: GCalEvent) async -> String { note }

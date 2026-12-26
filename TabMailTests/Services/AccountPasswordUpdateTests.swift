@@ -4,8 +4,10 @@
 
 import Foundation
 import GRDB
+import SwiftUI
 import Synchronization
 import Testing
+import UIKit
 @testable import TabMail
 
 /// Update Password, for every account that signs in with a password, as the user
@@ -182,6 +184,7 @@ struct AccountPasswordUpdateTests {
     private func withAccount(
         _ kind: AccountProvider,
         calendar link: CalendarLink,
+        on calendarServerURL: String = Self.calendarServerURL,
         _ body: (Fixture) async throws -> Void
     ) async throws {
         let manager = AccountManager.shared
@@ -204,10 +207,10 @@ struct AccountPasswordUpdateTests {
 
         var config: CalDAVConfig?
         if link != .none {
-            var made = CalDAVConfig(accountId: account.id, serverURL: Self.calendarServerURL,
+            var made = CalDAVConfig(accountId: account.id, serverURL: calendarServerURL,
                                     username: Self.calendarUser, displayName: "Fixture Calendar")
-            made.principalURL = Self.calendarServerURL + "/principals/fixture/"
-            made.calendarHomeURL = Self.calendarServerURL + Self.calendarHomePath
+            made.principalURL = calendarServerURL + "/principals/fixture/"
+            made.calendarHomeURL = calendarServerURL + Self.calendarHomePath
             let toInsert = made
             try await pool.write { db in try toInsert.insert(db) }
             config = made
@@ -647,6 +650,285 @@ struct AccountPasswordUpdateTests {
             #expect(Self.storedCalendarPassword(f) == Self.oldPassword, "\(change): the calendar password was saved")
             #expect(await Self.liveMail(f) === f.oldMail)
             #expect(await Self.liveCalendar(f) === f.oldCalendar)
+        }
+    }
+
+    // MARK: - The calendar settings
+
+    /// The calendar settings with a calendar whose saved password the server refuses, as the user meets them.
+    @MainActor
+    private static func withCalendarSettings(_ body: @MainActor (UIWindow, UIViewController) async throws -> Void) async throws {
+        try await withScreen(CalendarPickerView(), body)
+    }
+
+    @MainActor
+    private static func withScreen(
+        _ screen: some View, _ body: @MainActor (UIWindow, UIViewController) async throws -> Void
+    ) async throws {
+        let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(x: 0, y: 0, width: 390, height: 844)
+        let controller = UIHostingController(rootView: NavigationStack { screen })
+        window.rootViewController = controller
+        window.makeKeyAndVisible()
+        defer {
+            controller.presentedViewController?.dismiss(animated: false)
+            window.isHidden = true
+            window.rootViewController = nil
+        }
+        try await HostedAccessibility.withAutomation { try await body(window, controller) }
+    }
+
+    @MainActor
+    private static func waitFor(_ condition: () -> Bool) async throws {
+        for _ in 0..<100 where !condition() { try await Task.sleep(for: .milliseconds(100)) }
+    }
+
+    @MainActor
+    private static func shows(_ text: String, in window: UIWindow) -> Bool {
+        HostedAccessibility.labels(in: window).contains { $0.contains(text) }
+    }
+
+    enum RefusedCalendar: CaseIterable, Sendable {
+        case iCloudAccount, iCloudCalendarOnItsOwn, otherServer
+
+        var kind: AccountProvider { self == .iCloudAccount ? .icloud : .caldav }
+        var server: String { self == .otherServer ? calendarServerURL : ICloudConfig.caldavURL }
+        var password: String { self == .otherServer ? "password" : "app-specific password" }
+    }
+
+    @Test("In the calendar settings, an account whose password the calendar refuses is asked there for the new one, by its right name, and is signed in again",
+          arguments: RefusedCalendar.allCases)
+    func calendarSettingsAskForTheNewPassword(_ calendar: RefusedCalendar) async throws {
+        try await withAccount(calendar.kind, calendar: .samePassword, on: calendar.server) {
+            try await Self.updateThePassword($0, named: calendar.password)
+        }
+    }
+
+    @MainActor
+    private static func updateThePassword(_ f: Fixture, named password: String) async throws {
+        let request = "Enter the new \(password) for \(f.account.imapUsername ?? f.account.emailAddress)."
+        try await withCalendarSettings { window, controller in
+            try await waitFor { shows("Calendar Access Required", in: window) }
+            try #require(shows("Calendar Access Required", in: window), "control: the calendar refuses the saved password")
+            #expect(shows(request, in: window))
+            let pressed = ["Update Password", "Update Calendar Account"].contains {
+                HostedAccessibility.activate(labelled: $0, in: window)
+            }
+            #expect(pressed, "control: the account's button takes a press")
+            try await waitFor { controller.presentedViewController != nil || shows("Choose your calendar provider", in: window) }
+            let addsACalendar = shows("Choose your calendar provider", in: window)
+            let prompt = try #require(
+                controller.presentedViewController as? UIAlertController,
+                "no prompt; the page to add a calendar shows: \(addsACalendar)")
+            #expect(prompt.title == "Update Password")
+            #expect(prompt.message == request)
+            let field = try #require(prompt.textFields?.first)
+            #expect(field.isSecureTextEntry)
+            field.insertText(newPassword)
+            try SameAccountSignInTests.press("Update", on: prompt)
+            try await waitFor { !shows("Calendar Access Required", in: window) && storedCalendarPassword(f) == newPassword }
+            #expect(!shows("Calendar Access Required", in: window), "the account's calendars are back")
+            #expect(storedCalendarPassword(f) == newPassword)
+            if f.account.provider == .icloud { #expect(storedMailPassword(f) == newPassword) }
+        }
+    }
+
+    @MainActor
+    private static func openPrompt(in window: UIWindow, on controller: UIViewController) async throws -> UIAlertController {
+        try await waitFor { controller.presentedViewController == nil && shows("Update Password", in: window) }
+        try #require(HostedAccessibility.activate(labelled: "Update Password", in: window))
+        try await waitFor { controller.presentedViewController is UIAlertController }
+        let prompt = try #require(controller.presentedViewController as? UIAlertController)
+        try #require(prompt.title == "Update Password")
+        return prompt
+    }
+
+    @Test("The password prompt opens empty after a cancel and after a refused password, and an empty one is not sent")
+    func promptForgetsTheTypedPassword() async throws {
+        try await withAccount(.caldav, calendar: .samePassword) { try await Self.typeCancelAndTypeAgain($0) }
+    }
+
+    /// Presses `button` and returns once the screen has seen the prompt end. One asked for in the same moment isn't
+    /// shown (`SameAccountSignInTests.withScreen`); a person's next press always comes later.
+    @MainActor
+    private static func close(_ prompt: UIAlertController, with button: String, on controller: UIViewController) async throws {
+        let (closed, end) = AsyncStream<Void>.makeStream()
+        try SameAccountSignInTests.press(button, on: prompt) { end.finish() }
+        for await _ in closed {}
+        controller.view.setNeedsLayout()
+        controller.view.layoutIfNeeded()
+    }
+
+    @MainActor
+    private static func typeCancelAndTypeAgain(_ f: Fixture) async throws {
+        try await withCalendarSettings { window, controller in
+            try await waitFor { shows("Calendar Access Required", in: window) }
+            for (button, afterwards) in [("Cancel", nil), ("Update", "Re-authentication Failed")] as [(String, String?)] {
+                let prompt = try await openPrompt(in: window, on: controller)
+                let field = try #require(prompt.textFields?.first)
+                #expect(field.text?.isEmpty != false, "before \(button)")
+                field.insertText(otherPassword)
+                #expect(field.text == otherPassword, "control: the field takes the typing")
+                try await close(prompt, with: button, on: controller)
+                try await waitFor { (controller.presentedViewController as? UIAlertController)?.title == afterwards }
+                let next = controller.presentedViewController as? UIAlertController
+                try #require(next?.title == afterwards)
+                if let next {
+                    #expect(next.message == AccountReauthAlert.passwordLine)
+                    try await close(next, with: "OK", on: controller)
+                }
+            }
+            let prompt = try await openPrompt(in: window, on: controller)
+            #expect(try #require(prompt.textFields?.first).text?.isEmpty != false, "after a refused password")
+            let requests = f.calendarServer.requestCount
+            try await close(prompt, with: "Update", on: controller)
+            try await waitFor { controller.presentedViewController == nil }
+            try await Task.sleep(for: .milliseconds(500))
+            #expect(f.calendarServer.requestCount == requests, "an empty password is not sent")
+            #expect(storedCalendarPassword(f) == oldPassword)
+        }
+    }
+
+    @Test("With two refused calendars, the pressed row asks for its own password, only that one changes, and no button works meanwhile")
+    func twoRefusedCalendars() async throws {
+        try await withAccount(.caldav, calendar: .samePassword) { f in
+            var second = Account(emailAddress: "second-\(UUID().uuidString.prefix(8))@example.com",
+                                 displayName: "Second fixture", provider: .caldav)
+            second.calendarOnly = true
+            var config = CalDAVConfig(accountId: second.id, serverURL: ICloudConfig.caldavURL,
+                                      username: Self.calendarUser, displayName: "Second Calendar")
+            config.principalURL = ICloudConfig.caldavURL + "/principals/fixture/"
+            config.calendarHomeURL = ICloudConfig.caldavURL + Self.calendarHomePath
+            let (account, stored) = (second, config)
+            try await f.pool.write { db in
+                try account.insert(db)
+                try stored.insert(db)
+            }
+            let passwordKey = "caldav_password_\(stored.id)"
+            try KeychainHelper.save(Self.oldPassword, for: passwordKey)
+            let manager = AccountManager.shared
+            await manager.registerCalendarProviderForTesting(accountId: account.id, provider: CalDAVProvider(
+                client: manager.makeCalDAVClient(username: stored.username, password: Self.oldPassword),
+                calendarHomeURL: try #require(URL(string: stored.calendarHomeURL ?? "")),
+                serverBaseURL: try #require(URL(string: stored.serverURL))))
+            var failure: (any Error)?
+            do {
+                try await Self.updateTheLastRow(f, and: account, passwordKey: passwordKey)
+            } catch {
+                failure = error
+            }
+            await manager.unregisterCalendarProviderForTesting(accountId: account.id)
+            await manager.syncEngine.remove(accountId: account.id)
+            KeychainHelper.delete(key: passwordKey)
+            if let failure { throw failure }
+        }
+    }
+
+    @MainActor
+    private static func updateButtons(in window: UIWindow) -> [NSObject] {
+        HostedAccessibility.spokenElements(under: window).filter { $0.accessibilityLabel == "Update Password" }
+    }
+
+    @MainActor
+    private static func updateTheLastRow(_ f: Fixture, and iCloud: Account, passwordKey: String) async throws {
+        try await withCalendarSettings { window, controller in
+            try await waitFor { updateButtons(in: window).count == 2 }
+            try #require(updateButtons(in: window).count == 2, "control: both calendars are refused")
+            #expect(updateButtons(in: window).allSatisfy { !$0.accessibilityTraits.contains(.notEnabled) }, "control: both buttons work")
+            // Either account may come last.
+            let labels = HostedAccessibility.labels(in: window)
+            let own = try #require(labels.firstIndex { $0.lowercased() == f.account.emailAddress.lowercased() })
+            let other = try #require(labels.firstIndex { $0.lowercased() == iCloud.emailAddress.lowercased() })
+            let iCloudIsLast = other > own
+            let last = iCloudIsLast ? iCloud : f.account
+
+            try #require(updateButtons(in: window).last).accessibilityActivate()
+            try await waitFor { controller.presentedViewController is UIAlertController }
+            let prompt = try #require(controller.presentedViewController as? UIAlertController)
+            #expect(prompt.message == "Enter the new \(iCloudIsLast ? "app-specific password" : "password") for \(last.emailAddress).")
+            try #require(prompt.textFields?.first).insertText(newPassword)
+
+            let stall = f.calendarServer.stallNextRequest()
+            defer { stall.release() }
+            try SameAccountSignInTests.press("Update", on: prompt)
+            for await _ in stall.entered { break }
+            try await waitFor { controller.presentedViewController == nil && updateButtons(in: window).count == 1 }
+            let during = updateButtons(in: window)
+            #expect(during.count == 1, "the row that updates shows that it runs")
+            #expect(during.allSatisfy { $0.accessibilityTraits.contains(.notEnabled) }, "the other row's button waits")
+            stall.release()
+
+            let passwords = { (own: storedCalendarPassword(f), iCloud: KeychainHelper.loadString(key: passwordKey)) }
+            try await waitFor {
+                (iCloudIsLast ? passwords().iCloud : passwords().own) == newPassword
+                    && updateButtons(in: window).contains { !$0.accessibilityTraits.contains(.notEnabled) }
+            }
+            #expect(passwords().own == (iCloudIsLast ? oldPassword : newPassword))
+            #expect(passwords().iCloud == (iCloudIsLast ? newPassword : oldPassword))
+            let after = updateButtons(in: window)
+            #expect(after.count == 1, "the other calendar is still refused")
+            #expect(after.allSatisfy { !$0.accessibilityTraits.contains(.notEnabled) }, "and its button works again")
+        }
+    }
+
+    @Test("In the calendar settings, an update shows that it runs, and why it failed")
+    func failedUpdateInTheCalendarSettings() async throws {
+        try await withAccount(.caldav, calendar: .samePassword) { try await Self.failTheUpdate($0) }
+    }
+
+    @MainActor
+    private static func failTheUpdate(_ f: Fixture) async throws {
+        let loads = Mutex(0)
+        let model = SameAccountSignInTests.picker { loads.withLock { $0 += 1 } }
+        let stall = f.calendarServer.stallNextRequest()
+        let update = Task { await model.updatePassword(otherPassword, for: f.account) }
+        for await _ in stall.entered { break }
+        #expect(model.reauthingAccountId == f.account.id)
+        stall.release()
+        await update.value
+        #expect(model.reauthingAccountId == nil)
+        #expect(model.reauthError == AccountReauthAlert.passwordLine)
+        #expect(storedCalendarPassword(f) == oldPassword)
+        #expect(loads.withLock { $0 } == 0)
+    }
+
+    @Test("The account's own page asks for the new password and tries it for that account")
+    func accountPageAsksForTheNewPassword() async throws {
+        try await withAccount(.imap, calendar: .none) { try await Self.updateOnTheAccountPage($0) }
+    }
+
+    @MainActor
+    private static func updateOnTheAccountPage(_ f: Fixture) async throws {
+        let store = NavigationStore()
+        store.accounts = [f.account]
+        // Refused, so that no sync follows.
+        f.server.failNextCommand(containing: "LOGIN", message: "[AUTHENTICATIONFAILED] Invalid credentials")
+        try await withScreen(AccountDetailView(account: f.account).environment(store)) { window, controller in
+            let prompt = try await openPrompt(in: window, on: controller)
+            #expect(prompt.message == PasswordPrompt.message(for: f.account))
+            try #require(prompt.textFields?.first).insertText(newPassword)
+            try SameAccountSignInTests.press("Update", on: prompt)
+            try await waitFor { (controller.presentedViewController as? UIAlertController)?.title == "Re-authentication Failed" }
+            #expect((controller.presentedViewController as? UIAlertController)?.message == AccountReauthAlert.passwordLine)
+            #expect(mailLoginCount(f) == 1)
+            #expect(storedMailPassword(f) == oldPassword)
+        }
+    }
+
+    @Test("In the calendar settings, a calendar with its own password on a mail account still goes to the page to add it")
+    func calendarWithItsOwnPassword() async throws {
+        try await withAccount(.imap, calendar: .otherPassword) { _ in try await Self.addTheCalendarAgain() }
+    }
+
+    @MainActor
+    private static func addTheCalendarAgain() async throws {
+        try await withCalendarSettings { window, controller in
+            try await waitFor { shows("Calendar Access Required", in: window) }
+            #expect(HostedAccessibility.activate(labelled: "Update Calendar Account", in: window))
+            try await waitFor { shows("Choose your calendar provider", in: window) }
+            #expect(shows("Choose your calendar provider", in: window))
+            #expect(controller.presentedViewController == nil)
         }
     }
 }
