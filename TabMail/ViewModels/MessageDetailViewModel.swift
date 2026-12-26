@@ -1095,6 +1095,8 @@ final class MessageDetailViewModel {
             pendingMovesOnRelease.append(moves)
             return
         }
+        // Or a copy the user set to Unread is read again under its new id (ios#2042).
+        notedOpenedCopyIds = moves.following(headers: notedOpenedCopyIds)
         let opened = moves.row(movedFrom: messageId)
             ?? message.flatMap { moves.row(movedFrom: $0.id) }
         let namesMember = threadMessages.contains { moves.row(movedFrom: $0.id) != nil }
