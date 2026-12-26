@@ -485,6 +485,7 @@ struct UserLabelMenuView: View {
                     .foregroundStyle(.primary)
                 Spacer()
             }
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
     }
@@ -509,12 +510,13 @@ struct UserLabelMenuView: View {
                         .foregroundStyle(.secondary)
                     Text("Create \"\(searchText)\"")
                         .foregroundStyle(.primary)
+                    Spacer()
                     if isCreating {
-                        Spacer()
                         ProgressView()
                             .controlSize(.small)
                     }
                 }
+                .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .disabled(isCreating)

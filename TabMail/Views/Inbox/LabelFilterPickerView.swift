@@ -30,6 +30,7 @@ struct LabelFilterPickerView: View {
                                 .foregroundStyle(.primary)
                             Spacer()
                         }
+                        .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                 }

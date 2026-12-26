@@ -86,6 +86,7 @@ struct TemplatesListView: View {
                         ))
                             .labelsHidden()
                     }
+                    .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
             }
