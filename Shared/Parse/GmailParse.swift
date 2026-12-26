@@ -352,6 +352,24 @@ enum GmailParse {
         (mimeType ?? "").lowercased().hasPrefix("message/")
     }
 
+    /// Whether a text part is a file the email carries, and so not its text. Gmail gives a file's name and an attachment id,
+    /// and only with both is it in the list of attachments. One sent as an attachment is never the text. One that only has
+    /// a name isn't when the email has a text without one: some senders name the only text they send.
+    static func isTextFile(filename: String?, attachmentId: String?, disposition: String?, hasUnnamedText: Bool) -> Bool {
+        guard !(filename ?? "").isEmpty, !(attachmentId ?? "").isEmpty else { return false }
+        return hasUnnamedText || (disposition ?? "").trimmingCharacters(in: .whitespaces).lowercased().hasPrefix("attachment")
+    }
+
+    /// Whether the email has text in a part without a file name, outside the emails it carries.
+    private static func hasUnnamedText(_ part: [String: Any]) -> Bool {
+        if ["text/html", "text/plain"].contains(part["mimeType"] as? String), (part["filename"] as? String ?? "").isEmpty,
+           let body = part["body"] as? [String: Any] {
+            if let id = body["attachmentId"] as? String, !id.isEmpty { return true }
+            if let data = body["data"] as? String, let text = decodeBase64URL(data), !text.allSatisfy(\.isWhitespace) { return true }
+        }
+        return (part["parts"] as? [[String: Any]] ?? []).contains { !isMessagePart($0["mimeType"] as? String) && hasUnnamedText($0) }
+    }
+
     private static func findPartBody(_ part: [String: Any], wantedMime: String) -> String? {
         if let mime = part["mimeType"] as? String, mime == wantedMime,
            let body = part["body"] as? [String: Any],
@@ -367,7 +385,8 @@ enum GmailParse {
     }
 
     /// Gmail attachment id for the FIRST part matching `wantedMime` whose body is
-    /// stored as an attachment (`body.attachmentId`, used by Gmail for large parts)
+    /// stored as an attachment (`body.attachmentId`, used by Gmail for large parts, and
+    /// for files, which are left out: `isTextFile`)
     /// rather than inline `body.data`. Returns nil when the part is inline (data
     /// present), absent, or has no attachment id.
     ///
@@ -378,19 +397,23 @@ enum GmailParse {
     /// isn't dropped and staged as plaintext on the push route.
     static func bodyAttachmentId(from json: [String: Any], wantedMime: String) -> String? {
         guard let payload = json["payload"] as? [String: Any] else { return nil }
-        return findPartAttachmentId(payload, wantedMime: wantedMime)
+        return findPartAttachmentId(payload, wantedMime: wantedMime, hasUnnamedText: hasUnnamedText(payload))
     }
 
-    private static func findPartAttachmentId(_ part: [String: Any], wantedMime: String) -> String? {
+    private static func findPartAttachmentId(_ part: [String: Any], wantedMime: String, hasUnnamedText: Bool) -> String? {
+        let disposition = (part["headers"] as? [[String: Any]])?
+            .first { ($0["name"] as? String)?.lowercased() == "content-disposition" }?["value"] as? String
         if let mime = part["mimeType"] as? String, mime == wantedMime,
            let body = part["body"] as? [String: Any],
            (body["data"] as? String) == nil,
-           let attId = body["attachmentId"] as? String, !attId.isEmpty {
+           let attId = body["attachmentId"] as? String, !attId.isEmpty,
+           !isTextFile(filename: part["filename"] as? String, attachmentId: attId, disposition: disposition,
+                       hasUnnamedText: hasUnnamedText) {
             return attId
         }
         if let parts = part["parts"] as? [[String: Any]] {
             for p in parts where !isMessagePart(p["mimeType"] as? String) {
-                if let found = findPartAttachmentId(p, wantedMime: wantedMime) { return found }
+                if let found = findPartAttachmentId(p, wantedMime: wantedMime, hasUnnamedText: hasUnnamedText) { return found }
             }
         }
         return nil

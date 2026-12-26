@@ -22,6 +22,7 @@ struct GmailOwnTextTests {
         let shown: String
         let html: String
         let text: String
+        let files: [String]
         let requests: [String]
     }
 
@@ -53,10 +54,15 @@ struct GmailOwnTextTests {
     private func read(
         _ parts: [Part], as mime: String = "multipart/mixed", with reader: Reader, large: [String: String] = [:]
     ) async throws -> Read {
+        try await read(Self.container(mime, parts), with: reader, large: large)
+    }
+
+    private func read(_ email: Part, with reader: Reader, large: [String: String] = [:]) async throws -> Read {
         let http = FakeHTTP.Scenario()
         defer { http.close() }
-        var payload = Self.container(mime, parts)
+        var payload = email
         payload["headers"] = [["name": "Subject", "value": "Outer"], ["name": "From", "value": "outer@example.com"]]
+            + (email["headers"] as? [[String: String]] ?? [])
         let message: Part = ["id": "g1", "threadId": "g1", "internalDate": "1700000000000", "labelIds": ["INBOX"],
                              "snippet": "", "payload": payload]
         http.register(path: "/messages/g1", response: .json(raw: try Self.json(message)))
@@ -64,21 +70,21 @@ struct GmailOwnTextTests {
             http.register(path: "/messages/g1/attachments/\(id)",
                           response: .json(raw: try Self.json(["data": Self.base64URL(value), "size": value.utf8.count])))
         }
-        let html: String?, text: String?
+        let html: String?, text: String?, files: [String]
         switch reader {
         case .app:
             let provider = GmailProvider(userEmail: "test@example.com", accessToken: { _ in "token" }, session: http.session)
             let message = try await provider.fetchMessage(id: "g1", folder: "INBOX")
             let rendered = await BodyFetchProcessor.renderBody(headerId: "own-text-\(UUID().uuidString)", fullMessage: message)
-            (html, text) = (rendered.body.htmlContent, rendered.plainText)
+            (html, text, files) = (rendered.body.htmlContent, rendered.plainText, rendered.body.attachments.map(\.filename))
         case .notification:
             let authed = AuthedHTTP(auth: AccountAuthSource(accountId: "acc1") { _ in "token" }, retry: .gmail,
                                     logLabel: "OwnText", session: http.session)
             let (_, rendered) = try await GmailAPI.messageFull(http: authed, id: "g1")
-            (html, text) = (rendered.htmlContent, rendered.textContent)
+            (html, text, files) = (rendered.htmlContent, rendered.textContent, rendered.attachments.map(\.filename))
         }
         return Read(shown: EmailFilter.stripEmbeddedEmlSections(html ?? ""), html: html ?? "", text: text ?? "",
-                    requests: http.recordedCalls().map(\.url))
+                    files: files, requests: http.recordedCalls().map(\.url))
     }
 
     /// The attached email as HTML or as plain text, in front of the email's own text or after it.
@@ -257,5 +263,123 @@ struct GmailOwnTextTests {
         // Nothing from the notification: the app then reads the email itself.
         #expect(read.html.isEmpty == (reader == .notification))
         #expect(reader == .notification || read.html.hasPrefix("<div class=\"tm-eml-section\""))
+    }
+
+    // MARK: Attached files
+
+    /// A text part with a file name, as Gmail answers it: an attachment id and no content.
+    static func file(_ mime: String, _ name: String = "report.html", as disposition: String = "attachment") -> Part {
+        ["mimeType": mime, "filename": name, "body": ["size": 32, "attachmentId": "file"],
+         "headers": [["name": "Content-Type", "value": "\(mime); name=\"\(name)\""],
+                     ["name": "Content-Disposition", "value": "\(disposition); filename=\"\(name)\""]]]
+    }
+
+    private static let fileWords = ["file": "<p>File words.</p>"]
+
+    @Test("An attached text file isn't the email's text",
+          arguments: Reader.allCases, [("text/plain", "text/html"), ("text/html", "text/plain"), ("text/html", "text/html"), ("text/plain", "text/plain")])
+    func attachedTextFile(reader: Reader, mimes: (own: String, file: String)) async throws {
+        let own = Self.text(mimes.own, "Own words."), file = Self.file(mimes.file), shownInPlace = Self.file(mimes.file, as: "inline")
+        for parts in [[own, file], [file, own], [Self.container("multipart/alternative", [own]), file], [shownInPlace, own]] {
+            let read = try await read(parts, with: reader, large: Self.fileWords)
+            #expect(read.shown.contains("Own words."))
+            #expect(!read.shown.contains("File words."))
+            #expect(read.text.contains("Own words."))
+            #expect(!read.text.contains("File words."))
+            #expect(read.files == ["report.html"])
+            #expect(!read.requests.contains { $0.hasSuffix("/attachments/file") })
+        }
+    }
+
+    @Test("A file that only has a name isn't the text beside a large text, nor a level below it", arguments: Reader.allCases)
+    func namedFileBesideTheText(reader: Reader) async throws {
+        let file = Self.file("text/html", as: "inline"), large = Self.text("text/plain", "", largeAs: "own")
+        for parts in [[large, file], [Self.text("text/plain", "Own words."), Self.container("multipart/mixed", [file])]] {
+            let read = try await read(parts, with: reader, large: Self.fileWords.merging(["own": "Own words."]) { $1 })
+            #expect(read.shown.contains("Own words."))
+            #expect(!read.shown.contains("File words."))
+            #expect(!read.text.contains("File words."))
+        }
+    }
+
+    /// The parts of one draft, as Gmail answered them: a text, an attached email with a file name, one without,
+    /// and a web page as a file.
+    @Test("Among attached emails and a file, the email's text is its own", arguments: Reader.allCases)
+    func amongAttachedEmailsAndAFile(reader: Reader) async throws {
+        var named = Self.attached(Self.text("text/html", "<p>Named words.</p>"))
+        named["filename"] = "inner.eml"
+        named["body"] = ["size": 264, "attachmentId": "inner"]
+        let read = try await read(
+            [Self.text("text/plain", "Own words."), named, Self.attached(Self.text("text/html", "<p>Unnamed words.</p>")),
+             Self.file("text/html", "report.html")], with: reader, large: Self.fileWords)
+        #expect(read.shown.contains("Own words."))
+        for other in ["Named words.", "Unnamed words.", "File words."] { #expect(!read.shown.contains(other)) }
+        #expect(read.text.contains("Own words."))
+        #expect(!read.text.contains("File words."))
+        #expect(reader == .notification || (read.html.contains("Named words.") && read.html.contains("Unnamed words.")))
+    }
+
+    @Test("A named text is the email's beside an attached email or a delivery status with a text",
+          arguments: Reader.allCases, ["message/rfc822", "message/delivery-status"])
+    func namedTextBesideAMessagePart(reader: Reader, mime: String) async throws {
+        let other = Self.attached(Self.text("text/plain", "Other words."), as: mime)
+        let read = try await read([Self.file("text/html", as: "inline"), other], with: reader, large: Self.fileWords)
+        #expect(read.shown.contains("File words."))
+        #expect(!read.shown.contains("Other words."))
+    }
+
+    /// Some senders name the only text they send, and some put an empty text in front of it.
+    @Test("A named text is the email's when there is no other", arguments: Reader.allCases, [false, true])
+    func onlyANamedText(reader: Reader, besideAnEmptyOne: Bool) async throws {
+        let read = try await read(
+            (besideAnEmptyOne ? [Self.text("text/plain", "\r\n")] : []) + [Self.file("text/html", "newsletter.html", as: "inline")],
+            with: reader, large: Self.fileWords)
+        #expect(read.shown.contains("File words."))
+    }
+
+    /// The screen then says that the email has no content, above its file.
+    @Test("An email that is only an attached file doesn't show the file as its text", arguments: Reader.allCases, ["attachment", "Attachment"])
+    func onlyAnAttachedFile(reader: Reader, disposition: String) async throws {
+        let file = Self.file("text/html", as: disposition), other = Self.attached(Self.text("text/html", "<p>Other words.</p>"))
+        for email in [file, Self.container("multipart/mixed", [file]), Self.container("multipart/mixed", [file, other])] {
+            let read = try await read(email, with: reader, large: Self.fileWords)
+            #expect(!read.html.contains("File words."))
+            #expect(!read.text.contains("File words."))
+            #expect(!read.shown.contains("Other words."))
+            #expect(read.files == ["report.html"])
+        }
+    }
+
+    /// Without an attachment id a file isn't in the app's list of attachments, and without a name in neither list. Its
+    /// words are shown rather than lost.
+    @Test("A text that can't be listed as a file is shown", arguments: Reader.allCases, ["name", "attachment id"])
+    func textThatIsNoFile(reader: Reader, missing: String) async throws {
+        var part = Self.file("text/html")
+        if missing == "name" { part["filename"] = "" } else { part["body"] = Self.text("text/html", "<p>File words.</p>")["body"] }
+        let read = try await read([part], with: reader, large: Self.fileWords)
+        #expect(read.shown.contains("File words."))
+    }
+
+    /// The attached email has a text of its own beside the file, so the outer email's text doesn't decide it.
+    @Test("An attached email's text isn't a file attached to it",
+          arguments: [("text/plain", "text/html"), ("text/html", "text/html"), ("text/plain", "text/plain")], ["attachment", "inline"])
+    func fileInAnAttachedEmail(mimes: (other: String, file: String), disposition: String) async throws {
+        let other = Self.attached(Self.container(
+            "multipart/mixed", [Self.file(mimes.file, as: disposition), Self.text(mimes.other, "Other words.")]))
+        for own in [[Self.text("text/plain", "Own words.")], []] {
+            let read = try await read(own + [other], with: .app, large: Self.fileWords)
+            #expect(own.isEmpty || read.shown.contains("Own words."))
+            #expect(read.html.contains("Other words."))
+            #expect(!read.html.contains("File words."))
+            #expect(!read.text.contains("File words."))
+        }
+    }
+
+    @Test("A named text is an attached email's when that has no other", arguments: ["text/html", "text/plain"])
+    func onlyANamedTextInAnAttachedEmail(mime: String) async throws {
+        let other = Self.attached(Self.container("multipart/mixed", [Self.file(mime, as: "inline")]))
+        let read = try await read([Self.text("text/plain", "Own words."), other], with: .app, large: Self.fileWords)
+        #expect(read.html.contains("File words."))
+        #expect(!read.shown.contains("File words."))
     }
 }
