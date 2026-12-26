@@ -146,6 +146,7 @@ struct EmailForwardTool: AgentTool, Sendable {
                 subject: generatedSubject,
                 body: generatedBody,
                 origin: origin,
+                draftId: Draft.draftKey(replyTo: ComposeDraftKey.parentKey(of: header), isForward: true, newId: nil, fresh: true),
                 added: added,
                 onOutcome: onOutcome,
                 outcomeState: state

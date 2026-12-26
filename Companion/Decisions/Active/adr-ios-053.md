@@ -1,4 +1,8 @@
 <!-- COMPANION-CURRENT-NOTE-BEGIN -->
+> **Amendment 7, 2026-12-26 (ios#2282): every reply and forward card has a draft of its own**, not only the field's
+> (amendment 3): a card that brings its own words never opens on, saves over or deletes the draft the user saved for
+> that email; a saved one is found in Drafts, not behind Reply. Tests: `AssistantCardOwnDraftTests`.
+>
 > **Amendment 4, 2026-12-11 (ios#1890): the chat view's From pick.** In the chat view the bound account
 > (`ComposeOrigin.fromAccountId`) is the account From shows: the pick, else the thread's newest email's
 > account, not the account of the email the screen was opened on. A turn also binds the pick with its thread

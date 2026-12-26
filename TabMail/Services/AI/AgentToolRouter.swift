@@ -360,8 +360,9 @@ final class AgentToolRouter {
         /// field's words (`AgentToolRouter.enqueueComposeAndAwaitOutcome`) and the chat that opens
         /// the card (its held bubble) both read it.
         let isFieldsOwnReply: Bool
-        /// The draft the card saves to; nil, the reply's usual one. The field's reply opens on a draft
-        /// of its own (`Draft.separateReplyKey`), as the ghost's card does.
+        /// The draft the card saves to; nil for a new email. Every reply and forward opens on a draft of
+        /// its own (`Draft.separateReplyKey`, `Draft.draftKey(fresh: true)`), as the ghost's card does: it
+        /// never opens on, saves over or deletes the draft the user saved for that email (#2282).
         let draftId: String?
         /// Who the agent added to the draft and the user's words that led to it (`AddedRecipients`); nil
         /// for a request whose recipients are the user's own (the closed field's).

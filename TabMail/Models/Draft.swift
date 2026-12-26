@@ -14,7 +14,9 @@ import Synchronization
 /// - Forward: `"forward:{accountId}:{stableId}"`, one per email
 /// - Reply or forward of its own: `"reply+{uuid}:{accountId}:{stableId}"` /
 ///   `"forward+{uuid}:{accountId}:{stableId}"`, when the per-email row is still held by an
-///   Outbox row (`ComposeDraftKey.resolve`)
+///   Outbox row (`ComposeDraftKey.resolve`); the assistant's forward always
+/// - Reply of a card that brings its own words: `"reply-new:{uuid}:{accountId}:{stableId}"`
+///   (`separateReplyKey`)
 /// - Adopted reply: `"adopted:{uuid}:{accountId}:{stableId}"` (`ExternalDraftAdoption`)
 /// - New compose: `"new:{uuid}"`
 /// - New email in the chat view: `"chat-new:{uuid}"` (`newEmailKey`)
@@ -214,7 +216,8 @@ struct Draft: Codable, FetchableRecord, PersistableRecord, Sendable {
     /// email and kind, so Reply on an email reopens its saved, unsent draft. `fresh`
     /// builds `reply+{uuid}:{accountId}:{stableId}` (or `forward+`) instead: a key of its
     /// own for a compose whose per-email row is still held by an Outbox row
-    /// (`ComposeDraftKey.resolve`). Both forms carry the same parent tail.
+    /// (`ComposeDraftKey.resolve`), and for the assistant's forward (`EmailForwardTool`).
+    /// Both forms carry the same parent tail.
     static func draftKey(replyTo: String?, isForward: Bool, newId: String?, fresh: Bool = false) -> String {
         if let replyId = replyTo {
             if fresh {
