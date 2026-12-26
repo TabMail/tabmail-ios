@@ -230,7 +230,12 @@ final class AccountFieldPersistenceStore {
                 throw AccountFieldPersistenceError.accountMissing
             }
         }
-        if field == .emailAddress { EmailFilter.invalidateUserEmailCache() }
+        if field == .emailAddress {
+            EmailFilter.invalidateUserEmailCache()
+            if case .text(let address?) = value {
+                await AccountManager.shared.senderAddressEdited(address, accountId: accountId)
+            }
+        }
     }
 
     private func enqueue(

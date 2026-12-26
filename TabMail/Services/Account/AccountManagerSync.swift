@@ -288,6 +288,20 @@ extension AccountManager {
         return await backgroundSyncOne(account)
     }
 
+    /// The same for the account an IDLE event came from.
+    func backgroundSyncForAccount(id: String) async -> SyncResult {
+        guard let account = try? await AppDatabase.dbPool.read({ db in
+            try Account
+                .filter(key: id)
+                .filter(Column("isActive") == true)
+                .fetchOne(db)
+        }) else {
+            BackgroundSyncLogger.logDebug("[SyncScheduler:bg] No active account \(id)")
+            return SyncResult(hadChanges: false, failed: false)
+        }
+        return await backgroundSyncOne(account)
+    }
+
     /// Foreground sync ALL active accounts in parallel.
     /// Badge + UI notification fired per-account inside each provider's delta/full sync.
     func foregroundSyncAll() async -> SyncResult {
@@ -349,23 +363,23 @@ extension AccountManager {
     }
 
     /// The background poll's delta sync: every active account (a full run), or the
-    /// one account a push named (a partial run). A run with a busy account that
+    /// one account an IDLE event came from (a partial run). A run with a busy account that
     /// was skipped is partial too, and does not advance "Updated" (as
     /// `foregroundPollRun`); nor does a run that read no account (`SyncResult.read`):
     /// every one failed, a failed change read included (#918), or had no time left
     /// to read (#675). It never shows a failure: it clears the
     /// subtitle's failed state, which only the foreground and a refresh set.
-    func backgroundPollRun(accountEmail: String?, inboxOnly: Bool) async -> SyncResult {
+    func backgroundPollRun(accountId: String?, inboxOnly: Bool) async -> SyncResult {
         let result: SyncResult
-        if let accountEmail {
-            result = await backgroundSyncForAccount(email: accountEmail)
+        if let accountId {
+            result = await backgroundSyncForAccount(id: accountId)
         } else {
             result = await backgroundSyncAll(inboxOnly: inboxOnly)
         }
         await MainActor.run {
             let state = AccountManagerState.shared
             state.lastSyncFailed = false
-            state.finishSyncRun(coverage: accountEmail == nil && !result.skipped ? .full : .partial,
+            state.finishSyncRun(coverage: accountId == nil && !result.skipped ? .full : .partial,
                                 countedFailure: result.countedFailure, completed: result.read && !result.skipped)
         }
         return result

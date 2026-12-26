@@ -38,7 +38,7 @@ struct NewMailFirstTests {
         /// A push, silent or with the app open: `syncStartup(inboxOnly: true)`
         /// -> `backgroundSyncOne(inboxOnly: true)` -> stage 1 of the Inbox.
         case push
-        /// An IMAP IDLE event: `backgroundPoll(accountEmail:)` ->
+        /// An IMAP IDLE event: `backgroundPoll(accountId:)` ->
         /// `backgroundSyncForAccount` -> stage 1 of every folder.
         case idle
         /// The foreground poll: `foregroundSyncOne` -> stage 2 as a trigger

@@ -471,20 +471,17 @@ extension SyncEngine {
     /// (see `IMAPProvider.launchIdleConnection`), so the UIDs are inbox UIDs.
     /// Unknown UIDs are no-ops; rows protected by pending/recent ops survive
     /// (remote-wins is settled by the existing drain conflict handling).
-    func handleVanishedUIDs(accountEmail: String, uids: [UInt32]) async {
+    func handleVanishedUIDs(accountId: String, uids: [UInt32]) async {
         guard !uids.isEmpty else { return }
         do {
             let inbox: Folder? = try await dbPool.read { db in
-                guard let account = try Account
-                    .filter(Column("emailAddress") == accountEmail)
-                    .fetchOne(db) else { return nil }
-                return try Folder
-                    .filter(Column("accountId") == account.id && Column("role") == FolderRole.inbox.rawValue)
+                try Folder
+                    .filter(Column("accountId") == accountId && Column("role") == FolderRole.inbox.rawValue)
                     .fetchOne(db)
             }
             guard let inbox else {
                 if DebugModeManager.isLoggingEnabled() {
-                    BackgroundSyncLogger.logDebug("[Reconcile] VANISHED for \(accountEmail): no inbox folder resolved — skipping")
+                    BackgroundSyncLogger.logDebug("[Reconcile] VANISHED for \(accountId): no inbox folder resolved — skipping")
                 }
                 return
             }
@@ -493,7 +490,7 @@ extension SyncEngine {
             // DB failure (e.g. suspension) — abandon; the Phase 2 count-mismatch
             // trigger re-fires on the next sync pass (ADR-IOS-046).
             if DebugModeManager.isLoggingEnabled() {
-                BackgroundSyncLogger.logDebug("[Reconcile] VANISHED handling failed for \(accountEmail): \(error)")
+                BackgroundSyncLogger.logDebug("[Reconcile] VANISHED handling failed for \(accountId): \(error)")
             }
         }
     }

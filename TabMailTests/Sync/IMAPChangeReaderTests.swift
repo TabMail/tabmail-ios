@@ -2197,7 +2197,7 @@ struct IMAPChangeReaderTests {
     @Test("Eviction order: an idle change connection makes room before IDLE, never during a pass")
     func idleChangeConnectionIsEvictedBeforeIdle() async throws {
         try await Self.withLimitedWorld(maxSessions: 3) { w in
-            await w.provider.startIdle { _, _ in }
+            await w.provider.startIdle { _ in }
             #expect(await Self.eventuallyAsync { await w.provider.currentIdleServerForTesting() != nil }, "setup: IDLE is open")
             let cursor = try await Self.baseline(w)
             #expect(await w.provider.changeServer != nil, "setup: action, IDLE and the change connection fill the limit")
@@ -2229,7 +2229,7 @@ struct IMAPChangeReaderTests {
     @Test("IDLE eviction: the session's IDLE is ended before its logout, so the login made after it is never refused")
     func idleEvictionEndsIdleBeforeTheLogout() async throws {
         try await Self.withLimitedWorld(maxSessions: 3) { w in
-            await w.provider.startIdle { _, _ in }
+            await w.provider.startIdle { _ in }
             #expect(await Self.eventuallyAsync { await w.provider.currentIdleServerForTesting() != nil }, "setup: IDLE is open")
             let cursor = try await Self.baseline(w)
             // Learn the limit (3); the idle change connection makes room.
@@ -2262,7 +2262,7 @@ struct IMAPChangeReaderTests {
     @Test("IDLE eviction: a DONE the server does not answer within the bound closes the session, so the login made after it is never refused")
     func idleEvictionDoneWaitIsBounded() async throws {
         try await Self.withLimitedWorld(maxSessions: 3) { w in
-            await w.provider.startIdle { _, _ in }
+            await w.provider.startIdle { _ in }
             #expect(await Self.eventuallyAsync { await w.provider.currentIdleServerForTesting() != nil }, "setup: IDLE is open")
             let cursor = try await Self.baseline(w)
             _ = try await w.provider.fetchMessages(folder: Self.inboxPath, limit: 10, offset: 0)

@@ -70,7 +70,7 @@ struct UidValidityResetIdleTests {
         defer { Task { try? await provider.disconnect() } }
 
         let idleCommands = { server.recordedCommands().filter { $0.uppercased().hasPrefix("IDLE") }.count }
-        await provider.startIdle { _, _ in }
+        await provider.startIdle { _ in }
         let idling = await OneSyncAtATimeTests.eventually { idleCommands() == 1 }
         let first = await provider.currentIdleServerForTesting()
         #expect(idling && first != nil, "setup: the first IDLE session never reached the wire")
@@ -121,7 +121,7 @@ struct UidValidityResetIdleTests {
         try await provider.connect()
 
         let commands = { (verb: String) in server.recordedCommands().filter { $0.uppercased().hasPrefix(verb) }.count }
-        await provider.startIdle { _, _ in }
+        await provider.startIdle { _ in }
         let idling = await OneSyncAtATimeTests.eventually { commands("IDLE") == 1 && commands("LOGIN") > 0 }
         let started = await provider.currentIdleServerForTesting() != nil
         #expect(idling && started, "setup: the IDLE session never reached the wire")

@@ -1657,6 +1657,8 @@ actor AccountManager {
         // same actor turn as the swap (no await between).
         let replaced = providers[accountId] as? IMAPProvider
         replaced?.attachSignInOutcomeReporter(nil)
+        // An address edited while the password was checked is only on the replaced one.
+        if let replaced { provider.setSenderAddress(replaced.senderEmail) }
         provider.attachSignInOutcomeReporter(makeSignInOutcomeReporter(accountId: accountId))
         providers[accountId] = provider
         return replaced
@@ -1681,6 +1683,11 @@ actor AccountManager {
 
     func provider(for account: Account) -> (any EmailProvider)? {
         providers[account.id]
+    }
+
+    /// An edited address was stored: what the account's live connection sends from here on carries it.
+    func senderAddressEdited(_ address: String, accountId: String) {
+        providers[accountId]?.setSenderAddress(address)
     }
 
     /// The registered provider for `accountId`, if connected.

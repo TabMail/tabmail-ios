@@ -20,6 +20,8 @@ struct AccountDetailView: View {
     @State private var isResetting = false
     @State private var resetError: String?
     @State private var folders: [Folder] = []
+    @State private var addressText = ""
+    @FocusState private var addressFocused: Bool
     @State private var signatureText = ""
     @FocusState private var signatureFocused: Bool
     @Environment(\.scenePhase) private var scenePhase
@@ -94,20 +96,12 @@ struct AccountDetailView: View {
                     .textContentType(.name)
                 }
                 // Google and Microsoft name the address themselves (`AccountManager.storeOwnAddress`).
-                if account.provider == .gmail || account.provider == .outlook {
+                if !addressIsEditable {
                     LabeledContent("Email", value: account.emailAddress)
                 } else {
                     LabeledContent("Email") {
-                        TextField("Email", text: Binding(
-                            get: { account.emailAddress },
-                            set: { newValue in
-                                // A pasted address can bring spaces or a line break around it.
-                                let address = newValue.trimmingCharacters(in: .whitespacesAndNewlines)
-                                applyAccountField(.emailAddress, value: .text(address)) {
-                                    account.emailAddress = address
-                                }
-                            }
-                        ))
+                        TextField("Email", text: $addressText)
+                        .focused($addressFocused)
                         .multilineTextAlignment(.trailing)
                         .textContentType(.emailAddress)
                         .keyboardType(.emailAddress)
@@ -364,9 +358,13 @@ struct AccountDetailView: View {
         .navigationTitle(account.emailAddress)
         .navigationBarTitleDisplayMode(.inline)
         .onAppear {
+            addressText = account.emailAddress
             signatureText = account.signature ?? ""
             reloadAccount()
             reloadFolders()
+        }
+        .onChange(of: addressFocused) { _, focused in
+            if !focused { commitAddress() }
         }
         .onChange(of: signatureFocused) { _, focused in
             if !focused { commitSignature() }
@@ -374,7 +372,10 @@ struct AccountDetailView: View {
         .onChange(of: scenePhase) { _, phase in
             if phase != .active { commitSignature() }
         }
-        .onDisappear { commitSignature() }
+        .onDisappear {
+            commitAddress()
+            commitSignature()
+        }
         .onReceive(NotificationCenter.default.publisher(for: .unreadCountsDidChange).debounce(for: .seconds(0.3), scheduler: RunLoop.main)) { _ in
             reloadAccount()
             reloadFolders()
@@ -445,6 +446,23 @@ struct AccountDetailView: View {
         )
     }
 
+    private var addressIsEditable: Bool { account.provider != .gmail && account.provider != .outlook }
+
+    /// Stores an edited address when the field or the page is left: every email sent from then on
+    /// carries it (#2281), so one still being typed is not stored, not even when the app goes to the
+    /// background (unlike the signature). An empty one is not stored.
+    private func commitAddress() {
+        guard addressIsEditable else { return }
+        // A pasted address can bring spaces or a line break around it.
+        let address = addressText.trimmingCharacters(in: .whitespacesAndNewlines)
+        // Text still being typed is left as it is.
+        if !addressFocused { addressText = address.isEmpty ? account.emailAddress : address }
+        guard !address.isEmpty, address != account.emailAddress else { return }
+        applyAccountField(.emailAddress, value: .text(address)) {
+            account.emailAddress = address
+        }
+    }
+
     /// Persist the signature if it changed. Called on focus loss, view
     /// dismissal, and app backgrounding — never per keystroke.
     private func commitSignature() {
@@ -467,7 +485,7 @@ struct AccountDetailView: View {
         account.isActive = fresh.isActive
         account.isPrimary = fresh.isPrimary
         // Not editable for these, and corrected at a connect.
-        if account.provider == .gmail || account.provider == .outlook { account.emailAddress = fresh.emailAddress }
+        if !addressIsEditable { account.emailAddress = fresh.emailAddress }
     }
 
     private func reloadFolders() {
@@ -509,6 +527,8 @@ struct AccountDetailView: View {
             switch account.provider.signInMethod {
             case .password:
                 Button {
+                    // The update refuses an account whose address changed after the prompt opened.
+                    commitAddress()
                     passwordPromptAccount = account
                 } label: {
                     Label("Update Password", systemImage: "key")

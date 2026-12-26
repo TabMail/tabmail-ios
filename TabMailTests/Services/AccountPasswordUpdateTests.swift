@@ -363,6 +363,24 @@ struct AccountPasswordUpdateTests {
         }
     }
 
+    @Test("an address edited while the new password is being checked is the sender on the connection the update makes live (#2281)")
+    func addressEditedDuringTheCheck() async throws {
+        try await withAccount(.imap, calendar: .none) { f in
+            f.server.holdNextCommand(containing: "LOGIN")
+            let account = f.account
+            let update = Task { await Self.update(Self.newPassword, for: account) }
+            for _ in 0..<500 where !f.server.isHoldingCommand(containing: "LOGIN") { try await Task.sleep(for: .milliseconds(10)) }
+            #expect(f.server.isHoldingCommand(containing: "LOGIN"), "control: the check waits for the server")
+            try await AccountFieldPersistenceStore.persist(
+                accountId: account.id, field: .emailAddress, value: .text("edited@example.com"), database: AppDatabase.dbPool)
+            f.server.releaseHeldCommand(containing: "LOGIN")
+            #expect(await update.value == nil, "control: the password was accepted")
+            let live = try #require(await Self.liveMail(f))
+            #expect(live !== f.oldMail, "control: the update's own connection is live")
+            #expect(live.senderEmail == "edited@example.com")
+        }
+    }
+
     @Test("a refused password changes nothing, throws, and never marks the account",
           arguments: [AccountProvider.imap, .icloud])
     func refusedPasswordChangesNothing(kind: AccountProvider) async throws {
@@ -913,6 +931,40 @@ struct AccountPasswordUpdateTests {
             #expect((controller.presentedViewController as? UIAlertController)?.message == AccountReauthAlert.passwordLine)
             #expect(mailLoginCount(f) == 1)
             #expect(storedMailPassword(f) == oldPassword)
+        }
+    }
+
+    @Test("A new address still being typed when Update Password is tapped is stored first, so the new password is tried and not refused as another account's (#2281)")
+    func addressTypedBeforeThePrompt() async throws {
+        try await withAccount(.imap, calendar: .none) { try await Self.typeAnAddressThenUpdate($0) }
+    }
+
+    @MainActor
+    private static func typeAnAddressThenUpdate(_ f: Fixture) async throws {
+        let store = NavigationStore()
+        store.accounts = [f.account]
+        // Refused, so that no sync follows.
+        f.server.failNextCommand(containing: "LOGIN", message: "[AUTHENTICATIONFAILED] Invalid credentials")
+        try await withScreen(AccountDetailView(account: f.account).environment(store)) { window, controller in
+            @MainActor func field(in view: UIView) -> UITextField? {
+                if let field = view as? UITextField, field.text == f.account.emailAddress { return field }
+                return view.subviews.lazy.compactMap { field(in: $0) }.first
+            }
+            try await waitFor { field(in: window) != nil }
+            let address = try #require(field(in: window), "control: the address is a field")
+            try await AccountDetailFieldPersistenceTests.type("typed@example.com", into: address)
+            #expect(address.isFirstResponder, "control: still typing")
+            let prompt = try await openPrompt(in: window, on: controller)
+            func stored() async throws -> String? {
+                try await f.pool.read { db in try Account.fetchOne(db, key: f.account.id)?.emailAddress }
+            }
+            for _ in 0..<50 where try await stored() != "typed@example.com" { try await Task.sleep(for: .milliseconds(100)) }
+            #expect(try await stored() == "typed@example.com")
+            try #require(prompt.textFields?.first).insertText(newPassword)
+            try SameAccountSignInTests.press("Update", on: prompt)
+            try await waitFor { (controller.presentedViewController as? UIAlertController)?.title == "Re-authentication Failed" }
+            #expect((controller.presentedViewController as? UIAlertController)?.message == AccountReauthAlert.passwordLine)
+            #expect(mailLoginCount(f) == 1, "the server was asked")
         }
     }
 

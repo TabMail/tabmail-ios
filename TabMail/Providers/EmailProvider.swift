@@ -563,6 +563,10 @@ protocol EmailProvider: Sendable {
     @discardableResult
     func send(draft: DraftMessage) async throws -> SentCopyIdentity?
 
+    /// The user edited the account's address in Settings: from here on it is the sender of what this
+    /// provider builds. Work that already started keeps the address it started with.
+    func setSenderAddress(_ address: String)
+
     /// Append a copy of the sent message to the server's Sent folder.
     /// For IMAP: explicit APPEND. For Gmail/Exchange: no-op (API auto-saves).
     /// - Parameters:
@@ -706,6 +710,9 @@ struct DraftCopyUnsupportedAttachment: Error {}
 
 extension EmailProvider {
     func ownAddresses() async -> [String] { [] }
+
+    /// Default for providers whose server names the sender itself.
+    func setSenderAddress(_ address: String) {}
 
     /// Default for providers that hold no credentials of their own: the
     /// removal fence already refuses their token accessors.

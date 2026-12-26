@@ -888,8 +888,11 @@ struct ForegroundStartEffectTests {
     /// IDLE session on the fake server: a new message (EXISTS) is read at once, not at
     /// the next poll; a VANISHED deletes the messages it names even while another pass
     /// holds the account, and its read then asks for the follow-up (promises 1 and 6).
-    @Test("An IDLE event reads now: EXISTS reads the new message; VANISHED deletes the one it names and, with the account busy, asks for a follow-up")
-    func idleEventsRead() async throws {
+    /// The same after the account's address was edited in Settings, on the same IDLE
+    /// connection: it is still the same mailbox and sign-in (#2281).
+    @Test("An IDLE event reads now, also after the account's address was edited: EXISTS reads the new message; VANISHED deletes the one it names and, with the account busy, asks for a follow-up",
+          arguments: [false, true])
+    func idleEventsRead(addressEdited: Bool) async throws {
         try await withWorld(realIdle: true) { world in
             let wasConnected = NetworkMonitor.checkConnected()
             NetworkMonitor.setConnectedForTesting(true)
@@ -912,6 +915,11 @@ struct ForegroundStartEffectTests {
             defer { Self.close(window) }
             let idling = await eventually(seconds: 10) { server.idlingSessionCount() == 1 }
             try #require(idling, "precondition: the start's IDLE is live on the fake server")
+            if addressEdited {
+                try await AccountFieldPersistenceStore.persist(
+                    accountId: account.id, field: .emailAddress, value: .text("edited-\(UUID().uuidString.prefix(8))@example.com"),
+                    database: AppDatabase.dbPool)
+            }
 
             // A new message. The start's own poll pass was taken, the older-mail
             // worker is stopped and the timer's next tick is 300 s away, so only the
@@ -942,6 +950,9 @@ struct ForegroundStartEffectTests {
             #expect(deleted, "the VANISHED event deleted the message it named while the account was busy")
             let flagged = await eventually(seconds: 10) { world.count(followUp) == followUpsBefore + 1 }
             #expect(flagged, "the VANISHED event's read found the account busy and asked for a follow-up")
+            let idleCommands = server.recordedCommands().filter { $0.hasPrefix("IDLE") }.count
+            #expect(idleCommands == 1, "IDLE stayed on its one connection")
+            #expect(server.idlingSessionCount() == 1)
             open.yield()
             open.finish()
             await holder.value
