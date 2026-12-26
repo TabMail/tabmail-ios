@@ -113,7 +113,8 @@ same transaction that deletes the queue, `retirePreviousReleaseActionQueue` now 
 `.saveDraft` (`PendingOperation.draftSave`, the row `queueDraftSave` admits) for every `Draft` whose
 `serverPushStatus` is `NULL`, `dirty` or `pushing`, with a non-empty `instanceEpoch`, an existing
 account and no owning `outboxMessage`. It reads `Draft` state, never the retired rows, so the boundary
-still decodes nothing it deletes. A pushed draft is not re-sent; every other action is still retired
+still decodes nothing it deletes. A pushed draft is not re-sent, nor, since 2026-12-25 (#889), one whose
+upload landed without an address (`"unconfirmed"`, `IOS-DRAFT-011`); every other action is still retired
 and keeps the accepted cost above. Tests: `AppReleaseBoundaryTests.boundaryReQueuesOnlyUnsentDrafts`,
 `NeverDropExitClosureTests.anAppUpdateReQueuesAnUnsentDraftSave` (IntentionLedger, FakeIMAPServer).
 

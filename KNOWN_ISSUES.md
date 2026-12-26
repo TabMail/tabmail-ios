@@ -101,6 +101,11 @@ The full records are split into [`Companion/Process/Current/KnownIssues/`](Compa
 
 ## Post-freeze amendments
 
+> **2026-12-25 (#889, #1631):** `IOS-DRAFT-011` corrected with what was measured: on a mail server without
+> UIDPLUS a saved draft shows twice, each edit adds a server copy, and Delete leaves the server's copies; an
+> app update no longer adds one. `IOS-THREAD-002` gains case 10: References written with no space between the
+> ids can group a reply with an older email. Census unchanged.
+
 > **Current tracker census (2026-12-22, #1330): unchanged at 6 `open` records.** Adds one
 > `accepted` record, `IOS-UI-009`: ten rare timing glitches that only show something wrong for a
 > while ("Checking" in the sync line, an arrival that jumps, a removed account's progress warning,

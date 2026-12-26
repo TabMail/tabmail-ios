@@ -10,6 +10,8 @@ above (kept as history). In the same transaction as the delete, the boundary adm
 `serverPushStatus` is `NULL`/`dirty`/`pushing`, with a non-empty `instanceEpoch`, an existing account
 and no owning `outboxMessage`. Selection reads `Draft` state only, never the retired rows, so decision
 2 ("retire without decoding") is unchanged; every other action is still retired.
+*Amended 2026-12-25 (#889):* an IMAP upload that landed without APPENDUID stored `NULL` and was therefore
+uploaded again at every update; it stores `"unconfirmed"` now, which the boundary does not select.
 
 **2026-11-14 amendment (owner ruling, GitHub #876): retired actions are read again.** The
 2026-09-06 text relies on the boundary's full sync to restore the server's state; a folder the change

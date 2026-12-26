@@ -99,6 +99,12 @@ failing that, a stored email that names it (the reverse and lateral probes, unch
    leaves out, or past its 100-email cap, `SyncConfig.threadQueryLimit`) leaves nothing out, so the
    replies to it show in the source's conversation view.
 
+10. **References written with no space between the ids** (`<a@example.com><b@example.com>`, which RFC 5322
+    allows): the Gmail and Outlook parsers keep only the first id of such a run
+    (`EmailFilter.extractFirstMessageId`). When the email's In-Reply-To parent is not stored either, it can
+    join an older email of its conversation instead of the nearest: a reply to a forward then shows with the
+    email that was forwarded. Accepted 2026-12-25 (#1631): rare, only the grouping shown, nothing lost.
+
 ## When it happens
 
 Cases 1 and 2 depend on what other people's mail apps write. Case 3 needs the older email stored
@@ -106,6 +112,7 @@ after the newer one, which a first sync does for most of an account. Case 4 is e
 on a forward. Cases 6 and 7 need a notification that arrives before the merge. Case 8 is every
 forward already on the device, and its view gap needs a conversation already split across threads.
 Case 9 needs the forward in Trash or Junk, or a conversation of over 100 emails.
+Case 10 needs a sender whose app writes References without spaces, and a parent that is not stored.
 
 ## Recoverability
 

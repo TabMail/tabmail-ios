@@ -96,7 +96,7 @@ struct DraftSaveOrderingTests {
                    SET serverDraftId = NULL,
                        serverDraftUidValidity = NULL,
                        serverDraftFolderPath = NULL,
-                       serverPushStatus = NULL
+                       serverPushStatus = 'unconfirmed'
                  WHERE id = ?
             """, arguments: [pushed.id])
         }
