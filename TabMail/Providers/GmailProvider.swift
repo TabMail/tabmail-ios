@@ -2163,9 +2163,12 @@ actor GmailProvider: EmailProvider {
     /// where Gmail omits inline body data and provides an attachmentId instead.
     private func extractBodyWithFallback(from msg: GmailMessage, mimeType: String) async throws -> ExtractedBody {
         guard let payload = msg.payload else { return ExtractedBody() }
+        let root = GmailPart(mimeType: payload.mimeType, filename: payload.filename, headers: payload.headers,
+                             body: payload.body, parts: payload.parts)
+        let hasUnnamedText = Self.hasUnnamedText([root])
 
         // Top-level payload may itself be the target mime type (single-part message).
-        if payload.mimeType == mimeType {
+        if payload.mimeType == mimeType, !Self.isTextFile(root, hasUnnamedText: hasUnnamedText) {
             if let data = payload.body?.data {
                 return ExtractedBody(own: decodeBase64URL(data) ?? "")
             }
@@ -2181,10 +2184,30 @@ actor GmailProvider: EmailProvider {
             return try await extractBodyAndEmlMarkers(
                 parts: parts,
                 messageId: msg.id,
-                mimeType: mimeType
+                mimeType: mimeType,
+                hasUnnamedText: hasUnnamedText
             )
         }
         return ExtractedBody()
+    }
+
+    /// Whether `parts` hold text in a part without a file name, outside the emails they carry. `GmailParse` has the
+    /// notification's side.
+    private static func hasUnnamedText(_ parts: [GmailPart]) -> Bool {
+        parts.contains { part in
+            if ["text/html", "text/plain"].contains(part.mimeType?.lowercased()), (part.filename ?? "").isEmpty {
+                if let id = part.body?.attachmentId, !id.isEmpty { return true }
+                if let data = part.body?.data, let text = GmailParse.decodeBase64URL(data), !text.allSatisfy(\.isWhitespace) { return true }
+            }
+            return hasUnnamedText((part.parts ?? []).filter { !GmailParse.isMessagePart($0.mimeType) })
+        }
+    }
+
+    private static func isTextFile(_ part: GmailPart, hasUnnamedText: Bool) -> Bool {
+        GmailParse.isTextFile(
+            filename: part.filename, attachmentId: part.body?.attachmentId,
+            disposition: part.headers?.first { $0.name.lowercased() == "content-disposition" }?.value,
+            hasUnnamedText: hasUnnamedText)
     }
 
     /// Walk a Gmail MIME part tree and return the bodies for `mimeType`.
@@ -2198,7 +2221,8 @@ actor GmailProvider: EmailProvider {
     private func extractBodyAndEmlMarkers(
         parts: [GmailPart],
         messageId: String,
-        mimeType: String
+        mimeType: String,
+        hasUnnamedText: Bool
     ) async throws -> ExtractedBody {
         var own = ""
         var tail: String = ""   // markers (html mode) or header blocks + nested body (plain mode)
@@ -2208,13 +2232,15 @@ actor GmailProvider: EmailProvider {
 
             if pmt.hasPrefix("message/rfc822") {
                 // Nested email — don't let its body become the email's own.
+                let inner = part.parts ?? []
+                let innerHasUnnamedText = Self.hasUnnamedText(inner)
                 if mimeType == "text/html" {
                     let envelope = Self.envelopeFromHeaders(part.parts?.first?.headers ?? [])
                     // Prefer text/html inside the nested email; fall back to text/plain.
                     let nestedHtml: String
-                    if let html = try await extractFirstBody(parts: part.parts ?? [], messageId: messageId, mimeType: "text/html") {
+                    if let html = try await extractFirstBody(parts: inner, messageId: messageId, mimeType: "text/html", hasUnnamedText: innerHasUnnamedText) {
                         nestedHtml = html
-                    } else if let plain = try await extractFirstBody(parts: part.parts ?? [], messageId: messageId, mimeType: "text/plain") {
+                    } else if let plain = try await extractFirstBody(parts: inner, messageId: messageId, mimeType: "text/plain", hasUnnamedText: innerHasUnnamedText) {
                         nestedHtml = MessageBody.plainTextToHTML(plain)
                     } else {
                         nestedHtml = ""
@@ -2231,7 +2257,7 @@ actor GmailProvider: EmailProvider {
                     // text/plain: emit plain-text header block + nested plain body
                     let envelope = Self.envelopeFromHeaders(part.parts?.first?.headers ?? [])
                     tail += EmlMarker.embeddedHeadersPlainText(envelope: envelope, filename: part.filename)
-                    if let plain = try await extractFirstBody(parts: part.parts ?? [], messageId: messageId, mimeType: "text/plain") {
+                    if let plain = try await extractFirstBody(parts: inner, messageId: messageId, mimeType: "text/plain", hasUnnamedText: innerHasUnnamedText) {
                         tail += plain
                     }
                 }
@@ -2281,7 +2307,7 @@ actor GmailProvider: EmailProvider {
             if GmailParse.isMessagePart(pmt) { continue }
 
             // Regular part: capture the email's own body once per level.
-            if pmt == mimeType, own.isEmpty {
+            if pmt == mimeType, own.isEmpty, !Self.isTextFile(part, hasUnnamedText: hasUnnamedText) {
                 if let data = part.body?.data {
                     own = decodeBase64URL(data) ?? ""
                 } else if let attachmentId = part.body?.attachmentId {
@@ -2292,7 +2318,8 @@ actor GmailProvider: EmailProvider {
             // Recurse. `multipart/alternative` and `multipart/related` wrappers let us
             // find the real body a level down.
             if let nested = part.parts {
-                let more = try await extractBodyAndEmlMarkers(parts: nested, messageId: messageId, mimeType: mimeType)
+                let more = try await extractBodyAndEmlMarkers(
+                    parts: nested, messageId: messageId, mimeType: mimeType, hasUnnamedText: hasUnnamedText)
                 own += more.own
                 tail = more.attached + tail
             }
@@ -2304,10 +2331,12 @@ actor GmailProvider: EmailProvider {
     /// Find the first body matching `mimeType` inside a subtree. Used only for the
     /// contents of a `message/rfc822` part — never exposed to the outer top-level
     /// extraction, so no marker embedding here.
-    private func extractFirstBody(parts: [GmailPart], messageId: String, mimeType: String) async throws -> String? {
+    private func extractFirstBody(
+        parts: [GmailPart], messageId: String, mimeType: String, hasUnnamedText: Bool
+    ) async throws -> String? {
         for part in parts {
             let pmt = (part.mimeType ?? "").lowercased()
-            if pmt == mimeType {
+            if pmt == mimeType, !Self.isTextFile(part, hasUnnamedText: hasUnnamedText) {
                 if let data = part.body?.data {
                     return decodeBase64URL(data)
                 }
@@ -2316,7 +2345,8 @@ actor GmailProvider: EmailProvider {
                 }
             }
             if let nested = part.parts,
-               let result = try await extractFirstBody(parts: nested, messageId: messageId, mimeType: mimeType) {
+               let result = try await extractFirstBody(
+                parts: nested, messageId: messageId, mimeType: mimeType, hasUnnamedText: hasUnnamedText) {
                 return result
             }
         }
