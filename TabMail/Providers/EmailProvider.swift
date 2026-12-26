@@ -17,8 +17,9 @@ enum DraftCreatedAddress: Sendable, Equatable {
 
 enum DraftSaveOutcome: Sendable, Equatable {
     case created(DraftCreatedAddress)
-    /// The provider may have created a copy, but this attempt produced no
-    /// destructive-capable address. Terminal for this attempt; sync reconciles.
+    /// The provider stored the copy but named no destructive-capable address for it (IMAP without
+    /// APPENDUID). Only for a copy that landed: `DraftStore` does not upload those words again. An
+    /// upload that failed, or may have, throws.
     case unaddressable
 }
 

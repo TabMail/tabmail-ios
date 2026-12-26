@@ -6817,7 +6817,7 @@ actor IMAPProvider: EmailProvider, MessageExistenceProbe {
             // the one place an implementer touching this arm will read. The
             // arithmetic: `.unaddressable` makes `DraftStore.applyPushCompletion`
             // null `serverDraftId` / `serverDraftUidValidity` /
-            // `serverDraftFolderPath` / `serverPushStatus`, so
+            // `serverDraftFolderPath`, so
             // `DraftStore.priorIdentity` returns nil on the NEXT save of the same
             // draft, the old-copy delete is skipped, and each subsequent save
             // APPENDs another copy. A user who edits a draft repeatedly
@@ -6825,10 +6825,11 @@ actor IMAPProvider: EmailProvider, MessageExistenceProbe {
             //
             // THE BOUND, and it is what makes K acceptable rather than an
             // unbounded write loop: K is bounded by explicit user gestures and
-            // nothing else. The only `.saveDraft` `PendingOperation` producer is
-            // the user-gesture site in `AccountManagerActions`, and NO sweeper
-            // re-enqueues on `serverPushStatus` — so there is no autonomous
-            // APPEND loop and K cannot grow while the user is not saving.
+            // nothing else. A `.saveDraft` `PendingOperation` comes from the
+            // user-gesture site in `AccountManagerActions`, or from the app-release
+            // boundary for a draft with words the server does not have; this arm's
+            // draft ends `"unconfirmed"`, which the boundary leaves alone (#889) —
+            // so K does not grow while the user is not saving.
             //
             // Every stray is recoverable by an ordinary gesture: the strays are
             // ordinary messages in the Drafts folder, synced with real server

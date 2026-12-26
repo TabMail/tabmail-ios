@@ -37,7 +37,7 @@ struct Draft: Codable, FetchableRecord, PersistableRecord, Sendable {
 
     // v24: Server draft sync
     var serverDraftId: String?    // Gmail draft ID / Exchange message ID / IMAP UID
-    var serverPushStatus: String? // nil (not pushed), "pushed", "dirty"
+    var serverPushStatus: String? // nil (not pushed), "pushing", "pushed", "dirty", "unconfirmed" (uploaded, the server named no address)
     var rfc822MessageId: String?  // Stable Message-ID for IMAP dedup
     var attachmentsDirName: String? // Disk directory under draft_attachments/
 

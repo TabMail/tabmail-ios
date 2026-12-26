@@ -213,7 +213,7 @@ actor DraftStore {
     static func applySave(_ draft: Draft, db: Database) throws -> SaveResult {
         guard let current = try Draft.fetchOne(db, key: draft.id) else {
             var inserted = draft
-            if inserted.serverPushStatus == "pushed" { inserted.serverPushStatus = "dirty" }
+            if ["pushed", "unconfirmed"].contains(inserted.serverPushStatus) { inserted.serverPushStatus = "dirty" }
             try inserted.insert(db)
             return .applied
         }
@@ -246,11 +246,9 @@ actor DraftStore {
         // reply and a reply-all to one message share one `reply:` key.
         merged.isReplyAll = draft.isReplyAll
         merged.pushAttemptVersion = current.pushAttemptVersion + 1
-        // `"unconfirmed"` is NO LONGER WRITTEN by any code path — the provider-throw
-        // arm now restores `"dirty"` and rethrows — but the remap is KEPT so a dev
-        // database that already carries that value from the pre-fix candidate still
-        // recovers on the next authored edit instead of being permanently
-        // inadmissible to `pushDraftToServer`'s entry guard.
+        // `"unconfirmed"`: the words are on the server, which named no address for them
+        // (`applyPushCompletion`). `pushDraftToServer` refuses it like `"pushed"`, so a save
+        // must turn it into `"dirty"` or its words would never go up.
         if current.serverPushStatus == "pushed" || current.serverPushStatus == "pushing"
             || current.serverPushStatus == "unconfirmed" {
             merged.serverPushStatus = "dirty"
@@ -566,12 +564,14 @@ actor DraftStore {
 
         switch outcome {
         case .unaddressable:
-            // Terminal for this attempt, without persistent lifecycle state.
+            // The words are on the server, at an address it did not name. Not nil, which reads as
+            // never uploaded: the app-release boundary would upload the draft again at every app
+            // update, one more copy each time (#889). The next save makes it `"dirty"`.
             draft.serverDraftId = nil
             draft.serverDraftMessageId = nil
             draft.serverDraftUidValidity = nil
             draft.serverDraftFolderPath = nil
-            draft.serverPushStatus = nil
+            draft.serverPushStatus = "unconfirmed"
             try draft.update(db)
             return PushCompletion(applied: true, migration: nil)
 
@@ -696,7 +696,8 @@ actor DraftStore {
 
     /// 🚨 A THROWN PROVIDER SAVE IS AN **UNKNOWN**, AND UNKNOWN IS RETRYABLE.
     ///
-    /// This used to stamp `serverPushStatus = "unconfirmed"` and let
+    /// This used to stamp `serverPushStatus = "unconfirmed"` (today only a landed upload without
+    /// an address ends there, `applyPushCompletion`) and let
     /// `pushDraftToServer` RETURN `.terminalUnconfirmed` — a normal return — so
     /// `AccountManager.executeSingleOp`'s SUCCESS path ran
     /// `PendingOperation.deleteOne` and the user's Save intention was retired

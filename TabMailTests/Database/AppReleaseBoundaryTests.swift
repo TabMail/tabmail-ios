@@ -301,6 +301,7 @@ struct AppReleaseBoundaryTests {
         try seedDraft(f, id: "never-pushed", status: nil)
         try seedDraft(f, id: "edited-after-push", status: "dirty")
         try seedDraft(f, id: "already-pushed", status: "pushed")
+        try seedDraft(f, id: "pushed-without-address", status: "unconfirmed")
         try seedDraft(f, id: "being-sent", status: nil)
         try seedDraft(f, id: "push-interrupted", status: "pushing")
         try seedDraft(f, id: "no-generation", status: nil, epoch: "")
