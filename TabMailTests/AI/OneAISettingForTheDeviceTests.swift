@@ -171,7 +171,7 @@ struct OneAISettingForTheDeviceTests {
 
             TabMailAuthService.clearAIChoice(mailAccountCount: count, in: store)
 
-            #expect(store.removals == (cleared ? [AIConsentPolicy.completedChoiceKey, AIConsentPolicy.optOutKey] : []))
+            #expect(store.removals == (cleared ? [AIConsentPolicy.completedChoiceKey, AIConsentPolicy.optOutKey, AIConsentPolicy.recipientsTextAnsweredKey] : []))
             #expect(store.disabledAfterEachRemoval.allSatisfy { $0 })
             #expect(AIConsentPolicy.isDisabled(in: store) == cleared)
         }
@@ -342,7 +342,7 @@ struct OneAISettingForTheDeviceTests {
 
         // The demo Settings page: "Turn off AI" and the "Enable AI" sheet.
         let dashboard = try code("TabMail/Views/Account/DemoAccountDashboardView.swift")
-        #expect(dashboard.filter { $0 == "AIService.recordAIChoice(aiEnabled: false, resume: {})" }.count == 1)
+        #expect(dashboard.filter { $0 == "AIService.recordAIChoice(aiEnabled: false, recipientsNamed: false, resume: {})" }.count == 1)
         let sheet = try #require(dashboard.firstIndex(of: "AIConsentView { aiEnabled in"))
         #expect(dashboard[sheet + 1] == "AIService.recordAIChoice(aiEnabled: aiEnabled, resume: {})")
         #expect(dashboard.contains("if !AIConsentPolicy.isDisabled(choiceMade: aiChoiceMade, optedOut: aiOptedOut) {"))

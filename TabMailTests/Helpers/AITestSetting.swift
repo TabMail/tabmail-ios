@@ -9,19 +9,19 @@ import Foundation
 /// choice made, and Opt Out of AI as given. Suites that send through the real setting use this
 /// rather than writing the keys themselves.
 enum AITestSetting {
-    private static let keys = [AIService.aiChoiceMadeKey, AIService.optOutAllAIKey]
+    private static let keys = [AIService.aiChoiceMadeKey, AIService.optOutAllAIKey, AIConsentPolicy.recipientsTextAnsweredKey]
 
     /// The choice made, AI opted out (`aiOff`) or not.
     static func set(aiOff: Bool) {
         AIConsentPolicy.recordChoice(aiEnabled: !aiOff, in: AIService.optOutStore)
     }
 
-    /// Removes both values: the state before the AI choice is made, as after an install.
+    /// Removes every value: the state before the AI choice is made, as after an install.
     static func clear() {
         for key in keys { AIService.optOutStore.removeObject(forKey: key) }
     }
 
-    /// Saves both values; the returned closure puts them back (removing a value that was absent).
+    /// Saves every value; the returned closure puts them back (removing a value that was absent).
     static func save() -> () -> Void {
         let store = AIService.optOutStore
         let saved = keys.map { ($0, store.object(forKey: $0)) }
@@ -32,7 +32,7 @@ enum AITestSetting {
         }
     }
 
-    /// Runs `body` with the setting as given, then restores both values.
+    /// Runs `body` with the setting as given, then restores every value.
     static func with<T>(aiOff: Bool, _ body: () async throws -> T) async rethrows -> T {
         let restore = save()
         defer { restore() }

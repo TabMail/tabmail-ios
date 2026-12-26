@@ -55,12 +55,14 @@ actor AIService {
 
     /// Records the answer to the AI choice. With AI enabled, the inbox mail that came in while
     /// the choice was open is queued for AI (`resume`); with AI off, nothing is queued or sent.
+    /// `recipientsNamed`: see `AIConsentPolicy.recordChoice`.
     static func recordAIChoice(
         aiEnabled: Bool,
+        recipientsNamed: Bool = true,
         in store: UserDefaults = optOutStore,
         resume: @escaping @Sendable () async -> Void = { await ActiveAIQueue.shared.repopulateFromDatabase() }
     ) {
-        AIConsentPolicy.recordChoice(aiEnabled: aiEnabled, in: store)
+        AIConsentPolicy.recordChoice(aiEnabled: aiEnabled, recipientsNamed: recipientsNamed, in: store)
         guard aiEnabled else { return }
         Task { await resume() }
     }

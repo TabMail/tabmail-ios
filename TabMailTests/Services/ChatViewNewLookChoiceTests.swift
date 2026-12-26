@@ -154,8 +154,8 @@ struct ChatViewNewLookChoiceTests {
         let root = try Self.source("TabMail/Views/RootView.swift")
         #expect(root.contains("_showsNewLookChoice = State(initialValue: ChatViewNewLookChoice().isDue(aiOn: ChatViewConfig.isAIOn))"),
                 "read once at launch, only while the chat view can be on")
-        #expect(root.contains("} else if !isStartupComplete { SplashView() } else if showsNewLookChoice { ChatViewNewLookChoiceView { _ in withAnimation { showsNewLookChoice = false } } } else { VStack(spacing: 0) {"),
-                "after every gate and the splash, before the inbox, and gone once answered")
+        #expect(root.contains("if !aiEnabled { showsNewLookChoice = false } } } } else if showsNewLookChoice { ChatViewNewLookChoiceView { _ in withAnimation { showsNewLookChoice = false } } } else { VStack(spacing: 0) {"),
+                "after every gate, the splash and the recipients page, before the inbox, and gone once answered")
         let screen = try Self.source("TabMail/Views/ChatViewNewLookChoiceView.swift")
         #expect(screen.contains("Spacer() .frame(height: 40) Image(\"TabMailLogo\")") && screen.contains(".frame(maxWidth: 200) ChatViewNewLookPreview() Text(ChatViewNewLookChoice.title)"),
                 "the screen shows the chat preview between the logo and the title")

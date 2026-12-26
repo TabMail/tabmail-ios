@@ -95,6 +95,7 @@ enum ScreenshotMode {
         UserDefaults.standard.set(true, forKey: "hasLaunchedBefore")
         UserDefaults.standard.set(true, forKey: AgeAndTermsConsent.completedKey)
         AIService.optOutStore.set(true, forKey: AIService.aiChoiceMadeKey)
+        AIService.optOutStore.set(true, forKey: AIConsentPolicy.recipientsTextAnsweredKey)
         UserDefaults.standard.set(true, forKey: "hasSeenPushConsent")
         UserDefaults.standard.set(true, forKey: "didMigrateHeaderIds_v2")
         UserDefaults.standard.set(true, forKey: "didClearBodiesForAttachmentEncoding_v1")

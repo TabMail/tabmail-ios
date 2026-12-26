@@ -384,11 +384,12 @@ struct ChatNewEmailRequestTests {
         let view = try Self.source("TabMail/Views/Chat/ChatNewThreadView.swift")
         #expect(Self.count(".safeAreaBar(edge: .top, spacing: 0) { ChatNewEmailSubjectLine(subject: model.carried.shownSubject) }", in: view) == 1)
         // Exactly these three screens take a request: a structural check only. The hosted tests
-        // below show each one taking it, or not, as mounted.
+        // below show each one taking it, or not, as mounted. The recipients page, up before any of
+        // them, only keeps it for the list (`AIRecipientsPageTests`).
         let takers = try Self.swiftFiles(under: "TabMail").filter {
             try Self.source($0).contains("publisher(for: .contactPillComposeTapped)")
         }
-        #expect(takers.sorted() == [chatPath, detailPath, inboxPath].sorted())
+        #expect(takers.sorted() == [chatPath, detailPath, inboxPath, "TabMail/Views/AIConsentView.swift"].sorted())
     }
 
     // MARK: - Helpers
@@ -593,6 +594,29 @@ struct ChatNewEmailRequestHostedTests {
             NotificationCenter.default.post(name: .contactPillComposeTapped, object: nil, userInfo: Self.link.toUserInfo())
             let stayed = try await Self.keeps { screen.topPresented() === searchSheet && Self.newEmailView(screen) == nil }
             #expect(stayed, "with Search up, the list takes none")
+        }
+    }
+
+    @Test("A link opened while a launch page covered the list opens as a new email when the list appears, once")
+    func linkKeptForTheList() async throws {
+        #expect(HostedAccessibility.isAvailable, "control: accessibility automation is available")
+        PendingMailtoStore.store(Self.link)
+        defer { _ = PendingMailtoStore.consume() }
+        try await HostedAccessibility.withAutomation {
+            try await withScreen { seed in
+                NavigationStack {
+                    InboxView(title: "Inbox", folders: seed.inbox, selection: .unified(.inbox),
+                              selectedMessageId: .constant(nil), pushedMessageId: .constant(nil))
+                }
+                .environment(\.listPresentationWriter, seed.state)
+            } body: { screen in
+                try await ThreadChatTests.wait { Self.newEmailView(screen) != nil }
+                #expect(Self.newEmailView(screen) != nil, "the link's new email is up")
+                #expect(PendingMailtoStore.consume() == nil, "taken once")
+                try await Self.backClosesAndSavesNothing(screen)
+                let stayed = try await Self.keeps { screen.topPresented() == nil }
+                #expect(stayed, "it doesn't come back")
+            }
         }
     }
 

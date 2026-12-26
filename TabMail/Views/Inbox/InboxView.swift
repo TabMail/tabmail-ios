@@ -844,14 +844,7 @@ struct InboxView: View {
             guard selectedMessageId == nil, pushedMessageId == nil, newEmail == nil, !isAnyListPresentation,
                   !ChatNewEmailCover.composeOrPreviewIsUp else { return }
             guard let request = MailtoRequest.from(userInfo: notification.userInfo) else { return }
-            withAnimation(.spring(response: 0.45, dampingFraction: 0.82)) {
-                chatExpanded = false
-            }
-            newEmailCover = .make(
-                request: request, opensInChat: ChatViewConfig.opensInChat, signedIn: hasTabMailSession,
-                chatAccount: viewModel.primaryAccount, composeAccount: viewModel.primaryAccount)
-            // Without the request's recipients: the log is kept on the device and can be shared.
-            BackgroundSyncLogger.logDebug("[DynamicIslandChat] Contact pill compose")
+            openNewEmail(request)
         }
         .fullScreenCover(item: $newEmailCover) { ChatNewEmailCoverView(cover: $0) }
         // The detail column beside the list is behind whatever the list has up. Written only as
@@ -1066,6 +1059,8 @@ struct InboxView: View {
             // parent re-renders never get onAppear and therefore never set up
             // observers/VO. See InboxViewModel.init + start() for context.
             viewModel.start()
+            // A mail address tapped while a launch page covered the inbox.
+            if let request = PendingMailtoStore.consume() { openNewEmail(request) }
             // loadInitialPage already ran in VM init — this call is a no-op
             // guard via hasLoadedInitialPage. Kept defensively in case a future
             // refactor moves loadInitialPage out of init.
@@ -1158,6 +1153,18 @@ struct InboxView: View {
         case .compose:
             viewModel.showCompose = true
         }
+    }
+
+    /// A tapped mail address (a contact pill or a `mailto:` link), opened as a new email over the list.
+    private func openNewEmail(_ request: MailtoRequest) {
+        withAnimation(.spring(response: 0.45, dampingFraction: 0.82)) {
+            chatExpanded = false
+        }
+        newEmailCover = .make(
+            request: request, opensInChat: ChatViewConfig.opensInChat, signedIn: hasTabMailSession,
+            chatAccount: viewModel.primaryAccount, composeAccount: viewModel.primaryAccount)
+        // Without the request's recipients: the log is kept on the device and can be shared.
+        BackgroundSyncLogger.logDebug("[DynamicIslandChat] Contact pill compose")
     }
 
     private func collapseChat() {

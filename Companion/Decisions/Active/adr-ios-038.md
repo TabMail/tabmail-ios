@@ -125,6 +125,23 @@ tap. Send's ring shows at that tap and again at the last Send; Use Suggestion's 
 identity follows both flags (`.id([replyEdited, sendAsIsTapped])`), for the reason given in smoke-test round 3. A run
 or part start resets the flag with `replyEdited`. Why: the tutorial shows that Send alone sends the
 suggestion as it is, and that Use Suggestion lets the user edit it by hand first.
+
+**Amendment 2026-12-25: a text that names an email's recipients (ios#2220).** The AI screen's "Data sent" line names
+the recipients, which are part of what the AI gets for a reply. A person who answered that screen before it did, and has
+AI on, is shown one page at the next launch (`AIRecipientsView`): what changed, then the AI screen's two answers.
+- `AIConsentPolicy` keeps a third value in the App Group suite, `recipientsTextAnsweredKey`. Either answer on either
+  screen sets it; clearing the AI choice removes it. It never turns AI on or off. The demo's "Turn off AI" shows no
+  text, so it doesn't set it.
+- Due (`asksAboutRecipients`): AI is on and the value is missing. With AI off nothing is shown; once AI is turned on in
+  Settings, the page comes at the launch after that. Closing the app without an answer asks again at the next launch,
+  and AI goes on meanwhile.
+- `RootView` reads it once per launch and shows it after every gate and the splash, before the new look choice and the
+  inbox. The demo and the guided tutorial come before it and never show it. It doesn't open the plan picker.
+- An email opened from a notification waits in `PendingDeepLinkStore` as it does for any gate. A `mailto:` link's
+  notification has no such store, so the page keeps the link in `PendingMailtoStore` and the inbox opens it when it
+  appears.
+
+Tests: `AIRecipientsPageTests`; the kept link in `ChatNewEmailRequestTests.linkKeptForTheList`.
 <!-- COMPANION-CURRENT-NOTE-END -->
 
 

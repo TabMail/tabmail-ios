@@ -56,6 +56,9 @@ struct RootView: View {
     /// The one-time "new look" choice (`ChatViewNewLookChoice`), read once per launch so it
     /// never replaces a screen the user is on; it shows after every onboarding gate.
     @State private var showsNewLookChoice: Bool
+    /// The one-time page that names an email's recipients (`AIConsentPolicy.asksAboutRecipients`),
+    /// read once per launch like the choice above.
+    @State private var showsRecipientsPage: Bool
     /// The one-time database upgrade (ADR-IOS-121): its banner and its screen.
     @State private var databaseUpgrade = DatabaseUpgrade.shared
     @Environment(\.requestAgeRange) private var requestAgeRange
@@ -104,6 +107,7 @@ struct RootView: View {
             && onboardingDone
         _isStartupComplete = State(initialValue: isReturningUser)
         _showsNewLookChoice = State(initialValue: ChatViewNewLookChoice().isDue(aiOn: ChatViewConfig.isAIOn))
+        _showsRecipientsPage = State(initialValue: AIConsentPolicy.asksAboutRecipients(in: AIService.optOutStore))
 
     }
 
@@ -283,6 +287,18 @@ struct RootView: View {
                 }
         } else if !isStartupComplete {
             SplashView()
+        } else if showsRecipientsPage && AIConsentPolicy.asksAboutRecipients(in: AIService.optOutStore) {
+            // Asked again here: the AI screen may have been answered since the launch.
+            AIRecipientsView { aiEnabled in
+                withAnimation {
+                    // AI was on until now, so no mail waited for this answer and nothing is
+                    // requeued. The plan picker is not armed: this is not the first AI choice.
+                    AIService.recordAIChoice(aiEnabled: aiEnabled, resume: {})
+                    showsRecipientsPage = false
+                    // The chat view needs AI: without it, the new look is asked once AI is back on.
+                    if !aiEnabled { showsNewLookChoice = false }
+                }
+            }
         } else if showsNewLookChoice {
             ChatViewNewLookChoiceView { _ in
                 withAnimation { showsNewLookChoice = false }
