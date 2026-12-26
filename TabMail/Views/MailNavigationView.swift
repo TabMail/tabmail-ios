@@ -873,6 +873,8 @@ struct MailNavigationView: View {
                 }
             }
         }
+        // Last, so the covers above are inside it too.
+        .modifier(ChatNewEmailReturnHost())
     }
 
     // MARK: - Tutorial

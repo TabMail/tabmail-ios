@@ -176,6 +176,8 @@ enum ChatNewDraftSave {
     }
 
     static let busyMessage = "This draft couldn't be saved because the database was busy. Try again in a moment."
+    /// A newer version of the draft won, or the draft is gone (sent or discarded).
+    static let staleMessage = "This draft couldn't be saved: \(DraftStore.DraftEpochAdmissionError.staleOrReserved.localizedDescription)"
     static let notQueuedMessage = "This draft couldn't be saved to your Drafts folder. Your words are still here; try again."
 
     /// Queues a saved draft's push to the server's Drafts, and says whether the queue took it.
@@ -228,8 +230,10 @@ enum ChatNewDraftSave {
             return (.refused("The attachments couldn't be saved: \(reason)"), false)
         case .saveFailed(let reason):
             return (.refused("This draft couldn't be saved: \(reason)"), false)
+        case .storageFull:
+            return (.refused(ComposeDraftGuards.storageFullMessage), false)
         case .superseded:
-            return (.refused("This draft couldn't be saved: \(DraftStore.DraftEpochAdmissionError.staleOrReserved.localizedDescription)"), false)
+            return (.refused(staleMessage), false)
         }
         switch await queueDraftSave(draftId, rowAccountId) {
         case .queued: return (.saved, true)
@@ -262,7 +266,7 @@ final class ChatNewThreadModel: Hashable {
     /// closes (`ChatPillState.endSession`).
     let sessionKey = ChatNewEmailField.newSessionKey()
     /// The words a reopened draft or a `mailto:` link's body puts in the field; empty otherwise.
-    let startWords: String
+    @ObservationIgnored private(set) var startWords: String
     /// The subject, Cc and Bcc the email keeps that the chat does not edit (`ChatNewDraft.Carried`).
     let carried: ChatNewDraft.Carried
     private(set) var people: [ChatThread.Person]
@@ -285,6 +289,13 @@ final class ChatNewThreadModel: Hashable {
     /// The chat no longer writes this email: it closed, or it sent the email and went on to the
     /// next. Kept here, not in the screen's state: the save that reads it may outlive the screen.
     @ObservationIgnored var isLeft = false
+    /// Its card sent, discarded or saved the email: it never comes back (`ChatNewEmailReturnHost`).
+    @ObservationIgnored var isDone = false
+    /// Why the save was refused as the chat closed, for the screen the email comes back on.
+    @ObservationIgnored var closingRefusal: String?
+    /// It came back on a cover: a screen it was only covered on closes when shown again, so the email
+    /// is never open twice.
+    @ObservationIgnored private(set) var hasComeBack = false
     /// A photo still loading is not added when it lands: "Leave without them" saved the email, or
     /// the chat let it go (`letGo`).
     @ObservationIgnored var leavesOutLoadingPhotos = false
@@ -614,7 +625,19 @@ final class ChatNewThreadModel: Hashable {
         guard outcome == .saved, !leavesOutLoadingPhotos else { return outcome }
         await carryGate.waitUntilSettled()
         // The chat may have been shown again meanwhile, and the email sent or discarded.
-        return leavesOutLoadingPhotos ? .saved : await saveIfNeeded(now: { closed })
+        guard !leavesOutLoadingPhotos else { return .saved }
+        let late = await saveIfNeeded(now: { closed })
+        // The words were saved above. A newer version, or a draft sent or discarded since, stays as it
+        // is: this older email does not come back over it.
+        return late == .refused(ChatNewDraftSave.staleMessage) ? .saved : late
+    }
+
+    /// The save was refused as the chat closed: the screen it comes back on starts with the words the
+    /// field held, and says why.
+    func comeBack(saying refusal: String) {
+        hasComeBack = true
+        startWords = words
+        closingRefusal = refusal
     }
 
     /// The email was sent, discarded or left without saving: a save still waiting for a photo no
