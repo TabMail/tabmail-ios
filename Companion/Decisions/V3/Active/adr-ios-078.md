@@ -284,7 +284,8 @@ nothing from its argument but the id, re-captures body, header and `AIWriteTarge
 row at that id in one read, and writes only through `aiGuardedHeaderWrite`, which refuses on drift.
 So the third manual-open arm now does what the first two already did:
 `MessageDetailViewModel.processOpenedMessageAfterPollAdoption` calls the exempt direct path at both
-of `startBodyPoll`'s adoption sites, keyed on the id the body was adopted under (a header re-resolved
+of `startBodyPoll`'s adoption sites (since iOS #2105 also at a third: the look on the phone once the
+download list is done with the email), keyed on the id the body was adopted under (a header re-resolved
 across the await, or still missing on a cancelled-open recovery, skips rather than processing a
 different identity). Nothing else changes: no queue plumbing, no durable state, the poll's recovery
 logic and the `DO NOT RE-ADD` guard on `IOS-BODY-004` are untouched, and the sweep stays

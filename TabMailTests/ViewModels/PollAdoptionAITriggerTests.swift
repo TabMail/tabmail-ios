@@ -19,9 +19,10 @@ import Synchronization
 /// THE SYSTEM PROPERTIES pinned here:
 ///  1. Opening an out-of-window Inbox message whose body is owned by the
 ///     background queue produces AI output once the body lands — through the
-///     REAL `loadBody` → `isQueuedOrInFlight` → `startBodyPoll` arm, at BOTH of
-///     the poll's adoption sites (the 2 s tick, and the entry check for a body
-///     already durable when the poll starts). Observed via the LLM-free
+///     REAL `loadBody` → `isQueuedOrInFlight` → `startBodyPoll` arm, at each of
+///     the poll's adoption sites (the 2 s tick, the look once the queue is done
+///     with the email (#2105), and the entry check for a body already durable
+///     when the poll starts). Observed via the LLM-free
 ///     no-content shortcut (same observable as `WindowExemptAdmissionTests`).
 ///  2. The wrong-message oracle (`IOS-BODY-004`): AI is initiated ONLY for the
 ///     identity whose body was adopted, and only when that header is present.
@@ -143,9 +144,12 @@ struct PollAdoptionAITriggerTests {
 
     // MARK: - 1. The 2 s-tick adoption site, through the real queue-owned arm
 
-    @Test("Queue-owned open: the body lands AFTER the poll's entry check, the 2 s tick adopts it, and the opened identity alone is processed")
+    /// `queueLetsGo`: the queue is done with the email once the body is stored, so the poll adopts it
+    /// before its first tick (#2105); otherwise the queue keeps it and the 2 s tick does.
+    @Test("Queue-owned open: the body lands AFTER the poll's entry check, the poll adopts it, and the opened identity alone is processed",
+          arguments: [false, true])
     @MainActor
-    func queueOwnedOpenTickAdoptionProcessesAdoptedIdentityOnly() async throws {
+    func queueOwnedOpenTickAdoptionProcessesAdoptedIdentityOnly(queueLetsGo: Bool) async throws {
         let (pool, dir, previous) = try FolderEpochTestFixture.makeAppDB()
         defer { AppDatabase.shared.withLock { $0 = previous }; TestDatabaseTeardown.retire(pool: pool, directory: dir) }
         let accountId = "acc-p67-1"
@@ -171,6 +175,7 @@ struct PollAdoptionAITriggerTests {
         defer { vm.cancelBodyPollForTesting() }
 
         await vm.loadBody()
+        let polledSince = ContinuousClock.now
 
         // The queue-owned arm: no own fetch, a poll instead.
         #expect(vm.hasStartedBodyPollForTesting, "loadBody must defer to the poll when the queue owns the fetch")
@@ -179,7 +184,8 @@ struct PollAdoptionAITriggerTests {
 
         // Let the poll's IMMEDIATE entry check run and MISS (a pure DB read,
         // milliseconds) before the body exists, so the adoption below can only
-        // happen at a 2 s tick — this pins the tick site, not the entry site.
+        // happen at a 2 s tick, or at the look once the queue lets go of the email
+        // — not at the entry site.
         try await Task.sleep(for: .milliseconds(300))
         #expect(vm.messageBody == nil, "entry check must have missed — the body does not exist yet")
 
@@ -187,9 +193,12 @@ struct PollAdoptionAITriggerTests {
         // fields: the queue's own flush is not running, and no dispatch is
         // scheduled.
         try await insertNoContentBody(opened.id, pool: pool)
+        if queueLetsGo { await releaseQueue(opened) }
 
         let after = try await waitForSummary(opened.id, pool: pool, seconds: 8)
+        let waited = ContinuousClock.now - polledSince
         #expect(vm.messageBody != nil, "the poll must adopt the queue-written body")
+        #expect((waited < .milliseconds(1_800)) == queueLetsGo, "control: processed after \(waited), before the first tick only when the queue let go")
         expectProcessed(after, "an out-of-window open whose body lands via the background queue must still be processed — the third manual-open arm is window-exempt like the other two (iOS #67)")
 
         // Wrong-message oracle: the impostor sharing the opened identity's

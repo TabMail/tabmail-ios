@@ -1519,7 +1519,8 @@ the #1268 label sets and the #1276 cost, as their bullets say):
 - A message whose body is still queued (the poll path: a background body queue, cancelled reads, an
   address the provider is blocking) starts its access when the load hands over to the poll, so the poll's
   next read (every 2 s) can wait behind at most one catch-up request on the folder's connection or
-  request slot. The direct body load, the common open, is first.
+  request slot. In the first 2 s the poll also looks on the phone, once the download list is done with
+  the email (#2105); that look needs no connection. The direct body load, the common open, is first.
 - Rare timing windows where one action's mark is missed (an app kill between a drained action's commit
   and its mark, which also spans the post-drain listings; a retirement replay committed while offline,
   whose drain stops at the connectivity check before the mark; a message load cancelled during its first
