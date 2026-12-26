@@ -868,7 +868,7 @@ struct EmailFilterTests {
 
     /// The attribution patterns of the script the email view runs, single-line ones, "On ..." and joined ones.
     private func viewPatterns() -> [String] {
-        let script = _collapseQuotesJS
+        let script = _collapseQuotesJS()
         let found = try! NSRegularExpression(pattern: #"if \((/\^.+/i)\.test\(trimmed\)(?:\) \{ _log| && i \+ 1)|var _(?:cn|wr|fr|de|es|pt)Re = (/.+/i?);"#)
             .matches(in: script, range: NSRange(script.startIndex..., in: script))
         return found.map { (script as NSString).substring(with: $0.range(at: $0.range(at: 1).location == NSNotFound ? 2 : 1)) }

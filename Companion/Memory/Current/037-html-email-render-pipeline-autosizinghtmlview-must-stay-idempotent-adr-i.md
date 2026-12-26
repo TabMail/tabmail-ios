@@ -300,6 +300,28 @@
 >
 > **Amendment 2026-09-10 — quote collapse, bare ">" fallback (not in the pinned body; index line unchanged — the title is pinned too):**
 > **Quote collapse hid an ENTIRE daily digest behind "Show quoted text" — the bare ">" fallback must be a TRAILING run (`findQuotedFallbackBoundary` / `QuotedFallbackConfig`, 2026-09-10, log-diagnosed via `logmain.log`; fixed in BOTH iOS and TB).** `[QuoteDetect]` reported `boundaryLine=324, topLevelBQs: 0` on a Reddit-style daily digest whose second post quoted a notice with three `&gt;` lines; the fallback fired on the first two consecutive `>` lines anywhere in the text, and the sweep collapsed every later post and the footer (visible text 253 chars of 75k). Fix (ported from TB `quotedFallbackMaxTrailingLines`, same constants): a `>` run is a boundary only when at most 10 non-blank non-`>` lines follow it (a non-quoted `-- ` ends the count), a quoted → answer-like line (≥ `inlineAnswerMinLineLength` = 2 chars; blank/1-char gaps are paragraph spacing inside ONE quote) → quoted cycle ANYWHERE after the run (the scan continues past answer-less later runs, which accept the run outright, mirroring TB `multiLineCheck` + `detectInlineAnswersInPlainText`) means an interleaved reply or multi-excerpt digest: with a `<blockquote>` the first run stays the boundary and the existing `topLevelBQs` logic decides, with none the message is left visible (there is no trailing section to isolate). Each run is walked once and resumes after the run (a 32k-line rejected run measured ~10 s without the skip). Failure direction everywhere is leave-visible. Tests (shared top-level JS string pattern): `QuotedFallbackBoundaryHelperTests` (JSContext, 22 cases incl. every threshold both sides and live with non-default values, cycle after a blank-separated run, bounded-time on accepted AND rejected runs) + `QuotedFallbackHostedTests` (real `collapseQuotesJS` in a hosted WKWebView: one- and two-excerpt digests → no wrapper, trailing quote → one wrapper). TB reference: `agent/modules/quoteAndSignature.js` `quoted.multiLineCheck` + `theme/modules/messageBubble.js` no-blockquote bail (TB memory 032).
+**An attached email's sheet has its own reading root for the quote folding (2026-12-26, #1827).** The sheet and the
+email that carries the attachment load the same stored HTML; the view-mode CSS in `EmailHTMLWrapper` hides the
+`.tm-eml-section` blocks in one and everything else in the other. `collapseQuotesJS(previewMode:)` has to follow it:
+
+- In the carrying email it skips every `.tm-eml-section`. Read as text, the attached email's header rows look like an
+  Outlook quote, and the text below them went into the folded, hidden part.
+- In the sheet it reads only the shown section, without `.tm-eml-headers`, without a section nested in it, and
+  without `.tm-eml-nested`, the block IMAP writes around an email that the attached one carries. If nothing stands
+  before the quote but Apple Mail's "Begin forwarded message:" (a plain forward), nothing is folded.
+- A block that is left out still ends the line, as it does on the page.
+- Text directly in the section (a sender's `</div>` too many) gets no fold: the quote block would go beside the
+  section, where the sheet hides it.
+- `IMAPFetchMapping.htmlWithEmbeddedHeaders` puts only the body contents of the HTML parts together (an attached email can
+  have several, and carry others), never whole documents: the section is cut
+  at its first `<body>` and last `</body>`, and a document inside it would take the closing tags with it.
+- `previewMode` comes from Swift (`previewFilename != nil`), never from the page: a sender can write our class names.
+  An ordinary email whose sender wrote a `tm-eml-section` block around text keeps that block hidden, and text after
+  it is no longer folded into a quote that started inside it.
+
+Gmail puts an attached email's own headers on the only child of the `message/rfc822` part, not on that part, so
+`GmailProvider` reads its From, Subject, Date and To there.
+
 <!-- COMPANION-CURRENT-NOTE-END -->
 
 ### HTML Email Render Pipeline (AutoSizingHTMLView) — MUST stay idempotent (ADR-IOS-039)

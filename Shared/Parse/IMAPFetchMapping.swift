@@ -683,12 +683,17 @@ enum IMAPFetchMapping {
     /// it carries under an HTML header block, recursively. A carried message with
     /// no HTML at any depth contributes nothing, header included.
     private static func htmlWithEmbeddedHeaders(_ message: Message) -> String {
-        var html = ownBodyContent(of: "text/html", in: message)
+        // Each part can be a whole HTML document. Only their body contents go together: the block is stored by its first
+        // `<body>` and last `</body>` (`extractBodyContent`), which would cut through the documents inside it.
+        var html = ownBodies(of: "text/html", in: message).compactMap(\.textContent).filter { !$0.isEmpty }
+            .map(EmlMarker.extractBodyContent).joined()
         for carried in message.embeddedMessagesWithParts {
             let nested = htmlWithEmbeddedHeaders(carried.message)
             guard !nested.isEmpty else { continue }
+            // A block of its own, so the sheet doesn't read these header rows as a quote (`collapseQuotesJS`).
+            html += "<div class=\"tm-eml-nested\">"
             html += EmlMarker.embeddedHeadersHtml(envelope: envelope(of: carried.message.header), filename: carried.part.filename)
-            html += nested
+            html += nested + "</div>"
         }
         return html
     }
