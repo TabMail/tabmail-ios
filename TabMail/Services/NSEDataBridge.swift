@@ -2428,7 +2428,7 @@ enum NSEDataBridge {
                                             // bumps total_changes() (redundant reload) AND, since
                                             // REPLACE = delete+insert, NULLs columns it doesn't
                                             // list (e.g. a peer's precomputed `cachedReply`).
-                                            // DO UPDATE touches only these four columns, and only
+                                            // DO UPDATE touches only the AI columns, and only
                                             // when the content actually differs.
                                             try Self.upsertAICacheFromStaging(msg, cacheKey: cacheKey, rfc822MessageId: rfc, db: db)
                                         }
