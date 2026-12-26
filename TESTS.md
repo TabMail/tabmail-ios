@@ -1996,6 +1996,10 @@ in the second compose removes the second's own saved row and leaves the first's 
 words back; Undo of the second send gives back the second's own words and leaves the first queued. A held draft does not open from the Drafts folder, by id or from its Drafts row
 (`DraftOpenPreparation.prepare` answers `.unavailable(.inOutbox)`), until it is discarded in the Outbox; when
 the Outbox cannot be read, the open fails closed with `.unavailable(.loadFailed)` and no key can be chosen.
+`AssistantCardOwnDraftTests` opens the real card of a reply and a forward the assistant's tool asks for, with no
+saved draft, one under the email's key and one from before a move: the card shows the assistant's words and brings a
+forward's files, two requests keep two drafts, and the user's draft is unchanged and still behind Reply or Forward
+after the card is saved or sent.
 `FreshDraftKeyParseTests` parses the `reply+`/`forward+` keys to their parent (including an identity that
 starts with a combining mark), refuses a key of one kind as the other kind, and finds a parent that moved by
 its identity through `resolveReplyToHeader`.

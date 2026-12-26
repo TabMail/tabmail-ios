@@ -609,7 +609,7 @@ extension AgentToolRouter.ComposeRequest {
         case .forward:
             ComposeView(
                 replyTo: replyTo, suggestedBody: body, account: account, isForward: true, prefillTo: to, prefillCc: cc, prefillBcc: bcc,
-                prefillSubject: writtenForwardSubject, openedOn: openedOn, onAgentOutcome: onOutcome)
+                prefillSubject: writtenForwardSubject, prefillDraftId: draftId, openedOn: openedOn, onAgentOutcome: onOutcome)
         }
     }
 }

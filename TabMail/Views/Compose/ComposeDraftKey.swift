@@ -6,7 +6,8 @@ import Foundation
 import GRDB
 
 /// The draft key a reply or forward compose binds when it opens without an explicit
-/// draft (Reply, Reply All, Forward, or the assistant's reply and forward tools).
+/// draft (Reply, Reply All or Forward; the assistant's cards bring a key of their own,
+/// `AgentToolRouter.ComposeRequest.draftId`).
 ///
 /// The per-email key (`reply:{accountId}:{stableId}` / `forward:…`) reopens a saved,
 /// unsent draft of that email. While an Outbox row still holds that row (the undo

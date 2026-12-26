@@ -1424,7 +1424,7 @@ struct ChatComposeRoutingTests {
         }
     }
 
-    @Test("The field's reply card is a draft of its own naming its email, a plain reply when narrowed; a reply the agent writes keeps the usual draft")
+    @Test("The field's reply card is a draft of its own naming its email, a plain reply when narrowed; a reply the agent writes has one of its own too")
     func fieldReplyHasADraftOfItsOwn() async throws {
         // Both build the card into their request (`ComposeRequest.composeView`, the one presenter),
         // so the request queued is what every screen opens.
@@ -1498,7 +1498,8 @@ struct ChatComposeRoutingTests {
         #expect(everyone.draftId?.hasPrefix(Draft.separateReplyPrefix) == true,
                 "the field's reply to everyone holds a draft of its own: \(String(describing: everyone.draftId))")
         let sheet = try #require(await agentCard(), "control: the sheet's reply opened")
-        #expect(sheet.draftId == nil, "a reply the agent writes keeps the reply's usual draft")
+        #expect(sheet.draftId?.hasPrefix(Draft.separateReplyPrefix) == true && sheet.draftId != everyone.draftId,
+                "a reply the agent writes holds a draft of its own too (#2282)")
     }
 
     // MARK: - 9. The inbox says from its navigation whether it shows

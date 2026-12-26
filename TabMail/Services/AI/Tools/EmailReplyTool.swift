@@ -215,6 +215,7 @@ struct EmailReplyTool: AgentTool, Sendable {
                 // A Reply All when the recipients hold the whole Reply All audience, so the send
                 // records reply-all on the original (#915).
                 isReplyAll: envelope.isReplyAll,
+                draftId: Draft.separateReplyKey(replyTo: ComposeDraftKey.parentKey(of: header)),
                 added: added,
                 onOutcome: onOutcome,
                 outcomeState: state

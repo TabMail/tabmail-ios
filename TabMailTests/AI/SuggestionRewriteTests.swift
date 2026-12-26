@@ -299,7 +299,8 @@ struct SuggestionRewriteRouteTests {
         #expect(calls.all.first?.body == "", "no draft: a fresh reply")
         #expect(calls.all.first?.request == "Reply to email with subject \"Offsite\" with request: more formal")
         #expect(card.body == Self.editedBody && card.suggestion == nil, "the agent's card opens on the body alone")
-        #expect(!card.isFieldsOwnReply && card.fieldReply == nil && card.draftId == nil, "not the field's: the reply's usual draft")
+        #expect(!card.isFieldsOwnReply && card.fieldReply == nil, "not the field's")
+        #expect(card.draftId?.hasPrefix(Draft.separateReplyPrefix) == true, "on a draft of its own (#2282)")
         #expect(try await row(fixture.db, fixture.header.id).suggestion == Self.shownReply)
         card.onOutcome(.cancelled)
         _ = try await task.value
