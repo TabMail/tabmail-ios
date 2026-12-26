@@ -1338,6 +1338,227 @@ struct UndoProviderIdentitySafetyTests {
         #expect(result.1.allSatisfy { $0.folderPath == "Archive" }, "a refused cancellation performs no local restore")
     }
 
+    @Test("Undo takes back its own waiting move while another folder's email with the same number waits too",
+          arguments: ["INBOX", "Other"])
+    @MainActor
+    func anotherFoldersSameNumberIsNotRelated(undone: String) async throws {
+        let fixture = try install(provider: .imap)
+        defer { uninstall(fixture) }
+        let epochs = ["INBOX": 41, "Other": 63]
+        let emails = epochs.map { path, epoch in
+            sourceHeader(fixture, providerId: "50", rfc: "\(path)@example.com", sourcePath: path, sourceEpoch: epoch)
+        }
+        for email in emails {
+            try installOptimisticallyMoved(email, pool: fixture.pool)
+            try await fixture.pool.write { db in
+                var move = PendingOperation(
+                    type: .move, messageIds: ["50"], accountId: fixture.accountId, folderPath: email.folderPath,
+                    destinationPath: "Archive", observedUidValidity: email.observedUidValidity)
+                try move.insert(db)
+            }
+        }
+        // The one under test first, then the other: neither Undo is in the other's way.
+        for path in [undone, undone == "INBOX" ? "Other" : "INBOX"] {
+            let email = try #require(emails.first { $0.folderPath == path })
+            let restored = await AccountManager.shared.undoDestructiveAction(
+                [email], accountId: fixture.accountId, originalOpType: .move,
+                fromFolderPath: "Archive", toFolderPath: path, toFolderId: "\(fixture.accountId):\(path)")
+            #expect(restored == [email.id], "the Undo was refused")
+            let (row, waiting) = try await fixture.pool.read { db in
+                (try MessageHeader.fetchOne(db, key: email.id), try PendingOperation.fetchAll(db))
+            }
+            #expect(row?.folderPath == path)
+            #expect(row?.observedUidValidity == epochs[path])
+            #expect(!waiting.contains { $0.folderPath == path }, "its own move still waits")
+            #expect(waiting.count == (path == undone ? 1 : 0), "the other email's move is left alone")
+        }
+    }
+
+    @Test("An email moved back by hand cancels its own waiting move while another folder's email with the same number waits too")
+    @MainActor
+    func movedBackByHand() async throws {
+        let fixture = try install(provider: .imap)
+        defer { uninstall(fixture) }
+        let email = sourceHeader(fixture, providerId: "50", rfc: "mine@example.com")
+        let other = sourceHeader(fixture, providerId: "50", rfc: "other@example.com", sourcePath: "Other", sourceEpoch: 63)
+        for moved in [email, other] {
+            try installOptimisticallyMoved(moved, pool: fixture.pool)
+            try await fixture.pool.write { db in
+                var move = PendingOperation(
+                    type: .move, messageIds: ["50"], accountId: fixture.accountId, folderPath: moved.folderPath,
+                    destinationPath: "Archive", observedUidValidity: moved.observedUidValidity)
+                try move.insert(db)
+            }
+        }
+        let shown = try #require(try await fixture.pool.read { db in try MessageHeader.fetchOne(db, key: email.id) })
+
+        let admission = await AccountManager.shared.move([shown], to: "INBOX")
+
+        #expect(admission.failedIds.isEmpty, "the move back was refused")
+        let (row, waiting) = try await fixture.pool.read { db in
+            (try MessageHeader.fetchOne(db, key: email.id), try PendingOperation.fetchAll(db))
+        }
+        #expect(row?.folderPath == "INBOX")
+        #expect(row?.observedUidValidity == 41, "the email has its own address again")
+        #expect(waiting.map(\.folderPath) == ["Other"], "only the other email's move still waits")
+    }
+
+    /// Archived, then moved on to a label, all while offline: each Undo takes back its own move.
+    @Test("On Gmail and Outlook, two waiting moves of one email are undone one after the other",
+          arguments: [AccountProvider.gmail, .outlook])
+    @MainActor
+    func twoWaitingMovesOfOneEmail(provider: AccountProvider) async throws {
+        let fixture = try install(provider: provider)
+        defer { uninstall(fixture) }
+        let inInbox = sourceHeader(fixture, providerId: "stable-1", rfc: "twice@example.com", sourceEpoch: nil)
+        try installOptimisticallyMoved(inInbox, destinationPath: "Other", pool: fixture.pool)
+        var inArchive = sourceHeader(
+            fixture, providerId: "stable-1", rfc: "twice@example.com", sourcePath: "Archive", sourceEpoch: nil)
+        inArchive.id = inInbox.id
+        try await fixture.pool.write { db in
+            for (from, to) in [("INBOX", "Archive"), ("Archive", "Other")] {
+                var move = PendingOperation(
+                    type: .move, messageIds: ["stable-1"], accountId: fixture.accountId, folderPath: from, destinationPath: to)
+                try move.insert(db)
+            }
+        }
+        for (email, from, to, left) in [(inArchive, "Other", "Archive", ["INBOX"]), (inInbox, "Archive", "INBOX", [])] {
+            let restored = await AccountManager.shared.undoDestructiveAction(
+                [email], accountId: fixture.accountId, originalOpType: .move,
+                fromFolderPath: from, toFolderPath: to, toFolderId: "\(fixture.accountId):\(to)")
+            #expect(restored == [inInbox.id], "the Undo was refused")
+            let (row, waiting) = try await fixture.pool.read { db in
+                (try MessageHeader.fetchOne(db, key: inInbox.id), try PendingOperation.fetchAll(db))
+            }
+            #expect(row?.folderPath == to)
+            #expect(waiting.map(\.folderPath) == left)
+        }
+    }
+
+    /// Archived, then moved on to a label, and both moves went through: the second Undo is pressed while the first one's way back waits.
+    @Test("On Gmail and Outlook, two finished moves of one email are undone one after the other",
+          arguments: [AccountProvider.gmail, .outlook])
+    @MainActor
+    func twoFinishedMovesOfOneEmail(provider: AccountProvider) async throws {
+        let fixture = try install(provider: provider)
+        defer { uninstall(fixture) }
+        let inInbox = sourceHeader(fixture, providerId: "stable-1", rfc: "twice@example.com", sourceEpoch: nil)
+        try installOptimisticallyMoved(inInbox, destinationPath: "Other", pool: fixture.pool)
+        var inArchive = sourceHeader(
+            fixture, providerId: "stable-1", rfc: "twice@example.com", sourcePath: "Archive", sourceEpoch: nil)
+        inArchive.id = inInbox.id
+        for (email, from, to) in [(inArchive, "Other", "Archive"), (inInbox, "Archive", "INBOX")] {
+            let restored = await AccountManager.shared.undoDestructiveAction(
+                [email], accountId: fixture.accountId, originalOpType: .move,
+                fromFolderPath: from, toFolderPath: to, toFolderId: "\(fixture.accountId):\(to)")
+            #expect(restored == [inInbox.id], "the Undo to \(to) was refused")
+        }
+        let (row, waiting) = try await fixture.pool.read { db in
+            (try MessageHeader.fetchOne(db, key: inInbox.id),
+             try PendingOperation.order(Column("queuePosition")).fetchAll(db))
+        }
+        #expect(row?.folderPath == "INBOX")
+        #expect(waiting.map { [$0.folderPath, $0.destinationPath ?? ""] } == [["Other", "Archive"], ["Archive", "INBOX"]])
+        #expect(waiting.allSatisfy { $0.messageIds == ["stable-1"] })
+    }
+
+    /// Archived, then moved on to Other; both moves went through. Each Undo entry names the email by its number in Other.
+    @Test("While a finished move's Undo waits, the next Undo leaves the move of the source folder's email with that number alone")
+    @MainActor
+    func thirdFoldersNumberIsNotTheSourceFoldersNumber() async throws {
+        let fixture = try install(provider: .imap)
+        defer { uninstall(fixture) }
+        let email = sourceHeader(fixture, providerId: "900", rfc: "mine@example.com", sourcePath: "Other", sourceEpoch: 63)
+        var inArchive = sourceHeader(
+            fixture, providerId: "900", rfc: "mine@example.com", sourcePath: "Archive", sourceEpoch: 52)
+        inArchive.id = email.id
+        var inInbox = sourceHeader(fixture, providerId: "900", rfc: "mine@example.com")
+        inInbox.id = email.id
+        let other = sourceHeader(fixture, providerId: "900", rfc: "other@example.com")
+        try installOptimisticallyMoved(other, pool: fixture.pool)
+        let otherMove = try await fixture.pool.write { db in
+            try email.insert(db)
+            var move = PendingOperation(
+                type: .move, messageIds: ["900"], accountId: fixture.accountId, folderPath: "INBOX",
+                destinationPath: "Archive", observedUidValidity: 41)
+            try move.insert(db)
+            return move.id
+        }
+
+        let first = await AccountManager.shared.undoDestructiveAction(
+            [inArchive], accountId: fixture.accountId, originalOpType: .move,
+            fromFolderPath: "Other", toFolderPath: "Archive", toFolderId: "\(fixture.accountId):Archive")
+        #expect(first == [email.id], "the first Undo queues the way back")
+        let second = await AccountManager.shared.undoDestructiveAction(
+            [inInbox], accountId: fixture.accountId, originalOpType: .move,
+            fromFolderPath: "Archive", toFolderPath: "INBOX", toFolderId: "\(fixture.accountId):INBOX")
+        #expect(second.isEmpty, "the email has no number in Archive yet")
+
+        let (row, waiting) = try await fixture.pool.read { db in
+            (try MessageHeader.fetchOne(db, key: email.id), try PendingOperation.fetchAll(db))
+        }
+        #expect(waiting.contains { $0.id == otherMove }, "the other email's move was taken back")
+        #expect(waiting.count == 2, "the other email's move and the way back from Other")
+        #expect(row?.folderPath == "Archive")
+        #expect(row?.observedUidValidity == nil, "the email took the other one's address")
+    }
+
+    /// Archived, moved to a label, back to the Archive, then to the Inbox by hand, all while offline.
+    @Test("On Gmail and Outlook, a move back by hand cancels nothing while a later move out of the current folder waits too",
+          arguments: [AccountProvider.gmail, .outlook])
+    @MainActor
+    func movedBackByHandAfterARoundTrip(provider: AccountProvider) async throws {
+        let fixture = try install(provider: provider)
+        defer { uninstall(fixture) }
+        let email = sourceHeader(fixture, providerId: "stable-1", rfc: "round@example.com", sourceEpoch: nil)
+        try installOptimisticallyMoved(email, pool: fixture.pool)
+        try await fixture.pool.write { db in
+            for (from, to) in [("INBOX", "Archive"), ("Archive", "Other"), ("Other", "Archive")] {
+                var move = PendingOperation(
+                    type: .move, messageIds: ["stable-1"], accountId: fixture.accountId, folderPath: from, destinationPath: to)
+                try move.insert(db)
+            }
+        }
+        let shown = try #require(try await fixture.pool.read { db in try MessageHeader.fetchOne(db, key: email.id) })
+
+        let admission = await AccountManager.shared.move([shown], to: "INBOX")
+
+        #expect(admission.failedIds.isEmpty, "the move back was refused")
+        let (row, waiting) = try await fixture.pool.read { db in
+            (try MessageHeader.fetchOne(db, key: email.id),
+             try PendingOperation.order(Column("queuePosition")).fetchAll(db))
+        }
+        #expect(row?.folderPath == "INBOX")
+        #expect(waiting.map(\.folderPath) == ["INBOX", "Archive", "Other", "Archive"])
+        #expect(waiting.last?.destinationPath == "INBOX", "the server ends where the iPhone shows the email")
+    }
+
+    @Test("Undo is refused while a move with the same number waits out of the folder the email went to")
+    @MainActor
+    func moveOutOfTheDestinationRefusesUndo() async throws {
+        let fixture = try install(provider: .imap)
+        defer { uninstall(fixture) }
+        let email = sourceHeader(fixture, providerId: "50", rfc: "later@example.com")
+        try installOptimisticallyMoved(email, pool: fixture.pool)
+        try await fixture.pool.write { db in
+            for (from, to, epoch) in [("INBOX", "Archive", 41), ("Archive", "Trash", 52)] {
+                var move = PendingOperation(
+                    type: .move, messageIds: ["50"], accountId: fixture.accountId, folderPath: from,
+                    destinationPath: to, observedUidValidity: epoch)
+                try move.insert(db)
+            }
+        }
+        let restored = await AccountManager.shared.undoDestructiveAction(
+            [email], accountId: fixture.accountId, originalOpType: .move,
+            fromFolderPath: "Archive", toFolderPath: "INBOX", toFolderId: "\(fixture.accountId):INBOX")
+        #expect(restored.isEmpty)
+        let (row, waiting) = try await fixture.pool.read { db in
+            (try MessageHeader.fetchOne(db, key: email.id), try PendingOperation.fetchCount(db))
+        }
+        #expect(row?.folderPath == "Archive")
+        #expect(waiting == 2, "both moves still wait")
+    }
+
     @Test("Completed stable-provider Undo queues one native-ID inverse without RFC authority")
     @MainActor
     func completedStableProviderUndo() async throws {
