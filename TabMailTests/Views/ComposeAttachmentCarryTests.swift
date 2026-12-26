@@ -229,7 +229,7 @@ struct ComposeAttachmentCarryTests {
         let writerSteps = [
             "try Draft.fetchOne(db, key: draftId)",
             "ComposeDraftGuards.saveMayMutate(",
-            "DraftAttachmentStorage.saveAttachments(attachments, dirName: staging)",
+            "try stage(attachments, staging)",
             "ComposeDraftGuards.draftToSave(",
             "saveResult = try await admit(draft)",
             "saveApplied: saveResult == .applied",
@@ -263,6 +263,7 @@ struct ComposeAttachmentCarryTests {
             "case .noDraftsFolder: problem = .init(.saving, ComposeDraftGuards.noDraftsFolderMessage) return",
             "case .attachmentsNotStaged(let reason): problem = .init(.saving, \"Failed to save attachments: \\(reason)\") return",
             "case .saveFailed(let reason): problem = .init(.saving, \"Failed to save draft: \\(reason)\") return",
+            "case .storageFull: problem = .init(.saving, ComposeDraftGuards.storageFullMessage) return",
             "case .superseded: problem = .init(.saving, \"Failed to save draft: \\(DraftStore.DraftEpochAdmissionError.staleOrReserved.localizedDescription)\") return",
             "onAdmissionFailure: { problem = .init(.saving, $0) })",
         ]

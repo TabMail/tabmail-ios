@@ -50,6 +50,58 @@ struct ChatNewEmailCover: Identifiable {
     }
 }
 
+/// New emails whose screen closed any way but Back with the save refused (another email opened, a
+/// notification tapped, the disk full): each comes back as a cover over what the user opened, on
+/// the same model, with the alert Back shows (`ChatNewThreadView.opened`, #1227). In memory only.
+@MainActor
+@Observable
+final class ChatNewEmailReturns {
+    fileprivate(set) var waiting: [(model: ChatNewThreadModel, refusal: String)] = []
+    fileprivate var cover: ChatNewEmailCover?
+
+    /// Whether `model` is taken; false when it already waits.
+    func take(_ model: ChatNewThreadModel, refusal: String) -> Bool {
+        guard !waiting.contains(where: { $0.model === model }) else { return false }
+        waiting.append((model, refusal))
+        return true
+    }
+}
+
+/// Presents `ChatNewEmailReturns` at the mail root, which outlives the screens under it, one at a
+/// time and only once no other sheet, cover or alert is up.
+struct ChatNewEmailReturnHost: ViewModifier {
+    var isSomethingPresented: @MainActor () -> Bool = TrialFeedbackAutoOpen.keyWindowIsPresenting
+    @State private var returns = ChatNewEmailReturns()
+
+    func body(content: Content) -> some View {
+        content
+            .fullScreenCover(item: $returns.cover) { ChatNewEmailCoverView(cover: $0) }
+            .task(id: returns.waiting.count) { await presentWaiting() }
+            .environment(\.chatNewEmailReturns, returns)
+    }
+
+    private func presentWaiting() async {
+        while let next = returns.waiting.first, !Task.isCancelled {
+            guard returns.cover == nil, !isSomethingPresented() else {
+                try? await Task.sleep(for: .milliseconds(ChatViewConfig.refusedEmailReturnCheckMilliseconds))
+                continue
+            }
+            returns.waiting.removeFirst()
+            // Shown again meanwhile where it was, perhaps closed again and saved, or its card sent it.
+            guard next.model.isLeft, !next.model.isDone, next.model.savesBeforeLeaving else {
+                DraftSessionRegistry.shared.unregister(next.model.draftId)
+                continue
+            }
+            next.model.comeBack(saying: next.refusal)
+            returns.cover = ChatNewEmailCover(content: .chat(next.model))
+        }
+    }
+}
+
+private struct ChatNewEmailReturnsKey: EnvironmentKey {
+    static let defaultValue: ChatNewEmailReturns? = nil
+}
+
 /// Whether the list has a sheet or cover of its own up (Search, a reply, compose, a move or label
 /// sheet, a new email). On iPad the detail column beside the list is then behind it, so the screen
 /// there takes no new-email request. The list writes it (`listPresentationWriter`); only the detail
@@ -70,6 +122,12 @@ private struct ListPresentationBesideDetailKey: EnvironmentKey {
 }
 
 extension EnvironmentValues {
+    /// Where a new email's chat comes back when its closing save is refused; nil outside the mail root.
+    var chatNewEmailReturns: ChatNewEmailReturns? {
+        get { self[ChatNewEmailReturnsKey.self] }
+        set { self[ChatNewEmailReturnsKey.self] = newValue }
+    }
+
     /// The list's presentation state, given to the list column, which keeps it current.
     var listPresentationWriter: ListPresentationState? {
         get { self[ListPresentationWriterKey.self] }

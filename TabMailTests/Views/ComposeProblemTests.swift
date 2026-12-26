@@ -21,6 +21,7 @@ struct ComposeProblemTests {
         (#""This draft did not finish loading. Close and reopen it before saving.""#, "Can't save the draft"),
         ("Self.noSaveAccountMessage", "Can't save the draft"),
         ("ComposeDraftGuards.noDraftsFolderMessage", "Can't save the draft"),
+        ("ComposeDraftGuards.storageFullMessage", "Can't save the draft"),
         (#""Wait for the draft edit or send to finish before saving.""#, "Can't save the draft"),
         (#""Couldn't save this draft"#, "Can't save the draft"),
         (#""Failed to save attachments: "#, "Can't save the draft"),

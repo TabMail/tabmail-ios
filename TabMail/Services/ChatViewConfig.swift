@@ -20,6 +20,10 @@ enum ChatViewConfig {
     /// before it asks whether to go on without them (`ComposeLoadingQuestion`).
     static let newEmailPhotoWaitSeconds: TimeInterval = 3
 
+    /// How often a new email whose closing save was refused looks whether the sheet or cover in its
+    /// way has closed (`ChatNewEmailReturnHost`).
+    static let refusedEmailReturnCheckMilliseconds = 500
+
     /// How often compose looks whether the question it closed itself has left the screen
     /// (`ComposeLoadingQuestionAlert.waitUntilOffScreen`).
     static let alertClosingCheckMilliseconds = 50

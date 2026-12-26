@@ -816,6 +816,7 @@ enum ComposeDraftGuards {
     static let noDraftsFolderMessage =
         "This account has no Drafts folder, so the draft can't be saved there. "
         + "Choose one in the account's settings, under Folder Roles. Your message is still here."
+    static let storageFullMessage = "Your iPhone is out of storage. Free up some space, then try again."
     static let draftNotQueuedMessage =
         "This draft couldn't be saved to your Drafts folder. Your message is still here — tap Save to try again."
 
@@ -3595,6 +3596,9 @@ struct ComposeView: View {
             return
         case .saveFailed(let reason):
             problem = .init(.saving, "Failed to save draft: \(reason)")
+            return
+        case .storageFull:
+            problem = .init(.saving, ComposeDraftGuards.storageFullMessage)
             return
         case .superseded:
             problem = .init(.saving, "Failed to save draft: \(DraftStore.DraftEpochAdmissionError.staleOrReserved.localizedDescription)")

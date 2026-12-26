@@ -54,6 +54,8 @@ struct ChatNewThreadView: View {
     @State private var leavesWithoutSaving = false
     /// Between the screen's opening and its closing; the camera's cover does not close it.
     @State private var isOpen = false
+    /// This screen is the one its email came back on (`ChatNewEmailReturnHost`).
+    @State private var isReturned = false
     /// A reopened draft's attachments could not be read: said once, as the chat opens.
     @State private var showsAttachmentLoadFailure = false
     @State private var showsPhotoPicker = false
@@ -64,6 +66,8 @@ struct ChatNewThreadView: View {
     /// active mail accounts, no calendar-only one), not every account row (ios#1890), and a card
     /// opens only from one of them still listed as the card is taken (`AgentToolRouter.opening`).
     @Environment(NavigationStore.self) private var navigationStore
+    /// Where this email comes back when the save is refused as its screen closes.
+    @Environment(\.chatNewEmailReturns) private var returns
     /// The compose card the agent wrote from the field's words (`email_compose`), taken by this
     /// chat's pill for this chat's own session only.
     @State private var agentCompose: AgentCard?
@@ -543,13 +547,16 @@ struct ChatNewThreadView: View {
         let req = card.request
         let account = req.openingAccount
         guard req.mode == .compose else { return req.composeView(account: account, onOutcome: req.onOutcome) }
-        return model.card(for: req, account: account, draftId: card.draftId) { outcome in
+        return model.card(for: req, account: account, draftId: card.draftId) { [model] outcome in
             req.onOutcome(outcome)
             switch outcome {
-            case .discarded, .savedDraft: cardDiscarded = true
+            case .discarded, .savedDraft:
+                model.isDone = true
+                cardDiscarded = true
             default: break
             }
             guard case .sent = outcome else { return }
+            model.isDone = true
             heldMessage?.sent = true
             cardSent = true
             sendKey = ChatNewEmailSend.Key(draftId: card.draftId)
@@ -780,16 +787,24 @@ struct ChatNewThreadView: View {
     /// so that maintenance keeps its chat turns, and a reopened draft whose attachments could not be read says so at once.
     private func opened() {
         guard !isOpen else { return }
+        guard !model.hasComeBack || isReturned || model.closingRefusal != nil else { return dismiss() }
         isOpen = true
         model.isLeft = false
-        DraftSessionRegistry.shared.register(model.draftId)
-        if model.attachmentLoadFailed { showsAttachmentLoadFailure = true }
+        if let refusal = model.closingRefusal {
+            // Come back: the screen that closed left its draft marked open.
+            model.closingRefusal = nil
+            isReturned = true
+            saveRefusal = refusal
+        } else {
+            DraftSessionRegistry.shared.register(model.draftId)
+            if model.attachmentLoadFailed { showsAttachmentLoadFailure = true }
+        }
     }
 
     /// The screen closed, by Back or any other way: the chat's session ends, the draft is saved
     /// when there is something to keep (after Back's save, nothing is left to keep) unless the user
     /// chose to leave without saving, and only then is it marked closed. The screen is
-    /// gone, so a refusal here is only logged.
+    /// gone, so a refused email comes back as a cover, its draft still marked open (#1227).
     private func closed() {
         guard isOpen else { return }
         isOpen = false
@@ -797,10 +812,12 @@ struct ChatNewThreadView: View {
         model.isLeft = true
         let saves = !leavesWithoutSaving
         ChatPillState.shared.endSession(for: model.sessionKey)
-        Task { @MainActor in
-            if saves, case .refused(let message) = await model.saveAsClosed(),
-               DebugModeManager.isLoggingEnabled() {
-                BackgroundSyncLogger.logDebug("[ChatNewEmail] save on close refused for \(model.draftId): \(message)")
+        Task { @MainActor [weak returns = self.returns] in
+            if saves, case .refused(let message) = await model.saveAsClosed() {
+                if DebugModeManager.isLoggingEnabled() {
+                    BackgroundSyncLogger.logDebug("[ChatNewEmail] save on close refused for \(model.draftId): \(message)")
+                }
+                if returns?.take(model, refusal: message) == true { return }
             }
             DraftSessionRegistry.shared.unregister(model.draftId)
         }

@@ -281,6 +281,43 @@ struct ComposeDraftSaveTests {
         #expect(liveData == [Self.oldFile.data], "the live files are untouched")
     }
 
+    /// SQLite's own answer when no page is left, as on a full iPhone.
+    @Test("A save the full storage refuses is named as that; any other database error is a failed save with its reason", arguments: [true, false])
+    func fullStorageIsNamed(full: Bool) async throws {
+        let fixture = try fixture()
+        var staged: String?
+        defer { finish(fixture, staged: [staged]) }
+        let id = "compose-storage-full"
+        let earlier = try await earlierRow(fixture, id: id)
+        let liveDir = try #require(earlier.attachmentsDirName)
+        try await fixture.pool.writeWithoutTransaction { db in
+            if full {
+                _ = try Int.fetchOne(db, sql: "PRAGMA max_page_count = 1") // never below what the file has
+            } else {
+                try db.execute(sql: "CREATE TRIGGER test_refused BEFORE UPDATE ON draft BEGIN SELECT RAISE(ABORT, 'test: refused'); END")
+            }
+        }
+        let body = String(repeating: "More words. ", count: 100_000)
+        let outcome = await ComposeDraftSave.run(
+            draftId: id, accountId: Self.accountId, attachments: [Self.newFile], now: Date().timeIntervalSince1970,
+            fields: { _ in Self.fields(body: body) },
+            admit: { draft in
+                staged = draft.attachmentsDirName
+                return try await DraftStore.shared.saveAsync(draft, epoch: Self.generation, expectedPredecessor: Self.generation)
+            })
+        let afterRow = try await row(fixture, id)
+        let after = try #require(afterRow)
+        let stagedDir = try #require(staged)
+        if full {
+            #expect(outcome == .storageFull)
+        } else {
+            guard case .saveFailed(let reason) = outcome else { Issue.record("not a failed save: \(outcome)"); return }
+            #expect(reason.contains("test: refused"), "with its reason: \(reason)")
+        }
+        #expect(after.body == "Old words" && after.attachmentsDirName == liveDir, "the row stays as it was")
+        #expect(!dirExists(stagedDir), "no staging folder is left behind")
+    }
+
     @Test("A read that throws is not absence: the editor's fields are never asked for, nothing is admitted, and the row and its files stay as they were")
     func failedReadWritesNothing() async throws {
         let fixture = try fixture()
@@ -396,6 +433,42 @@ struct ComposeDraftSaveTests {
         #expect(after.editHistoryJSON == Self.history)
         #expect(liveData == [Self.oldFile.data], "the live files are untouched")
         #expect(foldersAfter == foldersBefore, "no staging folder is left behind")
+    }
+
+    /// What a file's write throws on a full iPhone, bare and wrapped, and two that are not that.
+    nonisolated private static let stagingErrors: [(error: NSError, full: Bool)] = {
+        let noSpace = NSError(domain: NSPOSIXErrorDomain, code: Int(ENOSPC))
+        return [
+            (CocoaError(.fileWriteOutOfSpace) as NSError, true),
+            (noSpace, true),
+            (NSError(domain: NSCocoaErrorDomain, code: NSFileWriteUnknownError, userInfo: [NSUnderlyingErrorKey: noSpace]), true),
+            (CocoaError(.fileWriteNoPermission) as NSError, false),
+            (NSError(domain: "test", code: Int(ENOSPC)), false),
+        ]
+    }()
+
+    @Test("Files a full iPhone has no room for are named as that; any other reason stays its own", arguments: 0..<5)
+    func fullStorageForTheFiles(index: Int) async throws {
+        let fixture = try fixture()
+        defer { finish(fixture) }
+        let (error, full) = Self.stagingErrors[index]
+        let foldersBefore = try Self.attachmentFolders()
+        var admitted = 0
+        let outcome = await ComposeDraftSave.run(
+            draftId: "compose-files-full", accountId: Self.accountId, attachments: [Self.newFile], now: Date().timeIntervalSince1970,
+            stage: { files, dirName in
+                try ComposeDraftSave.stageFiles(files, dirName)
+                throw error
+            },
+            fields: { _ in Self.fields() },
+            admit: { draft in
+                admitted += 1
+                return try await DraftStore.shared.saveAsync(draft, epoch: Self.generation, expectedPredecessor: nil)
+            })
+        #expect(outcome == (full ? .storageFull : .attachmentsNotStaged(reason: error.localizedDescription)))
+        #expect(admitted == 0, "nothing is saved")
+        let foldersAfter = try Self.attachmentFolders()
+        #expect(foldersAfter == foldersBefore, "the files already written are removed")
     }
 
     @Test("A save another editor's generation refuses is a failed save: the row and files stay as they were")

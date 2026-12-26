@@ -26,10 +26,11 @@ import Synchronization
 /// (`enforceTurnBudgets` via `appendTurn`, `evictHistoryBeyondCapImpl`,
 /// `evictComposeSessionsImpl`) until later the same day — the rule is a statement
 /// about every consumer, so the census is
-/// `rg -ln 'DraftSessionRegistry' TabMail/` (8 production files: this one, the two
+/// `rg -ln 'DraftSessionRegistry' TabMail/` (10 production files: this one, the two
 /// stores with `DraftStoreServerGone`, the two producers, `ComposeView` and `ChatNewThreadView`, a new
-/// email's chat in the chat view, and two that only use the upload wait below,
-/// `DynamicIslandChatButton` and `AccountOperationSchedulingPolicy`). Use the snapshot as a cheap
+/// email's chat in the chat view, `ChatNewEmailCover`, which gives that chat's mark back when the email
+/// does not come back, `ComposeDraftKey`, which asks before a saved draft is opened again, and two that
+/// only use the upload wait below, `DynamicIslandChatButton` and `AccountOperationSchedulingPolicy`). Use the snapshot as a cheap
 /// first filter if you like, but re-ask `isActive(_:)` / `activeComposeSessionIds()`
 /// INSIDE the write block — both are nonisolated synchronous `Mutex` reads precisely
 /// so that is legal.

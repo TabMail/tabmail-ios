@@ -2869,11 +2869,23 @@ by `ChatSwipeTests.bubbleSwipeWiring` and `ChatReplyFieldTests.recipientsWiring`
      The screen closing any other way (on iPad, another mailbox picked while it is open replaces the
      list it sits on) saves the draft the same way, unless "Leave without saving" was chosen. The
      contract is that a new email's words and files are never lost without the user seeing why: Back
-     and the background keep the chat and say so when a save is refused. A refusal as the screen
-     closes any other way is only logged, as the screen is gone. A refused file name can no longer
-     cause it (*Attachments*, above, 2026-12-23); a database or account refusal at that moment still
-     can, on a large iPhone in landscape, and is to leave something the user can reach (#1227 stays
-     open for it). The camera's cover does not
+     and the background keep the chat and say so when a save is refused. When the save is refused as the
+     screen closes any other way (another email opened beside it, a notification tapped in either
+     orientation; on iPhone, picking a mailbox keeps the new email open), the email comes back (2026-12-26,
+     #1227): the mail root (`ChatNewEmailReturnHost`) shows it as the cover every other new email uses
+     (`ChatNewEmailCover`), on the same model, with the alert Back shows, over what the user opened. It
+     waits for a sheet, cover or alert in its way, comes back once however often its screen closed, and
+     not at all when its card sent, discarded or saved the email, when its screen is shown again before
+     then, or when a save worked meanwhile. A screen it was only covered on closes itself when shown
+     again after that, so the email is never open twice (`hasComeBack`). A late photo's save brings the
+     email back too, but not when a newer version of the draft won or the draft is gone
+     (`ChatNewDraftSave.staleMessage`). A photo of an earlier closing whose save is refused while the
+     email is already back brings it back once more after the user decided: accepted, no words are
+     lost. Its draft stays marked open until the user decides. Nothing
+     more is stored: the words are lost if the app ends, or the mail root is replaced (the demo, a
+     sign-out), before then. On a full iPhone (`ComposeDraftSave.isStorageFull`: the database or the attachments' files) the reason
+     shown is that the storage is full and what to do, here, after Back and in compose; every other
+     refusal shows its own. The camera's cover does not
      close it. While the chat is open its draft is exempt from eviction (`DraftSessionRegistry`),
      given back only once the closing save is done.
    - *Reopening.* A `chat-new:` draft opened from any path while the chat view is on reopens as its

@@ -45,10 +45,13 @@ enum ComposeDraftSave {
         /// The picked account has no Drafts folder to move the saved draft to. The save rolled back, so the draft stays
         /// where it was, its copy on the server included.
         case noDraftsFolder
-        /// The attachments could not be staged: nothing was written.
+        /// The attachments could not be staged, for another reason than `storageFull`: nothing was written.
         case attachmentsNotStaged(reason: String)
         /// The save threw or rolled back: the row and its attachments are as they were.
         case saveFailed(reason: String)
+        /// The iPhone has no room left for the attachments or the row (`isStorageFull`), which are as they were:
+        /// the one refusal the user can end.
+        case storageFull
         /// A newer save of this draft already won: this snapshot was not adopted, and the live
         /// row and attachments are intact.
         case superseded
@@ -62,12 +65,29 @@ enum ComposeDraftSave {
         try await AppDatabase.dbPool.read { db in try Draft.fetchOne(db, key: draftId) }
     }
 
+    /// The attachments written to their fresh directory (step 2); tests give `run` a full disk.
+    typealias StageFiles = @MainActor (_ attachments: [DraftAttachment], _ dirName: String) throws -> Void
+
+    static func stageFiles(_ attachments: [DraftAttachment], _ dirName: String) throws {
+        try DraftAttachmentStorage.saveAttachments(attachments, dirName: dirName)
+    }
+
+    /// Whether the iPhone has no room left, as the database says it or a file's write, which may wrap it.
+    static func isStorageFull(_ error: Error) -> Bool {
+        if let error = error as? DatabaseError { return error.resultCode == .SQLITE_FULL }
+        return sequence(first: error as NSError) { $0.userInfo[NSUnderlyingErrorKey] as? NSError }.contains {
+            ($0.domain == NSCocoaErrorDomain && $0.code == NSFileWriteOutOfSpaceError)
+                || ($0.domain == NSPOSIXErrorDomain && $0.code == Int(ENOSPC))
+        }
+    }
+
     static func run(
         draftId: String,
         accountId: String,
         attachments: [DraftAttachment],
         now: Double,
         read: ReadRow = readRow,
+        stage: StageFiles = stageFiles,
         fields: @MainActor (_ existing: Draft?) -> Fields,
         admit: @MainActor (Draft) async throws -> DraftStore.SaveResult
     ) async -> Outcome {
@@ -120,12 +140,15 @@ enum ComposeDraftSave {
         } else {
             let staging = DraftAttachmentStorage.newStagingDirName()
             do {
-                try DraftAttachmentStorage.saveAttachments(attachments, dirName: staging)
+                try stage(attachments, staging)
             } catch {
                 // Staging write failed — nothing durable changed. Best-effort clean
                 // the partial staging dir; the live dir is UNTOUCHED.
                 DraftAttachmentStorage.deleteAttachments(dirName: staging)
-                return .attachmentsNotStaged(reason: error.localizedDescription)
+                if DebugModeManager.isLoggingEnabled() {
+                    BackgroundSyncLogger.logDebug("[ComposeDraftSave] files not staged for draftId=\(draftId): \(error)")
+                }
+                return isStorageFull(error) ? .storageFull : .attachmentsNotStaged(reason: error.localizedDescription)
             }
             stagingDirName = staging
         }
@@ -158,7 +181,11 @@ enum ComposeDraftSave {
                 saveApplied: false, stagingDir: stagingDirName, previousDir: previousDirName) {
                 DraftAttachmentStorage.deleteAttachments(dirName: dir)
             }
-            return error is AccountManager.NoDraftsFolder ? .noDraftsFolder : .saveFailed(reason: error.localizedDescription)
+            if DebugModeManager.isLoggingEnabled() {
+                BackgroundSyncLogger.logDebug("[ComposeDraftSave] save refused for draftId=\(draftId): \(error)")
+            }
+            if error is AccountManager.NoDraftsFolder { return .noDraftsFolder }
+            return isStorageFull(error) ? .storageFull : .saveFailed(reason: error.localizedDescription)
         }
         // Disposition-driven attachment cleanup (persist-before-destroy). The DB
         // has durably committed; only NOW is it safe to destroy files.

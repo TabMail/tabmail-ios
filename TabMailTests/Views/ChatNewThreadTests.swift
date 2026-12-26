@@ -709,7 +709,7 @@ struct ChatNewThreadTests {
         #expect(Self.count(".defaultScrollAnchor(.bottom) .scrollDismissesKeyboard(.interactively) .frame(maxWidth: .infinity, maxHeight: .infinity) .background(Palette.previewPaneBg) .dismissKeyboardOnTap()", in: view) == 1,
                 "a tap on the stream, or a drag, dismisses the keyboard")
         let registry = try Self.source("TabMail/Services/AI/DraftSessionRegistry.swift")
-        #expect(registry.contains("(8 production files:"), "the registry's census names the chat as a producer")
+        #expect(registry.contains("(10 production files:"), "the registry's census names the chat as a producer")
     }
 
     /// The only delete of a sent new email's draft (`ChatNewThreadModel.discardSavedDraft`, which
@@ -720,7 +720,7 @@ struct ChatNewThreadTests {
     @Test("The sent chat's draft is discarded only by the card's close after its durable send, on the sent chat's own model")
     func sentDraftDiscardWiring() throws {
         let view = try Self.source("TabMail/Views/Chat/ChatNewThreadView.swift")
-        #expect(Self.count("guard case .sent = outcome else { return } heldMessage?.sent = true cardSent = true", in: view) == 1,
+        #expect(Self.count("guard case .sent = outcome else { return } model.isDone = true heldMessage?.sent = true cardSent = true", in: view) == 1,
                 "only a durable send marks the card sent")
         #expect(Self.count("cardSent = true", in: view) == 1, "nothing else marks it")
         let closed = try Self.body(of: "private func cardClosed() {", in: view)
@@ -728,7 +728,7 @@ struct ChatNewThreadTests {
                 "the close discards only after a send")
         // The card's Discard or Save: the chat goes on as the next email too, and the draft saved
         // earlier is kept as saved (compose's Discard keeps a saved draft, #254), never discarded here.
-        #expect(Self.count("switch outcome { case .discarded, .savedDraft: cardDiscarded = true default: break }", in: view) == 1,
+        #expect(Self.count("switch outcome { case .discarded, .savedDraft: model.isDone = true cardDiscarded = true default: break }", in: view) == 1,
                 "only the card's Discard or Save marks it discarded")
         #expect(Self.count("cardDiscarded = true", in: view) == 1, "nothing else marks it")
         #expect(Self.count("if cardDiscarded { cardDiscarded = false let discarded = goOnAsNextEmail() DraftSessionRegistry.shared.unregister(discarded.draftId) return }", in: closed) == 1,
@@ -1254,6 +1254,25 @@ struct ChatNewDraftSaveTests {
         #expect(retried == .saved)
         #expect(saved.body == "Keep these words")
         #expect(recorder.calls.count == 2)
+    }
+
+    @Test("On a full iPhone a save is refused with what the user can do, not with the database's error; with room it is saved")
+    func fullStorageIsSaid() async throws {
+        let fixture = try fixture()
+        defer { finish(fixture) }
+        let model = makeModel(fixture, QueueRecorder())
+        let words = String(repeating: "Keep these words. ", count: 100_000)
+        model.words = words
+        let pages = try await fixture.pool.writeWithoutTransaction { db in
+            let before = try Int.fetchOne(db, sql: "PRAGMA max_page_count")
+            _ = try Int.fetchOne(db, sql: "PRAGMA max_page_count = 1") // never below what the file has
+            return try #require(before)
+        }
+        #expect(await model.saveIfNeeded() == .refused("Your iPhone is out of storage. Free up some space, then try again."))
+        #expect(model.words == words && model.savesBeforeLeaving, "the words stay, and leaving tries again")
+        try await fixture.pool.writeWithoutTransaction { db in _ = try Int.fetchOne(db, sql: "PRAGMA max_page_count = \(pages)") }
+        #expect(await model.saveIfNeeded(now: { Date().addingTimeInterval(1) }) == .saved)
+        #expect(try await row(fixture, model.draftId)?.body == words)
     }
 
     /// #1201, through the app's real queue: the words stay in the chat, and the same save works once the
