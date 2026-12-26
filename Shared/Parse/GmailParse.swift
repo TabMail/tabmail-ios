@@ -345,6 +345,13 @@ enum GmailParse {
         value.replacingOccurrences(of: "\r?\n(?=[ \t])", with: "", options: .regularExpression)
     }
 
+    /// Whether a part holds another email (`message/rfc822`, `message/global`) or the report about one
+    /// (`message/delivery-status`, whose child is a text part). An email's own text never stands inside such a part, so
+    /// neither Gmail reader looks for it there. An email that is itself such a part, with nothing around it, is still read.
+    static func isMessagePart(_ mimeType: String?) -> Bool {
+        (mimeType ?? "").lowercased().hasPrefix("message/")
+    }
+
     private static func findPartBody(_ part: [String: Any], wantedMime: String) -> String? {
         if let mime = part["mimeType"] as? String, mime == wantedMime,
            let body = part["body"] as? [String: Any],
@@ -352,7 +359,7 @@ enum GmailParse {
             return decodeBase64URL(b64)
         }
         if let parts = part["parts"] as? [[String: Any]] {
-            for p in parts {
+            for p in parts where !isMessagePart(p["mimeType"] as? String) {
                 if let found = findPartBody(p, wantedMime: wantedMime) { return found }
             }
         }
@@ -382,7 +389,7 @@ enum GmailParse {
             return attId
         }
         if let parts = part["parts"] as? [[String: Any]] {
-            for p in parts {
+            for p in parts where !isMessagePart(p["mimeType"] as? String) {
                 if let found = findPartAttachmentId(p, wantedMime: wantedMime) { return found }
             }
         }
