@@ -37,6 +37,15 @@ struct GmailProviderEnvelopeTests {
         }
     }
 
+    @Test("The date is read in the forms mail apps write", arguments: [
+        "Thu, 2 Oct 2025 01:50:00 +0000 (UTC)", "2 Oct 2025 01:50:00 +0000", "Thu, 2 Oct 2025 01:50 +0000",
+        "Thu, 02 Oct 2025 01:50:00 GMT", "Wed, 1 Oct 2025 18:50:00 -0700\r\n (PDT)",
+    ])
+    func dateForms(_ value: String) throws {
+        let date = try #require(GmailProvider.envelopeFromHeaders([GmailHeader(name: "Date", value: value)]).date)
+        #expect(date.iso8601String().hasPrefix("2025-10-02T01:50:00"))
+    }
+
     @Test("Header name matching is case-insensitive")
     func caseInsensitiveNames() {
         let headers: [GmailHeader] = [

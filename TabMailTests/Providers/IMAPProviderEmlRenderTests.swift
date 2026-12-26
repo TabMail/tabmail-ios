@@ -205,8 +205,8 @@ struct EmlRenderTests {
 
     /// The unit invariant lives in `EmlMarkerBoundPairTests`; this proves the
     /// crafted bytes actually REACH it. A nested `message/rfc822` `text/html`
-    /// part's `textContent` is concatenated verbatim into `nestedBodyHtml` and
-    /// handed to `EmlMarker.build` → `extractBodyContent`, so a sender-supplied
+    /// part's `textContent` goes into `nestedBodyHtml` through `extractBodyContent` and
+    /// is handed to `EmlMarker.build` → `extractBodyContent`, so a sender-supplied
     /// `</body>` before the first `<body…>` used to reverse the slice's bounds
     /// and trap here — on the background-sync and NSE paths, with no user
     /// gesture. Entirely in-process: no network, no server fake.
@@ -603,6 +603,29 @@ struct EmlRenderTests {
 
     /// A forwarded HTML body references its own inline images by `cid:`, and it is
     /// rendered into the same body — so its images must be collected too.
+    /// Some mail apps send an HTML part with nothing in it. It is no text: nothing is stored for it, so the email isn't
+    /// taken for one whose text is there.
+    @Test("A forward whose HTML part is empty contributes nothing of its own")
+    func emptyHtmlInAForward() throws {
+        let empty = [makeRfc822Part(section: "1", filename: "empty.eml"), makeTextHtmlPart(section: "1.1", html: "")]
+        #expect(IMAPFetchMapping.renderBodyWithEmbeddedHeaders(message: makeMessage(parts: empty), type: "text/html") == nil)
+
+        let carrier = empty + [makeRfc822Part(section: "1.2", filename: "inside.eml"),
+                               makeTextHtmlPart(section: "1.2.1", html: "<p>Inside words</p>")]
+        let carried = try #require(IMAPFetchMapping.renderBodyWithEmbeddedHeaders(message: makeMessage(parts: carrier), type: "text/html"))
+        #expect(carried.contains("Inside words"))
+        #expect(!carried.contains("<div class=\"tm-email-body\"></div>"))
+
+        let emptyInside = [makeRfc822Part(section: "1", filename: "full.eml"),
+                           makeTextHtmlPart(section: "1.1", html: "<p>Outside words</p>"),
+                           makeRfc822Part(section: "1.2", filename: "inside.eml"),
+                           makeTextHtmlPart(section: "1.2.1", html: "")]
+        let outside = try #require(IMAPFetchMapping.renderBodyWithEmbeddedHeaders(message: makeMessage(parts: emptyInside), type: "text/html"))
+        #expect(outside.contains("Outside words"))
+        #expect(!outside.contains("inside.eml"))
+        #expect(!outside.contains("<div class=\"tm-email-body\"></div>"))
+    }
+
     @Test("Inline images of a forwarded message are extracted with the rest")
     func inlineImagesIncludeForwardedMessages() {
         let image = Data([0x89, 0x50, 0x4E, 0x47])

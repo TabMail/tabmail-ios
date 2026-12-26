@@ -2209,7 +2209,7 @@ actor GmailProvider: EmailProvider {
             if pmt.hasPrefix("message/rfc822") {
                 // Nested email — don't let its body become the email's own.
                 if mimeType == "text/html" {
-                    let envelope = Self.envelopeFromHeaders(part.headers ?? [])
+                    let envelope = Self.envelopeFromHeaders(part.parts?.first?.headers ?? [])
                     // Prefer text/html inside the nested email; fall back to text/plain.
                     let nestedHtml: String
                     if let html = try await extractFirstBody(parts: part.parts ?? [], messageId: messageId, mimeType: "text/html") {
@@ -2229,7 +2229,7 @@ actor GmailProvider: EmailProvider {
                     )
                 } else {
                     // text/plain: emit plain-text header block + nested plain body
-                    let envelope = Self.envelopeFromHeaders(part.headers ?? [])
+                    let envelope = Self.envelopeFromHeaders(part.parts?.first?.headers ?? [])
                     tail += EmlMarker.embeddedHeadersPlainText(envelope: envelope, filename: part.filename)
                     if let plain = try await extractFirstBody(parts: part.parts ?? [], messageId: messageId, mimeType: "text/plain") {
                         tail += plain
@@ -2323,9 +2323,9 @@ actor GmailProvider: EmailProvider {
         return nil
     }
 
-    /// Build an `EmlMarker.Envelope` from the part-level headers of a `message/rfc822`
-    /// part. Gmail's API gives us the nested email's From/Subject/Date/To/Cc directly
-    /// on the part — no need to re-parse the raw MIME.
+    /// Build an `EmlMarker.Envelope` from the headers of the nested email. Gmail's API
+    /// puts its From/Subject/Date/To/Cc on the only child of the `message/rfc822` part,
+    /// not on that part itself — no need to re-parse the raw MIME.
     static func envelopeFromHeaders(_ headers: [GmailHeader]) -> EmlMarker.Envelope {
         func value(_ name: String) -> String? {
             headers.first { $0.name.caseInsensitiveCompare(name) == .orderedSame }?.value
@@ -2335,7 +2335,8 @@ actor GmailProvider: EmailProvider {
             return v.components(separatedBy: ",").map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
                 .filter { !$0.isEmpty }
         }
-        let date: Date? = value("Date").flatMap { EmailDateParsing.rfc2822.date(from: $0) }
+        // Read as the date of a `Received:` header is, everything after the `;`: comments and optional parts are allowed.
+        let date: Date? = value("Date").flatMap { EmailDateParsing.receivedHeaderDate(";" + $0) }
         return EmlMarker.Envelope(
             subject: value("Subject"),
             from: value("From"),

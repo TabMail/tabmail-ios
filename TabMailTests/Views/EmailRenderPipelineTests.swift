@@ -1278,7 +1278,7 @@ struct EmailRenderPipelineTests {
             #expect(js.components(separatedBy: taggedHeight).count - 1 == expectedClicks)
         }
 
-        assertEveryClickMarksFirst(_collapseQuotesJS, expectedClicks: 2)
+        assertEveryClickMarksFirst(_collapseQuotesJS(), expectedClicks: 2)
         assertEveryClickMarksFirst(_collapseICSJS, expectedClicks: 1)
         #expect(_monitorHeightJS.contains(taggedHeight))
         #expect(_fitViewportJS.contains(taggedHeight))
@@ -1306,7 +1306,7 @@ struct EmailRenderPipelineTests {
                 "disclosure must travel in the height payload, not race it on a separate channel")
 
         let stickyHeight = "userDisclosure: window.__tmUserDisclosurePending === true"
-        #expect(!_collapseQuotesJS.contains(stickyHeight))
+        #expect(!_collapseQuotesJS().contains(stickyHeight))
         #expect(!_collapseICSJS.contains(stickyHeight))
         #expect(!_monitorHeightJS.contains(stickyHeight))
         #expect(!_fitViewportJS.contains(stickyHeight))

@@ -96,7 +96,7 @@ the genuine marker for `.eml` **B**.
 
 **The genuine marker's envelope is ITSELF sender-authored bytes.** IMAP takes it from
 `rfc822.embeddedMessageInfo` (the attached message's own headers), Gmail from
-`envelopeFromHeaders(part.headers)`, Exchange from Graph's parse of the attached item. **Nothing
+`envelopeFromHeaders(part.parts?.first?.headers)`, Exchange from Graph's parse of the attached item. **Nothing
 authenticates a nested envelope anywhere in the app.**
 
 So a sender who wants the preview sheet to display `From: bank@example.com` simply **attaches an `.eml`

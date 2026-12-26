@@ -82,6 +82,9 @@ struct GmailProviderMockTests {
         #expect(html.contains("data-subject=\"INNER SUBJECT\""))
         #expect(html.contains("data-from=\"inner@example.com\""))
         #expect(html.contains("INNER BODY TEXT"))
+        let text = try #require(info.textBody)
+        #expect(text.contains("INNER SUBJECT"))
+        #expect(text.contains("inner@example.com"))
 
         // Nested PDF must appear in attachments tagged with parentEmlSection.
         let nested = info.attachments.first { $0.filename == "nested-report.pdf" }
@@ -863,7 +866,8 @@ private enum GmailPartSpec {
     case htmlAttachmentId(attachmentId: String, size: Int)
     /// File attachment (application/pdf). `filename` set, `body.attachmentId` set, no data.
     case pdf(filename: String, attachmentId: String, size: Int)
-    /// `message/rfc822` attachment (nested email).
+    /// `message/rfc822` attachment (nested email). As Gmail answers it, the nested email is the part's only child,
+    /// and the nested email's headers stand on that child.
     case messageRfc822(
         filename: String,
         partAttachmentId: String,
@@ -923,9 +927,9 @@ private func partSpecToJSON(_ spec: GmailPartSpec) -> String {
         {
           "mimeType": "message/rfc822",
           "filename": "\(filename)",
-          "headers": \(innerHeadersJSON),
+          "headers": [{"name": "Content-Type", "value": "message/rfc822"}],
           "body": {"size": 0, "attachmentId": "\(partAttachmentId)"},
-          "parts": [\(innerPartsJSON)]
+          "parts": [{"mimeType": "multipart/mixed", "filename": "", "headers": \(innerHeadersJSON), "body": {"size": 0}, "parts": [\(innerPartsJSON)]}]
         }
         """
     }

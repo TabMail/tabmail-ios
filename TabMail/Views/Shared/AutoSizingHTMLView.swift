@@ -644,7 +644,7 @@ private struct HTMLWebView: UIViewRepresentable {
         let widthFix = WKUserScript(source: constrainWidthsJS, injectionTime: .atDocumentEnd, forMainFrameOnly: true, in: RenderContentWorld.isolated)
         let darkMode = WKUserScript(source: fixDarkModeColorsJS(backdrop: UIColor(backdrop)), injectionTime: .atDocumentEnd, forMainFrameOnly: true, in: RenderContentWorld.isolated)
         let emlCleanup = WKUserScript(source: cleanupEmlBodyJS, injectionTime: .atDocumentEnd, forMainFrameOnly: true, in: RenderContentWorld.isolated)
-        let quoteCollapse = WKUserScript(source: collapseQuotesJS, injectionTime: .atDocumentEnd, forMainFrameOnly: true, in: RenderContentWorld.isolated)
+        let quoteCollapse = WKUserScript(source: collapseQuotesJS(previewMode: previewFilename != nil), injectionTime: .atDocumentEnd, forMainFrameOnly: true, in: RenderContentWorld.isolated)
         let icsCollapse = WKUserScript(source: collapseICSJS, injectionTime: .atDocumentEnd, forMainFrameOnly: true, in: RenderContentWorld.isolated)
         // Production render path — always injected. Only its diagnostic hook is
         // gated, and it is gated by the SAME flag that decides whether
@@ -3426,7 +3426,11 @@ function tmFitQuoteContent(content) {
 /// when debug logging is off, `_log` is injected as a no-op so per-line DOM / QuoteDetect
 /// traces don't cross the JS↔native bridge (they can saturate the WebProcess message
 /// queue and contribute to WebContent crashes on pathological bodies).
-internal var _collapseQuotesJS: String { collapseQuotesJS }
+///
+/// Attached emails (`.tm-eml-section`) are hidden here, so their text is not read. In an attached email's sheet
+/// (`previewMode`) it is the other way round: only the shown attached email is read, without its header rows, which
+/// look like the start of an Outlook quote.
+internal func _collapseQuotesJS(previewMode: Bool = false) -> String { collapseQuotesJS(previewMode: previewMode) }
 // Installed at document start in RenderContentWorld.isolated, before the
 // document-end quote/invite scripts install their click handlers. Keep the
 // helper and those producers in the same world/order: a missing arm helper
@@ -3515,7 +3519,7 @@ if (tmHeight > 0) {
     });
 }
 """
-private var collapseQuotesJS: String {
+private func collapseQuotesJS(previewMode: Bool) -> String {
     let logBody = DebugModeManager.isLoggingEnabled()
         ? "try { window.webkit.messageHandlers.consoleLog.postMessage(m); } catch(_) {}"
         : ""
@@ -3539,7 +3543,12 @@ private var collapseQuotesJS: String {
             content.addEventListener('load', refit, true);
             new ResizeObserver(refit).observe(content);
         }
-        var body = document.body;
+        var sheet = \(previewMode);
+        // What this view hides (EmailHTMLWrapper's view-mode CSS) is not read, nor an email inside the attached one.
+        var hidden = sheet ? '.tm-eml-headers, .tm-eml-nested, .tm-eml-section .tm-eml-section' : '.tm-eml-section';
+        var body = sheet
+            ? Array.from(document.querySelectorAll('.tm-eml-section')).find(function(s) { return getComputedStyle(s).display !== 'none'; })
+            : document.body;
         if (!body) { _log('[QuoteDetect] No body, bailing'); return; }
         var existingWrapper = body.querySelector('.tm-quote-wrapper');
         _log('[QuoteDetect] Start. existingWrapper=' + !!existingWrapper + ', bodyChildren=' + body.children.length + ', bodyHTMLLen=' + body.innerHTML.length);
@@ -3564,7 +3573,7 @@ private var collapseQuotesJS: String {
             if (nd.nodeType === 3) { _appendText(nd, nd.textContent); return; }
             if (nd.nodeType !== 1) return;
             var tg = (nd.tagName || '').toUpperCase();
-            try { if (nd.classList && (nd.classList.contains('moz-main-header') || nd.classList.contains('tm-ics-collapsible'))) return; } catch(_) {}
+            try { if (nd.classList && (nd.classList.contains('moz-main-header') || nd.classList.contains('tm-ics-collapsible'))) return; if (nd.matches(hidden)) { _appendNL(); return; } } catch(_) {}
             if (tg === 'BR') { _appendNL(); return; }
             for (var c = nd.firstChild; c; c = c.nextSibling) _walkD(c);
             if (_BT[tg]) _appendNL();
@@ -3711,20 +3720,23 @@ private var collapseQuotesJS: String {
             }
         }
 
+        var allBQs = Array.from(body.querySelectorAll('blockquote')).filter(function(q) { return !q.closest(hidden); });
+
         // Fallback: look for > prefix quoted lines (only if no other pattern matched).
         // Requires a RUN of consecutive ">" lines that is TRAILING — see
         // `findQuotedFallbackBoundary` / `QuotedFallbackConfig` (TB addon parity).
         if (boundaryLine === -1) {
-            boundaryLine = findQuotedFallbackBoundary(lines, \(QuotedFallbackConfig.minConsecutiveLines), \(QuotedFallbackConfig.maxTrailingLines), \(QuotedFallbackConfig.inlineAnswerMinLineLength), !!body.querySelector('blockquote'));
+            boundaryLine = findQuotedFallbackBoundary(lines, \(QuotedFallbackConfig.minConsecutiveLines), \(QuotedFallbackConfig.maxTrailingLines), \(QuotedFallbackConfig.inlineAnswerMinLineLength), allBQs.length > 0);
         }
 
         _log('[QuoteDetect] Result: boundaryLine=' + boundaryLine + ', isForward=' + isForward);
         if (boundaryLine === -1) return;
+        // An attached email that is nothing but a forward or a quote keeps its words: its sheet is never left empty.
+        if (sheet && !lines.slice(0, boundaryLine).join('').replace(/Begin forwarded message:/i, '').trim()) return;
 
         // Inline reply detection: if the user interleaved responses between
         // quoted blocks, don't collapse — the message IS the reply content.
         // Port of TB addon's hasInlineAnswersInDOM heuristic.
-        var allBQs = body.querySelectorAll('blockquote');
         var topLevelBQs = [];
         for (var bi = 0; bi < allBQs.length; bi++) {
             var bq = allBQs[bi];
@@ -3837,6 +3849,8 @@ private var collapseQuotesJS: String {
         }
         _log('[QuoteDetect] charOffset=' + charOffset + ', targetNode=' + (targetNode ? 'found (textLen=' + (targetNode.textContent || '').length + ')' : 'NULL'));
         if (!targetNode) return;
+        // Text directly in the opened email's block: a quote block beside it would be outside the sheet, so no fold.
+        if (sheet && targetNode.parentNode === body) return;
 
         // Composer quirk: a block (e.g. Thunderbird's moz-cite-prefix div) can
         // fold both the user's reply text AND the attribution line into the
