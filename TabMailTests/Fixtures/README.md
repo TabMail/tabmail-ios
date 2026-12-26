@@ -33,7 +33,8 @@ Source: [REST Resource: users.messages](https://developers.google.com/workspace/
 - `MessagePartBody`: `{ size, data?, attachmentId? }`. Exactly one of `data` / `attachmentId` is present for non-empty leaf bodies.
   - When `data` is set → body bytes are base64url-encoded (URL-safe alphabet, no padding in general).
   - When `attachmentId` is set → call `users.messages.attachments.get` separately; the `data` field on that response is ALSO base64url-encoded.
-- `headers` on a `message/rfc822` part are the NESTED email's headers (From/To/Subject/Date/Cc). Case is server-dependent; our `GmailProvider.envelopeFromHeaders` is case-insensitive by contract.
+- A `message/rfc822` part has one child, the nested email, and the nested email's headers (From/To/Subject/Date/Cc) stand on that child; the part's own `headers` describe the part (Content-Type). Its body can be empty, without an `attachmentId`. A delivery report's `message/delivery-status` part is a container too, with a `text/plain` child. Not in Google's documentation: seen in recorded answers, for example [a public sample in FlowCrypt's browser extension](https://github.com/FlowCrypt/flowcrypt-browser/blob/master/test/source/mock/google/exported-messages/message-export-15f81b5e6ed91b20.json), checked 2026-12-26.
+- The letter case of header names is server-dependent; our `GmailProvider.envelopeFromHeaders` is case-insensitive by contract.
 
 ### Attachment response schema (verified 2026-04)
 

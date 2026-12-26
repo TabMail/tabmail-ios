@@ -402,8 +402,7 @@ actor GmailProvider: EmailProvider {
         }
 
         // Try inline body first, then fetch via attachments API for large bodies
-        let htmlBody = try await extractBodyWithFallback(from: msg, mimeType: "text/html")
-        let textBody = try await extractBodyWithFallback(from: msg, mimeType: "text/plain")
+        let (htmlBody, textBody) = try await extractBodies(from: msg)
 
         // Extract attachment metadata. Walk from the TOP-LEVEL payload, not just
         // `payload.parts`: a single-part message — e.g. a DMARC aggregate report that
@@ -506,8 +505,7 @@ actor GmailProvider: EmailProvider {
         var htmlBody: String?
         var textBody: String?
         do {
-            htmlBody = try await extractBodyWithFallback(from: msg, mimeType: "text/html")
-            textBody = try await extractBodyWithFallback(from: msg, mimeType: "text/plain")
+            (htmlBody, textBody) = try await extractBodies(from: msg)
         } catch {
             if DebugModeManager.isLoggingEnabled() { BackgroundSyncLogger.logDebug("[Gmail] Body extraction failed for \(id): \(error) — header preserved") }
         }
@@ -553,8 +551,7 @@ actor GmailProvider: EmailProvider {
         do {
             let data = try await request(path: "/messages/\(id)?format=full&fields=id,payload")
             let msg = try JSONDecoder().decode(GmailMessage.self, from: data)
-            let htmlBody = try await extractBodyWithFallback(from: msg, mimeType: "text/html")
-            let textBody = try await extractBodyWithFallback(from: msg, mimeType: "text/plain")
+            let (htmlBody, textBody) = try await extractBodies(from: msg)
             return TextBodyFetchResult(id: id, htmlBody: htmlBody, textBody: textBody, error: nil)
         } catch {
             return TextBodyFetchResult(id: id, htmlBody: nil, textBody: nil, error: error)
@@ -2138,18 +2135,42 @@ actor GmailProvider: EmailProvider {
         return false
     }
 
+    /// What one walk for a mime type found: the email's own text, and after it the attached emails.
+    private struct ExtractedBody {
+        var own = ""
+        /// Markers (html) or header blocks with the attached email's text (plain).
+        var attached = ""
+
+        var joined: String? {
+            let all = own + attached
+            return all.isEmpty ? nil : all
+        }
+    }
+
+    /// The email's HTML and plain text, each followed by its attached emails. Without HTML of its own, an email with
+    /// attached ones has its plain text in front of their markers, as on IMAP: the markers alone show nothing.
+    private func extractBodies(from msg: GmailMessage) async throws -> (html: String?, text: String?) {
+        var html = try await extractBodyWithFallback(from: msg, mimeType: "text/html")
+        let text = try await extractBodyWithFallback(from: msg, mimeType: "text/plain")
+        // A blank HTML part counts as none, as in `BodyRenderer.render`.
+        if !html.attached.isEmpty, !text.own.isEmpty, html.own.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            html.own = MessageBody.plainTextToHTML(text.own)
+        }
+        return (html.joined, text.joined)
+    }
+
     /// Extracts body content, falling back to the attachments API for large messages
     /// where Gmail omits inline body data and provides an attachmentId instead.
-    private func extractBodyWithFallback(from msg: GmailMessage, mimeType: String) async throws -> String? {
-        guard let payload = msg.payload else { return nil }
+    private func extractBodyWithFallback(from msg: GmailMessage, mimeType: String) async throws -> ExtractedBody {
+        guard let payload = msg.payload else { return ExtractedBody() }
 
         // Top-level payload may itself be the target mime type (single-part message).
         if payload.mimeType == mimeType {
             if let data = payload.body?.data {
-                return decodeBase64URL(data)
+                return ExtractedBody(own: decodeBase64URL(data) ?? "")
             }
             if let attachmentId = payload.body?.attachmentId {
-                return try await fetchAttachmentBody(messageId: msg.id, attachmentId: attachmentId)
+                return ExtractedBody(own: try await fetchAttachmentBody(messageId: msg.id, attachmentId: attachmentId) ?? "")
             }
         }
 
@@ -2160,38 +2181,33 @@ actor GmailProvider: EmailProvider {
             return try await extractBodyAndEmlMarkers(
                 parts: parts,
                 messageId: msg.id,
-                mimeType: mimeType,
-                insideRfc822: false
+                mimeType: mimeType
             )
         }
-        return nil
+        return ExtractedBody()
     }
 
-    /// Walk a Gmail MIME part tree and return a unified body string for `mimeType`.
+    /// Walk a Gmail MIME part tree and return the bodies for `mimeType`.
     ///
-    /// - For text/html: returns top-level HTML body concatenated with one
+    /// - For text/html: returns the email's own HTML body and one
     ///   `<div class="tm-eml-section">` marker per `message/rfc822` part
     ///   encountered (built via `EmlMarker.build`). Nested `.eml` bodies fall back
     ///   to plain-text converted to HTML when no text/html is present inside.
-    /// - For text/plain: returns top-level plain text concatenated with the
+    /// - For text/plain: returns the email's own plain text and the
     ///   historical IMAP-style plain-text header blocks.
-    ///
-    /// `insideRfc822` prevents a nested `.eml`'s body from being promoted to the
-    /// top-level output (the .eml's body goes only into its marker).
     private func extractBodyAndEmlMarkers(
         parts: [GmailPart],
         messageId: String,
-        mimeType: String,
-        insideRfc822: Bool
-    ) async throws -> String? {
-        var topLevel: String? = nil
+        mimeType: String
+    ) async throws -> ExtractedBody {
+        var own = ""
         var tail: String = ""   // markers (html mode) or header blocks + nested body (plain mode)
 
         for part in parts {
             let pmt = (part.mimeType ?? "").lowercased()
 
             if pmt.hasPrefix("message/rfc822") {
-                // Nested email — don't let its body become the top-level body.
+                // Nested email — don't let its body become the email's own.
                 if mimeType == "text/html" {
                     let envelope = Self.envelopeFromHeaders(part.headers ?? [])
                     // Prefer text/html inside the nested email; fall back to text/plain.
@@ -2262,32 +2278,27 @@ actor GmailProvider: EmailProvider {
                 continue
             }
 
-            // Regular part: capture top-level body once (not from inside an rfc822).
-            if !insideRfc822, pmt == mimeType, topLevel == nil {
+            if GmailParse.isMessagePart(pmt) { continue }
+
+            // Regular part: capture the email's own body once per level.
+            if pmt == mimeType, own.isEmpty {
                 if let data = part.body?.data {
-                    topLevel = decodeBase64URL(data)
+                    own = decodeBase64URL(data) ?? ""
                 } else if let attachmentId = part.body?.attachmentId {
-                    topLevel = try await fetchAttachmentBody(messageId: messageId, attachmentId: attachmentId)
+                    own = try await fetchAttachmentBody(messageId: messageId, attachmentId: attachmentId) ?? ""
                 }
             }
 
             // Recurse. `multipart/alternative` and `multipart/related` wrappers let us
             // find the real body a level down.
             if let nested = part.parts {
-                if let more = try await extractBodyAndEmlMarkers(
-                    parts: nested, messageId: messageId, mimeType: mimeType, insideRfc822: insideRfc822
-                ) {
-                    if topLevel == nil {
-                        topLevel = more
-                    } else {
-                        tail = more + tail // append any markers found deeper
-                    }
-                }
+                let more = try await extractBodyAndEmlMarkers(parts: nested, messageId: messageId, mimeType: mimeType)
+                own += more.own
+                tail = more.attached + tail
             }
         }
 
-        let combined = (topLevel ?? "") + tail
-        return combined.isEmpty ? nil : combined
+        return ExtractedBody(own: own, attached: tail)
     }
 
     /// Find the first body matching `mimeType` inside a subtree. Used only for the
