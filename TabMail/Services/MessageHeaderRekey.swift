@@ -1036,13 +1036,18 @@ enum MessageHeaderRekey {
             // the provider id and epoch its send checks the row against
             // (`Draft.acceptsReplyTargetHit`); all three follow the address the
             // server proved, for the same reason and on the same evidence only.
+            // A draft whose stored numbering proves another one stays behind: it
+            // answers an email that had this UID before the server renumbered the
+            // folder (#1569). An unknown numbering on either side follows. The
+            // Outbox needs no such check: a send touches its original only when
+            // the Message-IDs agree (`resolveOriginalMessage`).
             // The draft table holds only the drafts the user keeps.
             try db.execute(
                 sql: """
                     UPDATE draft SET replyToId = ?, replyToProviderMessageId = ?, replyToUidValidity = ?
-                    WHERE replyToId = ?
+                    WHERE replyToId = ? AND IFNULL(replyToUidValidity = ?, 1)
                     """,
-                arguments: [newId, newMessageId, migrated.observedUidValidity, oldId])
+                arguments: [newId, newMessageId, migrated.observedUidValidity, oldId, op.observedUidValidity])
             result.applied.append(HeaderRekeyRecord(
                 oldHeaderId: oldId, newHeaderId: newId,
                 newProviderMessageId: newMessageId,

@@ -101,6 +101,9 @@ The full records are split into [`Companion/Process/Current/KnownIssues/`](Compa
 
 ## Post-freeze amendments
 
+> **Current tracker census (2026-12-26, #1569): unchanged at 6 `open` records.** Adds one `accepted` record,
+> `IOS-DRAFT-027`: Reply starts empty on an email that another mail app moved, though its draft is still in Drafts.
+
 > **2026-12-26:** `IOS-UI-009` gains fourteen rare cases, nine that only show something wrong for a while and
 > five that show nothing (#887, #971, #1141, #1204, #1205, #1346, #1530, #1690, #1691, #954, #1105, #1170,
 > #1430, #1435). Census unchanged.
@@ -434,6 +437,7 @@ above, whose bytes cannot change. For example `IOS-OUTBOX-007` still reads `acce
 | [IOS-DRAFT-024](Companion/Process/Current/KnownIssues/Amendments/ios-draft-024.md) | `accepted` | 📋 **ACCEPTED LIMITATION (2026-10-21, owner)** — a Gmail or Outlook draft uploaded by v1.9.2 or earlier with no unsent edits reloads that upload on its first open after updating: Gmail's HTML is read back as text (spacing and line breaks can differ), and an Outlook draft keeps the attachments of its first save (a later-added file is gone, a later-removed one returns). Drafts with unsent edits or never uploaded open from the device; a draft saved once by this release reopens as saved |
 | [IOS-DRAFT-025](Companion/Process/Current/KnownIssues/Amendments/ios-draft-025.md) | `resolved` | ✅ **RESOLVED (2026-10-25, GitHub [#326](https://github.com/TabMail/tabmail-ios/issues/326))** — a saved draft's cover opens at once and holds the agent compose queue while the draft is read. *Was:* 📋 **ACCEPTED LIMITATION (2026-10-24, owner, #309, GitHub [#311](https://github.com/TabMail/tabmail-ios/issues/311))** — a saved draft now opens after its server read, and no ADR-IOS-030 hold is taken during that read; an agent-made compose presented in that window takes the screen and the draft does not open, so the user taps it again. Nothing is lost. |
 | [IOS-DRAFT-026](Companion/Process/Current/KnownIssues/Amendments/ios-draft-026.md) | `accepted` | 📋 **ACCEPTED LIMITATION (2026-11-08, owner, #422)** — an Outlook send with files goes through a draft that any failure tries once to delete; a refused cleanup, a lost create answer or an app kill leaves that attempt's draft in Drafts, one per affected attempt, not replaced by a later successful send. Recoverable by one ordinary delete; no mechanism, since finding it by Message-ID could delete the user's own draft. |
+| [IOS-DRAFT-027](Companion/Process/Current/KnownIssues/Amendments/ios-draft-027.md) | `accepted` | 📋 **ACCEPTED LIMITATION (2026-12-26, #1569)** — Reply or Forward finds the draft saved before TabMail moved its email; it starts empty when the email was moved in another mail app, when the server didn't prove where a move put it, or when a just-sent email's placeholder was replaced by the server's copy. The draft stays in Drafts and opens there. |
 
 ### GRAPH (3)
 

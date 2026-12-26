@@ -27,6 +27,9 @@ import GRDB
 /// email can take that UID, and with it the old email's key. A row whose stored parent
 /// is proven to be another email is not bound either: the compose takes a key of its
 /// own and the old draft stays in Drafts.
+///
+/// #1569: a draft saved before its email's id changed keeps its old key, and is found by
+/// the parent it names.
 enum ComposeDraftKey {
     /// `{accountId}:{stableId}` of the email a reply or forward answers: the tail of its
     /// draft keys (`Draft.draftKey`).
@@ -34,27 +37,59 @@ enum ComposeDraftKey {
         "\(reply.accountId):\(reply.stableId)"
     }
 
-    /// The key to bind for a reply or forward of `reply`. Throws when the Outbox or the
+    /// The key to bind for a reply or forward of `reply`. Throws when the Outbox or a
     /// saved row could not be read; callers fail closed and never guess.
     nonisolated static func resolve(reply: MessageHeader, isForward: Bool, db: Database) throws -> String {
         let parentKey = parentKey(of: reply)
         let perEmail = Draft.draftKey(replyTo: parentKey, isForward: isForward, newId: nil)
-        if try AccountManager.draftHeldByOutbox(draftId: perEmail, db: db)
-            || savedDraftNamesAnotherParent(draftId: perEmail, reply: reply, db: db) {
+        if try AccountManager.draftHeldByOutbox(draftId: perEmail, db: db) {
+            return Draft.draftKey(replyTo: parentKey, isForward: isForward, newId: nil, fresh: true)
+        }
+        // Only a key built from the email's own address (Gmail and Outlook ids, and IMAP
+        // mail without a Message-ID) can name another email, or miss this one after a move.
+        // A Message-ID key names the same email in any folder, so a different UID there is
+        // that email after a move, not another one.
+        guard reply.stableId == reply.messageId else { return perEmail }
+        guard let saved = try Draft.fetchOne(db, key: perEmail) else {
+            return try draftSavedBeforeTheMove(reply: reply, isForward: isForward, db: db) ?? perEmail
+        }
+        guard !namesAnotherParent(saved, reply: reply) else {
             return Draft.draftKey(replyTo: parentKey, isForward: isForward, newId: nil, fresh: true)
         }
         return perEmail
     }
 
-    /// Whether the saved row at `draftId` stored a parent that is provably not `reply`.
-    /// Only a key built from the email's own address (`stableId == messageId`: Gmail and
-    /// Outlook ids, and IMAP mail without a Message-ID) is checked. A Message-ID key
-    /// names the same email in any folder, so a different UID there is that email
-    /// after a move, not another one. For a numeric UID the folder rule below is checked
-    /// first and needs no stamp. Otherwise an unknown stored address or epoch is no proof
+    /// #1569: the key of the newest per-email draft saved for `reply` while it had another
+    /// id, nil when there is none to open. An Outlook move gives the email a new id, and an
+    /// IMAP move a new UID; the draft's stored parent follows (`MessageHeaderRekey.finishMove`)
+    /// and its key does not. The draft must name this email by the same check a send runs on
+    /// it (`Draft.acceptsReplyTargetHit`), because another email can take a UID. One the
+    /// Outbox holds, or one open in a compose now, is not opened again.
+    ///
+    /// The key range holds the drafts of the original's account and kind only (`;` is the
+    /// character after `:`), whatever account the reply is sent from.
+    nonisolated private static func draftSavedBeforeTheMove(reply: MessageHeader, isForward: Bool, db: Database) throws -> String? {
+        let accountPart = Draft.draftKey(replyTo: reply.accountId, isForward: isForward, newId: nil)
+        guard let saved = try Draft.fetchOne(
+            db,
+            sql: "SELECT * FROM draft WHERE id >= ? AND id < ? AND replyToId = ? ORDER BY updatedAt DESC LIMIT 1",
+            arguments: ["\(accountPart):", "\(accountPart);", reply.id]) else { return nil }
+        guard Draft.acceptsReplyTargetHit(
+            expectedRfc: Draft.expectedReplyToRfc(draftKey: saved.id, isForward: isForward),
+            expectedProviderMessageId: saved.replyToProviderMessageId,
+            expectedUidValidity: saved.replyToUidValidity,
+            hit: reply,
+            hitIsEpochAddressed: UInt32(reply.messageId) != nil),
+            !DraftSessionRegistry.shared.isActive(saved.id),
+            try !AccountManager.draftHeldByOutbox(draftId: saved.id, db: db) else { return nil }
+        return saved.id
+    }
+
+    /// Whether `saved` stored a parent that is provably not `reply`, an email keyed by its
+    /// own address. For a numeric UID the folder rule below is checked first and needs no
+    /// stamp. Otherwise an unknown stored address or epoch is no proof
     /// (`Draft.replyTargetAddressVerdict`), so such a row keeps the key, as before.
-    nonisolated private static func savedDraftNamesAnotherParent(draftId: String, reply: MessageHeader, db: Database) throws -> Bool {
-        guard reply.stableId == reply.messageId, let saved = try Draft.fetchOne(db, key: draftId) else { return false }
+    nonisolated private static func namesAnotherParent(_ saved: Draft, reply: MessageHeader) -> Bool {
         // A UID names a message only within its folder, and two folders can share a
         // UIDVALIDITY; the folder is in the row's `replyToId`, not in its stamp. Gmail and
         // Outlook ids are not numeric, so the rule skips them: one Gmail message can sit
