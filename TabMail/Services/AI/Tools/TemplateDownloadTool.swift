@@ -20,19 +20,23 @@ struct TemplateDownloadTool: AgentTool, Sendable {
     /// `fetch` is the marketplace request; tests pass their own.
     init(context: ToolContext? = nil, fetch: (@Sendable (String) async -> Fetched)? = nil) {
         self.ctx = context ?? ToolContext()
-        self.fetch = fetch ?? Self.fetchFromMarketplace
+        self.fetch = fetch ?? { await Self.fetchFromMarketplace($0) }
     }
 
-    private static func fetchFromMarketplace(_ templateId: String) async -> Fetched {
+    static func fetchFromMarketplace(
+        _ templateId: String,
+        validToken: @Sendable () async -> TabMailTokenCoordinator.RefreshResult = { await TabMailTokenCoordinator.shared.validToken() }
+    ) async -> Fetched {
         let baseURL = BackendConfig.templatesBaseURL
         guard let url = URL(string: "\(baseURL.absoluteString)/download/\(templateId)") else {
             return .failure("Failed to build marketplace URL.")
         }
 
         let token: String
-        switch await TabMailTokenCoordinator.shared.validToken() {
+        switch await validToken() {
         case .success(let t): token = t
-        default: return .failure("Authentication not available. Please sign in first.")
+        case .transientFailure: return .failure(TabMailTokenCoordinator.RefreshResult.retryLaterText)
+        case .permanentFailure, .noSession: return .failure("Authentication not available. Please sign in first.")
         }
 
         var request = URLRequest(url: url)

@@ -11,6 +11,11 @@ actor TemplateMarketplaceClient {
 
     private var baseURL: URL { BackendConfig.templatesBaseURL }
     private let session = sharedEphemeralSession
+    private let validToken: @Sendable () async -> TabMailTokenCoordinator.RefreshResult
+
+    init(validToken: @escaping @Sendable () async -> TabMailTokenCoordinator.RefreshResult = { await TabMailTokenCoordinator.shared.validToken() }) {
+        self.validToken = validToken
+    }
 
     // MARK: - Response Types
 
@@ -102,6 +107,8 @@ actor TemplateMarketplaceClient {
         case unauthorized
         case requestFailed(statusCode: Int)
         case noAuthToken
+        /// The session is there but could not be refreshed just now.
+        case sessionNotRefreshed
         case validationError(String)
 
         var errorDescription: String? {
@@ -109,6 +116,7 @@ actor TemplateMarketplaceClient {
             case .unauthorized: return "Not authenticated"
             case .requestFailed(let code): return "Request failed (\(code))"
             case .noAuthToken: return "Please sign in to browse templates"
+            case .sessionNotRefreshed: return TabMailTokenCoordinator.RefreshResult.retryLaterText
             case .validationError(let msg): return msg
             }
         }
@@ -208,21 +216,21 @@ actor TemplateMarketplaceClient {
     // MARK: - Private
 
     private func applyAuth(_ request: inout URLRequest) async throws {
-        guard let token = await currentAuthToken() else {
-            throw MarketplaceError.noAuthToken
-        }
+        let token = try await currentAuthToken()
         request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         request.setValue("ios", forHTTPHeaderField: "X-Client-Type")
         request.setValue(BackendClient.clientVersion, forHTTPHeaderField: "X-Client-Version")
     }
 
     /// Fresh auth token, refreshing via shared coordinator if expired.
-    private func currentAuthToken() async -> String? {
-        switch await TabMailTokenCoordinator.shared.validToken() {
+    private func currentAuthToken() async throws -> String {
+        switch await validToken() {
         case .success(let token):
             return token
-        case .permanentFailure, .transientFailure, .noSession:
-            return nil
+        case .transientFailure:
+            throw MarketplaceError.sessionNotRefreshed
+        case .permanentFailure, .noSession:
+            throw MarketplaceError.noAuthToken
         }
     }
 

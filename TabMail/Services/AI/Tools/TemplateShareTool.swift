@@ -11,10 +11,7 @@ struct TemplateShareTool: AgentTool, Sendable {
     private let ctx: ToolContext
 
     /// The sign-in and the marketplace request; a test puts its own here.
-    var token: @Sendable () async -> String? = {
-        guard case .success(let token) = await TabMailTokenCoordinator.shared.validToken() else { return nil }
-        return token
-    }
+    var validToken: @Sendable () async -> TabMailTokenCoordinator.RefreshResult = { await TabMailTokenCoordinator.shared.validToken() }
     var send: @Sendable (URLRequest) async throws -> (Data, URLResponse) = { try await sharedEphemeralSession.data(for: $0) }
 
     /// What the card says when no answer tells whether the template was stored.
@@ -82,7 +79,13 @@ struct TemplateShareTool: AgentTool, Sendable {
             return ToolJSON.string(from: ["error": "Template marketplace is not configured."])
         }
 
-        guard let token = await self.token() else {
+        let token: String
+        switch await validToken() {
+        case .success(let t): token = t
+        case .transientFailure:
+            await MainActor.run { card.failureReason = "The template was not shared." }
+            return ToolJSON.string(from: ["error": TabMailTokenCoordinator.RefreshResult.retryLaterText])
+        case .permanentFailure, .noSession:
             await MainActor.run { card.failureReason = "The template was not shared." }
             return ToolJSON.string(from: ["error": "Authentication not available. Please sign in first."])
         }
