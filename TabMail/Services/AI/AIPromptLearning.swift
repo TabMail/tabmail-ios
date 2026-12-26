@@ -98,7 +98,7 @@ extension AIService {
                     .json { AIService.patchJSONObject($0) }, scanOnly: emailBody.map { [$0] } ?? []))
             BackgroundSyncLogger.logDebug("[AIService] autoUpdatePrompt: backend responded, assistantLen=\(response.assistant?.count ?? 0)")
 
-            if let error = response.error, !error.isEmpty { throw BackendError.requestFailed(statusCode: 0) }
+            if let error = response.error, !error.isEmpty { throw response.ownKeyRefusal ?? BackendError.requestFailed(statusCode: 0) }
 
             guard let assistantText = response.assistant, !assistantText.isEmpty else {
                 BackgroundSyncLogger.logDebug("[AIService] autoUpdatePrompt: FAIL LLM returned empty response")

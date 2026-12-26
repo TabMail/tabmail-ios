@@ -999,33 +999,44 @@ extension BackendClient {
     /// filter does not cover yet, named at their call).
     func sendCompletions(_ request: CompletionsRequest, privacy: PrivacyExchange?) async throws -> CompletionsResponse {
         let request = Self.augmentRequestWithDefaults(request)
-        try await acquireSlot(for: request)
-        defer { llmSemaphore.release() }
+        let goesFirst = try await acquireSlot(for: request)
+        defer {
+            llmSemaphore.release()
+            if goesFirst { limits.endFirstTry(request.byok) }
+        }
         return try await sendCompletionsInternal(request, privacy: privacy)
     }
 
     /// Takes an LLM slot for `request` (its defaults, the bring-your-own-key bundle among them, already attached). An AI
     /// queue job's request (`AIRequestLimits.queueJob`, ios#1969) is refused when the provider rejected a key of its
     /// bundle, and waits out the backend's rate limit holding no slot: a rejection or a 429 that came while it waited
-    /// for its slot is checked again once it has one, and a rate limit gives the slot back and waits again. Any other
-    /// request through these entry points is the user's and takes its slot as it is.
-    private func acquireSlot(for request: CompletionsRequest) async throws {
+    /// for its slot is checked again once it has one, and a rate limit gives the slot back and waits again. Under the
+    /// provider's own limit it is refused, not kept waiting: that wait can be longer than a job lives. Any other
+    /// request through these entry points is the user's and takes its slot as it is. True when the request is the one
+    /// that goes first after the provider's wait (`AIRequestLimits.takeProviderTurn`).
+    private func acquireSlot(for request: CompletionsRequest) async throws -> Bool {
         guard AIRequestLimits.queueJob else {
             await llmSemaphore.acquire()
-            return
+            return false
         }
         while true {
             try refuseIfKeyRejected(request)
+            if case .held(let until) = limits.providerTurn(request.byok) { throw BYOKRateLimitedError(until: until) }
             try await limits.waitOutRateLimit()
             await llmSemaphore.acquire()
-            do { try refuseIfKeyRejected(request) } catch { llmSemaphore.release(); throw error }
-            guard limits.rateLimitWait() > 0 else { return }
+            do {
+                try refuseIfKeyRejected(request)
+                if limits.rateLimitWait() <= 0 { return try limits.takeProviderTurn(request.byok) }
+            } catch {
+                llmSemaphore.release()
+                throw error
+            }
             llmSemaphore.release()
         }
     }
 
-    private func refuseIfKeyRejected(_ request: CompletionsRequest) throws {
-        guard limits.isRejected(request.byok) else { return }
+    private func refuseIfKeyRejected(_ request: CompletionsRequest, tier: String? = nil) throws {
+        guard limits.isRejected(request.byok, tier: tier) else { return }
         BackgroundSyncLogger.logAIProcessing("[HTTP] request not sent: the BYOK key was rejected")
         throw BYOKKeyRejectedError()
     }
@@ -1033,8 +1044,17 @@ extension BackendClient {
     /// Direct variant — bypasses the LLM semaphore. Use for user-initiated calls
     /// (agent chat, inline edit, KB refinement) that should not wait behind background AI.
     /// `longTimeout` opts into the maintenance-class resource cap (see llmLongOpSession)
-    /// for calls that legitimately run for minutes (manual action-rules compaction).
+    /// for calls that legitimately run for minutes (manual action-rules compaction). An entry of `BackfillAIQueue`
+    /// (`AIRequestLimits.queueJob`) also sends here, and is refused with a rejected key or under the provider's limit.
     func sendCompletionsDirect(_ request: CompletionsRequest, longTimeout: Bool = false, privacy: PrivacyExchange?) async throws -> CompletionsResponse {
+        guard AIRequestLimits.queueJob else {
+            return try await sendCompletionsInternal(request, longTimeout: longTimeout, privacy: privacy)
+        }
+        let request = Self.augmentRequestWithDefaults(request)
+        // Only the config it runs on: a rejected one that only the chat uses does not stop the learning.
+        try refuseIfKeyRejected(request, tier: AIRequestLimits.queueTier)
+        let goesFirst = try limits.takeProviderTurn(request.byok)
+        defer { if goesFirst { limits.endFirstTry(request.byok) } }
         return try await sendCompletionsInternal(request, longTimeout: longTimeout, privacy: privacy)
     }
 
@@ -1048,11 +1068,13 @@ extension BackendClient {
         BackgroundSyncLogger.logDebug("[BackendClient] completions request: \(body.count) bytes")
         BackgroundSyncLogger.logAIProcessing("[HTTP] request START (completions, \(body.count) bytes)")
 
+        let sentAt = Date()
         let jsonData = try await readSSEStreamIncremental(urlRequest, onSSEEvent: nil, session: longTimeout ? llmLongOpSession : nil)
 
         do {
             var response = try JSONDecoder().decode(CompletionsResponse.self, from: jsonData)
-            limits.noteAnswer(errorCode: response.error_code, tier: response.byok_tier, byok: request.byok)
+            limits.noteAnswer(error: response.error, errorCode: response.error_code, tier: response.byok_tier, byok: request.byok,
+                              retryAfter: response.retry_after_seconds, sentAt: sentAt)
             // The first step after decoding: a flagged request's answer gets its real values back.
             if let privacy, let sent, sent.flagged {
                 response = try Self.restored(response, privacy: privacy, sent: sent)
@@ -1373,8 +1395,11 @@ extension BackendClient {
         invocation: ToolInvocation = .noninteractive
     ) async throws -> CompletionsResponse {
         let request = Self.augmentRequestWithDefaults(request)
-        try await acquireSlot(for: request)
-        defer { llmSemaphore.release() }
+        let goesFirst = try await acquireSlot(for: request)
+        defer {
+            llmSemaphore.release()
+            if goesFirst { limits.endFirstTry(request.byok) }
+        }
         return try await sendCompletionsWithToolsInternal(request, privacy: privacy, onSSEEvent: onSSEEvent, invocation: invocation, automatic: AIRequestLimits.queueJob)
     }
 
@@ -1451,8 +1476,10 @@ extension BackendClient {
             while true {
                 try Task.checkCancellation()
                 do {
+                    let sentAt = Date()
                     finalEvent = try await sendStreamingCompletions(currentRequest.flagged(privacy.flagged), onSSEEvent: onSSEEvent)
-                    limits.noteAnswer(errorCode: finalEvent.error_code, tier: finalEvent.byok_tier, byok: request.byok)
+                    limits.noteAnswer(error: finalEvent.error, errorCode: finalEvent.error_code, tier: finalEvent.byok_tier, byok: request.byok,
+                                      retryAfter: finalEvent.retry_after_seconds, sentAt: sentAt)
                     break
                 } catch is CancellationError {
                     throw CancellationError()

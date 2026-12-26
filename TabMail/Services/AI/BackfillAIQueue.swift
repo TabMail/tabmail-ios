@@ -164,8 +164,9 @@ actor BackfillAIQueue {
         if storage.pendingCount > 0 { scheduleDispatch() }
     }
 
-    /// Sign-out: every waiting entry is taken up again at once, whatever its back-off, and `processOne` drops it.
-    func dropAfterSignOut() async {
+    /// Every waiting entry is taken up again at once, whatever its back-off: after a sign-out, where `processOne` drops
+    /// it, and on leaving Settings > API Keys, where the user's own key may have changed.
+    func retryNow() async {
         cancelAllInFlight()
         await repopulateFromDatabase()
     }
@@ -380,7 +381,7 @@ actor BackfillAIQueue {
 
         // Dispatch.
         do {
-            try await dispatch(row, jobType: jobType)
+            try await AIRequestLimits.$queueJob.withValue(true) { try await dispatch(row, jobType: jobType) }
         } catch {
             // The request failed, or its answer was cut off: the entry stays and is tried again, within the limits. An
             // entry that can't be read ends the same way.
@@ -416,17 +417,18 @@ actor BackfillAIQueue {
         waits.removeValue(forKey: dedupKey)
     }
 
-    /// The wait before attempt `n`: it doubles, up to the cap.
-    private static func delay(_ n: Int) -> TimeInterval {
+    /// The wait before attempt `n`: it doubles, up to the cap. Also `AIRequestLimits`' wait when a provider names none.
+    static func delay(_ n: Int) -> TimeInterval {
         min(SyncConfig.backfillAIBackoffInitial * pow(2.0, Double(n)), SyncConfig.backfillAIBackoffCap)
     }
 
-    /// Leaves an entry waiting for a condition that is not its own failure, so no try is used.
-    private func waitWithoutRetry(_ dedupKey: String, reason: String) {
+    /// Leaves an entry waiting for a condition that is not its own failure, so no try is used: until `until` when that is
+    /// known, else for the doubling wait.
+    private func waitWithoutRetry(_ dedupKey: String, reason: String, until: Date? = nil) {
         BackgroundSyncLogger.logBackfillAI("wait dedupKey=\(dedupKey) reason=\(reason)")
         let n = waits[dedupKey] ?? 0
         waits[dedupKey] = n + 1
-        backoff[dedupKey] = Date().addingTimeInterval(Self.delay(n))
+        backoff[dedupKey] = until ?? Date().addingTimeInterval(Self.delay(n))
         storage.releaseInFlightOnly(dedupKey)
     }
 
@@ -435,6 +437,16 @@ actor BackfillAIQueue {
         // (`BackendClient.refuseWithoutSignIn`).
         guard NetworkMonitor.checkConnected(), (error as? URLError)?.code != .notConnectedToInternet else {
             waitWithoutRetry(dedupKey, reason: "no connection or no token now")
+            return
+        }
+        // The provider of the user's own key refuses every request, not this entry (ios#2115). With a rejected key the
+        // next attempts send nothing (`AIRequestLimits`) until the key changes.
+        if error is BYOKKeyRejectedError {
+            waitWithoutRetry(dedupKey, reason: "own key rejected")
+            return
+        }
+        if let limited = error as? BYOKRateLimitedError {
+            waitWithoutRetry(dedupKey, reason: "own key's provider limits requests", until: limited.until)
             return
         }
         let prior = backoffRetryCount[dedupKey] ?? 0
