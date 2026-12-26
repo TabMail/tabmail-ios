@@ -211,7 +211,7 @@ struct BackfillAIQueueAccountTests {
 
             env.signIn.set(.nobody)
             NetworkMonitor.setConnectedForTesting(connected)
-            await env.queue.dropAfterSignOut()
+            await env.queue.retryNow()
             await env.queue.awaitDrain()
             #expect(try await env.rows() == 0)
             #expect(env.requests == 1, "nothing more is sent")
@@ -225,7 +225,7 @@ struct BackfillAIQueueAccountTests {
         let receiver = try #require(text.range(of: ".onReceive(NotificationCenter.default.publisher(for: .tabMailDidSignOut)"))
         let alert = try #require(text.range(of: ".alert(\"Signed Out\", isPresented: $showSignedOutAlert)"))
         try #require(receiver.upperBound < alert.lowerBound)
-        #expect(text[receiver.upperBound..<alert.lowerBound].contains("Task { await BackfillAIQueue.shared.dropAfterSignOut() }"))
+        #expect(text[receiver.upperBound..<alert.lowerBound].contains("Task { await BackfillAIQueue.shared.retryNow() }"))
         #expect(text[receiver.upperBound..<alert.lowerBound].contains("ChatPillState.shared.noteSignedOut()"))
     }
 

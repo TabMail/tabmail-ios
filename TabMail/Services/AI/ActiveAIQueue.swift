@@ -119,10 +119,16 @@ actor ActiveAIQueue {
             self.forChat = forChat
         }
 
-        enum JobType: String, Hashable {
+        enum JobType: String, Hashable, CaseIterable {
             case summary
             case action
             case reply
+
+            /// The tier of the user's own keys the backend runs this job's request on. Mirrors `byok_tier` in the
+            /// backend's `systemPromptTiers.json`: "interactive" for `system_prompt_compose` (a prepared reply),
+            /// "background" for every other automatic prompt, `BackfillAIQueue`'s included. An answer from another
+            /// tier is logged (`AIRequestLimits.noteAnswer`).
+            var byokTier: String { self == .reply ? "interactive" : "background" }
         }
 
         // Hashable by (headerId, jobType) — accountId is context, not identity
@@ -285,6 +291,9 @@ actor ActiveAIQueue {
     /// Watches for connectivity return when dispatch was deferred offline.
     /// Single task — avoids duplicate watchers from rapid enqueues while offline.
     private var connectivityWatchTask: Task<Void, Never>?
+
+    /// Dispatches again once the provider's wait is over (`dispatchAfterProviderWait`).
+    private var providerWaitTask: Task<Void, Never>?
 
     /// Timestamp of last cancelAllInFlight(). Repopulate is throttled for 2s after cancel
     /// to prevent the cancel→repopulate→dispatch cycle from creating duplicate job storms.
@@ -562,6 +571,9 @@ actor ActiveAIQueue {
             } else {
                 activeAILog("[ActiveAI] Repopulate: 0 messages need AI (\(ms)ms)")
             }
+            // Jobs still waiting for the provider's limit are not new to the queue, so nothing above starts them: the
+            // key may have changed (leaving Settings > API Keys).
+            if storage.pendingCount > 0 { scheduleDispatch() }
         } catch {
             activeAILog("[ActiveAI] Repopulate failed: \(error)")
         }
@@ -691,6 +703,8 @@ actor ActiveAIQueue {
         cachedConfig = nil
         connectivityWatchTask?.cancel()
         connectivityWatchTask = nil
+        providerWaitTask?.cancel()
+        providerWaitTask = nil
         if taskCount > 0 || activeJobsBefore > 0 {
             activeAILog("[ActiveAI] Cancelled \(taskCount) in-flight AI tasks (suspension recovery)")
             BackgroundSyncLogger.logAIProcessing("Cancelled \(taskCount) in-flight AI tasks (suspension recovery) (activeJobs: \(activeJobsBefore)→0, depth=\(storage.count))")
@@ -745,6 +759,14 @@ actor ActiveAIQueue {
     var limitsForTesting: AIRequestLimits { limits }
     /// Test-only seam: one launch pass, as a finished job runs it (`launchCandidates`).
     func launchCandidatesForTesting() { launchCandidates() }
+    /// Test-only seam: with dispatch suppressed, the queue launches and dispatches again on its own with this AI service,
+    /// as `dispatchPending` does with the app's (`AIService.shared`) once a session, the consent and the network are there.
+    private var aiServiceForTesting: AIService?
+    func launchForTesting(aiService: AIService) {
+        aiServiceForTesting = aiService
+        cachedConfig = DispatchConfig(aiService: aiService, kbText: Self.noText, actionPrompt: Self.noText, compositionPrompt: Self.noText)
+        launchCandidates()
+    }
     func setDispatchSuppressedForTesting(_ suppressed: Bool) {
         dispatchSuppressedForTesting = suppressed
     }
@@ -807,7 +829,10 @@ actor ActiveAIQueue {
     /// all pending jobs are dispatched as fire-and-forget Tasks. The LLM semaphore
     /// handles actual API call concurrency (32 max).
     func scheduleDispatch() {
-        guard !dispatchSuppressedForTesting else { return }
+        guard !dispatchSuppressedForTesting else {
+            if let aiServiceForTesting { launchForTesting(aiService: aiServiceForTesting) }
+            return
+        }
         Task {
             await dispatchPending()
         }
@@ -913,21 +938,39 @@ actor ActiveAIQueue {
             return
         }
         guard let config = cachedConfig else { return }
-
         let now = Date()
+        // Under the provider's own limit the jobs that run on that config stay queued, and after its wait one of them goes
+        // first (ios#1984). With Device Sync connected they run, as with a rejected key: their AI requests are refused
+        // before they are sent.
+        let limited = limits.hasProviderLimit && !deviceSyncConnected() ? byokBundle() : nil
+        let turns = Dictionary(uniqueKeysWithValues: AIJob.JobType.allCases.map { ($0, limits.providerTurn(limited, tier: $0.byokTier, now: now)) })
+        var wakes: [Date] = []
         // Int.max: no task concurrency limit — BackendClient's LLM semaphore gates actual API calls
-        let allCandidates = storage.collectCandidates(maxJobs: Int.max)
+        let allCandidates = storage.collectCandidates(maxJobs: Int.max) { job in
+            guard case .held(let until) = turns[job.jobType] else { return true }
+            // Another request goes first while `until` is nil: look again after a short pause.
+            wakes.append(until ?? now.addingTimeInterval(SyncConfig.backfillAIBackoffInitial))
+            return false
+        }
+        if let wake = wakes.min() { dispatchAfterProviderWait(wake) }
 
-        // Separate eligible from backed-off. Release backed-off items back to pending.
+        // Separate eligible from backed-off, and from those behind the one that goes first. Release the rest to pending.
         var candidates: [AIJob] = []
+        // Both tiers can have the same config: one request goes first for both.
+        var goesFirst: Set<String?> = []
+        var released: [AIJob] = []
         for job in allCandidates {
-            if backoff[job] ?? .distantPast <= now {
+            if backoff[job] ?? .distantPast <= now
+                && (turns[job.jobType] == .open || goesFirst.insert(AIRequestLimits.digest(of: limited, tier: job.jobType.byokTier)).inserted) {
                 candidates.append(job)
             } else {
-                // Still in backoff — release from in-flight back to pending
+                // Not yet — release from in-flight back to pending
                 storage.releaseInFlight(job, shouldRetry: true, maxRetries: .max)
+                released.append(job)
             }
         }
+        // The one that goes first stands last now: if its request fails every time, the next turn is another job's.
+        if !goesFirst.isEmpty { storage.moveToFront(released) }
 
         guard !candidates.isEmpty else { return }
 
@@ -942,6 +985,17 @@ actor ActiveAIQueue {
                 await jobCompleted(job: job, report: report)
             }
             inFlightTasks[job] = task
+        }
+    }
+
+    /// Dispatches again when the provider's wait ends. A launch in between reads the clock itself, so nothing depends on
+    /// this task after a suspension.
+    private func dispatchAfterProviderWait(_ until: Date) {
+        providerWaitTask?.cancel()
+        providerWaitTask = Task {
+            try? await Task.sleep(for: .seconds(max(0, until.timeIntervalSinceNow)))
+            guard !Task.isCancelled else { return }
+            scheduleDispatch()
         }
     }
 
@@ -1252,7 +1306,9 @@ actor ActiveAIQueue {
     /// Returns the executor's report — see `ExecutorReport`. Its requests are the queue's own, marked here whatever
     /// started the launch (`AIRequestLimits.queueJob`, ios#1969).
     private func executeJob(_ job: AIJob, config: DispatchConfig) async -> ExecutorReport {
-        await AIRequestLimits.$queueJob.withValue(true) { await runJob(job, config: config) }
+        await AIRequestLimits.$queueJob.withValue(true) {
+            await AIRequestLimits.$queueTier.withValue(job.jobType.byokTier) { await runJob(job, config: config) }
+        }
     }
 
     private func runJob(_ job: AIJob, config: DispatchConfig) async -> ExecutorReport {

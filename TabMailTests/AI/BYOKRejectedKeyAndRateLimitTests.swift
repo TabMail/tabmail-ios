@@ -111,7 +111,9 @@ struct BYOKRejectedKeyAndRateLimitTests {
             #expect(http.recordedCalls().count == 1)
 
             // A request the user starts is still sent, and shows the provider's error.
-            let direct = try await backend.sendCompletionsDirect(Self.request(rejectedKey), privacy: nil)
+            let direct = try await AIRequestLimits.$queueJob.withValue(false) {
+                try await backend.sendCompletionsDirect(Self.request(rejectedKey), privacy: nil)
+            }
             #expect(direct.error_code == "byok_key_rejected")
             #expect(http.recordedCalls().count == 2)
 
@@ -266,7 +268,9 @@ struct BYOKRejectedKeyAndRateLimitTests {
 
             // The user grants access at the provider; their next request is answered.
             fixedAtProvider.withLock { $0 = true }
-            _ = try await backend.sendCompletionsDirect(Self.request(key), privacy: nil)
+            _ = try await AIRequestLimits.$queueJob.withValue(false) {
+                try await backend.sendCompletionsDirect(Self.request(key), privacy: nil)
+            }
             let automatic = try await backend.sendCompletions(Self.request(key), privacy: nil)
             #expect(automatic.assistant == "Here is the answer.")
         }
@@ -419,6 +423,7 @@ struct BYOKRejectedKeyAndRateLimitTests {
         let block = String(text[start.upperBound..<end.lowerBound])
         #expect(block.contains("AIRequestLimits.shared.clearBYOKRejections()"))
         #expect(block.contains("ActiveAIQueue.shared.repopulateFromDatabase()"))
+        #expect(block.contains("BackfillAIQueue.shared.retryNow()"))
     }
 
     @Test("a request no queue job sends, through the queue's entry points, is sent with a held key, and its answer lets the key go")

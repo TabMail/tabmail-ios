@@ -62,6 +62,7 @@ struct APIKeysView: View {
         .onDisappear {
             AIRequestLimits.shared.clearBYOKRejections()
             Task { await ActiveAIQueue.shared.repopulateFromDatabase() }
+            Task { await BackfillAIQueue.shared.retryNow() }
         }
         .onReceive(NotificationCenter.default.publisher(for: .byokKeyChanged)) { _ in readKeyRejected() }
         .onReceive(NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)) { _ in readKeyRejected() }

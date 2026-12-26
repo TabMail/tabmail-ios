@@ -107,7 +107,7 @@ actor KBRefinementService {
 
             if let error = response.error, !error.isEmpty {
                 BackgroundSyncLogger.logDebug("[KBRefine] Backend error: \(error)")
-                throw BackendError.requestFailed(statusCode: 0)
+                throw response.ownKeyRefusal ?? BackendError.requestFailed(statusCode: 0)
             }
 
             guard let refinedKB = response.refined_kb else {

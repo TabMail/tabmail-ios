@@ -16,7 +16,7 @@ import Synchronization
 //   UserDefaults["byok.interactive.provider"] / .model
 //   Keychain (BYOK accessors): account="background" / "interactive"
 
-@Suite("AIService BYOK bundle resolver", .serialized)
+@Suite("AIService BYOK bundle resolver", .serialized, .processGlobalState)
 struct AIServiceBYOKBundleTests {
 
     /// Clear all BYOK state so tests can start from a known baseline. Each
