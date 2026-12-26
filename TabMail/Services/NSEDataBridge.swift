@@ -2428,7 +2428,7 @@ enum NSEDataBridge {
                                             // bumps total_changes() (redundant reload) AND, since
                                             // REPLACE = delete+insert, NULLs columns it doesn't
                                             // list (e.g. a peer's precomputed `cachedReply`).
-                                            // DO UPDATE touches only these four columns, and only
+                                            // DO UPDATE touches only the AI columns, and only
                                             // when the content actually differs.
                                             try Self.upsertAICacheFromStaging(msg, cacheKey: cacheKey, rfc822MessageId: rfc, db: db)
                                         }
@@ -3740,7 +3740,9 @@ enum NSEDataBridge {
     /// no-op — otherwise it bumps total_changes() (redundant reload) AND, since
     /// REPLACE = delete+insert, NULLs columns it doesn't list (e.g. a peer's
     /// precomputed `cachedReply`). DO UPDATE touches only the AI columns, and only
-    /// when the content actually differs. An action the entry has stays: the staged one only
+    /// when the content actually differs. The summary is stored whole, its todos and reminder included (nil too), as
+    /// `MessageAICache.writeThrough` stores it: a row reaches here only with a summary and an action (`aiCompleted`),
+    /// so an action alone never clears one. An action the entry has stays: the staged one only
     /// fills an empty one, as in the header, so the user's tag is never replaced. The
     /// Message-ID lets the orphan purge match the entry to its email: an existing entry without
     /// one (NULL or empty, an older build's) takes the incoming one, even when the AI fields are unchanged, and a stored one is
@@ -3762,23 +3764,31 @@ enum NSEDataBridge {
     ) throws {
         try db.execute(sql: """
             INSERT INTO messageAICache
-                (key, rfc822MessageId, summaryBlurb, summaryTodos, summaryTextMessage, actionTag, updatedAt)
-                VALUES (?, ?, ?, ?, ?, ?, ?)
+                (key, rfc822MessageId, summaryBlurb, summaryTodos, reminderDate, reminderTime, reminderContent,
+                 summaryTextMessage, actionTag, updatedAt)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(key) DO UPDATE SET
                 rfc822MessageId = COALESCE(NULLIF(messageAICache.rfc822MessageId, ''), excluded.rfc822MessageId),
                 summaryBlurb = excluded.summaryBlurb,
                 summaryTodos = excluded.summaryTodos,
+                reminderDate = excluded.reminderDate,
+                reminderTime = excluded.reminderTime,
+                reminderContent = excluded.reminderContent,
                 summaryTextMessage = excluded.summaryTextMessage,
                 actionTag = COALESCE(messageAICache.actionTag, excluded.actionTag),
                 updatedAt = excluded.updatedAt
             WHERE summaryBlurb IS NOT excluded.summaryBlurb
                OR summaryTodos IS NOT excluded.summaryTodos
+               OR reminderDate IS NOT excluded.reminderDate
+               OR reminderTime IS NOT excluded.reminderTime
+               OR reminderContent IS NOT excluded.reminderContent
                OR summaryTextMessage IS NOT excluded.summaryTextMessage
                OR (messageAICache.actionTag IS NULL AND excluded.actionTag IS NOT NULL)
                OR (NULLIF(messageAICache.rfc822MessageId, '') IS NULL
                    AND NULLIF(excluded.rfc822MessageId, '') IS NOT NULL)
             """, arguments: [
-                cacheKey, rfc822MessageId, msg.summaryBlurb, msg.summaryTodos, msg.summaryTextMessage,
+                cacheKey, rfc822MessageId, msg.summaryBlurb, msg.summaryTodos,
+                msg.reminderDate, msg.reminderTime, msg.reminderContent, msg.summaryTextMessage,
                 msg.actionTag, Date(timeIntervalSince1970: msg.processedAt)
             ])
         // Owner-approved 2026-12-19 (ios-privacy-merge-lookup): single-row primary-key read/write, at most 2+2 per summarised email, no scan, no index; any change needs a new owner OK

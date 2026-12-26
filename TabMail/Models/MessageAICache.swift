@@ -184,10 +184,11 @@ struct MessageAICache: Codable, FetchableRecord, PersistableRecord, Identifiable
     }
 
     /// Write AI state to the persistent cache (upsert).
-    /// Only overwrites non-nil parameters — preserves existing cached fields — except the two
-    /// text messages, which belong to their result: a new summary (`summaryBlurb` given) sets
-    /// `summaryTextMessage` to the one passed, nil included, and a new reply (`reply` given)
-    /// sets the whole suggestion (`reply`, one value), so a result without one never keeps an older result's.
+    /// Only overwrites non-nil parameters — preserves existing cached fields — except that a result
+    /// is stored whole: a new summary (`summaryBlurb` given) sets its todos, reminder and
+    /// `summaryTextMessage` to the ones passed, nil included, and a new reply (`reply` given)
+    /// sets the whole suggestion (`reply`, one value), so a result without one never keeps an older
+    /// result's. Without `summaryBlurb` the summary's fields are not written.
     /// `userTextMessage`, the user's own words for a sent email, is written only when given and
     /// belongs to no result: no summary or reply write changes it.
     /// No-op if rfc822MessageId is nil (skip cache for messages without Message-ID). An existing
@@ -228,12 +229,12 @@ struct MessageAICache: Codable, FetchableRecord, PersistableRecord, Identifiable
         // Only overwrite non-nil values (preserves existing fields on partial updates)
         if let summaryBlurb {
             cache.summaryBlurb = summaryBlurb
+            cache.summaryTodos = summaryTodos
+            cache.reminderDate = reminderDate
+            cache.reminderTime = reminderTime
+            cache.reminderContent = reminderContent
             cache.summaryTextMessage = summaryTextMessage
         }
-        if let summaryTodos { cache.summaryTodos = summaryTodos }
-        if let reminderDate { cache.reminderDate = reminderDate }
-        if let reminderTime { cache.reminderTime = reminderTime }
-        if let reminderContent { cache.reminderContent = reminderContent }
         if let userTextMessage { cache.userTextMessage = userTextMessage }
         if let actionTag { cache.actionTag = actionTag }
         if let reply { cache.storeSuggestion(reply) }
