@@ -6,6 +6,8 @@
 > **Widened 2026-11-25 (ADR-IOS-114 decision 10, the text version in hand):** an email sent from a compose card with the body a writer put in it (the chat's field composition, the AI Suggestion, an edit of the card), unchanged, makes no summary call at all: the text version written with that body is stored as its summary (blurb and text message) in the same AI cache entry, at the queue write. Only a body edited by hand, or one written with no text version, is summarized as above. TB has no such path; its Sent copy is always summarized.
 >
 > **Amended 2026-11-27 (ADR-IOS-114 decision 10, the user's own words kept apart):** the 2026-11-25 widening above no longer holds for new sends. Every such send is summarized again, as TB summarizes its Sent copy; the text version in hand is kept apart from the summary as the user's own words (`userTextMessage`), which only the chat's bubbles show.
+>
+> **Divergence (2026-12-25, #1247):** a forward the assistant prepares opens with the subject the assistant wrote, always with one "Fwd:" in front (`ThreadUtils.forwardSubject`), as a forward the user makes. TB uses the written subject as it is and adds nothing. Without a written subject, the original's.
 <!-- COMPANION-CURRENT-NOTE-END -->
 
 ## ADR-IOS-008: AI Processing Must Replicate TB Addon Architecture

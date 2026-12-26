@@ -5,6 +5,8 @@
 import Testing
 import Foundation
 import GRDB
+import SwiftUI
+import UIKit
 @testable import TabMail
 
 @Suite("EmailForwardTool")
@@ -306,6 +308,82 @@ struct EmailForwardToolBodyReadTests {
             #expect(opened.subject == "Fwd: Offsite" && opened.body == Self.draftBody, "the card holds the model's draft")
             #expect(!output.contains("email changed"))
         }
+    }
+}
+
+/// The subject on the card of a forward the assistant prepares.
+///
+/// THE SYSTEM PROPERTY pinned here: the card opens with the subject the assistant wrote, always with exactly
+/// one "Fwd:" in front; when it wrote none, with the original's, as a forward the user makes.
+@Suite("A forward's card opens with the subject the assistant wrote", .serialized, .processGlobalState)
+@MainActor
+struct ForwardCardSubjectTests {
+
+    /// The request `EmailForwardTool` queues, with the subject the model answered.
+    private static func request(_ subject: String?, forwarding header: MessageHeader) -> AgentToolRouter.ComposeRequest {
+        AgentToolRouter.ComposeRequest(
+            mode: .forward, replyTo: header, to: ["pat@example.com"], cc: [], bcc: [],
+            subject: subject, body: "For you.", origin: ComposeTestOrigin.inbox)
+    }
+
+    @Test("The written subject gets one Fwd: whatever it began with; none, an empty one or a bare prefix leaves the original's",
+          arguments: [
+            ("Offsite: are we in?", "Fwd: Offsite: are we in?"),
+            ("Fwd: Offsite", "Fwd: Offsite"),
+            ("FW: Offsite", "Fwd: Offsite"),
+            ("Re: Offsite", "Fwd: Offsite"),
+            ("Re: Fwd: Offsite", "Fwd: Offsite"),
+            ("  Offsite ", "Fwd: Offsite"),
+            (nil, nil),
+            ("", nil),
+            ("   ", nil),
+            ("Fwd:", nil),
+          ] as [(String?, String?)])
+    func cardSubject(written: String?, expected: String?) throws {
+        let db = try TestDatabase.make()
+        try TestDatabase.insertAccount(db)
+        try TestDatabase.insertFolder(db)
+        let header = try TestDatabase.insertMessageHeader(db, messageId: "f1", subject: "Agenda")
+        let card = Self.request(written, forwarding: header).composeView(account: nil) { _ in }
+        #expect(card.isForward, "control: a forward's card")
+        #expect(card.prefillSubject == expected)
+    }
+
+    @Test("The open card shows it in its Subject field: the written one, or the original's when none was written",
+          arguments: [("Are we in for the offsite?", "Fwd: Are we in for the offsite?"), (nil, "Fwd: Agenda")] as [(String?, String)])
+    func fieldShowsTheSubject(written: String?, shown: String) async throws {
+        let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let (pool, directory, previous) = try FolderEpochTestFixture.makeAppDB()
+        let account = try FolderEpochTestFixture.makeAccount(id: "forward-subject", provider: .imap, pool: pool)
+        try FolderEpochTestFixture.insertFolder(accountId: account.id, path: "INBOX", role: .inbox, pool: pool)
+        var header = MessageHeader(
+            messageId: "7", subject: "Agenda", from: "Sam", fromAddress: "sam@example.com", to: "user@example.com",
+            date: Date(), snippet: "", folderId: "\(account.id):INBOX", accountId: account.id, folderPath: "INBOX", isInInbox: true)
+        header.rfc822MessageId = "<agenda@example.com>"
+        let original = header
+        try await pool.write { try original.insert($0) }
+        let store = NavigationStore()
+        store.accounts = [account]
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(x: 0, y: 0, width: 393, height: 852)
+        window.rootViewController = UIHostingController(
+            rootView: Self.request(written, forwarding: original).composeView(account: nil) { _ in }
+                .environment(store).environment(\.hasTabMailSession, true))
+        window.makeKeyAndVisible()
+
+        func texts(in view: UIView) -> [String] {
+            ((view as? UITextField)?.text).map { [$0] } ?? view.subviews.flatMap(texts(in:))
+        }
+        // The card fills its fields once its draft has loaded.
+        for _ in 0..<50 where !texts(in: window).contains(where: { $0.hasPrefix("Fwd:") }) {
+            try? await Task.sleep(for: .milliseconds(100))
+        }
+        let subjects = texts(in: window).filter { $0.hasPrefix("Fwd:") }
+        window.isHidden = true
+        window.rootViewController = nil
+        try? await Task.sleep(for: .milliseconds(300))
+        InstalledTestDatabaseLifetime.finish(previous: previous, pool: pool, directory: directory)
+        #expect(subjects == [shown])
     }
 }
 
