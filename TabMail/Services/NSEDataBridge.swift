@@ -97,8 +97,8 @@ enum NSEDataBridge {
         let aiCompletedCount: Int
     }
 
-    /// The staged rows the most recent merge read (replace-all per merge; empty
-    /// when staging is drained). ADR-IOS-049. Consumers: `InboxListReader` (the
+    /// The staged rows the most recent merge that could read staging found (replace-all;
+    /// empty when staging is drained; a failed read changes nothing). ADR-IOS-049. Consumers: `InboxListReader` (the
     /// unified inbox-list render path, the unified inbox read (ADR-IOS-055) — reads
     /// this directly as the S source on every fetch) and the NON-render
     /// fallbacks that need to resolve a message that is staged but not yet
@@ -118,8 +118,8 @@ enum NSEDataBridge {
     /// or re-FETCHED the body from the network. This snapshot lets the detail
     /// view synthesize a transient `MessageBody` for DISPLAY immediately;
     /// durability stays phase-2's job (same bytes, so the later durable read is
-    /// value-identical). Replace-all per merge, like `latestStagedRows` (drained
-    /// staging clears it); bounded by the staged-set size. Unresolved-CID bodies
+    /// value-identical). Replace-all, like `latestStagedRows` (drained staging
+    /// clears it, a failed read changes nothing); bounded by the staged-set size. Unresolved-CID bodies
     /// are excluded — the main app must re-fetch + re-render those properly.
     struct StagedBodySnapshot: Sendable {
         let htmlContent: String
@@ -139,8 +139,8 @@ enum NSEDataBridge {
 
     /// The staged set (headerId-sorted) of the last `.messagesStaged` post — a
     /// re-merge of a KEPT gradual row re-reads an unchanged set; posting it again
-    /// is pure churn for the VM. Memo compared/replaced on EVERY merge (including
-    /// empty/drained, which resets it so a future re-stage posts again).
+    /// is pure churn for the VM. Memo compared/replaced on EVERY merge that
+    /// read staging (including empty/drained, which resets it so a future re-stage posts again).
     private static let lastPostedStagedRows = Mutex<[StagedInboxRow]>([])
 
     /// The snippet a staged row should DISPLAY (in-memory render + phase-1 DB
@@ -1593,6 +1593,7 @@ enum NSEDataBridge {
         // `var` — the STALE-BY-MOVE check below reassigns it to exclude stale
         // rows from everything that follows (stage-memo partition, phase 1/2).
         var processed: [StagedMessage]
+        let stagingWasRead: Bool
         do {
             processed = try await nseDB.read { db in
                 // Row→StagedMessage decode is the SINGLE SOURCE OF TRUTH in
@@ -1600,60 +1601,67 @@ enum NSEDataBridge {
                 try Row.fetchAll(db, sql: "SELECT * FROM nse_processed_message WHERE populated = 1")
                     .map { StagedMessage(row: $0) }
             }
+            stagingWasRead = true
         } catch {
             // Log + fall through with empty `processed`. The helpers below
             // read different tables and may still succeed; the unread
             // populated rows stay in staging and retry next wake.
             BackgroundSyncLogger.logDebug("[NSEDataBridge] mergeNSEStagingData: populated read failed: \(error) — skipping main loop, helpers continue")
             processed = []
+            stagingWasRead = false
         }
 
         let aiCount = processed.filter { $0.aiCompleted }.count
         BackgroundSyncLogger.logDebug("[NSEDataBridge] mergeNSEStagingData: found \(processed.count) staged message(s) (\(aiCount) with AI)")
         BootProfiler.mark("mergeNSEStagingData: found \(processed.count) staged (\(aiCount) AI-complete)")
 
-        // ADR-IOS-049: hand the just-read staged rows to the inbox NOW — before the
-        // (resume-time-slow) phase-1 durable write — so the list renders them
-        // IN-MEMORY (`InboxViewModel.insertStagedRows`) instead of gating on the
-        // write. Separate signal from `.inboxDataDidChange` (doesn't touch its
-        // 2-post contract); the VM dedups against `loadedIds`, so re-posting the
-        // same rows on a no-op re-merge inserts nothing. Body/badge unaffected.
-        // `toInboxRow()` is the SINGLE StagedMessage→row builder.
-        let stagedRows = processed.map { $0.toInboxRow() }
-        // Replace-all snapshot for the non-render fallbacks (notification deep-link
-        // resolution, MessageDetailViewModel synthesis). Updated on EVERY merge —
-        // including empty (drained staging clears it). Serialized by the merge
-        // coordinator, so this always reflects the last-read staging content.
-        latestStagedRows.withLock { $0 = stagedRows }
-        // Companion body snapshot (same replace-all lifecycle): lets a
-        // notification-tap render the staged body IMMEDIATELY instead of waiting
-        // for phase-2's durable write / the 2s body-poll / a network re-fetch.
-        // Unresolved-CID bodies excluded (`toBodySnapshot()` returns nil) — the
-        // app must re-render those.
-        let stagedBodies: [String: StagedBodySnapshot] = processed.reduce(into: [:]) { acc, msg in
-            guard let snap = msg.toBodySnapshot() else { return }
-            acc[MessageIdentity.headerId(
-                accountId: msg.accountId, folderPath: msg.folderPath, messageId: msg.messageId
-            )] = snap
-        }
-        latestStagedBodies.withLock { $0 = stagedBodies }
-        // RE-POST suppression: a KEPT gradual row (ADR-IOS-047, NSE still computing
-        // AI) survives the merge, so every re-merge re-read the SAME staged set and
-        // re-posted it (observed ~5s cadence for 43+s while NSE AI ran) — each post
-        // re-runs the VM's insert/dedup pass for nothing. Post only when the staged
-        // set CHANGED since the last post (pure in-memory equality, order-normalized
-        // by headerId — deliberately NOT a DB read: the pre-write `surfacesNew` read
-        // was tried once and reverted). Replace-all like `latestStagedRows`, so a
-        // drained set resets the memo and a future re-stage posts again.
-        let setChanged = Self.stagedSetChangedSinceLastPost(stagedRows, memo: lastPostedStagedRows)
-        if !stagedRows.isEmpty {
-            if setChanged {
-                BootProfiler.mark("merge: posted .messagesStaged (\(stagedRows.count) row(s)) — inbox renders IN-MEMORY pre-write")
-                Task { @MainActor in
-                    NotificationCenter.default.post(name: .messagesStaged, object: stagedRows)
+        // A failed read says nothing about what is staged: the published rows, their bodies and the
+        // memo stay as they are. An email shown but not stored yet is found only there, and a chat's
+        // Archive would leave it out (#1147).
+        if stagingWasRead {
+            // ADR-IOS-049: hand the just-read staged rows to the inbox NOW — before the
+            // (resume-time-slow) phase-1 durable write — so the list renders them
+            // IN-MEMORY (`InboxViewModel.insertStagedRows`) instead of gating on the
+            // write. Separate signal from `.inboxDataDidChange` (doesn't touch its
+            // 2-post contract); the VM dedups against `loadedIds`, so re-posting the
+            // same rows on a no-op re-merge inserts nothing. Body/badge unaffected.
+            // `toInboxRow()` is the SINGLE StagedMessage→row builder.
+            let stagedRows = processed.map { $0.toInboxRow() }
+            // Replace-all snapshot for the non-render fallbacks (notification deep-link
+            // resolution, MessageDetailViewModel synthesis). Updated on EVERY merge
+            // that read staging, also an empty one (drained staging clears it). Serialized by the merge
+            // coordinator, so this always reflects the last-read staging content.
+            latestStagedRows.withLock { $0 = stagedRows }
+            // Companion body snapshot (same replace-all lifecycle): lets a
+            // notification-tap render the staged body IMMEDIATELY instead of waiting
+            // for phase-2's durable write / the 2s body-poll / a network re-fetch.
+            // Unresolved-CID bodies excluded (`toBodySnapshot()` returns nil) — the
+            // app must re-render those.
+            let stagedBodies: [String: StagedBodySnapshot] = processed.reduce(into: [:]) { acc, msg in
+                guard let snap = msg.toBodySnapshot() else { return }
+                acc[MessageIdentity.headerId(
+                    accountId: msg.accountId, folderPath: msg.folderPath, messageId: msg.messageId
+                )] = snap
+            }
+            latestStagedBodies.withLock { $0 = stagedBodies }
+            // RE-POST suppression: a KEPT gradual row (ADR-IOS-047, NSE still computing
+            // AI) survives the merge, so every re-merge re-read the SAME staged set and
+            // re-posted it (observed ~5s cadence for 43+s while NSE AI ran) — each post
+            // re-runs the VM's insert/dedup pass for nothing. Post only when the staged
+            // set CHANGED since the last post (pure in-memory equality, order-normalized
+            // by headerId — deliberately NOT a DB read: the pre-write `surfacesNew` read
+            // was tried once and reverted). Replace-all like `latestStagedRows`, so a
+            // drained set resets the memo and a future re-stage posts again.
+            let setChanged = Self.stagedSetChangedSinceLastPost(stagedRows, memo: lastPostedStagedRows)
+            if !stagedRows.isEmpty {
+                if setChanged {
+                    BootProfiler.mark("merge: posted .messagesStaged (\(stagedRows.count) row(s)) — inbox renders IN-MEMORY pre-write")
+                    Task { @MainActor in
+                        NotificationCenter.default.post(name: .messagesStaged, object: stagedRows)
+                    }
+                } else {
+                    BootProfiler.mark("merge: .messagesStaged suppressed — staged set unchanged (\(stagedRows.count) row(s))")
                 }
-            } else {
-                BootProfiler.mark("merge: .messagesStaged suppressed — staged set unchanged (\(stagedRows.count) row(s))")
             }
         }
         // Paint-gate callback (`mergeIfStagingPendingPaintGate`): everything the
@@ -3742,8 +3750,8 @@ enum NSEDataBridge {
     /// REPLACE = delete+insert, NULLs columns it doesn't list (e.g. a peer's
     /// precomputed `cachedReply`). DO UPDATE touches only the AI columns, and only
     /// when the content actually differs. The summary is stored whole, its todos and reminder included (nil too), as
-    /// `MessageAICache.writeThrough` stores it: a row reaches here only with a summary and an action (`aiCompleted`),
-    /// so an action alone never clears one. An action the entry has stays: the staged one only
+    /// `MessageAICache.writeThrough` stores it: a row reaches here only with a summary and an action (`aiCompleted`; an action the
+    /// app doesn't know is none, and the app's own AI fills it), so an action alone never clears one. An action the entry has stays: the staged one only
     /// fills an empty one, as in the header, so the user's tag is never replaced. The
     /// Message-ID lets the orphan purge match the entry to its email: an existing entry without
     /// one (NULL or empty, an older build's) takes the incoming one, even when the AI fields are unchanged, and a stored one is
@@ -4200,7 +4208,10 @@ extension NSEDataBridge.StagedMessage {
             providerLabels: Self.decodeJSONArray(row["providerLabelsJSON"]),
             summaryBlurb: row["summaryBlurb"],
             summaryTodos: row["summaryTodos"],
-            actionTag: row["actionTag"],
+            // The one place a staged action enters the app: another device's answer reaches the
+            // staging file unchecked. A word the app doesn't know counts as no action; stored, it
+            // would make every read of the row fail, the Inbox list's included (#1159).
+            actionTag: (row["actionTag"] as String?).flatMap { ActionTag.fromIMAPKeyword($0)?.rawValue },
             reminderDate: row["reminderDate"],
             reminderTime: row["reminderTime"],
             reminderContent: row["reminderContent"],

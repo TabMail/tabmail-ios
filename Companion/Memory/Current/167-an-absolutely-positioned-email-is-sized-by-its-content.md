@@ -71,14 +71,14 @@ section is closed and opening it changes nothing; there is no wakeup for `toggle
 blank space under a closed section, the same direction as clipped blocks. A `toggle` wakeup was
 built and then deleted when the probe showed the measure never changes on toggle. If a WebKit release stops laying out closed content, the measure case for it
 turns red before opened text could be cut off. A sender rule that hides the closed content
-(`display: none`) removes its boxes, so opening it then grows the block with no wakeup: ios#1691 (P4).
+(`display: none`) removes its boxes, so opening it then grows the block with no wakeup: ios#1691 (accepted, `IOS-UI-009`).
 
 **The monitor keeps its same-height dedup.** `report()` still drops a measurement equal to the last
 height it posted (`h !== lastH`), as before this fix, so the everyday height path (every email with
 in-flow content) is unchanged. Deleting it was tried: it fixes a stale height after a width re-fit
 of fixed-size content (same CSS height, new point height) and an A -> B -> A sequence where another
 producer moved the card, but neither is the blank card, and the deletion changes the path for every
-email. Both are filed as ios#1690 (P4).
+email. Both are ios#1690 (accepted, `IOS-UI-009`).
 
 **Rejected: `position: relative` on the wrapper's `body`.** It makes the body the containing block, so
 the blocks count in `body.scrollHeight` with no script change, but it moves every absolutely
@@ -100,8 +100,8 @@ rule it hides. The scan changes nothing for any email whose body has a height.
   alternation. This is not new: an in-flow email with such a query loops the same way through the
   body's size observer. It is traced from source, not seen in real mail: ios#1688 (P5).
 - Opening a sender `<details>` whose closed content the sender hides with `display: none`:
-  ios#1691 (P4).
-- A stale height after a width re-fit of fixed-size content, or after A -> B -> A: ios#1690 (P4;
+  ios#1691 (accepted, `IOS-UI-009`).
+- A stale height after a width re-fit of fixed-size content, or after A -> B -> A: ios#1690 (accepted, `IOS-UI-009`;
   the monitor's dedup, kept on purpose, see above).
 - A height that arrives during a pinch-zoom is dropped by the native side and not replayed when the
   gesture ends. This affects every email, not only these: ios#1687 (P4).
