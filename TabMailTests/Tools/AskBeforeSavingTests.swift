@@ -395,6 +395,20 @@ struct AskBeforeSavingTests {
         }
     }
 
+    @Test("kb_del finds an entry typed with a curly apostrophe or a no-break space, by the same words or plain ones",
+          arguments: typedForms, [true, false])
+    func entryFoundInItsTypedForm(form: (typed: String, plain: String), plainWords: Bool) async throws {
+        try await withTag { tag in
+            let other = "- [Pinned] \(tag) likes tea."
+            await seed("- [Pinned] \(tag) \(form.typed).\n\(other)")
+            #expect(lines(tag).count == 2, "control: both are there, one as typed")
+            _ = try await KBDelTool().execute(
+                arguments: ["statement": .string("[Pinned] \(tag) \(plainWords ? form.plain : form.typed)")],
+                invocation: CardAnswerSink(accept: true).invocation)
+            #expect(lines(tag) == [other])
+        }
+    }
+
     @Test("kb_del removes only an entry that is the whole statement")
     func removeMatchesOneEntry() async throws {
         try await withTag { tag in

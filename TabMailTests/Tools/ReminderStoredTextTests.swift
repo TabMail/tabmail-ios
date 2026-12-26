@@ -108,7 +108,7 @@ struct ReminderStoredTextTests {
           arguments: [("\u{2019}s bill ", "'s bill "), ("\u{A0}", " ")], [true, false])
     func deleteMatchesTheTypedForm(gap: (typed: String, plain: String), plainWords: Bool) async throws {
         try await withReminder(gap: gap.typed, second: true) { tag, defaults in
-            let words = "482913\(plainWords ? gap.plain : gap.typed)for \(tag)"
+            let words = "Pay 482913\(plainWords ? gap.plain : gap.typed)for \(tag)"
             let output = try await DisabledRemindersStore.withTestDefaults(defaults) {
                 Task { try await PrivacyToolHarness.output(of: ReminderDelTool(), arguments: ["text": .string(words)],
                                                            sink: CardAnswerSink(accept: nil)) }
