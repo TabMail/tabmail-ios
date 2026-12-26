@@ -1635,13 +1635,13 @@ same AI result, kept as long as the email itself is shown.
    rows, with the projection the move's resolver uses (`AccountManager.stagedHeadersForAction`).
    `lookupChatRows` reads the staged rows before the store, and a stored row wins, so an email the
    merge stores and unstages during that read is in one of them. The move's own resolver
-   (`AccountManager.resolveHeadersForAction`, which takes the same staged projection) keeps its
-   order (store, then the staged rows for the ids the store lacks): it serves every action, so a
-   change to its order belongs in its own change with outcome tests for every caller (tabmail-ios
-   #1149; until then a whole-chat move during the opened email's promotion can leave that email in
-   place, which is no regression: the move's resolver had the same window before this change). A
-   row neither stored nor staged is not taken, since there
-   is no row to move or restore. Each moved row's undo entry records its folder as the chat holds it
+   (`AccountManager.resolveHeadersForAction`, which takes the same staged projection and serves
+   every action) takes the staged rows before the store as well as after it (#1149, #2227); a stored
+   row wins, then the newer staged one. An email that was staged before the read and is in neither
+   place after it was stored in between, or a mailbox reset threw it out; each write refuses the
+   second kind itself, by the folder's reset and numbering, and a tag stays with the email's own
+   Message-ID. Tests: `ActionOnAnEmailBeingStoredTests`. A row neither stored nor staged is not
+   taken, since there is no row to move or restore. Each moved row's undo entry records its folder as the chat holds it
    (the visible location is the undo source) and its action tag and sort order as read, with a
    pending tag change on top (`AccountManager.overlayAdjustedSnapshot(_:in:)`). The overlay snapshot
    is taken before the rows are read, so a pending tag whose write lands and whose overlay entry

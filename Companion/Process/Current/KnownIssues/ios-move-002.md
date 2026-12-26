@@ -1,4 +1,10 @@
 <!-- KNOWN-ISSUES-AMENDMENT-BEGIN -->
+> **Amendment (2026-12-25): a new second copy outside the Inbox can come later than 30 seconds (read in
+> the code, not measured).** For 30 seconds after an action no listing stores an email with that
+> Message-ID (`recentlyCompleted`). The listing stores the folder's counters all the same, so on a server
+> with CONDSTORE the next full syncs can skip a folder other than the Inbox, up to the deep one
+> (`shouldSkipFolderFetch`, `fullSyncDeepEveryN`). The copy then comes by itself. Accepted.
+>
 > **Amendment (2026-12-21, #939): read and flag on a stuck row.** The Status cell says read, flag and
 > tag "revert VISIBLY" on a refused row. Read and flag no longer do: a read or flag on a row an IMAP
 > move has put in its new folder before its address is proven is shown as set and held in memory
