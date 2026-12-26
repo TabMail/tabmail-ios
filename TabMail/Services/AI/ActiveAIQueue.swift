@@ -752,6 +752,8 @@ actor ActiveAIQueue {
     /// Test-only seam — the queued jobs, admission-order. See
     /// `setDispatchSuppressedForTesting` for why observation needs suppression.
     var queuedJobsForTesting: [AIJob] { storage.queue }
+    /// Test-only seam: when a failed job may run again.
+    func nextTryForTesting(_ job: AIJob) -> Date? { backoff[job] }
 
     /// Test-only seam — the same clear `dispatchPending`'s `canProcessAI` arm
     /// performs (including `cachedConfig`, so a residual config cannot let
@@ -1061,7 +1063,7 @@ actor ActiveAIQueue {
             _ = storage.jobCompleted(job, shouldRetry: true, maxRetries: .max)
             // Exponential backoff: 1s, 2s, 4s, 8s, cap at 30s
             let backoffCount = backoffRetryCount[job] ?? 0
-            let delaySecs = min(Double(1 << backoffCount), 30.0)
+            let delaySecs = min(pow(2.0, Double(backoffCount)), 30.0)  // `1 << 64` is 0: no pause at all
             backoff[job] = Date().addingTimeInterval(delaySecs)
             backoffRetryCount[job] = backoffCount + 1
             let newCount = retryCount + 1
