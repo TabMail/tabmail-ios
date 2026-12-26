@@ -81,8 +81,7 @@ enum KBPatchApplier {
     /// The first bullet of `lines` that reads as `statement` on one line: case, Unicode form and a last period aside.
     private static func entryIndex(in lines: [String], matching statement: String) -> Int? {
         func comparable(_ line: String) -> String {
-            PatchApplierUtils.oneLine(AIService.normalizeUnicode(line)).lowercased()
-                .replacingOccurrences(of: "\\.$", with: "", options: .regularExpression)
+            PatchApplierUtils.comparable(line).replacingOccurrences(of: "\\.$", with: "", options: .regularExpression)
         }
         let wanted = comparable(PatchApplierUtils.normalizeContent(statement))
         return lines.firstIndex { $0.trimmingCharacters(in: .whitespaces).hasPrefix("- ") && comparable($0) == wanted }

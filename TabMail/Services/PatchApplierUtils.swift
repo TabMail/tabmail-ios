@@ -22,6 +22,12 @@ enum PatchApplierUtils {
         return String(line).trimmingCharacters(in: .whitespaces)
     }
 
+    /// `text` for comparing with other words: on one line, letter case and Unicode form (a curly apostrophe, a no-break
+    /// space) aside. A text and the words that name it both go through it.
+    static func comparable(_ text: String) -> String {
+        oneLine(AIService.normalizeUnicode(text)).lowercased()
+    }
+
     /// A mark that turns the reading direction of the text after it, or a tag character.
     static func isUnseen(_ scalar: Unicode.Scalar) -> Bool {
         switch scalar.value {

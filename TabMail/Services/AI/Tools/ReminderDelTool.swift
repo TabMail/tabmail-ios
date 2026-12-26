@@ -39,13 +39,13 @@ struct ReminderDelTool: AgentTool, Sendable {
         // The search and the delete in one hold of the prompt store: the reminder deleted is one the
         // search found in the knowledge base as it is now, never one that arrived after an earlier read
         // (DS-CAPTURE). The commit sends it (Device Sync).
-        let textLower = text.lowercased()
+        let wanted = PatchApplierUtils.comparable(text)
         let found = await { @MainActor () async -> (matches: [String], outcome: PromptEditOutcome) in
             var matches: [String] = []
             let outcome = await PromptStore.shared.edit("reminder_del tool", entered: entered) { hold in
                 try hold.editText(.kb) { current in
                     // Stored AI text: the words are matched against each line decoded; the stored line is deleted.
-                    let found = Self.reminderStatements(in: current, matching: textLower)
+                    let found = Self.reminderStatements(in: current, matching: wanted)
                     matches = found.map(\.statement)
                     guard found.count == 1 else { return nil }
                     BackgroundSyncLogger.logDebug("[ReminderDelTool] Found match, deleting (len=\(matches[0].count))")
@@ -63,7 +63,7 @@ struct ReminderDelTool: AgentTool, Sendable {
         if found.matches.isEmpty && found.outcome == .unchanged {
             // No KB match — search email-based (message) reminders and snooze if found
             BackgroundSyncLogger.logDebug("[ReminderDelTool] No KB match, searching message reminders...")
-            return try await handleMessageReminderDeletion(text: text, textLower: textLower, since: started,
+            return try await handleMessageReminderDeletion(text: text, wanted: wanted, since: started,
                                                            invocation: invocation)
         }
 
@@ -90,15 +90,15 @@ struct ReminderDelTool: AgentTool, Sendable {
         return ToolJSON.string(from: resultDict)
     }
 
-    /// The KB reminder lines ("- Reminder: …" or "- [Reminder] …") whose decoded text, on one line, contains `textLower`: each
-    /// line's index in the stored text, and its decoded text without the leading "- ".
-    private static func reminderStatements(in kb: PrivacyEncodedText, matching textLower: String) -> [(line: Int, statement: String)] {
+    /// The KB reminder lines ("- Reminder: …" or "- [Reminder] …") whose decoded text contains `wanted`, both comparable
+    /// (`PatchApplierUtils.comparable`): each line's index in the stored text, and its decoded text without the leading "- ".
+    private static func reminderStatements(in kb: PrivacyEncodedText, matching wanted: String) -> [(line: Int, statement: String)] {
         let reminderPattern = /^-\s*(?:Reminder:|\[Reminder\])/.ignoresCase()
         var matches: [(line: Int, statement: String)] = []
         for (index, line) in kb.text.components(separatedBy: "\n").enumerated() {
             let trimmed = PrivacyStoredText.decode(line, values: kb.values).trimmingCharacters(in: .whitespaces)
             guard trimmed.prefixMatch(of: reminderPattern) != nil else { continue }
-            if PatchApplierUtils.oneLine(trimmed).lowercased().contains(textLower) {
+            if PatchApplierUtils.comparable(trimmed).contains(wanted) {
                 matches.append((index, trimmed.replacingOccurrences(of: "^-\\s*", with: "", options: .regularExpression)))
             }
         }
@@ -109,11 +109,11 @@ struct ReminderDelTool: AgentTool, Sendable {
 
     /// Search message reminders and snooze (disable) if found.
     /// Matches TB's email-reminder fallback path in `reminder_del.js`.
-    private func handleMessageReminderDeletion(text: String, textLower: String, since started: UUID,
+    private func handleMessageReminderDeletion(text: String, wanted: String, since started: UUID,
                                                invocation: ToolInvocation) async throws -> String {
         let allReminders = await ReminderBuilder.buildReminderList(includeDisabled: false)
         let messageMatches = allReminders.filter {
-            $0.source == "message" && PatchApplierUtils.oneLine($0.shownContent).lowercased().contains(textLower)
+            $0.source == "message" && PatchApplierUtils.comparable($0.shownContent).contains(wanted)
         }
         /// A match as the model reads it: its stored text, its own ids carried.
         func given(_ reminder: Reminder) throws -> String {
