@@ -47,7 +47,8 @@ struct MessageSnapshot: Identifiable, Hashable, Sendable {
     var summaryTextMessage: String?
     var isInInbox: Bool
     var hasReplyReady: Bool
-    var isReplyProcessed: Bool // no reply is still to come (`ActiveAIQueue.replyDone`)
+    var isReplyProcessed: Bool // no reply is still to come (`ActiveAIQueue.replyDone`, or given up)
+    let isTagGivenUp: Bool // untagged, no tag is still to come (`ActiveAIQueue.givenUp`)
     var userLabels: [UserLabel]
 
     init(from header: MessageHeader, userLabels: [UserLabel] = []) {
@@ -78,7 +79,9 @@ struct MessageSnapshot: Identifiable, Hashable, Sendable {
         self.summaryTextMessage = header.shown(header.summaryTextMessage)
         self.isInInbox = header.isInInbox
         self.hasReplyReady = header.suggestion.map { !$0.body.isEmpty } ?? false
-        self.isReplyProcessed = ActiveAIQueue.replyDone(header, forChat: false)
+        let givenUp = ActiveAIQueue.shared.givenUp
+        self.isReplyProcessed = ActiveAIQueue.replyDone(header, forChat: false) || givenUp.replies.contains(header.id)
+        self.isTagGivenUp = givenUp.tags.contains(header.id)
         self.userLabels = userLabels
     }
 

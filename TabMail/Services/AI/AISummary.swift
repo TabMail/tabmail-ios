@@ -122,10 +122,10 @@ extension AIService {
         // a JSON string). The NSE parses the same text the same way.
         // Parsed from the stored form: an answer to a flagged request keeps each hidden value as its token, with
         // its entries; one to a request that hid nothing is stored as it came.
-        if let encoded = response.privacyEncoded?.assistant {
-            return parseSummaryResponse(encoded.text, values: encoded.values)
-        }
-        return parseSummaryResponse(rawText)
+        let encoded = response.privacyEncoded?.assistant
+        let summary = parseSummaryResponse(encoded?.text ?? rawText, values: encoded?.values ?? .empty)
+        if summary.blurb?.isEmpty ?? true { try response.refuseUnreadable() }
+        return summary
     }
 
     // MARK: - Response Parsing

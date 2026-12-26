@@ -475,6 +475,7 @@ struct AITextMessageCallerTests {
             #expect(try fixture.row()?.cachedReply == nil, "nothing is written")
             #expect(await queue.privacyRefusedJobs.contains(job) == refused,
                     refused ? "a refused reply is not asked again this process" : "a transient failure is asked again")
+            #expect(queue.givenUp.replies.contains(seeded.id) == refused, "a refused reply shows no work")
         }
     }
 

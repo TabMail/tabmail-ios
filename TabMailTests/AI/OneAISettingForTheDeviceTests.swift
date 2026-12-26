@@ -18,7 +18,7 @@ import Testing
 @Suite(.serialized, .processGlobalState)
 struct OneAISettingForTheDeviceTests {
 
-    private static let answer = "event: final\ndata: {\"assistant\":\"Two-line summary: A short summary.\"}\n\n"
+    private static let answer = "event: final\ndata: " + #"{"assistant":"{\"summary\":\"A short summary.\"}"}"# + "\n\n"
 
     // MARK: - Fixtures
 

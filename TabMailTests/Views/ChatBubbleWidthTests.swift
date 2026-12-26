@@ -167,6 +167,20 @@ struct ChatBubbleWidthTests {
         }
     }
 
+    @Test("A bubble whose summary is no longer coming shows its subject alone, without the spinner; one still to come shows both",
+          arguments: [true, false])
+    func onlyASummaryToComeShowsWork(isSummarizing: Bool) async throws {
+        #expect(HostedAccessibility.isAvailable, "control: accessibility automation is available")
+        let view = VStack {
+            ChatBubbleView(item: Self.item(""), isGroup: false, extras: nil, isHighlighted: false, isSummarizing: isSummarizing, onOpen: {})
+        }
+        try await Self.withHosted(view) { root in
+            #expect(Self.spinners(in: root) == (isSummarizing ? 1 : 0))
+            let label = HostedAccessibility.labels(in: root).first { $0.hasPrefix("You said: ") }
+            #expect(label == (isSummarizing ? "You said: Plans, summarizing" : "You said: Plans"))
+        }
+    }
+
     /// #2049: a sent email whose server copy has not been read shows the user's own files as the
     /// Sending bubble did, with nothing to tap: no section names a part to download yet.
     @Test("A just-sent email's bubble shows the user's own files as chips, none of them a button")

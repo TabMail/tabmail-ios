@@ -98,11 +98,11 @@ struct ConfirmedEmptyReplyTests {
         let gate = AIGateTestState()
         defer { gate.restore() }
         AISubscriptionGate.shared.openGate()
-        #expect(MessageViewHelpers.showShimmer(email) == writes, "the email screen")
+        #expect(MessageViewHelpers.showShimmer(email, givenUp: AIGivenUp()) == writes, "the email screen")
 
         // The chat's working bubble.
         let bubble = ChatReplyField.suggestionPhase(newest: email, usersTurn: false, onlyTo: nil, sendingAccountId: nil,
-                                                    aiSourceEnabled: true, subscribed: true)
+                                                    aiSourceEnabled: true, subscribed: true, givenUp: AIGivenUp())
         #expect((bubble == .writing) == writes, "the chat")
     }
 
@@ -120,15 +120,15 @@ struct ConfirmedEmptyReplyTests {
         AISubscriptionGate.shared.openGate()
         func phase() -> ChatSuggestionPhase? {
             ChatReplyField.suggestionPhase(newest: email, usersTurn: false, onlyTo: nil, sendingAccountId: nil,
-                                           aiSourceEnabled: true, subscribed: true)
+                                           aiSourceEnabled: true, subscribed: true, givenUp: AIGivenUp())
         }
-        #expect(!MessageSnapshot(from: email).isReplyProcessed && MessageViewHelpers.showShimmer(email) && phase() == .writing,
+        #expect(!MessageSnapshot(from: email).isReplyProcessed && MessageViewHelpers.showShimmer(email, givenUp: AIGivenUp()) && phase() == .writing,
                 "control: all three show it while no reply is stored")
 
         email.cachedReply = reply
         #expect(email.suggestion != nil && email.suggestion?.textMessage == nil, "control: stored, with no text message")
         #expect(MessageSnapshot(from: email).isReplyProcessed, "the rows")
-        #expect(!MessageViewHelpers.showShimmer(email), "the email screen")
+        #expect(!MessageViewHelpers.showShimmer(email, givenUp: AIGivenUp()), "the email screen")
         #expect(phase() == nil, "the chat")
     }
 

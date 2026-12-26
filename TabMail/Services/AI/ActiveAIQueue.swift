@@ -269,12 +269,23 @@ actor ActiveAIQueue {
     /// new process do. In memory only.
     private(set) var privacyRefusedJobs: Set<AIJob> = []
 
+    /// Jobs whose answer came but can't be read (`UnreadableAnswerError`). The backend has asked again before giving
+    /// such an answer, so each is asked for once per process, as `privacyRefusedJobs`. In memory only.
+    private(set) var unreadableJobs: Set<AIJob> = []
+
+    private nonisolated let givenUpNow = Mutex(AIGivenUp())
+    /// What `textlessChatJobs`, `privacyRefusedJobs` and `unreadableJobs` mean for the views, which read it again at
+    /// each `.messageDataDidChange` of an email.
+    nonisolated var givenUp: AIGivenUp { givenUpNow.withLock { $0 } }
+
     /// Whether `job` is retired for this process: its write-back is structurally
     /// refused (`unattributableJobs`), it is a chat job the model answered
-    /// without a text message (`textlessChatJobs`), or the privacy filter refused
-    /// it (`privacyRefusedJobs`). Every admission skips such a job.
+    /// without a text message (`textlessChatJobs`), the privacy filter refused
+    /// it (`privacyRefusedJobs`), or its answer can't be read (`unreadableJobs`).
+    /// Every admission skips such a job.
     func retiredForProcess(_ job: AIJob) -> Bool {
         unattributableJobs.contains(job) || textlessChatJobs.contains(job) || privacyRefusedJobs.contains(job)
+            || unreadableJobs.contains(job)
     }
 
 
@@ -739,6 +750,12 @@ actor ActiveAIQueue {
         }
         textlessChatJobs.removeAll()
         privacyRefusedJobs.removeAll()
+        unreadableJobs.removeAll()
+        let shown = givenUpNow.withLock { now in
+            defer { now = AIGivenUp() }
+            return now.ids
+        }
+        for id in shown { NotificationCenter.default.post(name: .messageDataDidChange, object: id) }
         await repopulateFromDatabase(chatViewActive: chatViewActive)
     }
 
@@ -1070,8 +1087,8 @@ actor ActiveAIQueue {
             let read = await readJobOutcome(job)
             if case .needsRetry = read, textlessChatJobs.contains(job) {
                 outcome = .answeredWithoutTextMessage
-            } else if case .needsRetry = read, privacyRefusedJobs.contains(job) {
-                outcome = .privacyRefused
+            } else if case .needsRetry = read, privacyRefusedJobs.contains(job) || unreadableJobs.contains(job) {
+                outcome = .givenUp
             } else {
                 outcome = read
             }
@@ -1112,12 +1129,13 @@ actor ActiveAIQueue {
             backoffRetryCount.removeValue(forKey: job)
             BackgroundSyncLogger.logAIProcessing("[JOB] \(Self.logId(job.headerId)).\(job.jobType.rawValue) chat result has no text message — terminal for this session")
             shouldRetry = false
-        case .privacyRefused:
-            // TERMINAL for this process, as `.answeredWithoutTextMessage`: `privacyRefusedJobs` holds the job.
+        case .givenUp:
+            // TERMINAL for this process, as `.answeredWithoutTextMessage`: `privacyRefusedJobs` or `unreadableJobs`
+            // holds the job.
             _ = storage.abandonWithoutCompletion(job)
             backoff.removeValue(forKey: job)
             backoffRetryCount.removeValue(forKey: job)
-            BackgroundSyncLogger.logAIProcessing("[JOB] \(Self.logId(job.headerId)).\(job.jobType.rawValue) refused by the privacy filter — terminal for this session")
+            BackgroundSyncLogger.logAIProcessing("[JOB] \(Self.logId(job.headerId)).\(job.jobType.rawValue) \(privacyRefusedJobs.contains(job) ? "refused by the privacy filter" : "answer can't be read") — terminal for this session")
             shouldRetry = false
         case .needsRetry:
             _ = storage.jobCompleted(job, shouldRetry: true, maxRetries: .max)
@@ -1196,8 +1214,9 @@ actor ActiveAIQueue {
         case writeRefused
         /// A chat job whose model call wrote a summary or a reply but no text message (`textlessChatJobs`).
         case answeredWithoutTextMessage
-        /// The privacy filter refused the request or its answer (`privacyRefusedJobs`).
-        case privacyRefused
+        /// The privacy filter refused the request or its answer (`privacyRefusedJobs`), or the answer can't be read
+        /// (`unreadableJobs`).
+        case givenUp
     }
 
     /// What the executor observed, over and above what GRDB can show afterwards.
@@ -1755,6 +1774,7 @@ actor ActiveAIQueue {
             // this process (`textlessChatJobs`); `jobCompleted` retires it.
             if job.forChat && summary.textMessage == nil {
                 textlessChatJobs.insert(job)
+                tellGivenUp(job, summarized: true)
                 BackgroundSyncLogger.logAIProcessing("[JOB] \(Self.logId(job.headerId)).summary chat summary answered without a text message — not asked again in this process")
             }
 
@@ -1769,8 +1789,7 @@ actor ActiveAIQueue {
             let elapsed = Int((CFAbsoluteTimeGetCurrent() - t0) * 1000)
             activeAILog("[ActiveAI] Summary failed for \(message.messageId): \(error)")
             BackgroundSyncLogger.logAIProcessing("Summary FAILED for \(Self.logId(job.headerId)) after \(elapsed)ms: \(error.localizedDescription)")
-            if error is PrivacyFilterError {
-                privacyRefusedJobs.insert(job)
+            if giveUp(job, after: error, summarized: message.summaryBlurb?.isEmpty == false) {
                 NotificationCenter.default.post(name: .aiDidFailForMessage, object: job.headerId)
                 return false
             }
@@ -1911,10 +1930,7 @@ actor ActiveAIQueue {
             let elapsed = Int((CFAbsoluteTimeGetCurrent() - t0) * 1000)
             activeAILog("[ActiveAI] Action failed for \(message.messageId): \(error)")
             BackgroundSyncLogger.logAIProcessing("Action FAILED for \(Self.logId(job.headerId)) after \(elapsed)ms: \(error.localizedDescription)")
-            if error is PrivacyFilterError {
-                privacyRefusedJobs.insert(job)
-                return false
-            }
+            if giveUp(job, after: error) { return false }
             if Self.isSubscriptionError(error) {
                 await AISubscriptionGate.shared.closeGate()
                 return false
@@ -1995,16 +2011,34 @@ actor ActiveAIQueue {
             let elapsed = Int((CFAbsoluteTimeGetCurrent() - t0) * 1000)
             activeAILog("[ActiveAI] Reply failed for \(message.messageId): \(error)")
             BackgroundSyncLogger.logAIProcessing("Reply FAILED for \(Self.logId(job.headerId)) after \(elapsed)ms: \(error.localizedDescription)")
-            // The privacy filter refused the reply's request or answer: one model call per process, as a summary's.
-            if error is PrivacyFilterError {
-                privacyRefusedJobs.insert(job)
-            }
+            giveUp(job, after: error)
             if Self.isSubscriptionError(error) {
                 await AISubscriptionGate.shared.closeGate()
             }
         }
 
         return false
+    }
+
+    /// Whether `error` ends `job` for this process: asking again would send the same email and most likely get the
+    /// same answer. Every other failure is asked again. A tag is chosen from the summary: when none is stored
+    /// (`summarized`) and none comes, the tag's job ends too, or it would wait for the summary without an end.
+    @discardableResult
+    private func giveUp(_ job: AIJob, after error: any Error, summarized: Bool = false) -> Bool {
+        let over = job.jobType == .summary && !summarized ? [job, Self.chainedActionJob(after: job)] : [job]
+        switch error {
+        case is PrivacyFilterError: privacyRefusedJobs.formUnion(over)
+        case is UnreadableAnswerError: unreadableJobs.formUnion(over)
+        default: return false
+        }
+        tellGivenUp(job, summarized: summarized)
+        NotificationCenter.default.post(name: .messageDataDidChange, object: job.headerId)
+        return true
+    }
+
+    /// Tells the views' value that `job` is over (`givenUp`); its caller posts the change.
+    nonisolated func tellGivenUp(_ job: AIJob, summarized: Bool = false) {
+        givenUpNow.withLock { $0.add(job, summarized: summarized) }
     }
 
     // MARK: - Subscription Error Detection

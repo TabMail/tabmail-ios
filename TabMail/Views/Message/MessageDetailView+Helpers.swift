@@ -50,8 +50,9 @@ enum MessageViewHelpers {
     }
 
     /// Shimmer effect for WIP tag (tag assigned but reply not yet generated)
-    static func showShimmer(_ message: MessageHeader) -> Bool {
-        message.actionTag != nil && !ActiveAIQueue.replyDone(message, forChat: false) && AISubscriptionGate.shared.isActive
+    static func showShimmer(_ message: MessageHeader, givenUp: AIGivenUp) -> Bool {
+        message.actionTag != nil && !ActiveAIQueue.replyDone(message, forChat: false)
+            && !givenUp.replies.contains(message.id) && AISubscriptionGate.shared.isActive
     }
 }
 

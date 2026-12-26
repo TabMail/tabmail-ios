@@ -83,6 +83,7 @@ extension AIService {
         BackgroundSyncLogger.logAIProcessing("Action LLM END in \(llmElapsed)ms")
         guard let text = response.assistant, let tag = Self.parseActionResponse(text) else {
             if DebugModeManager.isLoggingEnabled() { BackgroundSyncLogger.logDebug("[AIService] Action: no valid action from LLM response (len=\(response.assistant?.count ?? 0))") }
+            try response.refuseUnreadable()
             return nil
         }
         return tag

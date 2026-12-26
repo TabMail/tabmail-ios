@@ -69,6 +69,9 @@ final class MessageDetailViewModel {
         (message.map { [$0] } ?? []) + threadMessages + threadCopies
     }
 
+    /// What the AI queue has given up on, as this screen shows it: read again with an email it shows (`applyRefresh`).
+    private(set) var givenUp = ActiveAIQueue.shared.givenUp
+
     /// The opened email is never also a thread row or copy, and the rows are the thread of
     /// the email that is opened now. Both hold through the `message` setter, whatever writes
     /// it: when the opened id changes, the new id leaves `threadCopies` and `threadMessages`
@@ -1302,6 +1305,15 @@ final class MessageDetailViewModel {
     /// on-screen check and the reads see what every earlier turn published: a
     /// scan that read before the save publishes first, then this corrects it.
     private func refreshInDisplayTurn(_ updatedId: String) async {
+        let givenUp = ActiveAIQueue.shared.givenUp
+        if givenUp != self.givenUp {
+            // A swipe or preview may have begun while this waited for its turn.
+            if PreviewFreezeGate.shared.isFrozen {
+                self.pendingRefreshIds.insert(updatedId)
+                return
+            }
+            self.givenUp = givenUp
+        }
         let originalId = self.messageId
         // Update main message if it matches
         if updatedId == originalId || updatedId == self.message?.id {

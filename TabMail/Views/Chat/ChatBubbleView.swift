@@ -13,6 +13,8 @@ struct ChatBubbleView: View {
     let isGroup: Bool
     let extras: ChatMemberExtras?
     let isHighlighted: Bool
+    /// Its summary is still to come (`ActiveAIQueue.givenUp`); without one the bubble shows the subject alone.
+    var isSummarizing = true
     /// VoiceOver's actions for this email's swipe and the chat's, on the bubble itself.
     var actions: [ChatSwipeButton] = []
     let onOpen: () -> Void
@@ -83,17 +85,19 @@ struct ChatBubbleView: View {
                             .foregroundStyle(item.isOwn ? Color.white : Theme.textPrimary)
                             .multilineTextAlignment(.leading)
                     } else {
-                        // Still being summarized; already tappable.
+                        // No summary yet; already tappable.
                         Text(item.header.subject.isEmpty ? "(No subject)" : item.header.subject)
                             .font(.body)
                             .foregroundStyle(item.isOwn ? Color.white : Theme.textPrimary)
                             .lineLimit(2)
-                        HStack(spacing: 6) {
-                            ProgressView().controlSize(.mini)
-                                .tint(item.isOwn ? Color.white : Theme.textSecondary)
-                            Text("Summarizing")
-                                .font(.caption)
-                                .foregroundStyle(item.isOwn ? Color.white.opacity(0.8) : Theme.textSecondary)
+                        if isSummarizing {
+                            HStack(spacing: 6) {
+                                ProgressView().controlSize(.mini)
+                                    .tint(item.isOwn ? Color.white : Theme.textSecondary)
+                                Text("Summarizing")
+                                    .font(.caption)
+                                    .foregroundStyle(item.isOwn ? Color.white.opacity(0.8) : Theme.textSecondary)
+                            }
                         }
                     }
                 }
@@ -140,7 +144,7 @@ struct ChatBubbleView: View {
 
     /// VoiceOver: what is on screen, in order.
     private var accessibilityText: String {
-        Self.accessibilityText(item: item, words: item.textMessage ?? "\(item.header.subject), summarizing")
+        Self.accessibilityText(item: item, words: item.textMessage ?? (isSummarizing ? "\(item.header.subject), summarizing" : item.header.subject))
     }
 
     /// "Priya Vasanth replied only to you, said: …"; "You replied only to Priya Vasanth, saying: …";

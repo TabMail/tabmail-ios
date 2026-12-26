@@ -188,8 +188,8 @@ struct PrivacySingleShotTests {
         #expect(AIService.parseCompactResponse(restored)?.reason == "merged")
     }
 
-    @Test("A JSON answer its own reader cannot decode reaches the caller as no answer, never in model form")
-    func undecodableJSONIsNoAnswer() throws {
+    @Test("A JSON answer its own reader cannot decode restores to nil, never in model form")
+    func undecodableJSONRestoresToNil() throws {
         let (exchange, sent) = try Self.exchange(.json { AIResponseParser.jsonObject($0) }, original: "Qv8rTn3Lw2", placeholder: Self.password)
         let undecodable = try exchange.restore(answer: "Password [PASSWORD_h318hm4q7z]", sent: sent)
         #expect(undecodable == nil)
@@ -306,6 +306,10 @@ struct PrivacySingleShotTests {
             let written = try await pool.read { [email] in try MessageHeader.fetchOne($0, key: email.id) }
             #expect(written?.summaryBlurb == nil, "nothing is written")
             #expect(http.recordedCalls().count == 1, "one model call in this process: \(http.recordedCalls().count)")
+            let ended = await queue.privacyRefusedJobs
+            #expect(Set(ended.map(\.jobType)) == [.summary, .action], "without a summary no tag comes either")
+            #expect(queue.givenUp.texts == [email.id])
+            #expect(queue.givenUp.tags == [email.id])
 
             await queue.aiReenabled(chatViewActive: true)
             for _ in 0..<3 { await askAndDrain() }

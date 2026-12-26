@@ -116,12 +116,13 @@ struct ChatReplyField {
     /// suggestion is stored.
     static func suggestionPhase(
         newest: MessageHeader, usersTurn: Bool, onlyTo: [ChatThread.Person]?, sendingAccountId: String?,
-        aiSourceEnabled: Bool, subscribed: Bool
+        aiSourceEnabled: Bool, subscribed: Bool, givenUp: AIGivenUp
     ) -> ChatSuggestionPhase? {
         guard shown(newest: newest, usersTurn: usersTurn, onlyTo: onlyTo, sendingAccountId: sendingAccountId) == nil,
               !usersTurn, onlyTo == nil, sendsAsOwnAccount(newest, sendingAccountId),
               !EmailFilter.isNoReply(newest.fromAddress),
-              AIWorkingRule.isWorking(tagged: newest.actionTag != nil, replyProcessed: ActiveAIQueue.replyDone(newest, forChat: false),
+              AIWorkingRule.isWorking(tagged: newest.actionTag != nil || givenUp.tags.contains(newest.id),
+                                      replyProcessed: ActiveAIQueue.replyDone(newest, forChat: false) || givenUp.replies.contains(newest.id),
                                       inInbox: newest.isInInbox, aiSourceEnabled: aiSourceEnabled,
                                       subscribed: subscribed) else { return nil }
         return .writing

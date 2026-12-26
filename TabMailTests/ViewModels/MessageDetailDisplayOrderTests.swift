@@ -665,6 +665,46 @@ struct MessageDetailDisplayOrderTests {
     }
 
     @MainActor
+    @Test("what the AI queue gave up on does not change the screen under a swipe that began while the refresh waited for its turn")
+    func givenUpWaitsForTheSwipe() async throws {
+        let (pool, dir, previous) = try makePool()
+        defer {
+            PreviewFreezeGate.shared.end()
+            cleanUp(pool, dir, previous)
+        }
+        let opened = header("opened", summary: "opened")
+        try insert(opened, into: pool)
+        let vm = MessageDetailViewModel(
+            messageId: opened.id, dbPool: pool, fetchBodyOverride: { _ in },
+            observeNotifications: true)
+        vm._testSeedMessage(opened)
+
+        // A thread scan holds the turn.
+        let gate = Gate()
+        vm._displayReadHook = { point in
+            if point == .threadScan, !gate.reached { await gate.hold() }
+        }
+        NotificationCenter.default.post(name: .nseMergeDidCommit, object: Self.testPostSentinel)
+        try await waitUntil { gate.reached }
+        try #require(gate.reached)
+
+        ActiveAIQueue.shared.tellGivenUp(ActiveAIQueue.AIJob(headerId: opened.id, accountId: "acc1", jobType: .reply))
+        NotificationCenter.default.post(name: .messageDataDidChange, object: opened.id)
+        try await waitUntil { vm.displayTurnWaitersForTesting == 1 }
+        #expect(vm.displayTurnWaitersForTesting == 1, "control: the refresh waits, and nothing held it back before")
+
+        PreviewFreezeGate.shared.begin()
+        gate.open()
+        try await waitIdle(vm)
+        #expect(!vm.givenUp.replies.contains(opened.id), "under the finger the screen is unchanged")
+
+        PreviewFreezeGate.shared.end()
+        try await waitUntil { vm.givenUp.replies.contains(opened.id) }
+        #expect(vm.givenUp.replies.contains(opened.id), "let go, the screen knows")
+        try await waitIdle(vm)
+    }
+
+    @MainActor
     @Test("a turn that publishes nothing hands the turn on to the readers waiting behind it")
     func nonpublishingTurnHandsOn() async throws {
         let (pool, dir, previous) = try makePool()

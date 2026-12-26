@@ -50,7 +50,7 @@ struct TriageRowView: View {
             // ActionTagDisplay.displayedTag for why display is gated.
             if let tag = ActionTagDisplay.displayedTag(for: message) {
                 tagStripe(tag: tag)
-            } else if message.isInInbox && anyAISourceEnabled {
+            } else if message.isInInbox && !message.isTagGivenUp && anyAISourceEnabled {
                 Theme.textSecondary.opacity(0.2)
                     .frame(width: 4)
             } else {
@@ -121,7 +121,7 @@ struct TriageRowView: View {
                                     onStripeAction?()
                                 }
                                 .contextMenu { retagMenu }
-                        } else if message.isInInbox && anyAISourceEnabled {
+                        } else if message.isInInbox && !message.isTagGivenUp && anyAISourceEnabled {
                             Spacer(minLength: 4)
                             ProgressView()
                                 .controlSize(.mini)

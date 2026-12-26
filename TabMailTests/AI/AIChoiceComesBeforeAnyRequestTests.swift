@@ -20,7 +20,7 @@ import Testing
 struct AIChoiceComesBeforeAnyRequestTests {
 
     private static let choiceKey = "hasSeenAIConsent"
-    private static let answer = "event: final\ndata: {\"assistant\":\"Two-line summary: A short summary.\"}\n\n"
+    private static let answer = "event: final\ndata: " + #"{"assistant":"{\"summary\":\"A short summary.\"}"}"# + "\n\n"
 
     /// Runs `body` with both flags absent, as after a reinstall (in the app's own defaults and in
     /// the App Group suite), then restores them.

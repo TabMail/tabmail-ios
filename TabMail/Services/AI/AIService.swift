@@ -240,12 +240,16 @@ actor AIService {
         if let peerAction {
             action = peerAction
         } else if !hasExistingAction && !disableLLMCalls && !demoBlock {
-            action = try await classifyAction(
-                subject: subject, from: from, fromAddress: fromAddress,
-                bodyText: bodyText, htmlContent: htmlContent,
-                summary: summary, userName: userName, actionPrompt: actionPrompt,
-                recipientStatus: recipientStatus
-            )
+            do {
+                action = try await classifyAction(
+                    subject: subject, from: from, fromAddress: fromAddress,
+                    bodyText: bodyText, htmlContent: htmlContent,
+                    summary: summary, userName: userName, actionPrompt: actionPrompt,
+                    recipientStatus: recipientStatus
+                )
+            } catch is UnreadableAnswerError {
+                action = nil // the summary is kept
+            }
             BackgroundSyncLogger.logDebug("[AIService] Action classified for \(messageId): \(action?.displayName ?? "nil")")
         } else {
             action = nil

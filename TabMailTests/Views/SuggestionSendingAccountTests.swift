@@ -59,7 +59,7 @@ struct SuggestionSendingAccountTests {
         email.actionTag = .reply
         func phase(_ sending: String?) -> ChatSuggestionPhase? {
             ChatReplyField.suggestionPhase(newest: email, usersTurn: false, onlyTo: nil, sendingAccountId: sending,
-                                           aiSourceEnabled: true, subscribed: true)
+                                           aiSourceEnabled: true, subscribed: true, givenUp: AIGivenUp())
         }
         #expect(phase(nil) == .writing, "control: the email's own account waits for its suggestion")
         #expect(phase(Self.home) == .writing, "control: a pick of the email's own account too")

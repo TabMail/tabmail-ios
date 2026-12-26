@@ -180,4 +180,20 @@ struct PrivacyValuesTests {
         #expect(restored.privacyEncoded?.refinedKB == PrivacyEncodedText(text: "- Door code [CODE_h318hm4q7z]", values: PrivacyValues([entry])))
         #expect(response.privacyEncoded == nil)
     }
+
+    /// An answer that came but its reader can't decode is an empty text; no answer stays none, so it is asked for again.
+    @Test func anUndecodableAnswerIsNotNoAnswer() throws {
+        let carried = try Self.carried(["482193": Self.code])
+        let restore = try PrivacyRestoreTests.restore()
+        func restored(_ assistant: String?) throws -> CompletionsResponse {
+            try BackendClient.restored(CompletionsResponse(assistant: assistant, token_usage: nil, error: nil), answer: { _ in nil },
+                                       text: { try restore.resolve(text: $0, carried: carried) })
+        }
+        let undecodable = try restored("Code [CODE_h318hm4q7z]")
+        #expect(undecodable.assistant == "")
+        #expect(throws: UnreadableAnswerError.self) { try undecodable.refuseUnreadable() }
+        let none = try restored(nil)
+        #expect(none.assistant == nil)
+        try none.refuseUnreadable()
+    }
 }
