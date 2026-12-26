@@ -51,7 +51,7 @@ extension ForegroundStartEffectTests {
 
     private func firstReads() async -> AccountManager.SyncResult {
         await SyncScheduler.shared.dropConnectionsIfStale(runResumeRecovery: true)
-        return await AccountManager.shared.backgroundPollRun(accountEmail: nil, inboxOnly: false)
+        return await AccountManager.shared.backgroundPollRun(accountId: nil, inboxOnly: false)
     }
 
     @Test("An account still connecting when the app's first sync starts: after a launch by the user it signs in once and its first sync succeeds; in every other case its connection is dropped",
@@ -123,7 +123,7 @@ extension ForegroundStartEffectTests {
             await before.happen()
             let installed = await AccountManager.shared.provider(for: account) as? IMAPProvider
             let provider = try #require(installed)
-            await provider.startIdle { _, _ in }
+            await provider.startIdle { _ in }
             let live = await eventually(seconds: 10) { server.idlingSessionCount() == 1 }
             try #require(live, "precondition: IDLE is live")
 

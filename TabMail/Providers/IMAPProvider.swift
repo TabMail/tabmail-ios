@@ -186,7 +186,11 @@ actor IMAPProvider: EmailProvider, MessageExistenceProbe {
     private let port: Int
     private let username: String
     private let password: String
-    private let senderEmail: String
+    /// The sender of every email and draft this provider builds. It follows an edit in Settings
+    /// (`setSenderAddress`), so an operation reads it once, as its first step.
+    private nonisolated let senderEmailBox: Mutex<String>
+    nonisolated var senderEmail: String { senderEmailBox.withLock { $0 } }
+    nonisolated func setSenderAddress(_ address: String) { senderEmailBox.withLock { $0 = address } }
     private let smtpHost: String
     private let smtpPort: Int
     /// Test-only TLS override, read only in DEBUG builds (`imapTransportSecurity`).
@@ -1007,7 +1011,7 @@ actor IMAPProvider: EmailProvider, MessageExistenceProbe {
         self.port = port
         self.username = username
         self.password = password
-        self.senderEmail = senderEmail ?? username
+        self.senderEmailBox = Mutex(senderEmail ?? username)
         self.smtpHost = smtpHost
         self.smtpPort = smtpPort
         self.useTLS = useTLS
@@ -3628,10 +3632,10 @@ actor IMAPProvider: EmailProvider, MessageExistenceProbe {
     /// Start IDLE monitoring on a dedicated connection.
     /// Creates its own connection (tracked in the budget, evictable when scarce).
     /// RFC 2177 requires no commands during IDLE, so a separate connection is mandatory.
-    func startIdle(handler: @escaping @Sendable (IMAPServerEvent, String) async -> Void) {
+    func startIdle(handler: @escaping @Sendable (IMAPServerEvent) async -> Void) {
         idleEnabled = true
-        idleEventHandler = { [senderEmail] event in
-            Task { await handler(event, senderEmail) }
+        idleEventHandler = { event in
+            Task { await handler(event) }
         }
         launchIdleConnection()
     }
@@ -6584,10 +6588,11 @@ actor IMAPProvider: EmailProvider, MessageExistenceProbe {
     /// work. Connecting and signing in have one limit; from there on each step has SwiftMail's own, and the
     /// send as a whole has none (#2167).
     private nonisolated func submitOverSMTP(_ draft: DraftMessage) async throws {
-        if DebugModeManager.isLoggingEnabled() { BackgroundSyncLogger.logDebug("[SMTP] Sending via \(self.smtpHost):\(self.smtpPort) from=\(self.senderEmail) to=\(draft.to.count) attachments=\(draft.attachments.count)") }
+        let senderEmail = self.senderEmail
+        if DebugModeManager.isLoggingEnabled() { BackgroundSyncLogger.logDebug("[SMTP] Sending via \(self.smtpHost):\(self.smtpPort) from=\(senderEmail) to=\(draft.to.count) attachments=\(draft.attachments.count)") }
         // Built before connecting: a recipient SwiftMail cannot read fails the
         // send without opening a connection.
-        let email = try Self.buildEmail(from: draft, senderEmail: self.senderEmail)
+        let email = try Self.buildEmail(from: draft, senderEmail: senderEmail)
         let smtpServer = self.makeSMTPSession()
         // Nothing of the message is out yet, so ending this is safe. SwiftMail's own limits don't cover a server
         // that accepts STARTTLS and then says nothing: its next command waits for the handshake without a limit.
@@ -6632,7 +6637,7 @@ actor IMAPProvider: EmailProvider, MessageExistenceProbe {
             try await smtpServer.submit(email)
         } catch {
             if !(error is CancellationError) && !SyncEngine.isConnectionError(error) {
-                BackgroundSyncLogger.logError("SMTP send failed: \(error.textFreeSummary)", source: "outbox:\(self.senderEmail)")
+                BackgroundSyncLogger.logError("SMTP send failed: \(error.textFreeSummary)", source: "outbox:\(senderEmail)")
             }
             // Best-effort disconnect before rethrowing
             try? await smtpServer.close()

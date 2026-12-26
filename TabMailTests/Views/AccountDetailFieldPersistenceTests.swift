@@ -794,6 +794,102 @@ struct AccountDetailFieldPersistenceTests {
             for _ in 0..<50 where !reads("own@example.com") { try await Task.sleep(for: .milliseconds(100)) }
             #expect(reads("own@example.com"), "the open page shows the corrected address")
         }
+        // Leaving the page stores a mail server account's address (`addressIsStoredWhenEditingEnds`), not this one.
+        window.rootViewController = UIViewController()
+        try await Task.sleep(for: .seconds(1))
+        let kept = try await environment.pool.read { db in try Account.fetchOne(db, key: environment.accountId)?.emailAddress }
+        #expect(kept == "own@example.com", "leaving the page does not put the old address back")
+    }
+
+    static func type(_ text: String, into field: UITextField, focused: Bool = true) async throws {
+        if focused { field.becomeFirstResponder() }
+        // The page learns of the focus on its next update.
+        try await Task.sleep(for: .milliseconds(300))
+        field.text = text
+        field.sendActions(for: .editingChanged)
+        try await Task.sleep(for: .milliseconds(300))
+    }
+
+    @Observable @MainActor
+    final class AppPhase { var value = ScenePhase.active }
+
+    /// The account page with the scene phase the test gives it.
+    private struct PhasedPage: View {
+        let account: Account
+        let phase: AppPhase
+        var body: some View {
+            NavigationStack { AccountDetailView(account: account) }.environment(\.scenePhase, phase.value)
+        }
+    }
+
+    /// Every email sent carries the stored address, so a half-typed one must never be stored (#2281).
+    @Test("An address is stored once editing ends, not while it is typed or when the app is left meanwhile, and an empty one is not stored")
+    func addressIsStoredWhenEditingEnds() async throws {
+        let environment = try makeEnvironment(provider: .imap)
+        defer { finish(environment) }
+        let row = try await environment.pool.read { db in try Account.fetchOne(db, key: environment.accountId) }
+        let account = try #require(row, "control: the account is stored")
+        let store = NavigationStore(accountFieldPersistence: AccountFieldPersistenceStore())
+        store.accounts = [account]
+        let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(x: 0, y: 0, width: 390, height: 800)
+        let phase = AppPhase()
+        window.rootViewController = UIHostingController(
+            rootView: PhasedPage(account: account, phase: phase).environment(store))
+        window.makeKeyAndVisible()
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+        }
+        func field(reading text: String, in view: UIView) -> UITextField? {
+            if let field = view as? UITextField, field.text == text { return field }
+            return view.subviews.lazy.compactMap { field(reading: text, in: $0) }.first
+        }
+        func stored() async throws -> String? {
+            try await environment.pool.read { db in try Account.fetchOne(db, key: environment.accountId)?.emailAddress }
+        }
+        for _ in 0..<50 where field(reading: account.emailAddress, in: window) == nil { try await Task.sleep(for: .milliseconds(100)) }
+        let email = try #require(field(reading: account.emailAddress, in: window), "control: the address is a field")
+
+        try await Self.type("half", into: email)
+        #expect(email.isFirstResponder, "control: still typing")
+        #expect(try await stored() == account.emailAddress)
+        #expect(store.accounts.map(\.emailAddress) == [account.emailAddress])
+        for next in [ScenePhase.inactive, .background, .inactive, .active] {
+            phase.value = next
+            try await Task.sleep(for: .milliseconds(300))
+        }
+        #expect(try await stored() == account.emailAddress, "the app was left in the middle of typing")
+        #expect(email.text == "half", "the field keeps its text")
+        try await Self.type("whole@example.com", into: email)
+        #expect(try await stored() == account.emailAddress)
+
+        window.endEditing(true)
+        for _ in 0..<50 where try await stored() != "whole@example.com" { try await Task.sleep(for: .milliseconds(100)) }
+        #expect(try await stored() == "whole@example.com")
+
+        try await Self.type(" ", into: email)
+        window.endEditing(true)
+        for _ in 0..<50 where email.text != "whole@example.com" { try await Task.sleep(for: .milliseconds(100)) }
+        #expect(email.text == "whole@example.com", "the field shows the address the account has")
+        #expect(try await stored() == "whole@example.com")
+
+        // Leaving the page, in the middle of typing or with a change that came after the field lost the focus
+        // (a keyboard that finishes its word).
+        for (address, focused) in [("left@example.com", true), ("late@example.com", false)] {
+            let current = try #require(store.accounts.first)
+            window.rootViewController = UIHostingController(
+                rootView: PhasedPage(account: current, phase: phase).environment(store))
+            for _ in 0..<50 where field(reading: current.emailAddress, in: window) == nil { try await Task.sleep(for: .milliseconds(100)) }
+            let open = try #require(field(reading: current.emailAddress, in: window), "control: the page is open again")
+            try await Self.type(address, into: open, focused: focused)
+            #expect(open.isFirstResponder == focused, "control")
+            #expect(try await stored() == current.emailAddress, "control: nothing is stored yet")
+            window.rootViewController = UIViewController()
+            for _ in 0..<50 where try await stored() != address { try await Task.sleep(for: .milliseconds(100)) }
+            #expect(try await stored() == address)
+        }
     }
 
     @Test("An address being typed for a mail server account stays when the page reads the account again before it is stored")
@@ -825,14 +921,18 @@ struct AccountDetailFieldPersistenceTests {
         let release = DispatchSemaphore(value: 0)
         defer { release.signal() }
         await holdWriter(environment.pool, until: release)
-        email.text = "typed@example.com"
-        email.sendActions(for: .editingChanged)
+        try await Self.type("typed@example.com", into: email)
+        window.endEditing(true)
         NotificationCenter.default.post(name: .backgroundDataDidChange, object: nil)
         // Longer than the page waits before it reads again.
         try await Task.sleep(for: .seconds(2))
         let stored = try await environment.pool.read { db in try Account.fetchOne(db, key: environment.accountId)?.emailAddress }
         #expect(stored == account.emailAddress, "control: the typed address is not stored yet")
         #expect(field(reading: "typed@example.com", in: window) != nil, "the field keeps what was typed")
+        func title(in view: UIView) -> String? {
+            (view as? UINavigationBar)?.topItem?.title ?? view.subviews.lazy.compactMap { title(in: $0) }.first
+        }
+        #expect(title(in: window) == "typed@example.com", "the page's title too")
         #expect(store.accounts.map(\.emailAddress) == ["typed@example.com"])
     }
 
@@ -862,8 +962,8 @@ struct AccountDetailFieldPersistenceTests {
         for _ in 0..<50 where field(in: window) == nil { try await Task.sleep(for: .milliseconds(100)) }
         let email = try #require(field(in: window), "control: the screen shows the account's address in a field")
 
-        email.text = " new@example.com \n"
-        email.sendActions(for: .editingChanged)
+        try await Self.type(" new@example.com \n", into: email)
+        window.endEditing(true)
         var stored = account.emailAddress
         for _ in 0..<50 where stored == account.emailAddress {
             try await Task.sleep(for: .milliseconds(100))

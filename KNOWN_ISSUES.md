@@ -107,6 +107,10 @@ The full records are split into [`Companion/Process/Current/KnownIssues/`](Compa
 > **Current tracker census (2026-12-26, #1569): unchanged at 6 `open` records.** Adds one `accepted` record,
 > `IOS-DRAFT-027`: Reply starts empty on an email that another mail app moved, though its draft is still in Drafts.
 
+> **2026-12-26 (#2281), known limitation:** if two connects of one mail server account overlap while the app starts,
+> the Outbox can keep a connection that isn't told of an address edited afterwards, and sends with the old address
+> until the app starts again. From reading the code, never seen. Census unchanged.
+
 > **2026-12-26:** `IOS-UI-009` gains fourteen rare cases, nine that only show something wrong for a while and
 > five that show nothing (#887, #971, #1141, #1204, #1205, #1346, #1530, #1690, #1691, #954, #1105, #1170,
 > #1430, #1435). Census unchanged.

@@ -359,7 +359,7 @@ struct DebugLogsNoUserTextBehaviourTests {
             }
             let line = insideACommand ? "[IMAP:IDLE] Error: " : "[IMAP:IDLE] Error creating IDLE connection: "
             let log = try await withDebugLog {
-                await provider.startIdle { _, _ in }
+                await provider.startIdle { _ in }
                 let written = try await eventually { AppLogStore.read().contains(line) }
                 #expect(written, "IDLE never logged the refusal")
                 await provider.stopIdle()

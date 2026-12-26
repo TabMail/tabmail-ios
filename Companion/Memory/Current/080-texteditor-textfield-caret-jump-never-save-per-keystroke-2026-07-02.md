@@ -1,3 +1,8 @@
+<!-- COMPANION-CURRENT-NOTE-BEGIN -->
+> **Current note (2026-12-26, #2281):** the account page's Email field follows the pattern below too
+> (`AccountDetailView.commitAddress()`): every email sent carries the stored address, so a half-typed one
+> must not be stored on each keystroke, nor when the app goes to the background. Name and IMAP username still save per keystroke.
+<!-- COMPANION-CURRENT-NOTE-END -->
 
 ## TextEditor/TextField Caret Jump — Never Save Per Keystroke (2026-07-02)
 

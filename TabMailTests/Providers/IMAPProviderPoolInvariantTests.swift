@@ -1923,7 +1923,7 @@ struct IMAPProviderPoolInvariantTests {
             }
         }
 
-        await provider.startIdle { _, _ in }
+        await provider.startIdle { _ in }
         let firstParked = await waitUntil { launchPark.withLock { $0 } != nil }
         #expect(firstParked, "setup: the first IDLE launch never reached its pre-claim window")
         guard firstParked else {
@@ -1977,7 +1977,7 @@ struct IMAPProviderPoolInvariantTests {
         let provider = Self.provider(for: server)
         defer { awaitDisconnect(provider) }
 
-        await provider.startIdle { _, _ in }
+        await provider.startIdle { _ in }
         let firstReady = await waitUntilAsync { await provider.currentIdleServerForTesting() != nil }
         #expect(firstReady, "setup: the IDLE lane never opened")
         guard firstReady, let stale = await provider.currentIdleServerForTesting() else {
@@ -2034,7 +2034,7 @@ struct IMAPProviderPoolInvariantTests {
         let provider = Self.provider(for: server)
         defer { awaitDisconnect(provider) }
 
-        await provider.startIdle { _, _ in }
+        await provider.startIdle { _ in }
         let idling = await waitUntil { server.recordedCommands().contains { $0.hasPrefix("IDLE") } }
         #expect(idling, "setup: the IDLE command never reached the wire")
         guard idling else {
@@ -2085,7 +2085,7 @@ struct IMAPProviderPoolInvariantTests {
         let provider = Self.provider(for: server)
         defer { awaitDisconnect(provider) }
 
-        await provider.startIdle { _, _ in }
+        await provider.startIdle { _ in }
         let idling = await waitUntil { server.recordedCommands().contains { $0.hasPrefix("IDLE") } }
         #expect(idling, "setup: the IDLE command never reached the wire")
         guard idling, let idleConnection = await provider.currentIdleServerForTesting() else {
@@ -2154,7 +2154,7 @@ struct IMAPProviderPoolInvariantTests {
         let provider = Self.provider(for: server)
         defer { awaitDisconnect(provider) }
 
-        await provider.startIdle { _, _ in }
+        await provider.startIdle { _ in }
         // The session itself in IDLE, not only its command logged: ending it
         // before the server marks it idling would end nothing (ios#1368).
         let idling = await waitUntil { server.idlingSessionCount() == 1 }
@@ -2225,7 +2225,7 @@ struct IMAPProviderPoolInvariantTests {
             // Hold the first SELECT (the launch's INBOX SELECT, right after its
             // claim) long enough to stop and restart IDLE inside the window.
             server.stallNextCommand(containing: "SELECT", seconds: 2)
-            await provider.startIdle { _, _ in }
+            await provider.startIdle { _ in }
             let claimedAndSelecting = await waitUntilAsync {
                 await provider.currentIdleServerForTesting() != nil
                     && server.recordedCommands().contains { $0.hasPrefix("SELECT") }
@@ -2234,7 +2234,7 @@ struct IMAPProviderPoolInvariantTests {
             cancelled = await provider.currentIdleServerForTesting()
             // THE EVENT.
             await provider.stopIdle()
-            await provider.startIdle { _, _ in }
+            await provider.startIdle { _ in }
         } else {
             let entries = Mutex(0)
             await provider.setIdleLaunchPlantRaceTestHookForTesting { [provider] in
@@ -2256,9 +2256,9 @@ struct IMAPProviderPoolInvariantTests {
                 }
                 // THE EVENT, inside the first launch's pre-claim window.
                 await provider.stopIdle()
-                await provider.startIdle { _, _ in }
+                await provider.startIdle { _ in }
             }
-            await provider.startIdle { _, _ in }
+            await provider.startIdle { _ in }
         }
 
         // Let the cancelled launch run to its end, then require one tracked,
@@ -2340,7 +2340,7 @@ struct IMAPProviderPoolInvariantTests {
         let provider = Self.provider(for: server)
         defer { awaitDisconnect(provider) }
 
-        await provider.startIdle { _, _ in }
+        await provider.startIdle { _ in }
         let idling = await waitUntil { server.recordedCommands().contains { $0.hasPrefix("IDLE") } }
         #expect(idling, "setup: the IDLE command never reached the wire")
         guard idling, let evicted = await provider.currentIdleServerForTesting() else {
@@ -2422,7 +2422,7 @@ struct IMAPProviderPoolInvariantTests {
         var ended: IMAPServer?
         switch window {
         case .liveSession, .stopped:
-            await provider.startIdle { _, _ in }
+            await provider.startIdle { _ in }
             let idling = await waitUntil { idleCommands() == 1 }
             #expect(idling, "setup: the IDLE command never reached the wire")
             guard idling, let live = await provider.currentIdleServerForTesting() else {
@@ -2452,7 +2452,7 @@ struct IMAPProviderPoolInvariantTests {
                     markedInWindow.withLock { $0 = true }
                 }
             }
-            await provider.startIdle { _, _ in }
+            await provider.startIdle { _ in }
             let reached = await waitUntil { markedInWindow.withLock { $0 } }
             #expect(reached, "setup: markDirty() never ran inside the first launch's pre-claim window")
             ended = firstLaunch.withLock { $0 }
@@ -3246,7 +3246,7 @@ struct IMAPProviderPoolFuzzTests {
         case .evictLRU:
             _ = await provider.evictLRUFolderForTesting()
         case .startIdle:
-            await provider.startIdle { _, _ in }
+            await provider.startIdle { _ in }
         case .stopIdle:
             await provider.stopIdle()
         case .killNextNoop:

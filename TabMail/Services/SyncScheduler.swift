@@ -973,7 +973,8 @@ final class SyncScheduler {
         // holds a follow-up flag, never a wait. Siblings: silent push, the
         // open-app push, pull to refresh, the poll, a return (the sync
         // design block in SyncEngineOneSyncAtATime.swift; ADR-IOS-104).
-        await provider.startIdle { [weak self] event, email in
+        // The event names the account by its id: its address can be edited while IDLE runs (#2281).
+        await provider.startIdle { [weak self] event in
             guard let self else { return }
             switch event {
             case .vanished(let uidSet):
@@ -983,16 +984,16 @@ final class SyncScheduler {
                 // sync path.
                 let uids = uidSet.toArray().map { UInt32($0.value) }
                 if DebugModeManager.isLoggingEnabled() {
-                    BackgroundSyncLogger.logDebug("[SyncScheduler:IDLE] \(email) event: vanished (\(uids.count) UIDs) — targeted delete + syncing")
+                    BackgroundSyncLogger.logDebug("[SyncScheduler:IDLE] \(accountId) event: vanished (\(uids.count) UIDs) — targeted delete + syncing")
                 }
-                await self.manager.syncEngine.handleVanishedUIDs(accountEmail: email, uids: uids)
-                await self.backgroundPoll(accountEmail: email)
+                await self.manager.syncEngine.handleVanishedUIDs(accountId: accountId, uids: uids)
+                await self.backgroundPoll(accountId: accountId)
             case .exists, .expunge:
                 // .expunge carries a SEQUENCE number, not a UID — it
                 // cannot be mapped to a local row safely; keep it as a
                 // generic poll trigger (ADR-IOS-051).
-                BackgroundSyncLogger.logDebug("[SyncScheduler:IDLE] \(email) event: \(event) — syncing")
-                await self.backgroundPoll(accountEmail: email)
+                BackgroundSyncLogger.logDebug("[SyncScheduler:IDLE] \(accountId) event: \(event) — syncing")
+                await self.backgroundPoll(accountId: accountId)
             default:
                 break
             }
@@ -1156,18 +1157,18 @@ final class SyncScheduler {
     /// Each account handles its own connection (ensureConnected: seed pool if needed, no-op HTTP).
     /// - Parameter inboxOnly: When true, IMAP accounts only check inbox folder (BGAppRefresh path).
     /// - Parameter scheduleProcessing: When false, skip scheduling BGProcessingTask (Phase 4 safety-net).
-    /// - Parameter accountEmail: When set, only sync this specific account (push path).
+    /// - Parameter accountId: When set, only sync this account (an IDLE event).
     /// Returns true if the sync actually executed (not skipped due to no network or overlap).
     /// Callers use this to decide whether to dequeue pending sync entries.
     @discardableResult
-    func backgroundPoll(inboxOnly: Bool = false, scheduleProcessing: Bool = true, accountEmail: String? = nil) async -> Bool {
+    func backgroundPoll(inboxOnly: Bool = false, scheduleProcessing: Bool = true, accountId: String? = nil) async -> Bool {
         // No overlap guard here: `SyncEngine.oneSyncAtATime` runs one sync pass
         // per account at a time. Stage 1 is a sync trigger (return, push, IDLE,
         // background refresh): for an account another pass holds, it sets the
         // account's follow-up flag and returns instead of waiting (the sync
         // design block in SyncEngineOneSyncAtATime.swift; ADR-IOS-104).
         guard NetworkMonitor.checkConnected() else {
-            BackgroundSyncLogger.log("backgroundPoll: SKIPPED reason=noNetwork (account=\(accountEmail ?? "all"))")
+            BackgroundSyncLogger.log("backgroundPoll: SKIPPED reason=noNetwork (account=\(accountId ?? "all"))")
             return false
         }
 
@@ -1178,7 +1179,7 @@ final class SyncScheduler {
         // that skipped a busy account or in which every account failed), never raises
         // the inbox banner, and clears it only when a run of every account had
         // no counted failure.
-        let anyChanges = await manager.backgroundPollRun(accountEmail: accountEmail, inboxOnly: inboxOnly).hadChanges
+        let anyChanges = await manager.backgroundPollRun(accountId: accountId, inboxOnly: inboxOnly).hadChanges
 
         lastPollTime = Date()
 
@@ -1197,7 +1198,7 @@ final class SyncScheduler {
         }
 
         let elapsed = Int((CFAbsoluteTimeGetCurrent() - t0) * 1000)
-        BackgroundSyncLogger.log("backgroundPoll: done in \(elapsed)ms (changes=\(anyChanges), account=\(accountEmail ?? "all"))")
+        BackgroundSyncLogger.log("backgroundPoll: done in \(elapsed)ms (changes=\(anyChanges), account=\(accountId ?? "all"))")
 
         // Re-mirror historyIds after sync advances cursors — NSE needs fresh values
         if anyChanges { NSEDataBridge.mirrorLastHistoryIds() }

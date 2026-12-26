@@ -137,7 +137,7 @@ struct SyncRunBannerEntryPointTests {
             #expect(banner == InboxErrorBanner.genericMessage, "the unified-inbox refresh did not raise")
 
             for run in 1...10 {
-                _ = await AccountManager.shared.backgroundPollRun(accountEmail: nil, inboxOnly: false)
+                _ = await AccountManager.shared.backgroundPollRun(accountId: nil, inboxOnly: false)
                 #expect(banner == InboxErrorBanner.genericMessage, "banner gone after background run \(run)")
             }
 
@@ -352,12 +352,12 @@ struct SyncRunBannerEntryPointTests {
     func fullBackgroundPollNeverRaises() async throws {
         try await withWorld { world in
             await world.setFailing(true)
-            _ = await AccountManager.shared.backgroundPollRun(accountEmail: nil, inboxOnly: false)
+            _ = await AccountManager.shared.backgroundPollRun(accountId: nil, inboxOnly: false)
             #expect(banner == nil, "a background run raised the banner")
 
             await raiseThroughRefresh(world)
             await world.setFailing(false)
-            _ = await AccountManager.shared.backgroundPollRun(accountEmail: nil, inboxOnly: false)
+            _ = await AccountManager.shared.backgroundPollRun(accountId: nil, inboxOnly: false)
             #expect(banner == nil, "a full clean background run did not clear")
         }
     }
@@ -366,11 +366,11 @@ struct SyncRunBannerEntryPointTests {
     func singleAccountBackgroundPollNeverClears() async throws {
         try await withWorld { world in
             await raiseThroughRefresh(world)
-            _ = await AccountManager.shared.backgroundPollRun(accountEmail: world.accountB.emailAddress, inboxOnly: false)
+            _ = await AccountManager.shared.backgroundPollRun(accountId: world.accountB.id, inboxOnly: false)
             #expect(banner == InboxErrorBanner.genericMessage, "a one-account background run cleared the banner")
 
             AccountManagerState.shared.syncErrorBanner = nil
-            _ = await AccountManager.shared.backgroundPollRun(accountEmail: world.accountA.emailAddress, inboxOnly: false)
+            _ = await AccountManager.shared.backgroundPollRun(accountId: world.accountA.id, inboxOnly: false)
             #expect(banner == nil, "a one-account background run raised the banner")
         }
     }
@@ -388,7 +388,7 @@ struct SyncRunBannerEntryPointTests {
             await world.setFailing(false)
             _ = await AccountManager.shared.foregroundPollRun()
             #expect(banner == nil, "a marked account's failure kept the generic banner up")
-            _ = await AccountManager.shared.backgroundPollRun(accountEmail: nil, inboxOnly: false)
+            _ = await AccountManager.shared.backgroundPollRun(accountId: nil, inboxOnly: false)
             #expect(banner == nil)
         }
     }
@@ -401,7 +401,7 @@ struct SyncRunBannerEntryPointTests {
             await world.setFailing(false)
             _ = await AccountManager.shared.foregroundPollRun()
             #expect(banner == InboxErrorBanner.genericMessage, "an unmarked failing account let a full run clear")
-            _ = await AccountManager.shared.backgroundPollRun(accountEmail: nil, inboxOnly: false)
+            _ = await AccountManager.shared.backgroundPollRun(accountId: nil, inboxOnly: false)
             #expect(banner == InboxErrorBanner.genericMessage, "an unmarked failing account let a background run clear")
         }
     }
@@ -578,7 +578,7 @@ struct SyncRunBannerEntryPointTests {
 
             let foreground = await AccountManager.shared.foregroundPollRun()
             #expect(state.lastSyncCompletedAt == completedBefore, "a foreground poll that read nothing moved \"Updated\"")
-            let background = await AccountManager.shared.backgroundPollRun(accountEmail: nil, inboxOnly: false)
+            let background = await AccountManager.shared.backgroundPollRun(accountId: nil, inboxOnly: false)
             #expect(state.lastSyncCompletedAt == completedBefore, "a background run that read nothing moved \"Updated\"")
             #expect(!foreground.failed && !background.failed)
         }
@@ -624,9 +624,9 @@ struct SyncRunBannerEntryPointTests {
             let completedBefore = Date(timeIntervalSinceNow: -300)
             state.lastSyncCompletedAt = completedBefore
 
-            let all = await AccountManager.shared.backgroundPollRun(accountEmail: nil, inboxOnly: false)
-            let pushed = await AccountManager.shared.backgroundPollRun(accountEmail: world.accountA.emailAddress, inboxOnly: true)
-            let unknown = await AccountManager.shared.backgroundPollRun(accountEmail: "nobody@example.com", inboxOnly: true)
+            let all = await AccountManager.shared.backgroundPollRun(accountId: nil, inboxOnly: false)
+            let pushed = await AccountManager.shared.backgroundPollRun(accountId: world.accountA.id, inboxOnly: true)
+            let unknown = await AccountManager.shared.backgroundPollRun(accountId: "nobody", inboxOnly: true)
             let asked = await world.providerA.changeRequests.count
             #expect(asked == 2, "precondition: both runs reached account A's read")
             #expect(state.lastSyncCompletedAt == completedBefore, "a background run that read nothing moved \"Updated\"")
@@ -634,7 +634,7 @@ struct SyncRunBannerEntryPointTests {
             #expect(!failed, "a run that had nothing to read with was counted as failed")
 
             _ = try await register(world.accountB, world.providerB, world)
-            _ = await AccountManager.shared.backgroundPollRun(accountEmail: nil, inboxOnly: false)
+            _ = await AccountManager.shared.backgroundPollRun(accountId: nil, inboxOnly: false)
             let advanced = (state.lastSyncCompletedAt ?? .distantPast) > completedBefore
             #expect(advanced, "one account's empty read held the time back for the other")
 
@@ -682,7 +682,7 @@ struct SyncRunBannerEntryPointTests {
             let completedBefore = Date(timeIntervalSinceNow: -300)
             state.lastSyncCompletedAt = completedBefore
 
-            let failed = await AccountManager.shared.backgroundPollRun(accountEmail: nil, inboxOnly: false)
+            let failed = await AccountManager.shared.backgroundPollRun(accountId: nil, inboxOnly: false)
             let readsAfterFailure = await world.providerA.changeRequests.count
             #expect(readsAfterFailure == 1, "precondition: A's change read ran and failed")
             #expect(failed.countedFailure, "the failed read counts for the banner")
@@ -693,7 +693,7 @@ struct SyncRunBannerEntryPointTests {
             #expect(advanced, "a run where one account read did not move \"Updated\"")
 
             _ = try await registerA(world)
-            let clean = await AccountManager.shared.backgroundPollRun(accountEmail: nil, inboxOnly: false)
+            let clean = await AccountManager.shared.backgroundPollRun(accountId: nil, inboxOnly: false)
             let readsAfterClean = await world.providerA.changeRequests.count
             #expect(readsAfterClean == 2, "the next run read A again at once: a failed read skips nothing")
             #expect(!clean.countedFailure)
@@ -710,24 +710,24 @@ struct SyncRunBannerEntryPointTests {
             let completedBefore = Date(timeIntervalSinceNow: -300)
             state.lastSyncCompletedAt = completedBefore
 
-            let failed = await AccountManager.shared.backgroundPollRun(accountEmail: nil, inboxOnly: false)
+            let failed = await AccountManager.shared.backgroundPollRun(accountId: nil, inboxOnly: false)
             #expect(failed.failed, "every account's read failed")
             #expect(state.lastSyncCompletedAt == completedBefore, "a run that read nothing moved \"Updated\"")
             #expect(!state.lastSyncFailed, "a background run shows no failure")
 
-            let pushed = await AccountManager.shared.backgroundPollRun(accountEmail: world.accountA.emailAddress, inboxOnly: false)
+            let pushed = await AccountManager.shared.backgroundPollRun(accountId: world.accountA.id, inboxOnly: false)
             #expect(pushed.failed)
             #expect(state.lastSyncCompletedAt == completedBefore, "a push run that read nothing moved \"Updated\"")
 
             _ = try await registerA(world)
-            _ = await AccountManager.shared.backgroundPollRun(accountEmail: world.accountA.emailAddress, inboxOnly: false)
+            _ = await AccountManager.shared.backgroundPollRun(accountId: world.accountA.id, inboxOnly: false)
             let advanced = (state.lastSyncCompletedAt ?? .distantPast) > completedBefore
             #expect(advanced, "a push run whose read succeeded did not move \"Updated\"")
 
             _ = try await register(world.accountB, world.providerB, world)
             let pushStamp = try #require(state.lastSyncCompletedAt)
             state.lastSyncCompletedAt = completedBefore
-            let clean = await AccountManager.shared.backgroundPollRun(accountEmail: nil, inboxOnly: false)
+            let clean = await AccountManager.shared.backgroundPollRun(accountId: nil, inboxOnly: false)
             let cleanAdvanced = (state.lastSyncCompletedAt ?? .distantPast) > completedBefore
             #expect(pushStamp > completedBefore)
             #expect(!clean.failed, "a run of every account where every read succeeded was counted as failed")
@@ -762,7 +762,7 @@ struct SyncRunBannerEntryPointTests {
             let error = failure.error
             _ = try await registerA(world, reader: { _, _ in throw error })
 
-            let run = await AccountManager.shared.backgroundPollRun(accountEmail: nil, inboxOnly: false)
+            let run = await AccountManager.shared.backgroundPollRun(accountId: nil, inboxOnly: false)
             #expect(!run.countedFailure, "\(failure.rawValue): the read failure counted for the banner")
             #expect(banner == nil, "\(failure.rawValue): a read failure that does not count kept the banner")
         }
@@ -788,14 +788,14 @@ struct SyncRunBannerEntryPointTests {
 
             let run = foreground
                 ? await AccountManager.shared.foregroundPollRun()
-                : await AccountManager.shared.backgroundPollRun(accountEmail: world.accountA.emailAddress, inboxOnly: false)
+                : await AccountManager.shared.backgroundPollRun(accountId: world.accountA.id, inboxOnly: false)
             let reads = calls.withLock { $0 }
             #expect(reads == 2, "precondition: the first read failed to connect and the retry read")
             #expect(!run.failed, "a read that succeeded on its retry was counted as failed")
             let advanced = (state.lastSyncCompletedAt ?? .distantPast) > completedBefore
             #expect(advanced, "a read that succeeded on its retry did not move \"Updated\"")
 
-            let full = await AccountManager.shared.backgroundPollRun(accountEmail: nil, inboxOnly: false)
+            let full = await AccountManager.shared.backgroundPollRun(accountId: nil, inboxOnly: false)
             #expect(!full.countedFailure)
             #expect(banner == nil, "a run whose read succeeded on its retry kept the banner")
         }
@@ -889,16 +889,16 @@ struct SyncRunBannerEntryPointTests {
             let completedBefore = Date(timeIntervalSinceNow: -60)
             AccountManagerState.shared.lastSyncCompletedAt = completedBefore
             let runs = Mutex<[AccountManager.SyncResult]>([])
-            let emailA = world.accountA.emailAddress
+            let idA = world.accountA.id
             let polls = Task {
                 let foreground = await AccountManager.shared.foregroundPollRun()
                 let foregroundBanner = AccountManagerState.shared.syncErrorBanner
                 runs.withLock { $0.append(foreground) }
                 // As for A below: B's catch-up would take B's turn (#1340).
                 await engine.stopBackfillWorkerForTesting(accountId: accountIdB)
-                let background = await AccountManager.shared.backgroundPollRun(accountEmail: nil, inboxOnly: false)
+                let background = await AccountManager.shared.backgroundPollRun(accountId: nil, inboxOnly: false)
                 runs.withLock { $0.append(background) }
-                let targeted = await AccountManager.shared.backgroundPollRun(accountEmail: emailA, inboxOnly: false)
+                let targeted = await AccountManager.shared.backgroundPollRun(accountId: idA, inboxOnly: false)
                 runs.withLock { $0.append(targeted) }
                 return foregroundBanner
             }
@@ -1706,7 +1706,7 @@ struct SyncRunBannerEntryPointTests {
             let refusal = ProviderTemporaryRefusal(underlying: NSError(domain: "com.example.test", code: 9))
             await world.providerA.setConnectThrows(refusal)
             await world.providerA.setFetchMessagesThrows(refusal)
-            _ = await AccountManager.shared.backgroundPollRun(accountEmail: nil, inboxOnly: false)
+            _ = await AccountManager.shared.backgroundPollRun(accountId: nil, inboxOnly: false)
             #expect(banner == nil, "a temporary refusal blocked the clear")
         }
     }
@@ -1717,7 +1717,7 @@ struct SyncRunBannerEntryPointTests {
             await raiseThroughRefresh(world)
             await world.setFailing(false)
             try await world.pool.write { db in try db.execute(sql: "ALTER TABLE account RENAME TO account_hidden") }
-            let background = await AccountManager.shared.backgroundPollRun(accountEmail: nil, inboxOnly: false)
+            let background = await AccountManager.shared.backgroundPollRun(accountId: nil, inboxOnly: false)
             let foreground = await AccountManager.shared.foregroundPollRun()
             try await world.pool.write { db in try db.execute(sql: "ALTER TABLE account_hidden RENAME TO account") }
             #expect(background.countedFailure && foreground.countedFailure)
