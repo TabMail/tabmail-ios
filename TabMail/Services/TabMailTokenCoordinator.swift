@@ -22,6 +22,10 @@ actor TabMailTokenCoordinator {
         case permanentFailure      // the sign-in service refused the session (400 with an error_code): sign in again
         case transientFailure      // any other failure — the session is kept, retry later
         case noSession             // no session in Keychain
+
+        /// What the user is told after `.transientFailure`: they are still signed in, so it is not a
+        /// request to sign in.
+        static let retryLaterText = "Connection failed. Please check your network and try again."
     }
 
     private let dataForRequest: DataForRequest

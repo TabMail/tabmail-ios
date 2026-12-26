@@ -171,7 +171,7 @@ struct FailedActionOnCardTests {
 
     /// How the marketplace answers, and what the card then says.
     enum Answer: CaseIterable, Sendable {
-        case stored, updated, notSignedIn, offline, refused, refusedInWords, serverError, lost, notHTTP
+        case stored, updated, notSignedIn, sessionNotRefreshed, offline, refused, refusedInWords, serverError, lost, notHTTP
 
         var status: Int? {
             switch self {
@@ -195,7 +195,7 @@ struct FailedActionOnCardTests {
         /// The failure under the heading; nil when it was shared, or when that isn't known.
         var reason: String? {
             switch self {
-            case .notSignedIn, .refused: "The template was not shared."
+            case .notSignedIn, .sessionNotRefreshed, .refused: "The template was not shared."
             case .offline: "The template was not shared: TabMail couldn't connect."
             case .refusedInWords: "The template was not shared: Please wait a moment."
             case .stored, .updated, .serverError, .lost, .notHTTP: nil
@@ -209,7 +209,13 @@ struct FailedActionOnCardTests {
             final class Sent: Sendable { let count = Mutex(0) }
             let sent = Sent()
             var tool = TemplateShareTool(context: try await context())
-            tool.token = { answer == .notSignedIn ? nil : "test-token" }
+            tool.validToken = {
+                switch answer {
+                case .notSignedIn: .noSession
+                case .sessionNotRefreshed: .transientFailure
+                default: .success("test-token")
+                }
+            }
             tool.send = { request in
                 sent.count.withLock { $0 += 1 }
                 if answer == .offline { throw URLError(.notConnectedToInternet) }
@@ -226,7 +232,7 @@ struct FailedActionOnCardTests {
             let card = try shown(sink)
             let outcome = sink.cards.first?.responseState.outcome
             let times = sent.count.withLock { $0 }
-            #expect(times == (answer == .notSignedIn ? 0 : 1), "never sent twice: a repeat could add a second template")
+            #expect(times == ([.notSignedIn, .sessionNotRefreshed].contains(answer) ? 0 : 1), "never sent twice: a repeat could add a second template")
             #expect(card.reason == answer.reason)
             #expect(result.contains("\"error\"") == !answer.isShared)
             if answer.isShared {

@@ -10,6 +10,9 @@ struct TemplateReadTool: AgentTool, Sendable {
     let name = "template_read"
     private let ctx: ToolContext
 
+    /// The sign-in for the marketplace; a test puts its own here.
+    var validToken: @Sendable () async -> TabMailTokenCoordinator.RefreshResult = { await TabMailTokenCoordinator.shared.validToken() }
+
     init(context: ToolContext? = nil) {
         self.ctx = context ?? ToolContext()
     }
@@ -34,9 +37,10 @@ struct TemplateReadTool: AgentTool, Sendable {
 
         // Not found locally — try marketplace
         let token: String
-        switch await TabMailTokenCoordinator.shared.validToken() {
+        switch await validToken() {
         case .success(let t): token = t
-        default: return ToolJSON.string(from: ["error": "Template not found locally and authentication not available for marketplace."])
+        case .transientFailure: return ToolJSON.string(from: ["error": TabMailTokenCoordinator.RefreshResult.retryLaterText])
+        case .permanentFailure, .noSession: return ToolJSON.string(from: ["error": "Template not found locally and authentication not available for marketplace."])
         }
 
         let baseURL = BackendConfig.templatesBaseURL

@@ -156,6 +156,12 @@ actor BackendClient {
     /// the Supabase session — the demo flow never has a Supabase user, so
     /// the production coordinator returns `.noSession` and chat 401s.
     private func currentAuthToken() async -> String? {
+        guard case .success(let token) = await currentSession() else { return nil }
+        return token
+    }
+
+    /// `currentAuthToken`, with the reason when there is none.
+    private func currentSession() async -> TabMailTokenCoordinator.RefreshResult {
         let (inDemo, inTutorial) = await MainActor.run {
             (DemoModeStore.shared.isActive, DemoModeStore.shared.isTutorialPractice)
         }
@@ -165,22 +171,19 @@ actor BackendClient {
         // (`refuseDuringTutorial`).
         if inTutorial {
             BackgroundSyncLogger.logDebug("[BackendClient] Tutorial practice: no auth token, request not sent")
-            return nil
+            return .noSession
         }
         if inDemo {
             switch await DemoTokenManager.shared.validToken() {
             case .success(let token):
-                return token
-            case .configMissing, .transientFailure:
-                return nil
+                return .success(token)
+            case .configMissing:
+                return .noSession
+            case .transientFailure:
+                return .transientFailure
             }
         }
-        switch await TabMailTokenCoordinator.shared.validToken() {
-        case .success(let token):
-            return token
-        case .permanentFailure, .transientFailure, .noSession:
-            return nil
-        }
+        return await TabMailTokenCoordinator.shared.validToken()
     }
 
     /// Throws while the guided tutorial runs, before a request that would be
@@ -1964,8 +1967,17 @@ extension BackendClient {
     /// key is entitled to. Relays the key through the backend (relay-not-store).
     /// Never throws on provider errors — returns a `BYOKListModelsResult` with
     /// `ok=false` + an error_code so callers can render the reason.
-    func listBYOKModels(provider: String, apiKey: String) async -> BYOKListModelsResult {
-        guard let token = await currentAuthToken() else {
+    /// `session` is the sign-in; tests pass their own.
+    func listBYOKModels(
+        provider: String, apiKey: String, session: TabMailTokenCoordinator.RefreshResult? = nil
+    ) async -> BYOKListModelsResult {
+        let current = if let session { session } else { await currentSession() }
+        let token: String
+        switch current {
+        case .success(let t): token = t
+        case .transientFailure:
+            return BYOKListModelsResult(ok: false, models: nil, error_code: "transport_error", error_detail: TabMailTokenCoordinator.RefreshResult.retryLaterText, retry_after_seconds: nil)
+        case .permanentFailure, .noSession:
             return BYOKListModelsResult(ok: false, models: nil, error_code: "unauthorized", error_detail: "Not signed in", retry_after_seconds: nil)
         }
         var request = URLRequest(url: baseURL.appending(path: "/byok/list-models"))
