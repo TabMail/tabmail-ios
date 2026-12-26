@@ -941,9 +941,14 @@ struct ChatThreadView: View {
     // The send bubbles' handlers. Each is a method of its own, called in one line from the body:
     // the body's chain is at the type checker's limit (memory 163).
 
-    /// Posted pointer moves (`.mailPointersMoved`): the sends follow their emails (`ChatSendBubbles.follow`).
+    /// Posted pointer moves (`.mailPointersMoved`): the sends follow their emails (`ChatSendBubbles.follow`),
+    /// and so do the emails this chat has read on open and its Unread line, or an email the user set to
+    /// Unread is read again under its new id (ios#2042). The old ids stay: `viewModel` shows them until a
+    /// preview closes (`applyPointerMoves`).
     private func followMoves(_ notification: Notification) {
         guard let moves = MailPointerMoves.posted(in: notification) else { return }
+        seenIds.formUnion(moves.following(headers: seenIds))
+        unreadAtOpen.formUnion(moves.following(headers: unreadAtOpen))
         if sends.follow(moves) { viewModel.reloadThread() }
         sends.end(shownIn: chatRowIds)
     }

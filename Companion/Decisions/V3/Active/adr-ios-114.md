@@ -1551,6 +1551,13 @@ same AI result, kept as long as the email itself is shown.
    by its own row, and an email without a Message-ID has no copies. The notification's Mark Read,
    the triage list (each copy is its own row there) and the tag actions are unchanged. Tests:
    `ChatSwipeTests.inboxToggle`, `ChatSwipeTests.inboxReadWiring`, `EmailViewCopiesTests`.
+   *Amended 2026-12-25 (ios#2042):* the open chat and the email screen read an email once, when it
+   first shows, and remember it by its row's id (`ChatThreadView.seenIds`,
+   `MessageDetailViewModel.notedOpenedCopyIds`). Those ids, and the chat's Unread line, follow a posted
+   move to the row's new id (`MailPointerMoves`, posted once the new id is stored). Before, an email set
+   to Unread was read again, here and on the server, when the server confirmed an earlier move of it. An
+   email no posted move names is new to the screen, and is read as usual. Tests:
+   `UnreadStaysAfterAMoveFinishesTests`.
    **Product choices of the swipes:** Unread from here skips the user's own emails. Decided
    2026-11-15. A bubble has no full swipe: this follows the 2026-11-04 swipe rules.
    *Amended 2026-11-25 (simulator check of the whole branch):* a bubble has a full swipe, which
