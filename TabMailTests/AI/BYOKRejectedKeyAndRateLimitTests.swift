@@ -220,28 +220,30 @@ struct BYOKRejectedKeyAndRateLimitTests {
         let limits = AIRequestLimits()
         let both = BYOKConfig(background: Self.tier("background-key"), interactive: Self.tier("interactive-key"))
         limits.noteAnswer(errorCode: "byok_key_rejected", tier: "interactive", byok: both)
-        #expect(limits.isRejected(both))
+        #expect(limits.isRejected(both, tier: "interactive"))
+        // What runs on the other tier goes on.
+        #expect(!limits.isRejected(both, tier: "background"))
         // Another key or model for that tier is another config.
-        #expect(!limits.isRejected(BYOKConfig(background: Self.tier("background-key"), interactive: Self.tier("new-key"))))
-        #expect(!limits.isRejected(BYOKConfig(background: Self.tier("background-key"), interactive: Self.tier("interactive-key", model: "model-b"))))
-        #expect(!limits.isRejected(BYOKConfig(background: Self.tier("background-key"), interactive: nil)))
+        #expect(!limits.isRejected(BYOKConfig(background: Self.tier("background-key"), interactive: Self.tier("new-key")), tier: "interactive"))
+        #expect(!limits.isRejected(BYOKConfig(background: Self.tier("background-key"), interactive: Self.tier("interactive-key", model: "model-b")), tier: "interactive"))
+        #expect(!limits.isRejected(BYOKConfig(background: Self.tier("background-key"), interactive: nil), tier: "interactive"))
         // An answer for the other tier's config does not let it go; one for the held config does.
         limits.noteAnswer(errorCode: nil, tier: "background", byok: both)
-        #expect(limits.isRejected(both))
+        #expect(limits.isRejected(both, tier: "interactive"))
         // An answer from TabMail's own models names no BYOK tier, and one for a tier the app has no config for proves
         // nothing about the held key: neither lets it go.
         limits.noteAnswer(errorCode: nil, tier: nil, byok: both)
-        #expect(limits.isRejected(both))
+        #expect(limits.isRejected(both, tier: "interactive"))
         limits.noteAnswer(errorCode: nil, tier: "autocomplete", byok: both)
-        #expect(limits.isRejected(both))
+        #expect(limits.isRejected(both, tier: "interactive"))
         limits.noteAnswer(errorCode: nil, tier: "interactive", byok: both)
-        #expect(!limits.isRejected(both))
+        #expect(!limits.isRejected(both, tier: "interactive"))
         // A rejection that names no tier holds every config the request carried.
         limits.noteAnswer(errorCode: "byok_key_rejected", tier: nil, byok: both)
-        #expect(limits.isRejected(BYOKConfig(background: Self.tier("background-key"), interactive: nil)))
-        #expect(limits.isRejected(BYOKConfig(background: nil, interactive: Self.tier("interactive-key"))))
+        #expect(limits.isRejected(BYOKConfig(background: Self.tier("background-key"), interactive: nil), tier: "background"))
+        #expect(limits.isRejected(BYOKConfig(background: nil, interactive: Self.tier("interactive-key")), tier: "interactive"))
         limits.clearBYOKRejections()
-        #expect(!limits.isRejected(both))
+        #expect(!limits.isRejected(both, tier: "interactive"))
     }
 
     @Test("the user's own request answered with the held key lets automatic requests go again")
@@ -284,17 +286,6 @@ struct BYOKRejectedKeyAndRateLimitTests {
         #expect(digest != AIRequestLimits.digest(Self.tier("secret-key-valuf")))
         #expect(digest != AIRequestLimits.digest(Self.tier("secret-key-value", model: "model-b")))
         #expect(digest != AIRequestLimits.digest(BYOKTierConfig(provider: "openai", api_key: "secret-key-value", model: "model-a")))
-    }
-
-    @Test("the AI queue holds its jobs for a rejected key only while Device Sync is not connected", arguments: [false, true])
-    func theQueueHoldsOnlyWithoutDeviceSync(deviceSyncConnected: Bool) {
-        let limits = AIRequestLimits()
-        let key = Self.bundle(key: "rejected-key")
-        #expect(!ActiveAIQueue.holdsForRejectedKey(deviceSyncConnected: deviceSyncConnected, limits: limits, bundle: key))
-        limits.noteAnswer(errorCode: "byok_key_rejected", tier: "background", byok: key)
-        #expect(ActiveAIQueue.holdsForRejectedKey(deviceSyncConnected: deviceSyncConnected, limits: limits, bundle: key) == !deviceSyncConnected)
-        #expect(!ActiveAIQueue.holdsForRejectedKey(deviceSyncConnected: false, limits: limits, bundle: Self.bundle(key: "new-key")))
-        #expect(!ActiveAIQueue.holdsForRejectedKey(deviceSyncConnected: false, limits: limits, bundle: nil))
     }
 
     // MARK: - The backend's rate limit
@@ -387,7 +378,7 @@ struct BYOKRejectedKeyAndRateLimitTests {
     func aLaunchHoldsTheQueueForARejectedKey() async throws {
         let limits = AIRequestLimits()
         let key = Self.bundle(key: "rejected-key")
-        let queue = ActiveAIQueue(limits: limits, byokBundle: { key })
+        let queue = ActiveAIQueue(limits: limits, byokBundle: { key }, whenDrained: {})
         await queue.setDispatchSuppressedForTesting(true)
         await queue.enqueue(headerId: "byok-hold-header", accountId: "byok-hold-account", windowExempt: true)
         let admitted = await queue.queuedJobsForTesting

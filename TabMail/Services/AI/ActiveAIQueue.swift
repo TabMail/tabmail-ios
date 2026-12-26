@@ -69,17 +69,21 @@ private func activeAILog(_ message: @autoclosure () -> String) {
 actor ActiveAIQueue {
     static let shared = ActiveAIQueue()
 
-    /// What the rejected-key hold reads (`holdsForRejectedKey`): the process's request limits, the current BYOK
+    /// What the rejected-key hold reads (`dropJobsOfRejectedKeys`): the process's request limits, the current BYOK
     /// bundle and whether Device Sync is connected. A test gives its own.
     private let limits: AIRequestLimits
     private let byokBundle: @Sendable () -> BYOKConfig?
     private let deviceSyncConnected: @Sendable () -> Bool
+    /// Runs each time no work is left: the notifications of new mail's reminders. A test gives its own.
+    private let whenDrained: @Sendable () async -> Void
 
     init(limits: AIRequestLimits = .shared, byokBundle: @escaping @Sendable () -> BYOKConfig? = { AIService.shared.byokBundle },
-         deviceSyncConnected: @escaping @Sendable () -> Bool = { DeviceSyncService.checkConnected() }) {
+         deviceSyncConnected: @escaping @Sendable () -> Bool = { DeviceSyncService.checkConnected() },
+         whenDrained: @escaping @Sendable () async -> Void = { await ProactiveNotifyService.shared.onInboxUpdated() }) {
         self.limits = limits
         self.byokBundle = byokBundle
         self.deviceSyncConnected = deviceSyncConnected
+        self.whenDrained = whenDrained
     }
 
     /// Independent job: one AI task for one message.
@@ -933,10 +937,9 @@ actor ActiveAIQueue {
     /// Called from dispatchPending() (after config fetch) and jobCompleted() (for newly arrived items).
     private func launchCandidates() {
         // Every launch, from a dispatch or a finished job, passes here (ios#1969).
-        guard !Self.holdsForRejectedKey(deviceSyncConnected: deviceSyncConnected(), limits: limits, bundle: byokBundle()) else {
-            holdForRejectedKey()
-            return
-        }
+        // One that drops the last waiting jobs ends the queue's work, as a finished job does (`jobCompleted`): new mail
+        // while both keys are rejected, or jobs that Device Sync had kept and that is gone since.
+        if dropJobsOfRejectedKeys(), storage.isEmpty { Task { await whenDrained() } }
         guard let config = cachedConfig else { return }
         let now = Date()
         // Under the provider's own limit the jobs that run on that config stay queued, and after its wait one of them goes
@@ -1008,23 +1011,26 @@ actor ActiveAIQueue {
         cachedConfig = nil
     }
 
-    /// Whether jobs are held because the provider rejected a key of the current bring-your-own-key bundle
-    /// (`AIRequestLimits`, ios#1969): the cheap check first, the bundle (a keychain read) only when some config is
-    /// held. With Device Sync connected the jobs still run, as with AI off (`canProcessAI`): a job's peer lookup costs
-    /// no AI request, and its AI request is refused before it is sent.
-    nonisolated static func holdsForRejectedKey(
-        deviceSyncConnected: Bool, limits: AIRequestLimits, bundle: @autoclosure () -> BYOKConfig?
-    ) -> Bool {
-        !deviceSyncConnected && limits.hasRejectedBYOK && limits.isRejected(bundle())
-    }
-
-    /// Holds every job while the current BYOK key is rejected: none is sent or counted as failed. They run again from
-    /// the next repopulation after the hold ends (leaving Settings > API Keys, or the next sync start).
-    private func holdForRejectedKey() {
-        if !storage.isEmpty {
-            BackgroundSyncLogger.logAIProcessing("Dispatch HELD — the BYOK key was rejected, clearing \(storage.count) jobs until the key or model changes")
+    /// Drops the waiting jobs that run on a key its provider rejected (`AIRequestLimits`, ios#1969); those on the user's
+    /// other key go on (ios#2249). None is sent or counted as failed, and the next repopulation after the hold ends finds
+    /// them again (leaving Settings > API Keys, or the next sync start). They do not stay queued: the queue would never be
+    /// done. The cheap check comes first, the bundle (a keychain read) only when some config is held. With Device Sync
+    /// connected the jobs still run, as with AI off (`canProcessAI`): a job's peer lookup costs no AI request, and its AI
+    /// request is refused before it is sent.
+    @discardableResult
+    private func dropJobsOfRejectedKeys() -> Bool {
+        guard limits.hasRejectedBYOK, !storage.isEmpty, !deviceSyncConnected() else { return false }
+        let byok = byokBundle()
+        let rejected = Set(AIJob.JobType.allCases.filter { limits.isRejected(byok, tier: $0.byokTier) })
+        let dropped = storage.queue.filter { rejected.contains($0.jobType) && !storage.inFlight.contains($0) }
+        guard !dropped.isEmpty else { return false }
+        BackgroundSyncLogger.logAIProcessing("Dropped \(dropped.count) of \(storage.count) jobs — their BYOK key was rejected; asked again once the key or model changes")
+        for job in dropped {
+            storage.removeFromQueue(job)
+            backoff.removeValue(forKey: job)
+            backoffRetryCount.removeValue(forKey: job)
         }
-        clearHeldJobs()
+        return true
     }
 
     /// Called when a fire-and-forget job finishes. GRDB is the arbiter: we re-read the
@@ -1140,6 +1146,9 @@ actor ActiveAIQueue {
             enqueueChatJobs([chatOffer], origin: "twin")
         }
 
+        // A job whose key was rejected meanwhile waits for nothing: kept, it would hold back the drain below, and with it
+        // the reminders of new mail.
+        dropJobsOfRejectedKeys()
         let hasMore = storage.pendingCount > 0
 
         // Dispatch any items that arrived while this job was running.
@@ -1173,7 +1182,7 @@ actor ActiveAIQueue {
                     BackgroundSyncLogger.logAIProcessing("Queue fully drained — all jobs processed")
                     didLLMWorkSinceDrain = false
                 }
-                await ProactiveNotifyService.shared.onInboxUpdated()
+                await whenDrained()
             }
         }
     }
@@ -1293,6 +1302,7 @@ actor ActiveAIQueue {
             guard !items.isEmpty else { return false }
             BackgroundSyncLogger.logAIProcessing("[DRAIN] Self-repopulate enqueued \(items.count) messages")
             enqueueBatch(items)
+            dropJobsOfRejectedKeys()
             return storage.pendingCount > 0
         } catch {
             activeAILog("[ActiveAI] Drain-time repopulate failed: \(error)")

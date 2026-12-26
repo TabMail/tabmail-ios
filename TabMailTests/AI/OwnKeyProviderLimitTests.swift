@@ -35,6 +35,21 @@ struct OwnKeyProviderLimitTests {
         stream(#"{"assistant":"{\"patch\": \"\"}","byok_routed":true,"byok_provider":"anthropic","byok_tier":"\#(tier)"}"#)
     }
 
+    /// What the model writes for the email's request: its summary, its tag or its prepared reply.
+    nonisolated static func written(for body: String, tier: String) -> FakeHTTP.CannedResponse {
+        let object: [String: Any] = if body.contains(#""system_prompt_summary""#) {
+            ["summary": "Budget wanted", "todos": [String](), "text_message": "Can you send the budget?",
+             "reminder": ["due_date": NSNull(), "due_time": NSNull(), "content": NSNull()]]
+        } else if body.contains(#""system_prompt_action""#) {
+            ["action": "reply"]
+        } else {
+            ["subject": "Re: Plans", "body": "Here it is.", "text_message": "Here it is."]
+        }
+        let assistant = String(decoding: (try? JSONSerialization.data(withJSONObject: object)) ?? Data(), as: UTF8.self)
+        let final: [String: Any] = ["assistant": assistant, "byok_routed": true, "byok_provider": "anthropic", "byok_tier": tier]
+        return stream(String(decoding: (try? JSONSerialization.data(withJSONObject: final)) ?? Data(), as: UTF8.self))
+    }
+
     nonisolated static func stream(_ final: String) -> FakeHTTP.CannedResponse {
         .bytes(Data((":" + String(repeating: " ", count: 2048) + "\n\nevent: keepalive\ndata: {}\n\nevent: final\ndata: " + final + "\n\n").utf8),
                contentType: "text/event-stream")
@@ -42,7 +57,7 @@ struct OwnKeyProviderLimitTests {
 
     /// The provider: how it answers now, and when each request came, with its body.
     nonisolated final class Provider: Sendable {
-        enum Mode: Sendable { case answers, limits(wait: Int?), rejects, fails(String?), failsFor(String), breaks, holds, holdsThenLimits(wait: Int), holdsThenCutsOff }
+        enum Mode: Sendable { case answers, limits(wait: Int?), rejects, rejectsOnly(String), writes(rejecting: String?), fails(String?), failsFor(String), breaks, holds, holdsThenLimits(wait: Int), holdsThenCutsOff }
         private let mode: Mutex<Mode>
         private let calls = Mutex<[(at: Date, body: String)]>([])
         let gate = DispatchSemaphore(value: 0)
@@ -60,6 +75,10 @@ struct OwnKeyProviderLimitTests {
                 case .answers: return OwnKeyProviderLimitTests.answered(tier)
                 case .limits(let wait): return OwnKeyProviderLimitTests.refusal("byok_rate_limited", wait: wait, notes: notes, tier: tier)
                 case .rejects: return OwnKeyProviderLimitTests.refusal("byok_key_rejected", notes: notes, tier: tier)
+                case .rejectsOnly(let rejected):
+                    return tier == rejected ? OwnKeyProviderLimitTests.refusal("byok_key_rejected", notes: notes, tier: tier) : OwnKeyProviderLimitTests.answered(tier)
+                case .writes(let rejected):
+                    return tier == rejected ? OwnKeyProviderLimitTests.refusal("byok_key_rejected", notes: notes, tier: tier) : OwnKeyProviderLimitTests.written(for: body, tier: tier)
                 case .fails(let code): return OwnKeyProviderLimitTests.failure(code, tier: tier)
                 case .failsFor(let text):
                     return body.contains(text) ? OwnKeyProviderLimitTests.failure(nil, tier: tier) : OwnKeyProviderLimitTests.answered(tier)
@@ -160,10 +179,11 @@ struct OwnKeyProviderLimitTests {
     }
 
     /// The mail queue with `emails` waiting, not started; the first one's subject is `first`.
-    private func withMailQueue(_ env: Env, emails: Int, first: String = "Plans", deviceSync: Bool = false, _ body: @MainActor (ActiveAIQueue) async throws -> Void) async throws {
+    private func withMailQueue(_ env: Env, emails: Int, first: String = "Plans", deviceSync: @escaping @Sendable () -> Bool = { false },
+                               whenDrained: @escaping @Sendable () async -> Void = {}, _ body: @MainActor (ActiveAIQueue) async throws -> Void) async throws {
         _ = try FolderEpochTestFixture.makeAccount(id: "limit", provider: .gmail, pool: env.pool)
         try FolderEpochTestFixture.insertFolder(accountId: "limit", path: "INBOX", role: .inbox, pool: env.pool)
-        let queue = ActiveAIQueue(limits: env.limits, deviceSyncConnected: { deviceSync })
+        let queue = ActiveAIQueue(limits: env.limits, deviceSyncConnected: deviceSync, whenDrained: whenDrained)
         await queue.setDispatchSuppressedForTesting(true)
         var keys: [ContentKey] = []
         for number in 0..<emails {
@@ -334,6 +354,326 @@ struct OwnKeyProviderLimitTests {
         }
     }
 
+    @Test("a rejected key holds only the jobs that run on it: a rejected writing key the prepared replies, a rejected background key all others",
+          .timeLimit(.minutes(1)), arguments: tiers)
+    func aRejectedKeyHoldsOnlyItsOwnJobs(rejected: String) async throws {
+        try await withEnv(.rejectsOnly(rejected)) { env in
+            try Self.configure(key: "key-a", interactiveModel: "model-b")
+            let byok = try #require(AIService.shared.byokBundle)
+            // What the user started is answered with the rejection.
+            let prompt = rejected == "interactive" ? "system_prompt_compose" : "system_prompt_summary"
+            let asked = CompletionsRequest(
+                messages: [CompletionsMessage(role: "system", content: prompt, vars: [:])],
+                client_timezone: "UTC", disable_tools: nil, web_search_enabled: false, byok: byok)
+            let answer = try await env.backend.sendCompletions(asked, privacy: nil)
+            try #require(answer.error_code == "byok_key_rejected" && answer.byok_tier == rejected, "control")
+            try #require(env.provider.count == 1, "control")
+            try await withMailQueue(env, emails: 5) { queue in
+                await queue.launchForTesting(aiService: env.service)
+                let own = { rejected == "interactive" ? env.provider.replies : env.provider.others }
+                let others = { rejected == "interactive" ? env.provider.others : env.provider.replies }
+                let went = try await reached(10) { others() >= 5 }
+                #expect(went, "requests on the good key for five new emails: \(others())")
+                try await Task.sleep(for: .seconds(2))
+                #expect(own() == 1, "asked again on the rejected key: \(own() - 1)")
+            }
+        }
+    }
+
+    @Test("an email whose part on the rejected key was left out gets that part, and no other again, once the key works; until then the queue is done each time and new mail's reminders come",
+          .timeLimit(.minutes(1)), arguments: tiers)
+    func onlyTheMissingPartComesLater(rejected: String) async throws {
+        let drained = Counter()
+        try await withEnv(.writes(rejecting: rejected)) { env in
+            try Self.configure(key: "key-a", interactiveModel: "model-b")
+            let asks = { @Sendable (_ tier: String) in tier == "interactive" ? env.provider.replies : env.provider.others }
+            let good = rejected == "interactive" ? "background" : "interactive"
+            // How many emails have the part each key writes.
+            func written(_ tier: String) async throws -> Int {
+                try await env.pool.read { db in
+                    let all = try MessageHeader.fetchAll(db)
+                    return tier == "interactive" ? all.count { $0.cachedReply != nil } : all.count { $0.summaryBlurb != nil && $0.actionTag != nil }
+                }
+            }
+            try await withMailQueue(env, emails: 3, whenDrained: { drained.add() }) { queue in
+                await queue.launchForTesting(aiService: env.service)
+                let goes = try await reached(10) { try await written(good) == 3 && drained.value > 0 }
+                let (there, missing) = (try await written(good), try await written(rejected))
+                #expect(goes, "written on the good key: \(there) of 3, the queue was done \(drained.value) times")
+                #expect(missing == 0, "control")
+                #expect(await queue.isIdle)
+                let asked = asks(good)
+
+                // The key works again, and what leaving Settings > API Keys runs.
+                env.provider.set(.writes(rejecting: nil))
+                env.limits.clearBYOKRejections()
+                await queue.repopulateFromDatabase()
+                let complete = try await reached(10) { try await written(rejected) == 3 }
+                #expect(complete, "the missing parts are written once the key works")
+                try await Task.sleep(for: .seconds(1))
+                #expect(asks(good) == asked, "asked again for what was there: \(asks(good) - asked)")
+            }
+        }
+    }
+
+    @Test("while a key stays rejected nothing repeats for an email whose other part is there: left alone, at a sync start, a return and a relaunch the working key is asked nothing more, also with Device Sync",
+          .timeLimit(.minutes(1)), arguments: tiers, [false, true])
+    func aRejectedKeyRepeatsNothing(rejected: String, deviceSync: Bool) async throws {
+        let read = Counter()
+        try await withEnv(.writes(rejecting: rejected), probed: { read.add() }) { env in
+            try Self.configure(key: "key-a", interactiveModel: "model-b")
+            let provider = env.provider
+            let good = { @Sendable () -> Int in rejected == "interactive" ? provider.others : provider.replies }
+            try await withMailQueue(env, emails: 3, deviceSync: { deviceSync }) { queue in
+                func isWritten() async throws -> Bool {
+                    try await env.pool.read { db in
+                        try MessageHeader.fetchAll(db).allSatisfy {
+                            rejected == "interactive" ? $0.summaryBlurb != nil && $0.actionTag != nil : $0.cachedReply != nil
+                        }
+                    }
+                }
+                func staysQuiet(_ when: String) async throws {
+                    let (sent, reads) = (provider.count, read.value)
+                    try await Task.sleep(for: .seconds(2))
+                    #expect(provider.count == sent, "\(when): \(provider.count - sent) requests")
+                    // With Device Sync the other devices are asked for the missing part, as with AI off.
+                    if !deviceSync {
+                        #expect(read.value == reads, "\(when): \(read.value - reads) emails read")
+                        #expect(await queue.isIdle, "\(when)")
+                    }
+                }
+                await queue.launchForTesting(aiService: env.service)
+                try await arrives { try await isWritten() }
+                try await Task.sleep(for: .seconds(1))
+                let asked = good()
+                try #require(asked > 0 && provider.count > asked, "control: both keys were asked")
+                try await staysQuiet("left alone")
+                await queue.repopulateFromDatabase()
+                try await staysQuiet("a sync start")
+                await queue.cancelAllInFlight()
+                await queue.repopulateFromDatabase()
+                try await staysQuiet("a return after a freeze")
+
+                // A relaunch forgets the rejection, so the rejected key is asked again; the other one is not.
+                await queue.cancelAllInFlight()
+                await queue.clearForTesting()
+                env.limits.clearBYOKRejections()
+                let before = provider.count
+                let relaunched = ActiveAIQueue(limits: env.limits, deviceSyncConnected: { deviceSync }, whenDrained: {})
+                await relaunched.setDispatchSuppressedForTesting(true)
+                await relaunched.launchForTesting(aiService: env.service)
+                await relaunched.repopulateFromDatabase()
+                let found = try await reached(10) { provider.count > before }
+                try await Task.sleep(for: .seconds(2))
+                #expect(found, "control: the relaunched queue finds the emails")
+                #expect(good() == asked, "after a relaunch: \(good() - asked) more")
+                await relaunched.cancelAllInFlight()
+                await relaunched.clearForTesting()
+            }
+        }
+    }
+
+    @Test("with both keys rejected nothing goes out, and no job stays or fails", .timeLimit(.minutes(1)))
+    func bothRejectedKeysHoldEverything() async throws {
+        let started = Counter()
+        try await withEnv(.answers, probed: { started.add() }) { env in
+            try Self.configure(key: "key-a", interactiveModel: "model-b")
+            for tier in Self.tiers { env.limits.noteAnswer(errorCode: "byok_key_rejected", tier: tier, byok: AIService.shared.byokBundle) }
+            try await withMailQueue(env, emails: 5) { queue in
+                await queue.launchForTesting(aiService: env.service)
+                try await Task.sleep(for: .seconds(2))
+                #expect(env.provider.count == 0)
+                #expect(started.value == 0)
+                #expect(await queue.isIdle)
+            }
+        }
+    }
+
+    @Test("a request already out when its key is rejected is not sent a second time once the user has been to Settings > API Keys", .timeLimit(.minutes(1)))
+    func aRequestAlreadyOutIsNotAskedTwice() async throws {
+        try await withEnv(.holds) { env in
+            try Self.configure(key: "key-a", interactiveModel: "model-b")
+            try await withMailQueue(env, emails: 1) { queue in
+                await queue.launchForTesting(aiService: env.service)
+                try await arrives { env.provider.count == 2 }
+                env.limits.noteAnswer(errorCode: "byok_key_rejected", tier: "background", byok: AIService.shared.byokBundle)
+                await queue.launchCandidatesForTesting()
+                env.limits.clearBYOKRejections()
+                await queue.repopulateFromDatabase()
+                try await Task.sleep(for: .seconds(1))
+                #expect(env.provider.count == 2)
+            }
+        }
+    }
+
+    private nonisolated static func writeSummaryAndTag(_ env: Env) async throws {
+        try await env.pool.write { try $0.execute(sql: "UPDATE messageHeader SET summaryBlurb = 'Budget wanted', actionTag = 'reply'") }
+    }
+
+    private nonisolated static func reject(_ tier: String, _ env: Env) {
+        env.limits.noteAnswer(errorCode: "byok_key_rejected", tier: tier, byok: AIService.shared.byokBundle)
+    }
+
+    @Test("jobs of a rejected key that were kept for Device Sync are dropped once it is gone, and the queue is done then: new mail's reminders come")
+    func aLaunchThatDropsTheLastJobsEndsTheQueue() async throws {
+        let drained = Counter(), disconnected = Counter()
+        try await withEnv(.answers) { env in
+            try Self.configure(key: "key-a", interactiveModel: "model-b")
+            try await withMailQueue(env, emails: 1, deviceSync: { disconnected.value == 0 }, whenDrained: { drained.add() }) { queue in
+                Self.reject("interactive", env)
+                let jobs = await queue.takePendingIntoFlightForTesting()
+                try await Self.writeSummaryAndTag(env)
+                for job in jobs { await queue.finishInFlightWithNotificationsOffForTesting(job) }
+                let kept = await queue.queuedJobsForTesting
+                try #require(kept.map(\.jobType) == [.reply] && drained.value == 0, "control: the reply waits while Device Sync is connected")
+
+                disconnected.add()
+                await queue.launchCandidatesForTesting()
+                try await arrives { drained.value > 0 }
+                try await Task.sleep(for: .seconds(2))
+                #expect(drained.value == 1)
+                #expect(await queue.isIdle)
+            }
+        }
+    }
+
+    @Test("a launch that drops only the rejected key's jobs does not end the queue's work, neither while the others wait nor while they run; that comes once, after them")
+    func aLaunchThatDropsSomeJobsDoesNotEndTheQueue() async throws {
+        let drained = Counter()
+        try await withEnv(.answers) { env in
+            try Self.configure(key: "key-a", interactiveModel: "model-b")
+            try await withMailQueue(env, emails: 1, whenDrained: { drained.add() }) { queue in
+                Self.reject("interactive", env)
+                let before = await queue.queuedJobsForTesting
+                let reply = try #require(before.first { $0.jobType == .reply })
+                await queue.launchCandidatesForTesting()
+                let waiting = await queue.queuedJobsForTesting
+                try #require(!waiting.isEmpty && !waiting.contains(reply), "control: only the reply is dropped")
+                try await Task.sleep(for: .milliseconds(300))
+                #expect(drained.value == 0, "ended while the other jobs wait")
+
+                var running = await queue.takePendingIntoFlightForTesting()
+                await queue.enqueue(headerId: reply.headerId, accountId: reply.accountId, windowExempt: true)
+                let offered = await queue.queuedJobsForTesting
+                try #require(offered.contains(reply), "control: the reply waits again beside the running jobs")
+                await queue.launchCandidatesForTesting()
+                let left = await queue.queuedJobsForTesting
+                try #require(!left.contains(reply), "control: it is dropped again")
+                try await Task.sleep(for: .milliseconds(300))
+                #expect(drained.value == 0, "ended while the other jobs run")
+
+                try await Self.writeSummaryAndTag(env)
+                for _ in 0..<5 {
+                    for job in running { await queue.finishInFlightWithNotificationsOffForTesting(job) }
+                    running = await queue.takePendingIntoFlightForTesting()
+                }
+                #expect(drained.value == 1)
+                #expect(await queue.isIdle)
+            }
+        }
+    }
+
+    @Test("an email that misses only what the rejected key writes does not keep the queue from being done, once per round of work")
+    func whatTheRefillFindsForARejectedKeyDoesNotHoldTheQueue() async throws {
+        let drained = Counter()
+        try await withEnv(.answers) { env in
+            try Self.configure(key: "key-a", interactiveModel: "model-b")
+            try await withMailQueue(env, emails: 1, whenDrained: { drained.add() }) { queue in
+                Self.reject("interactive", env)
+                try await Self.writeSummaryAndTag(env)
+                // The refill also offers the tag, which is there: a second round.
+                for _ in 0..<5 {
+                    for job in await queue.takePendingIntoFlightForTesting() { await queue.finishInFlightWithNotificationsOffForTesting(job) }
+                }
+                #expect(drained.value == 1)
+                #expect(await queue.isIdle)
+            }
+        }
+    }
+
+    @Test("a job dropped for a rejected key starts without its old pause once the key works")
+    func aDroppedJobLosesItsPause() async throws {
+        try await withEnv(.answers) { env in
+            try Self.configure(key: "key-a", interactiveModel: "model-b")
+            try await withMailQueue(env, emails: 1) { queue in
+                let first = await queue.takePendingIntoFlightForTesting()
+                let reply = try #require(first.first { $0.jobType == .reply })
+                for job in first { await queue.finishInFlightWithNotificationsOffForTesting(job) }
+                let paused = await queue.nextTryForTesting(reply)
+                try #require(paused != nil, "control: it failed and waits")
+                Self.reject("interactive", env)
+                await queue.launchCandidatesForTesting()
+                let left = await queue.nextTryForTesting(reply)
+                #expect(left == nil)
+
+                env.limits.clearBYOKRejections()
+                await queue.enqueue(headerId: reply.headerId, accountId: reply.accountId, windowExempt: true)
+                let again = await queue.takePendingIntoFlightForTesting()
+                try #require(again.contains(reply), "control: it is found again")
+                await queue.finishInFlightWithNotificationsOffForTesting(reply)
+                let next = try #require(await queue.nextTryForTesting(reply))
+                #expect(next.timeIntervalSinceNow < 1.5, "the first pause again, 1 second")
+            }
+        }
+    }
+
+    @Test("a chat's request that waits for the same job already running goes with it when the key is rejected, and the queue is done at once")
+    func aChatRequestOnARejectedKeyDoesNotHoldTheQueue() async throws {
+        let drained = Counter()
+        try await withEnv(.answers) { env in
+            try Self.configure(key: "key-a", interactiveModel: "model-b")
+            try await withMailQueue(env, emails: 1, whenDrained: { drained.add() }) { queue in
+                let stored = try await env.pool.read { try MessageHeader.fetchOne($0) }
+                let email = try #require(stored)
+                let running = await queue.takePendingIntoFlightForTesting()
+                await queue.enqueueChatSummaries([email], newestId: email.id, requestBodies: { _ in })
+                let queued = await queue.queuedJobsForTesting
+                try #require(queued.allSatisfy { !$0.forChat }, "control: the chat's requests wait for the running jobs")
+                for tier in Self.tiers { Self.reject(tier, env) }
+                for job in running { await queue.finishInFlightWithNotificationsOffForTesting(job) }
+                #expect(drained.value == 1)
+                #expect(await queue.isIdle)
+            }
+        }
+    }
+
+    @Test("one key with two models: with one model rejected, the other is asked once itself before it is held", .timeLimit(.minutes(1)), arguments: tiers)
+    func theOtherModelIsAskedOnceItself(rejected: String) async throws {
+        try await withEnv(.rejects) { env in
+            try Self.configure(key: "key-a", interactiveModel: "model-b")
+            env.limits.noteAnswer(errorCode: "byok_key_rejected", tier: rejected, byok: AIService.shared.byokBundle)
+            try await withMailQueue(env, emails: 1) { queue in
+                await queue.launchForTesting(aiService: env.service)
+                try await arrives { env.provider.count > 0 }
+                try await Task.sleep(for: .seconds(3))
+                #expect(env.provider.count == 1)
+                #expect(env.provider.replies == (rejected == "interactive" ? 0 : 1))
+                #expect(await queue.isIdle)
+            }
+        }
+    }
+
+    @Test("Settings > API Keys names the rejected key and what it pauses; with both rejected, or one model for both, all automatic AI")
+    func theLineNamesTheRejectedKey() {
+        let end = " until you change the key or the model, or fix it with the provider and come back here."
+        let light = "The API key for your Light model was rejected by its provider. Automatic summaries and tags are paused" + end
+        let heavy = "The API key for your Heavy model was rejected by its provider. Prepared replies are paused" + end
+        let all = "Your API key was rejected by its provider. Automatic AI is paused" + end
+        let one = BYOKTierConfig(provider: "anthropic", api_key: "key-a", model: "model-a")
+        func line(_ byok: BYOKConfig, _ tiers: [String]) -> String? {
+            let limits = AIRequestLimits()
+            for tier in tiers { limits.noteAnswer(errorCode: "byok_key_rejected", tier: tier, byok: byok) }
+            return APIKeysView.rejectedLine(limits, byok)
+        }
+        #expect(line(Self.twoModels, []) == nil)
+        #expect(line(Self.twoModels, ["background"]) == light)
+        #expect(line(Self.twoModels, ["interactive"]) == heavy)
+        #expect(line(Self.twoModels, Self.tiers) == all)
+        #expect(line(BYOKConfig(background: one, interactive: one), ["interactive"]) == all)
+        // The other model is TabMail's own.
+        #expect(line(BYOKConfig(background: one), ["background"]) == light)
+    }
+
     @Test("after the wait one job goes first for each key: two keys, two jobs; one key for both, one", .timeLimit(.minutes(1)), arguments: [true, false])
     func oneGoesFirstForEachKey(oneKey: Bool) async throws {
         let started = Counter()
@@ -451,7 +791,7 @@ struct OwnKeyProviderLimitTests {
         let counter = Counter()
         try await withEnv(.answers, probed: { counter.add() }) { env in
             env.limits.noteAnswer(errorCode: "byok_rate_limited", tier: "background", byok: Self.bundle("key-a"), retryAfter: 600)
-            try await withMailQueue(env, emails: 1, deviceSync: true) { queue in
+            try await withMailQueue(env, emails: 1, deviceSync: { true }) { queue in
                 await queue.launchForTesting(aiService: env.service)
                 let asked = try await reached(10) { counter.value > 0 }
                 #expect(asked)
@@ -818,7 +1158,7 @@ struct OwnKeyProviderLimitTests {
             let byok = try #require(env.service.byokBundle)
             #expect((byok.background == nil) == (rejected == .chatKeyAlone), "control")
             env.limits.noteAnswer(errorCode: "byok_key_rejected", tier: rejected == .backgroundKey ? "background" : "interactive", byok: byok)
-            #expect(env.limits.isRejected(byok), "control")
+            #expect(env.limits.isRejected(byok, tier: rejected == .backgroundKey ? "background" : "interactive"), "control")
             try await store(kind, env)
             let queue = learningQueue(env)
             await queue.processOne(dedupKey: Self.rowKey(kind))

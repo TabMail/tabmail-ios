@@ -9,9 +9,10 @@ import Synchronization
 /// The limits every AI request of this process obeys, whichever `BackendClient` sends it (ios#1969). In memory only.
 ///
 /// - A bring-your-own-key tier config (provider, model and key) the provider rejected (`byok_key_rejected`): an
-///   automatic request whose bundle carries it is not sent (an entry of `BackfillAIQueue` only when it runs on that
-///   config), and the AI queue holds its jobs, until the key or the model changes, the same config is answered again without the rejection, or the user leaves Settings > API Keys. A
-///   request the user starts is still sent, and shows its own error. Only a digest of the config is kept, never the key.
+///   automatic request that runs on that config is not sent, and the AI queue drops the jobs that would send one, until
+///   the key or the model changes, the same config is answered again without the rejection, or the user leaves
+///   Settings > API Keys. What runs on the other tier's config goes on. A request the user starts is still sent, and
+///   shows its own error. Only a digest of the config is kept, never the key.
 /// - The provider's own limit on such a config, or no credit left (`byok_rate_limited`, ios#1984): no automatic request
 ///   goes out with it before the wait the provider named has passed, or, when it named none, `BackfillAIQueue`'s
 ///   doubling wait. After the wait ONE automatic request goes first; the others follow once the provider answers one
@@ -110,7 +111,7 @@ final class AIRequestLimits: Sendable {
             let digests = (named.map { [$0] } ?? Self.configs(of: byok)).map(Self.digest)
             guard !digests.isEmpty else { return }
             state.withLock { $0.rejectedConfigs.formUnion(digests) }
-            BackgroundSyncLogger.logAIProcessing("[AILimits] BYOK key rejected: automatic AI held until the key or model changes")
+            BackgroundSyncLogger.logAIProcessing("[AILimits] BYOK key rejected: automatic AI on it held until the key or model changes")
         } else if let named {
             let digest = Self.digest(named)
             let released = state.withLock { $0.rejectedConfigs.remove(digest) != nil }
@@ -118,14 +119,11 @@ final class AIRequestLimits: Sendable {
         }
     }
 
-    /// Whether the provider rejected the key of a tier config `byok` carries: `tier`'s, or with no tier any of them. No
-    /// config (TabMail's own models answer) never is.
-    func isRejected(_ byok: BYOKConfig?, tier: String? = nil) -> Bool {
-        guard let byok else { return false }
-        let held = state.withLock { $0.rejectedConfigs }
-        guard !held.isEmpty else { return false }
-        let configs = tier.map { [Self.config(of: byok, tier: $0)].compactMap(\.self) } ?? Self.configs(of: byok)
-        return configs.contains { held.contains(Self.digest($0)) }
+    /// Whether the provider rejected the key of `byok`'s config for `tier`. No config (TabMail's own models answer) never
+    /// is.
+    func isRejected(_ byok: BYOKConfig?, tier: String = queueTier) -> Bool {
+        guard hasRejectedBYOK, let digest = Self.digest(of: byok, tier: tier) else { return false }
+        return state.withLock { $0.rejectedConfigs.contains(digest) }
     }
 
     /// Whether any config is held: a cheap check before reading the current bundle from the keychain.

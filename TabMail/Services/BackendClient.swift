@@ -1008,8 +1008,8 @@ extension BackendClient {
     }
 
     /// Takes an LLM slot for `request` (its defaults, the bring-your-own-key bundle among them, already attached). An AI
-    /// queue job's request (`AIRequestLimits.queueJob`, ios#1969) is refused when the provider rejected a key of its
-    /// bundle, and waits out the backend's rate limit holding no slot: a rejection or a 429 that came while it waited
+    /// queue job's request (`AIRequestLimits.queueJob`, ios#1969) is refused when the provider rejected the key it
+    /// runs on, and waits out the backend's rate limit holding no slot: a rejection or a 429 that came while it waited
     /// for its slot is checked again once it has one, and a rate limit gives the slot back and waits again. Under the
     /// provider's own limit it is refused, not kept waiting: that wait can be longer than a job lives. Any other
     /// request through these entry points is the user's and takes its slot as it is. True when the request is the one
@@ -1035,8 +1035,10 @@ extension BackendClient {
         }
     }
 
-    private func refuseIfKeyRejected(_ request: CompletionsRequest, tier: String? = nil) throws {
-        guard limits.isRejected(request.byok, tier: tier) else { return }
+    /// Only for the config the request runs on (`AIRequestLimits.queueTier`): a rejected key does not stop what runs on
+    /// the user's other one.
+    private func refuseIfKeyRejected(_ request: CompletionsRequest) throws {
+        guard limits.isRejected(request.byok) else { return }
         BackgroundSyncLogger.logAIProcessing("[HTTP] request not sent: the BYOK key was rejected")
         throw BYOKKeyRejectedError()
     }
@@ -1051,8 +1053,7 @@ extension BackendClient {
             return try await sendCompletionsInternal(request, longTimeout: longTimeout, privacy: privacy)
         }
         let request = Self.augmentRequestWithDefaults(request)
-        // Only the config it runs on: a rejected one that only the chat uses does not stop the learning.
-        try refuseIfKeyRejected(request, tier: AIRequestLimits.queueTier)
+        try refuseIfKeyRejected(request)
         let goesFirst = try limits.takeProviderTurn(request.byok)
         defer { if goesFirst { limits.endFirstTry(request.byok) } }
         return try await sendCompletionsInternal(request, longTimeout: longTimeout, privacy: privacy)

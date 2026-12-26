@@ -248,7 +248,7 @@ struct AIServiceBYOKBundleTests {
     }
 
     /// The AI queue as the app builds it reads the configured bundle and Device Sync's connection itself: a
-    /// rejection of the configured key holds its jobs (ios#1969).
+    /// rejection of the configured key holds the jobs that run on it (ios#1969, ios#2249).
     @Test("The queue's own readers hold its jobs for a rejected configured key")
     func theQueuesDefaultReadersHoldForTheConfiguredKey() async throws {
         Self.clearAllBYOK()
@@ -268,6 +268,7 @@ struct AIServiceBYOKBundleTests {
         limits.noteAnswer(errorCode: "byok_key_rejected", tier: "background", byok: configured)
         await queue.launchCandidatesForTesting()
         let left = await queue.queuedJobsForTesting
-        #expect(left.isEmpty, "jobs left to send with the rejected configured key: \(left.count)")
+        // The prepared reply runs on TabMail's own model here.
+        #expect(left.map(\.jobType) == [.reply], "jobs left: \(left.map(\.jobType))")
     }
 }
