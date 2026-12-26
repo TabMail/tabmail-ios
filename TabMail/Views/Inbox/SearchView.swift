@@ -194,6 +194,7 @@ struct SearchView: View {
                         openResult(result)
                     } label: {
                         SearchResultRow(result: result, query: query)
+                            .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     .listRowBackground(Color.clear)
@@ -210,6 +211,7 @@ struct SearchView: View {
                                 .foregroundStyle(Theme.accent)
                             Spacer()
                         }
+                        .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     .listRowBackground(Color.clear)
