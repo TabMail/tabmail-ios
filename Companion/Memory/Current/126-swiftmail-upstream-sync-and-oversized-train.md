@@ -628,3 +628,10 @@ serializer that writes recipients:
   - An address without a host is kept as `.invalid` text (shown as `root@`), and the addresses after it are kept too.
 - No wait, timeout, trigger or gate in SwiftMail differs between the two pins.
 - The new library made the chat pill's `body` pass the compiler's type-check limit: memory 163.
+
+## 2026-12-25 — pin `b88c0b8` (#2241)
+
+- `db1f7f6` plus one change of ours: what the connection still reads from a cancelled command's handler (its replies
+  so far, and whether it has completed) goes through the handler's lock. The event loop could write both at the same
+  moment, and the app could close by itself. The crash is known from two test runs only; none from a phone.
+- No command, wait, timeout or order of work differs from `db1f7f6`. The tag `tabmail-ios-pin-b88c0b8` names the pin.
