@@ -273,10 +273,14 @@ actor ActiveAIQueue {
     /// such an answer, so each is asked for once per process, as `privacyRefusedJobs`. In memory only.
     private(set) var unreadableJobs: Set<AIJob> = []
 
-    private nonisolated let givenUpNow = Mutex(AIGivenUp())
-    /// What `textlessChatJobs`, `privacyRefusedJobs` and `unreadableJobs` mean for the views, which read it again at
-    /// each `.messageDataDidChange` of an email.
-    nonisolated var givenUp: AIGivenUp { givenUpNow.withLock { $0 } }
+    /// Jobs dropped because their key was rejected (`dropJobsOfRejectedKeys`), until they are launched again. In memory only.
+    private var pausedJobs: Set<AIJob> = []
+
+    /// `over`: what `textlessChatJobs`, `privacyRefusedJobs` and `unreadableJobs` mean for the views. `shown`: with
+    /// `pausedJobs` as well.
+    private nonisolated let givenUpNow = Mutex((over: AIGivenUp(), shown: AIGivenUp()))
+    /// The emails and parts no AI answer is on its way for. The views read it again at each `.messageDataDidChange` of an email.
+    nonisolated var givenUp: AIGivenUp { givenUpNow.withLock { $0.shown } }
 
     /// Whether `job` is retired for this process: its write-back is structurally
     /// refused (`unattributableJobs`), it is a chat job the model answered
@@ -751,9 +755,10 @@ actor ActiveAIQueue {
         textlessChatJobs.removeAll()
         privacyRefusedJobs.removeAll()
         unreadableJobs.removeAll()
+        pausedJobs.removeAll()
         let shown = givenUpNow.withLock { now in
-            defer { now = AIGivenUp() }
-            return now.ids
+            defer { now = (AIGivenUp(), AIGivenUp()) }
+            return now.shown.ids
         }
         for id in shown { NotificationCenter.default.post(name: .messageDataDidChange, object: id) }
         await repopulateFromDatabase(chatViewActive: chatViewActive)
@@ -993,6 +998,7 @@ actor ActiveAIQueue {
         if !goesFirst.isEmpty { storage.moveToFront(released) }
 
         guard !candidates.isEmpty else { return }
+        setPaused(pausedJobs.subtracting(candidates))
 
         let networkPath = NetworkMonitor.checkExpensive() ? "cellular" : "wifi"
         activeAILog("[ActiveAI] Dispatching \(candidates.count) jobs (active: \(storage.activeJobs + candidates.count), queued: \(storage.pendingCount))")
@@ -1030,10 +1036,10 @@ actor ActiveAIQueue {
 
     /// Drops the waiting jobs that run on a key its provider rejected (`AIRequestLimits`, ios#1969); those on the user's
     /// other key go on (ios#2249). None is sent or counted as failed, and the next repopulation after the hold ends finds
-    /// them again (leaving Settings > API Keys, or the next sync start). They do not stay queued: the queue would never be
-    /// done. The cheap check comes first, the bundle (a keychain read) only when some config is held. With Device Sync
-    /// connected the jobs still run, as with AI off (`canProcessAI`): a job's peer lookup costs no AI request, and its AI
-    /// request is refused before it is sent.
+    /// them again (leaving Settings > API Keys, or the next sync start); until they are launched the views show no work on
+    /// them (`pausedJobs`). They do not stay queued: the queue would never be done. The cheap check comes first, the bundle
+    /// (a keychain read) only when some config is held. With Device Sync connected the jobs still run, as with AI off
+    /// (`canProcessAI`): a job's peer lookup costs no AI request, and its AI request is refused before it is sent.
     @discardableResult
     private func dropJobsOfRejectedKeys() -> Bool {
         guard limits.hasRejectedBYOK, !storage.isEmpty, !deviceSyncConnected() else { return false }
@@ -1047,6 +1053,7 @@ actor ActiveAIQueue {
             backoff.removeValue(forKey: job)
             backoffRetryCount.removeValue(forKey: job)
         }
+        setPaused(pausedJobs.union(dropped))
         return true
     }
 
@@ -2038,7 +2045,23 @@ actor ActiveAIQueue {
 
     /// Tells the views' value that `job` is over (`givenUp`); its caller posts the change.
     nonisolated func tellGivenUp(_ job: AIJob, summarized: Bool = false) {
-        givenUpNow.withLock { $0.add(job, summarized: summarized) }
+        givenUpNow.withLock {
+            $0.over.add(job, summarized: summarized)
+            $0.shown.add(job, summarized: summarized)
+        }
+    }
+
+    /// The paused jobs are now `jobs`: tells the views of each email that gained or lost one. A sync start queues and
+    /// drops the same jobs again, which changes nothing here.
+    private func setPaused(_ jobs: Set<AIJob>) {
+        let changed = pausedJobs.symmetricDifference(jobs)
+        guard !changed.isEmpty else { return }
+        pausedJobs = jobs
+        givenUpNow.withLock { now in
+            now.shown = now.over
+            for job in jobs { now.shown.add(job) }
+        }
+        for id in Set(changed.map(\.headerId)) { NotificationCenter.default.post(name: .messageDataDidChange, object: id) }
     }
 
     // MARK: - Subscription Error Detection

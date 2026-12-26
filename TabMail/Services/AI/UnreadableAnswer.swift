@@ -18,8 +18,9 @@ extension CompletionsResponse {
     }
 }
 
-/// The emails whose tag, summary text or reply the AI queue no longer asks for in this process (`ActiveAIQueue.givenUp`):
-/// the views show no work on them. A value: a view takes it with the email it shows, so nothing changes under a finger.
+/// The emails whose tag, summary text or reply the AI queue no longer asks for in this process, or not while their key is
+/// rejected (`ActiveAIQueue.givenUp`): the views show no work on them. A value: a view takes it with the email it shows,
+/// so nothing changes under a finger.
 struct AIGivenUp: Equatable, Sendable {
     private(set) var tags: Set<String> = []
     private(set) var texts: Set<String> = []
