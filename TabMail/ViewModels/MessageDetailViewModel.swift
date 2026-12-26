@@ -1635,6 +1635,11 @@ final class MessageDetailViewModel {
     func startBodyPoll() {
         bodyPollTask?.cancel()
         bodyPollTask = Task { [weak self] in
+            // The email while it is on the download list. Asked before the look below: a download that
+            // succeeds stores the text before the list lets go of the email, so a text stored in between is
+            // still noticed. (A cancelled list lets go at once; a text it still stores shows at the first tick.)
+            var listedId = self?.resolvedId
+            if let id = listedId, await !ActiveBodyQueue.shared.isQueuedOrInFlight(headerId: id) { listedId = nil }
             // IMMEDIATE cache check, BEFORE the first 2s sleep. On the
             // notification-tap deep-link path the body is usually ALREADY in the DB
             // (the deep-link's own NSE merge wrote it) — loadBody just got cancelled
@@ -1667,7 +1672,25 @@ final class MessageDetailViewModel {
             }
             var fetchAttempt = 0
             while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(2))
+                // Before the first tick: once the list is done with the email, one look on the phone.
+                // Without a text there (the list gave up) the tick below is the next look.
+                var waitedMs = 0
+                while let id = listedId, waitedMs < SyncConfig.openedBodyPollMs {
+                    try? await Task.sleep(for: .milliseconds(SyncConfig.openedBodyListCheckMs))
+                    guard !Task.isCancelled else { return }
+                    waitedMs += SyncConfig.openedBodyListCheckMs
+                    guard await !ActiveBodyQueue.shared.isQueuedOrInFlight(headerId: id) else { continue }
+                    listedId = nil
+                    guard let self, self.messageBody == nil else { break }
+                    let rid = self.resolvedId
+                    if await self.adoptReadyBody(source: "the download list is done", allowStagedFallback: false) {
+                        self.loadThreadMessagesAsync()
+                        self.processOpenedMessageAfterPollAdoption(adoptedId: rid)
+                        if self.message != nil { return }
+                    }
+                }
+                listedId = nil
+                try? await Task.sleep(for: .milliseconds(SyncConfig.openedBodyPollMs - waitedMs))
                 guard !Task.isCancelled, let self else { return }
                 if self.message == nil { await self.recoverHeaderIfMissing() }
                 if self.openRefused { return }

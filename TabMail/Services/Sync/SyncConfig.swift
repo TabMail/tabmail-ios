@@ -572,6 +572,13 @@ enum SyncConfig {
     /// Poll step for the above wait.
     static let notifTapStagedResolvePollMs = 50
 
+    /// The email screen's wait for a text that isn't on the phone: it looks on the phone, then downloads
+    /// the text itself, every this many milliseconds (`MessageDetailViewModel.startBodyPoll`).
+    static let openedBodyPollMs = 2_000
+    /// Until the first of those looks, an email on the download list is asked for in memory this often: the
+    /// screen shows its text once the list is done with it (ios#2105).
+    static let openedBodyListCheckMs = 200
+
     /// BGAppRefresh earliest begin date. iOS controls actual timing;
     /// this is the minimum delay we request.
     static let bgAppRefreshIntervalSeconds: TimeInterval = 300 // 5 min
