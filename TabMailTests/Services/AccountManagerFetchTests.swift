@@ -159,7 +159,7 @@ struct AccountManagerFetchTests {
 
     // MARK: - Stale header eviction pattern
 
-    /// `evictStaleHeader`'s eviction is now TWO steps, not one: the header delete,
+    /// An eviction is TWO steps, not one: the header delete,
     /// then `MessageContentStore.releaseUnowned(…, stores: [.searchIndex, .body])`
     /// AFTER that transaction commits. Stage D dropped the FK that used to fuse
     /// them. This pins the half this in-memory queue can see — the delete alone

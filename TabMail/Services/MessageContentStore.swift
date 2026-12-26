@@ -503,7 +503,7 @@ enum MessageContentStore {
     ) async -> Bool {
         let verdict: Ownership
         do {
-            verdict = try await pool.read { db in ownership(of: contentKey, scope: scope, db: db) }
+            verdict = try await toItsEnd { try await pool.read { db in ownership(of: contentKey, scope: scope, db: db) } }
         } catch {
             log("releaseUnowned: read failed for \(contentKey) — KEEPING content: \(error)")
             return false
@@ -585,8 +585,8 @@ enum MessageContentStore {
     /// thrown read (a suspended or unreadable database) fell through to an
     /// UNCONDITIONAL release of the whole page. That conflates *"nothing owns it"*
     /// with *"we could not ask"*, which is the exact distinction `Ownership` exists
-    /// to keep. Keeping is recoverable: the sweeps re-run and reclaim the content on
-    /// a later pass.
+    /// to keep. Keeping leaves content behind; releasing could take the content of
+    /// an email that is still there.
     @discardableResult
     static func releaseUnowned(
         _ contentKeys: [ContentKey],
@@ -596,13 +596,15 @@ enum MessageContentStore {
         guard !contentKeys.isEmpty else { return 0 }
         let releasable: [ContentKey]
         do {
-            releasable = try await pool.read { db -> [ContentKey] in
-                let roster = try Self.roster(db)
-                return contentKeys.filter { key in
-                    guard let scope = resolveScope(for: key, in: roster) else { return true }
-                    switch ownership(of: key, scope: scope, db: db) {
-                    case .unowned: return true
-                    case .owned, .undetermined: return false
+            releasable = try await toItsEnd {
+                try await pool.read { db -> [ContentKey] in
+                    let roster = try Self.roster(db)
+                    return contentKeys.filter { key in
+                        guard let scope = resolveScope(for: key, in: roster) else { return true }
+                        switch ownership(of: key, scope: scope, db: db) {
+                        case .unowned: return true
+                        case .owned, .undetermined: return false
+                        }
                     }
                 }
             }
@@ -646,12 +648,14 @@ enum MessageContentStore {
         guard !contentKeys.isEmpty else { return }
         if stores.contains(.body) {
             do {
-                try await pool.write(label: "MessageContentStore.releaseBodies") { db in
-                    for chunk in contentKeys.chunked(into: SyncConfig.sqlChunkSize) {
-                        let placeholders = chunk.map { _ in "?" }.joined(separator: ",")
-                        try db.execute(
-                            sql: "DELETE FROM messageBody WHERE id IN (\(placeholders))",
-                            arguments: StatementArguments(chunk))
+                try await toItsEnd {
+                    try await pool.write(label: "MessageContentStore.releaseBodies") { db in
+                        for chunk in contentKeys.chunked(into: SyncConfig.sqlChunkSize) {
+                            let placeholders = chunk.map { _ in "?" }.joined(separator: ",")
+                            try db.execute(
+                                sql: "DELETE FROM messageBody WHERE id IN (\(placeholders))",
+                                arguments: StatementArguments(chunk))
+                        }
                     }
                 }
             } catch {
@@ -670,6 +674,13 @@ enum MessageContentStore {
                 _ = BodyAssetStore.deleteAllAssets(forContentKey: contentKey)
             }
         }
+    }
+
+    /// Runs one database step of a release on a task of its own, so a cancelled caller does not stop it: the email
+    /// is already gone, and nothing else cleans its content up later (#1445). When iOS suspends the databases
+    /// (ADR-IOS-041) a write is refused at once and the release ends; what it has not removed by then stays.
+    private static func toItsEnd<T: Sendable>(_ step: @escaping @Sendable () async throws -> T) async throws -> T {
+        try await Task(operation: step).value
     }
 
     // MARK: - Diagnostics

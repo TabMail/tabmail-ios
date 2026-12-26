@@ -104,39 +104,6 @@ enum BodyFetchRefusal {
 
 extension AccountManager {
 
-    // MARK: - Stale Header Eviction
-
-    /// Evict a header that no longer exists on the server (messageNotFound).
-    /// Deletes from GRDB, triggers unread recount, and removes from FTS.
-    ///
-    /// 🚨 ORDERING CONTRACT (`MessageContentStore`): the content key and its scope
-    /// are captured INSIDE the delete transaction and the release happens AFTER it
-    /// commits. Reversed, the header still exists when owners are counted, the count
-    /// is always ≥ 1, and the FTS row is never removed — a silent no-op.
-    ///
-    /// `.body` joins `.searchIndex` from Stage D: `v70_dropMessageBodyHeaderFK`
-    /// removed the FK cascade that used to reclaim the `messageBody` row as a side
-    /// effect of the header delete, so this release is now the eager reclaimer.
-    func evictStaleHeader(_ header: MessageHeader) async {
-        let captured = try? await dbPool.write { db -> MessageContentStore.CapturedContent? in
-            let captured = try MessageContentStore.capture(header, db: db)
-            try MessageHeader.deleteOne(db, key: header.id)
-            return captured
-        }
-        Task { await UnreadCountManager.shared.requestRecount(folderId: header.folderId) }
-        if let captured = captured ?? nil {
-            await MessageContentStore.releaseUnowned(
-                captured.contentKey, scope: captured.scope,
-                stores: [.searchIndex, .body], pool: dbPool)
-        } else {
-            // No account row to read a key space from — keep the pre-existing
-            // unconditional removal rather than invent an owner. `.body` is part of
-            // that pre-existing behaviour: the cascade deleted it here too.
-            await MessageContentStore.release(
-                ContentKey(rawValue: header.id), stores: [.searchIndex, .body], pool: dbPool)
-        }
-    }
-
     // MARK: - Body & Attachment Fetching
 
     /// True when this row's provider address is not corroborated, so a body fetch would

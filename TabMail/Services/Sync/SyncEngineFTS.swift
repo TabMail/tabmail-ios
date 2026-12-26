@@ -675,8 +675,8 @@ extension SyncEngine {
     /// sentence cannot satisfy it (R16-7):
     ///   `rg -n --pcre2 '^(?!\s*(///|//)).*removeHeadersFromFTS\('
     ///    TabMail/ Shared/ TabMailNotificationService/` → **7** lines = this
-    ///   definition plus **6** call sites (`SyncEngineDeltaSync` ×4,
-    ///   `SyncEngineDeletionReconcile`, `SyncEngineFullSync`).
+    ///   definition plus **6** call sites (`SyncEngineChanges` ×2, `SyncEngineCatchUp`,
+    ///   `SyncEngineDeletionReconcile`, `SyncEngineFullSync`, `SyncEngineVanishedFolders`).
     /// Scheduling priority is the only thing that changes;
     /// the work performed, its ordering, and its failure handling are untouched.
     func removeHeadersFromFTS(_ headerIds: [String]) {

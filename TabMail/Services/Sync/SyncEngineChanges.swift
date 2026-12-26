@@ -501,7 +501,15 @@ extension SyncEngine {
             guard !changes.records.isEmpty || !changes.removals.isEmpty || !changes.rereadLater.isEmpty
                 || changes.cursor != nil || changes.status.changesFolderCoverage else { continue }
             let applying = changes
-            let applied = try await dbPool.write { db in try Self.applyFolderChanges(applying, db: db) }
+            let applied: FolderChangeApplyResult
+            do {
+                applied = try await dbPool.write { db in try Self.applyFolderChanges(applying, db: db) }
+            } catch {
+                // The folders before this one are stored: the emails they lost take their content with them now,
+                // the next read won't name them again (#1445).
+                removeHeadersFromFTS(removedIds)
+                throw error
+            }
             // Open views holding a replaced placeholder follow the server's copy
             // now, right after this folder's write committed: a later folder's
             // failed write must not skip it.

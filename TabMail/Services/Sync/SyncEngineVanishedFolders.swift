@@ -103,9 +103,10 @@ extension SyncEngine {
                             recentlyCompleted: AccountManager.shared.liveRecentlyCompleted(), db: db)
                     }
                     removed += result.deleted.map(\.id)
+                    // After each write: a later one that fails must not leave this one's content behind (#1445).
+                    removeHeadersFromFTS(result.deleted.map(\.id))
                     kept += result.protectedMessageIds.count
                 }
-                removeHeadersFromFTS(removed)
                 // Recount after removing rows, as the shared removal path
                 // (`deleteServerConfirmedDeletions`) does.
                 if !removed.isEmpty { await UnreadCountManager.shared.requestRecount(folderId: folder.id) }
