@@ -83,6 +83,7 @@ struct FolderResetGenerationTests {
 
     func makeEnv(
         accountId: String, shownHasRfc: Bool = true, writeFailure: OneShotWriteFailure? = nil,
+        prepareDatabase: (@Sendable (Database) throws -> Void)? = nil,
         archive: [FakeIMAPServer.Message] = [], trash: [FakeIMAPServer.Message] = []
     ) throws -> Env {
         let server = FakeIMAPServer(mailboxes: [
@@ -94,12 +95,13 @@ struct FolderResetGenerationTests {
         try server.start()
 
         let (pool, dir, previous): (DatabasePool, URL, AppDatabase?)
-        if let writeFailure {
+        if writeFailure != nil || prepareDatabase != nil {
             let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
             var config = Configuration()
             config.foreignKeysEnabled = true
-            config.busyMode = .callback { _ in writeFailure.onBusy() }
+            if let writeFailure { config.busyMode = .callback { _ in writeFailure.onBusy() } }
+            if let prepareDatabase { config.prepareDatabase(prepareDatabase) }
             let failingPool = try DatabasePool(path: directory.appendingPathComponent("t.sqlite").path, configuration: config)
             let appDb = try AppDatabase(dbPool: failingPool)
             let prior = AppDatabase.shared.withLock { current -> AppDatabase? in

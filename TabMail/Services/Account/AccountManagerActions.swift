@@ -370,33 +370,39 @@ extension AccountManager {
     }
 
     /// Off-main `MessageHeader` resolution for use INSIDE queued write closures
-    /// (`enqueueWrite`) — never on the MainActor gesture path. Mirrors
-    /// `InboxViewModel.lookupMessage`'s exact two-step lookup (durable GRDB row,
-    /// else the ADR-IOS-049 staged-row synthesis from `NSEDataBridge.latestStagedRows`)
+    /// (`enqueueWrite`) — never on the MainActor gesture path. The durable GRDB row
+    /// wins, else the ADR-IOS-049 staged-row synthesis from `NSEDataBridge.latestStagedRows`,
     /// so a gesture on a just-pushed row not yet durable in GRDB still resolves
-    /// once its closure runs — one implementation shared by both call sites
-    /// instead of a second copy of the two-step logic.
+    /// once its closure runs.
     ///
     /// Ids that resolve to nothing (row genuinely vanished — e.g. deleted by an
     /// earlier queued op) are silently dropped. Callers gate on the returned
     /// array being smaller than `ids` and must not strand any optimistic
     /// overlay entry registered for a dropped id.
+    ///
+    /// The staged rows are taken before the store read as well as after it: a merge stores a staged
+    /// email and then drops its staged row, so an email in neither place afterwards was most likely
+    /// stored in between (#1149). It can also be one a mailbox reset threw out; each write refuses
+    /// that one itself (`admittedOrdinaryActionTargets`; `applyManualTag` keeps the tag under the
+    /// email's own Message-ID).
     func resolveHeadersForAction(ids: [String]) async -> [MessageHeader] {
         guard !ids.isEmpty else { return [] }
+        let stagedBeforeRead = Self.stagedHeadersForAction(ids: ids)
         let durable = (try? await dbPool.read { db -> [MessageHeader] in
             try MessageHeader.filter(ids.contains(Column("id"))).fetchAll(db)
         }) ?? []
         var byId = Dictionary(uniqueKeysWithValues: durable.map { ($0.id, $0) })
         let missingIds = ids.filter { byId[$0] == nil }
         byId.merge(Self.stagedHeadersForAction(ids: missingIds)) { stored, _ in stored }
+        byId.merge(stagedBeforeRead) { newer, _ in newer }
         // Preserve caller's id order; ids that resolved to nothing are dropped.
         return ids.compactMap { byId[$0] }
     }
 
     /// The headers synthesized from `NSEDataBridge.latestStagedRows` for the given
     /// ids, keyed by header id (the caller lets a stored row win over these). The one
-    /// staged-row projection for an action: `resolveHeadersForAction` takes it for
-    /// the ids the store lacks, and `MessageDetailViewModel.lookupChatRows` (a
+    /// staged-row projection for an action: `resolveHeadersForAction` takes it before
+    /// its store read and again after it, and `MessageDetailViewModel.lookupChatRows` (a
     /// synchronous MainActor reader that reads the store itself) for every id.
     nonisolated static func stagedHeadersForAction(ids: [String]) -> [String: MessageHeader] {
         guard !ids.isEmpty else { return [:] }

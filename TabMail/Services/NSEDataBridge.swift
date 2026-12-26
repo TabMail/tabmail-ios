@@ -105,7 +105,8 @@ enum NSEDataBridge {
     /// durable in GRDB: notification deep-link id resolution
     /// (`MailNavigationView`), `MessageDetailViewModel`'s header synthesis, and
     /// `InboxViewModel.lookupMessage`/snippet-loader synthesis. GRDB always
-    /// wins for the fallbacks — they consult this only on a GRDB miss.
+    /// wins for the fallbacks. An action's lookup (`AccountManager.resolveHeadersForAction`)
+    /// also reads this before its GRDB read (#1149).
     static let latestStagedRows = Mutex<[StagedInboxRow]>([])
 
     /// Display-ready body content of the most recent merge's staged rows, keyed
