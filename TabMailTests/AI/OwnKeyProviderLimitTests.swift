@@ -186,22 +186,7 @@ struct OwnKeyProviderLimitTests {
         try FolderEpochTestFixture.insertFolder(accountId: "limit", path: "INBOX", role: .inbox, pool: env.pool)
         let queue = ActiveAIQueue(limits: env.limits, deviceSyncConnected: deviceSync, whenDrained: whenDrained)
         await queue.setDispatchSuppressedForTesting(true)
-        var keys: [ContentKey] = []
-        for number in 0..<emails {
-            let id = UUID().uuidString
-            var header = MessageHeader(
-                messageId: "limit-\(id)", subject: number == 0 ? first : "Plans", from: "Sender", fromAddress: "sender@example.com",
-                to: "other@example.com", date: Date(), snippet: "", folderId: "limit:INBOX",
-                accountId: "limit", folderPath: "INBOX", isInInbox: true)
-            header.rfc822MessageId = "<\(id)@example.com>"
-            header.headerComplete = true
-            header.bodyComplete = true
-            let seeded = header
-            try await env.pool.write { try seeded.insert($0) }
-            try await ChatSummaryExecutionTests.index(seeded, body: "Can you send the budget?")
-            keys.append(ContentKey(rawValue: seeded.id))
-            await queue.enqueue(headerId: seeded.id, accountId: "limit", windowExempt: true)
-        }
+        for number in 0..<emails { _ = try await addEmail(env, queue, subject: number == 0 ? first : "Plans") }
         let result: Result<Void, any Error>
         do { try await body(queue); result = .success(()) } catch { result = .failure(error) }
         // Jobs still running send nothing more, so none meets the closed session.
@@ -210,8 +195,26 @@ struct OwnKeyProviderLimitTests {
         await queue.cancelAllInFlight()
         await queue.clearForTesting()
         try? await Task.sleep(for: .seconds(1))
-        try? await SearchIndex.shared.removeMessages(contentKeys: keys)
+        let ids = try await env.pool.read { try String.fetchAll($0, sql: "SELECT id FROM messageHeader") }
+        try? await SearchIndex.shared.removeMessages(contentKeys: ids.map(ContentKey.init(rawValue:)))
         try result.get()
+    }
+
+    /// A new email in the Inbox, waiting for its AI results. Returns its id.
+    private func addEmail(_ env: Env, _ queue: ActiveAIQueue, subject: String) async throws -> String {
+        let id = UUID().uuidString
+        var header = MessageHeader(
+            messageId: "limit-\(id)", subject: subject, from: "Sender", fromAddress: "sender@example.com",
+            to: "other@example.com", date: Date(), snippet: "", folderId: "limit:INBOX",
+            accountId: "limit", folderPath: "INBOX", isInInbox: true)
+        header.rfc822MessageId = "<\(id)@example.com>"
+        header.headerComplete = true
+        header.bodyComplete = true
+        let seeded = header
+        try await env.pool.write { try seeded.insert($0) }
+        try await ChatSummaryExecutionTests.index(seeded, body: "Can you send the budget?")
+        await queue.enqueue(headerId: seeded.id, accountId: "limit", windowExempt: true)
+        return seeded.id
     }
 
     // MARK: - The mail queue
@@ -417,6 +420,80 @@ struct OwnKeyProviderLimitTests {
         }
     }
 
+    @Test("an email shows no work for the part its rejected key pauses, also at a sync start; once the key works the work shows again and the part comes",
+          .timeLimit(.minutes(1)), arguments: tiers)
+    func aPausedPartShowsNoWork(rejected: String) async throws {
+        try await withEnv(.writes(rejecting: rejected)) { env in
+            try Self.configure(key: "key-a", interactiveModel: "model-b")
+            try await withMailQueue(env, emails: 1) { queue in
+                let id = try #require(try await env.pool.read { try MessageHeader.fetchOne($0)?.id })
+                func row(_ email: String? = nil) async throws -> MessageHeader {
+                    let key = email ?? id
+                    return try #require(try await env.pool.read { try MessageHeader.fetchOne($0, key: key) })
+                }
+                func hasTheOthers(_ row: MessageHeader) -> Bool {
+                    rejected == "interactive" ? row.summaryBlurb != nil && row.actionTag != nil : row.cachedReply != nil
+                }
+                // The inbox row's rule, as the chat asks it. The rejected Light key leaves an email its reply, so the tag alone is asked.
+                func working(_ row: MessageHeader, _ givenUp: AIGivenUp) -> Bool {
+                    AIWorkingRule.isWorking(tagged: row.actionTag != nil || givenUp.tags.contains(row.id),
+                                            replyProcessed: ActiveAIQueue.replyDone(row, forChat: false) || givenUp.replies.contains(row.id),
+                                            inInbox: true, aiSourceEnabled: true, subscribed: true)
+                }
+                let changes = ArchiveAISummaryTests.DataChangeRecorder()
+                // Another email's answers can't be read: that stays so, whatever the key does.
+                queue.tellGivenUp(ActiveAIQueue.AIJob(headerId: "unreadable", accountId: "limit", jobType: .reply))
+                let over = queue.givenUp
+                await queue.launchForTesting(aiService: env.service)
+                try await arrives { let now = try await row(); return await queue.isIdle && hasTheOthers(now) }
+                let paused = try await row()
+                #expect(working(paused, AIGivenUp()), "control: the part is missing")
+                #expect(!working(paused, queue.givenUp), "paused")
+                #expect(changes.ids.contains(id))
+                let quiet = ArchiveAISummaryTests.DataChangeRecorder()
+                await queue.repopulateFromDatabase()
+                try await arrives { await queue.isIdle }
+                #expect(!working(paused, queue.givenUp) && quiet.ids.isEmpty, "a sync start")
+                #expect(queue.givenUp.replies.contains("unreadable"))
+                // The other key answers for a new email.
+                let new = try await addEmail(env, queue, subject: "Plans")
+                await queue.repopulateFromDatabase()
+                try await arrives { let now = try await row(new); return await queue.isIdle && hasTheOthers(now) }
+                #expect(!working(paused, queue.givenUp) && !quiet.ids.contains(id), "a new email's answers")
+
+                // The key works again, and what leaving Settings > API Keys runs. The answer takes its time.
+                env.provider.set(.holds)
+                env.limits.clearBYOKRejections()
+                let resumed = ArchiveAISummaryTests.DataChangeRecorder()
+                await queue.repopulateFromDatabase()
+                let asked = try await reached(10) { working(paused, queue.givenUp) && resumed.ids.contains(id) }
+                #expect(asked, "asked for again")
+                let left = try await reached(10) { queue.givenUp == over }
+                #expect(left, "the paused emails alone")
+                await queue.cancelAllInFlight()
+                env.provider.set(.writes(rejecting: nil))
+                await queue.repopulateFromDatabase()
+                let complete = try await reached(10) { let now = try await row(); return now.actionTag != nil && now.cachedReply != nil }
+                #expect(complete)
+            }
+        }
+    }
+
+    @Test("AI turned on again while the key stays rejected leaves its part paused, and the email without work", .timeLimit(.minutes(1)))
+    func aPausedPartStaysPausedWhenAIIsTurnedOn() async throws {
+        try await withEnv(.writes(rejecting: "interactive")) { env in
+            try Self.configure(key: "key-a", interactiveModel: "model-b")
+            try await withMailQueue(env, emails: 1) { queue in
+                let id = try #require(try await env.pool.read { try MessageHeader.fetchOne($0)?.id })
+                await queue.launchForTesting(aiService: env.service)
+                try await arrives { await queue.isIdle && queue.givenUp.replies.contains(id) }
+                await queue.aiReenabled(chatViewActive: false)
+                try await arrives { await queue.isIdle }
+                #expect(queue.givenUp.replies.contains(id))
+            }
+        }
+    }
+
     @Test("while a key stays rejected nothing repeats for an email whose other part is there: left alone, at a sync start, a return and a relaunch the working key is asked nothing more, also with Device Sync",
           .timeLimit(.minutes(1)), arguments: tiers, [false, true])
     func aRejectedKeyRepeatsNothing(rejected: String, deviceSync: Bool) async throws {
@@ -474,18 +551,31 @@ struct OwnKeyProviderLimitTests {
         }
     }
 
-    @Test("with both keys rejected nothing goes out, and no job stays or fails", .timeLimit(.minutes(1)))
+    @Test("with both keys rejected nothing goes out, no job stays or fails, and each email's views are told once it shows no work", .timeLimit(.minutes(1)))
     func bothRejectedKeysHoldEverything() async throws {
         let started = Counter()
         try await withEnv(.answers, probed: { started.add() }) { env in
             try Self.configure(key: "key-a", interactiveModel: "model-b")
             for tier in Self.tiers { env.limits.noteAnswer(errorCode: "byok_key_rejected", tier: tier, byok: AIService.shared.byokBundle) }
             try await withMailQueue(env, emails: 5) { queue in
+                let ids = try await env.pool.read { try String.fetchSet($0, sql: "SELECT id FROM messageHeader") }
+                // What a view reads when it is told of a change. No key answers, so nothing else is announced.
+                let told = Mutex<[String: AIGivenUp]>([:])
+                let observer = NotificationCenter.default.addObserver(forName: .messageDataDidChange, object: nil, queue: nil) { note in
+                    guard let id = note.object as? String else { return }
+                    told.withLock { $0[id] = queue.givenUp }
+                }
+                defer { NotificationCenter.default.removeObserver(observer) }
                 await queue.launchForTesting(aiService: env.service)
                 try await Task.sleep(for: .seconds(2))
                 #expect(env.provider.count == 0)
                 #expect(started.value == 0)
                 #expect(await queue.isIdle)
+                let views = told.withLock { $0 }
+                #expect(Set(views.keys) == ids && ids.count == 5)
+                for (id, givenUp) in views {
+                    #expect(givenUp.tags.contains(id) && givenUp.texts.contains(id) && givenUp.replies.contains(id))
+                }
             }
         }
     }

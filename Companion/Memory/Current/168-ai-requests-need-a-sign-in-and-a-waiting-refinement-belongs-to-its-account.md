@@ -60,6 +60,8 @@ The backend answers HTTP 200 with a `final` event whose `error_code` is `byok_ra
 - A rejected key stops only what runs on its own tier (ios#2249): a learning entry waits, and the mail queue drops that tier's
   waiting jobs (`dropJobsOfRejectedKeys`), so that it still counts as done and new mail's reminders come. The next repopulation
   finds an email by its missing part and asks only for that part. Settings > API Keys names the key and what it pauses.
+  Until such a job is launched again the views show no work for it (`pausedJobs`, in `ActiveAIQueue.givenUp`, ios#2271): not when it
+  is queued, because each sync start queues and drops it again during the hold.
 - A new AI queue sets `queueJob` around its sends, and treats `BYOKRateLimitedError` and `BYOKKeyRejectedError` as no failure of
   its entry.
 
