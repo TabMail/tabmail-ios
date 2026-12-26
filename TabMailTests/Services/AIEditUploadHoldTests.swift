@@ -552,14 +552,8 @@ struct AIEditUploadHoldTests {
         await settle()
         #expect(try await queued(f, draftId).isEmpty)
         try await expectListed(f, entry, false)
-        // The upload was under way, so the server has its copy (IOS-DRAFT-015): the list may show
-        // that one, under the number the server gave it.
-        #expect(f.server.messageIDs(in: "Drafts").count == 1)
-        let listed = try await f.pool.read { db in
-            try MessageHeader.filter(Column("folderId") == "\(f.accountId):Drafts").fetchAll(db)
-        }
-        #expect(listed.count <= 1)
-        #expect(listed.allSatisfy { Int($0.messageId) != nil })
+        // The upload was under way, so the server had its copy, which is removed again (#1291).
+        #expect(f.server.messageIDs(in: "Drafts").isEmpty)
         await finish(f)
     }
 

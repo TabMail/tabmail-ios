@@ -1367,7 +1367,9 @@ struct DraftOpenReloadTests {
             let first = try await DraftStore.shared.pushDraftToServer(
                 draftId: draft.id, accountId: draft.accountId, expectedInstanceEpoch: "E1", provider: provider,
                 runtimeKind: .outlook, draftsFolderPath: "Drafts")
-            #expect(first == .notApplied, "fixture: the newer save won the completion CAS")
+            #expect(first == .completed)
+            let edited = try await pool.read { try Draft.fetchOne($0, key: draft.id) }
+            #expect(edited?.serverPushStatus == "dirty", "the newer save is still to be uploaded")
             let second = try await DraftStore.shared.pushDraftToServer(
                 draftId: draft.id, accountId: draft.accountId, expectedInstanceEpoch: "E1", provider: provider,
                 runtimeKind: .outlook, draftsFolderPath: "Drafts")
