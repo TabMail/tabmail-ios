@@ -1637,8 +1637,8 @@ struct ContentOwnershipSweepTests {
     /// releases UNCONDITIONALLY — so a thrown roster read (a suspended or damaged
     /// database) deleted the whole page's content without ever asking the ownership
     /// question. That conflates *"nothing owns it"* with *"we could not ask"*, the
-    /// exact distinction `Ownership` exists to keep. It now keeps, and keeping is
-    /// recoverable: the sweeps re-run and reclaim on a later pass.
+    /// exact distinction `Ownership` exists to keep. It now keeps: that
+    /// leaves content behind, while releasing could take the content of an email that is still there.
     ///
     /// The fault is injected at the roster read itself (`Folder.fetchAll`), not at
     /// the per-key probe, because that is the read whose failure handling changed.
