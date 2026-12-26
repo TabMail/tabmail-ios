@@ -88,6 +88,7 @@ struct MessageAICacheFullTests {
                 accountId: "acc1",
                 folderPath: "INBOX",
                 rfc822MessageId: "<remind@test.com>",
+                summaryBlurb: "Budget proposal",
                 reminderDate: "2026-03-20",
                 reminderTime: "09:00",
                 reminderContent: "Follow up on budget proposal",
@@ -136,6 +137,46 @@ struct MessageAICacheFullTests {
         #expect(fetched?.summaryBlurb == "Original summary")
         #expect(fetched?.summaryTodos == "Original todos")
         #expect(fetched?.actionTag == .archive)
+    }
+
+    /// A summary is one result: a write that carries one replaces every field of the older one, and
+    /// a write without one changes none of them.
+    @Test("A new summary replaces the older one's todos and reminder, and a write without a summary keeps them")
+    func aSummaryIsStoredWhole() throws {
+        let db = try TestDatabase.make()
+        func write(
+            _ blurb: String?, todos: String? = nil, date: String? = nil, time: String? = nil,
+            reminder: String? = nil, text: String? = nil, tag: ActionTag? = nil
+        ) throws -> MessageAICache? {
+            try db.write {
+                try MessageAICache.writeThrough(
+                    accountId: "acc1", folderPath: "INBOX", rfc822MessageId: "whole@example.com",
+                    summaryBlurb: blurb, summaryTodos: todos, reminderDate: date, reminderTime: time,
+                    reminderContent: reminder, summaryTextMessage: text, actionTag: tag, db: $0)
+                return try MessageAICache.fetchOne($0, key: "acc1:INBOX:whole@example.com")
+            }
+        }
+
+        let first = try write("First", todos: "• Send it", date: "2099-01-02", time: "09:00", reminder: "Due", text: "Send it?")
+        #expect(first?.summaryTodos == "• Send it")
+        #expect(first?.reminderContent == "Due")
+
+        let tagged = try write(nil, tag: .reply)
+        #expect(tagged?.summaryBlurb == "First")
+        #expect(tagged?.summaryTodos == "• Send it")
+        #expect(tagged?.reminderDate == "2099-01-02")
+        #expect(tagged?.reminderTime == "09:00")
+        #expect(tagged?.reminderContent == "Due")
+        #expect(tagged?.summaryTextMessage == "Send it?")
+
+        let second = try write("Second")
+        #expect(second?.summaryBlurb == "Second")
+        #expect(second?.summaryTodos == nil)
+        #expect(second?.reminderDate == nil)
+        #expect(second?.reminderTime == nil)
+        #expect(second?.reminderContent == nil)
+        #expect(second?.summaryTextMessage == nil)
+        #expect(second?.actionTag == .reply, "a summary changes no other result")
     }
 
     @Test("writeThrough preserves action when updating reply only")

@@ -78,17 +78,24 @@ struct PrivacyValuesWriteProofTests {
     /// The merge's cache upsert (`NSEDataBridge.upsertAICacheFromStaging`'s statement, unchanged by the entries).
     static let mergeCacheSQL = """
         INSERT INTO messageAICache
-            (key, rfc822MessageId, summaryBlurb, summaryTodos, summaryTextMessage, actionTag, updatedAt)
-            VALUES (?, ?, ?, ?, ?, ?, ?)
+            (key, rfc822MessageId, summaryBlurb, summaryTodos, reminderDate, reminderTime, reminderContent,
+             summaryTextMessage, actionTag, updatedAt)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(key) DO UPDATE SET
             rfc822MessageId = COALESCE(NULLIF(messageAICache.rfc822MessageId, ''), excluded.rfc822MessageId),
             summaryBlurb = excluded.summaryBlurb,
             summaryTodos = excluded.summaryTodos,
+            reminderDate = excluded.reminderDate,
+            reminderTime = excluded.reminderTime,
+            reminderContent = excluded.reminderContent,
             summaryTextMessage = excluded.summaryTextMessage,
             actionTag = COALESCE(messageAICache.actionTag, excluded.actionTag),
             updatedAt = excluded.updatedAt
         WHERE summaryBlurb IS NOT excluded.summaryBlurb
            OR summaryTodos IS NOT excluded.summaryTodos
+           OR reminderDate IS NOT excluded.reminderDate
+           OR reminderTime IS NOT excluded.reminderTime
+           OR reminderContent IS NOT excluded.reminderContent
            OR summaryTextMessage IS NOT excluded.summaryTextMessage
            OR (messageAICache.actionTag IS NULL AND excluded.actionTag IS NOT NULL)
            OR (NULLIF(messageAICache.rfc822MessageId, '') IS NULL
@@ -138,7 +145,7 @@ struct PrivacyValuesWriteProofTests {
                 }
             }
             try db.execute(sql: mergeCacheSQL, arguments: [
-                target.cacheKey, target.rfc822MessageId, blurb, todos, blurb, "reply", now,
+                target.cacheKey, target.rfc822MessageId, blurb, todos, nil, nil, nil, blurb, "reply", now,
             ])
             if encoded {
                 try NSEDataBridge.keepStagedValues(MessageAICache.self, key: target.cacheKey, staged: entries, db: db)

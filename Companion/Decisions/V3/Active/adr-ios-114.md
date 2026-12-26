@@ -30,7 +30,8 @@ same AI result, kept as long as the email itself is shown.
    these migrations have run on no released build). The next migration is v107. Each text message belongs to its result: every
    writer that sets a summary or a reply sets its text message with it (nil included), the survivor
    merge and the pre-sync restore carry it with its result, and `MessageAICache.writeThrough` replaces
-   the text message whenever it replaces the result. The extension stages `summaryTextMessage` in
+   the text message whenever it replaces the result (since 2026-12-25, #923, also the summary's todos and
+   reminder: a summary is stored whole, by the extension's upsert too). The extension stages `summaryTextMessage` in
    `nse_processed_message` (`NSEStagingDB.ensureSummaryTextMessageColumn`, staging list v8), and the
    merge copies it to the header and the cache.
 4. **No text message, by source.** A Device Sync peer (Thunderbird) result carries none, so adopting a

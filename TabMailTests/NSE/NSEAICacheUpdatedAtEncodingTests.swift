@@ -319,8 +319,9 @@ extension NSEAICacheUpdatedAtEncodingTests {
         #expect(try await queuedTags(pool) == [])
     }
 
-    @Test("A staged result updates exactly the AI fields that changed and keeps every peer field",
-          arguments: ["summaryBlurb", "summaryTodos", "replyOnlyCache", "blurbNull", "todosNull", "actionNull"])
+    /// The staged result has no reminder, so an entry that holds one ("reminder") loses it (#923).
+    @Test("A staged result replaces the summary, its todos and its reminder, whichever of them changed, and keeps the peer's reply",
+          arguments: ["summaryBlurb", "summaryTodos", "reminder", "replyOnlyCache", "blurbNull", "todosNull", "actionNull"])
     func existingEntryUpdatesAIFieldsOnly(changedField: String) async throws {
         let (dir, pool, previous, q, path) = try openScenario()
         defer {
@@ -333,7 +334,7 @@ extension NSEAICacheUpdatedAtEncodingTests {
         // (or holding nothing but a reply).
         let replyOnly = changedField == "replyOnlyCache"
         let incomingTodosNil = changedField == "blurbNull" || changedField == "todosNull"
-        let keepsReminder = !replyOnly && changedField != "blurbNull"
+        let hadReminder = changedField == "reminder"
         try await pool.write { db in
             var prior = MessageAICache(key: key, rfc822MessageId: Self.rfc822)
             prior.summaryBlurb = (replyOnly || changedField == "blurbNull") ? nil
@@ -343,9 +344,9 @@ extension NSEAICacheUpdatedAtEncodingTests {
             prior.actionTag = (replyOnly || changedField == "actionNull") ? nil : .reply
             prior.cachedReply = "preserved peer reply"
             prior.replyGeneratedAt = oldDate
-            prior.reminderDate = keepsReminder ? "2099-01-01" : nil
-            prior.reminderTime = keepsReminder ? "09:00" : nil
-            prior.reminderContent = keepsReminder ? "preserved reminder" : nil
+            prior.reminderDate = hadReminder ? "2099-01-01" : nil
+            prior.reminderTime = hadReminder ? "09:00" : nil
+            prior.reminderContent = hadReminder ? "an older reminder" : nil
             prior.updatedAt = oldDate
             try prior.insert(db)
         }
@@ -363,9 +364,9 @@ extension NSEAICacheUpdatedAtEncodingTests {
         #expect(abs((after?.updatedAt.timeIntervalSince1970 ?? 0) - processedAt) < 0.002)
         #expect(after?.cachedReply == "preserved peer reply")
         #expect(abs((after?.replyGeneratedAt?.timeIntervalSince1970 ?? 0) - oldDate.timeIntervalSince1970) < 0.002)
-        #expect(after?.reminderDate == (keepsReminder ? "2099-01-01" : nil))
-        #expect(after?.reminderTime == (keepsReminder ? "09:00" : nil))
-        #expect(after?.reminderContent == (keepsReminder ? "preserved reminder" : nil))
+        #expect(after?.reminderDate == nil)
+        #expect(after?.reminderTime == nil)
+        #expect(after?.reminderContent == nil)
         #expect(after?.rfc822MessageId == Self.rfc822)
     }
 
