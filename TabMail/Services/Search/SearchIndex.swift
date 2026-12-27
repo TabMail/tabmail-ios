@@ -2656,7 +2656,8 @@ actor SearchIndex {
         if alternatives.contains(where: \.isEmpty) {
             return ""
         }
-        return alternatives.map { $0.joined(separator: " ") }.joined(separator: " OR ")
+        // FTS5 takes no implicit AND beside a group.
+        return alternatives.map { $0.joined(separator: " AND ") }.joined(separator: " OR ")
     }
 
     /// Whether a processed FTS5 query is only column-scoped terms, with operators between them: no free
@@ -2717,6 +2718,12 @@ actor SearchIndex {
                     if i < bytes.count && bytes[i] == star {
                         i += 1 // prefix star — keep so the filter query preserves the main
                         // query's prefix semantics
+                    }
+                } else if i < bytes.count && bytes[i] == open {
+                    // Both spellings of a value: field:("o'brien"* OR "obrien"*); neither holds a
+                    // parenthesis, as an apostrophe is their only punctuation.
+                    while i < bytes.count && bytes[i - 1] != close {
+                        i += 1
                     }
                 } else {
                     // Unquoted value: field:value*

@@ -119,7 +119,11 @@ struct SearchExcludesTests {
         #expect(SearchIndex.extractColumnScopeFilter(#"from_:"a@example.com" OR from_:"b@example.com" "budget"*"#)
                 == #"from_:"a@example.com" OR from_:"b@example.com""#)
         #expect(SearchIndex.extractColumnScopeFilter(#"from_:"a@example.com" "budget"* OR from_:"b@example.com" subject:launch"#)
-                == #"from_:"a@example.com" OR from_:"b@example.com" subject:launch"#)
+                == #"from_:"a@example.com" OR from_:"b@example.com" AND subject:launch"#)
+        // A field's value may be a group: both spellings of a name.
+        #expect(SearchIndex.extractColumnScopeFilter(
+                    #"from_:("o'brien"* OR "obrien"*) AND "budget"* AND subject:"launch"* OR to_:("d'arcy"* OR "darcy"*)"#)
+                == #"from_:("o'brien"* OR "obrien"*) AND subject:"launch"* OR to_:("d'arcy"* OR "darcy"*)"#)
         // An alternative without a field allows every row: no filter.
         #expect(SearchIndex.extractColumnScopeFilter(#""itinerary"* OR subject:"launch"*"#) == "")
         #expect(SearchIndex.extractColumnScopeFilter(#"from_:"a@example.com" AND "budget"* OR "lunch"*"#) == "")
@@ -134,7 +138,7 @@ struct SearchExcludesTests {
         for q in ["lunch NOT from:erin@example.com", "subject:budget NOT from:bob@example.com", "vacation NOT itinerary",
                   #"vacation NOT "summer itinerary""#, "invoice NOT receipt", "abcd NOT don't",
                   "lunch OR dinner NOT from:erin@example.com", "lunch NOT from:erin@example.com AND lunch",
-                  "vacation NOT itinerary OR summer"] {
+                  "vacation NOT itinerary OR summer", "lunch NOT from:o'brien", "from:o'brien NOT lunch"] {
             let built = SearchQueryParser.buildFTSMatch(q)
             #expect(SearchIndex.queryExcludes(built), "\(q) -> \(built)")
         }

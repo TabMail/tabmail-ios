@@ -7,7 +7,7 @@ import Foundation
 @testable import TabMail
 
 /// Whatever a user or a model types, an email search answers, and every word is searched as text
-/// (tabmail-ios#246, the tabmail-native-fts #14 and #31 builder, ADR-NF-011). These are the
+/// (tabmail-ios#246 and #2099, the tabmail-native-fts #14, #31, #38 and #39 builder, ADR-NF-011). These are the
 /// native-fts `db::tests` searches, run on the real FTS5 shards: each search goes through
 /// `SearchIndex.keywordSearch`, which throws when FTS5 rejects the MATCH expression. The rows live in
 /// their own far-future year and every search is bounded to it, so other suites' rows never match.
@@ -266,8 +266,14 @@ struct SearchQueryTextSearchTests {
             #expect(try await found("don't NOT obrien" + nots(n)) == ["apostrophe"], "\(n) NOTs")
             #expect(try await found("'budget'" + nots(n)) == budget, "\(n) NOTs")
         }
-        // A field's value is searched as typed.
-        #expect(try await found("subject:O'Brien") == ["apostrophe"])
+        // A field's value finds both spellings too.
+        for q in ["subject:O'Brien", "subject: O'Brien", "body:don't", "subject:lunch body:don't", "subject:O'Brien receipts"] {
+            #expect(try await found(q) == both, "\(q)")
+        }
+        // The marks that end a sentence are not part of its last word.
+        for q in ["don't forget!", "O'Brien.", "O'Brien,", "don't.", "subject:O'Brien."] {
+            #expect(try await found(q) == both, "\(q)")
+        }
         // A possessive finds what it names, written with or without the 's.
         for q in ["Sarah's", "Sarah\u{2019}s invoice", "SARAH'S", "Sarah's.", "Sarah's...", "Sarah's,", "(Sarah's)", "Sarah's?"] {
             #expect(try await found(q) == ["sarah", "sarahs"], "\(q)")
@@ -278,6 +284,53 @@ struct SearchQueryTextSearchTests {
         #expect(try await found("team's budget") == ["team"])
         // Quote marks around a word are not part of it: it still expands to its synonyms.
         #expect(budget == ["expense", "team"])
+        try await cleanUp()
+    }
+
+    /// native-fts `test_search_finds_a_sender_by_the_spelling_in_the_address`.
+    @Test("a sender's name with an apostrophe finds the name as written and the address without it, in keyword and vector search")
+    func findsASenderByTheSpellingInTheAddress() async throws {
+        try await indexMailsWithVectors([
+            Mail(id: "address", subject: "Hello", from: "obrien@example.com", to: "team@example.com"),
+            Mail(id: "named", subject: "Hello", from: "Pat O'Brien <pat@example.com>", to: "team@example.com"),
+            Mail(id: "brian", subject: "Hello from O'Brien", from: "brian@example.com", to: "team@example.com"),
+        ])
+        for q in ["from:o'brien", "from: O'Brien", "from:O\u{2019}Brien hello", "from:O'Brien."] {
+            #expect(try await found(q) == ["address", "named"], "\(q)")
+            #expect(try await foundByVectors(q) == ["address", "named"], "\(q)")
+        }
+        #expect(try await found("hello NOT from:o'brien") == ["brian"])
+        // Two fields that are groups, and one beside a field that is not.
+        #expect(try await foundByVectors("from:o'brien subject:o'brien").isEmpty)
+        #expect(try await foundByVectors("subject:o'brien from:brian") == ["brian"])
+        try await cleanUp()
+    }
+
+    @Test("the marks that end a word do not narrow a search, and a mark inside a word stays")
+    func theMarksThatEndAWordDoNotNarrowASearch() async throws {
+        try await indexMails([
+            Mail(id: "call", subject: "Our call on Friday"),
+            Mail(id: "meeting", subject: "Our meeting on Friday"),
+            Mail(id: "pi", subject: "Pi is 3.14"),
+            Mail(id: "fourteen", subject: "Rooms 3 and 14"),
+            Mail(id: "site", subject: "See example.com"),
+        ])
+        // `meeting` finds its synonyms, so its sentence does too.
+        let alone = try await found("meeting")
+        #expect(alone == ["call", "meeting"])
+        for q in ["meeting.", "meeting,", "meeting!", "Friday meeting.", "'meeting.'"] {
+            #expect(try await found(q) == alone, "\(q)")
+        }
+        for q in ["3.14", "3.14.", "3.14!"] {
+            #expect(try await found(q) == ["pi"], "\(q)")
+        }
+        for q in ["example.com", "example.com.", "example.com,"] {
+            #expect(try await found(q) == ["site"], "\(q)")
+        }
+        // Only marks: nothing to search.
+        for q in ["...", ", !", "subject:..."] {
+            #expect(try await found(q).isEmpty, "\(q)")
+        }
         try await cleanUp()
     }
 
@@ -503,6 +556,36 @@ struct SearchQueryTextSearchTests {
             }
             return q
         }
+    }
+
+    /// native-fts `test_the_column_filter_of_any_query_keeps_what_the_keywords_find`: the filter for the
+    /// search by meaning is a query FTS5 reads, whatever was typed, and keeps every row the keyword
+    /// search finds.
+    @Test("the column filter of any query keeps what the keywords find")
+    func theColumnFilterOfAnyQueryKeepsWhatTheKeywordsFind() async throws {
+        let (from, to) = try Self.yearBounds()
+        try await indexMails([
+            Mail(id: "one", subject: "Budget plan with O'Brien", from: "alice@example.com", to: "team@example.com",
+                 body: "don't call about the invoice"),
+            Mail(id: "two", subject: "Meeting done, OBrien", from: "obrien@example.com", to: "team@example.com",
+                 body: "Im done, dont plan"),
+        ])
+        let rows = { (ftsQuery: String) in
+            Set(try await index.searchFTSOnly(ftsQuery: ftsQuery, fromDateMs: from, toDateMs: to, limit: 10,
+                                              folderIds: nil, sort: .dateDesc).map(\.contentKey))
+        }
+        var filtered = 0
+        for q in Self.randomQueries(3000) + ["from:o'brien plan", "subject: O'Brien body:don't", "subject:O'Brien, OR body:I'm"] {
+            let built = SearchQueryParser.buildFTSMatch(q)
+            let filter = SearchIndex.extractColumnScopeFilter(built)
+            if filter.isEmpty || SearchIndex.queryExcludes(built) { continue }
+            let found = try await rows(built)
+            let kept = try await rows(filter)
+            #expect(found.isSubset(of: kept), "\(q) -> \(built) -> \(filter)")
+            filtered += 1
+        }
+        #expect(filtered > 100, "control: \(filtered) queries had a filter")
+        try await cleanUp()
     }
 
     @Test("no seeded random query makes keyword or hybrid search fail")

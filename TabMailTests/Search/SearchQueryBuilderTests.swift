@@ -7,7 +7,7 @@ import Foundation
 @testable import TabMail
 
 /// The FTS5 expressions `SearchQueryParser.buildFTSMatch` writes, pinned to the same strings as
-/// tabmail-native-fts `query::tests` (ADR-NF-011, native-fts #14 and #31), so the two builders stay
+/// tabmail-native-fts `query::tests` (ADR-NF-011, native-fts #14, #31, #38 and #39), so the two builders stay
 /// one (ADR-IOS-008). What those expressions find is checked on real tables in
 /// `SearchQueryTextSearchTests`.
 @Suite("SearchQueryParser writes the native-fts expressions")
@@ -34,7 +34,6 @@ struct SearchQueryBuilderTests {
         #expect(build("Tom's it's") == #""Tom"* "it""#)
         // A possessive is read at the end of the word's text, before any trailing punctuation.
         #expect(build("Sarah's. (Sarah's) John's?.") == #""Sarah"* "(Sarah"* "John"*"#)
-        #expect(build("O'Brien.") == #""O'Brien."*"#)
         // Quote marks around a word are not part of it.
         #expect(build("'budget'") == build("budget"))
         #expect(build("\u{2018}abcd\u{2019}") == #""abcd"*"#)
@@ -65,6 +64,34 @@ struct SearchQueryBuilderTests {
         #expect(build("abcd\tefgh\u{a0}ijkl\u{3000}mnop") == #""abcd"* "efgh"* "ijkl"* "mnop"*"#)
     }
 
+    @Test("the marks that end a word are not part of it")
+    func theMarksThatEndAWordAreNotPartOfIt() {
+        // A sentence's last word searches as the word alone does, its synonyms and both spellings
+        // included.
+        for word in ["don't", "O'Brien", "meeting", "budget", "3.14", "example.com", "bob@example.com", "Sarah's",
+                     "'budget'", "ab"] {
+            for marks in [".", ",", "!", "?", "/", "...", "?!", ".,"] {
+                #expect(build("\(word)\(marks)") == build(word), "\(word)\(marks)")
+                #expect(build("'\(word)\(marks)'") == build(word), "'\(word)\(marks)'")
+                #expect(build("subject:\(word)\(marks)") == build("subject:\(word)"), "subject:\(word)\(marks)")
+            }
+        }
+        #expect(build("don't.") == #"("don't" OR "dont"*)"#)
+        #expect(build("O'Brien.") == #"("O'Brien"* OR "OBrien"*)"#)
+        let q = build("meeting.")
+        #expect(q.hasPrefix("(") && q.contains(" OR meeting OR "), "\(q)")
+        // Inside or before a word, the same marks are the word's own.
+        #expect(build("3.14 example.com. 1,000! and/or .pdf")
+                == #""3.14"* "example.com"* "1,000"* "and/or"* ".pdf"*"#)
+        #expect(build("U.S. e.g.") == #""U.S"* "e.g"*"#)
+        #expect(build("budg.* budg*") == #""budg"* "budg"*"#)
+        // A one-letter word gets no star from its mark, a word in another script searches as alone,
+        // and marks alone are no word.
+        #expect(build("a. é! 会議, При.") == #""a" "é" "会議"* "При"*"#)
+        #expect(build("... , !") == "")
+        #expect(build("subject:... from:!") == "")
+    }
+
     @Test("a word with an inner apostrophe searches both spellings")
     func aWordWithAnInnerApostropheSearchesBothSpellings() {
         // The typed spelling is a prefix unless its last part is one letter; the joined one is a
@@ -80,9 +107,11 @@ struct SearchQueryBuilderTests {
         #expect(build("l'\u{e9}t") == "(\"l'\u{e9}t\"* OR \"l\u{e9}t\"*)")
         // Any other punctuation: one spelling, as typed.
         #expect(build("a'b-c") == #""a'b-c"*"#)
-        // A field's value is searched as typed.
-        #expect(build("from:o'brien") == #"from_:"o'brien"*"#)
-        #expect(build("subject: O'Brien") == #"subject:"O'Brien"*"#)
+        // A field's value searches both too, and joins with AND as any group; a phrase stays as typed.
+        #expect(build("from:o'brien") == #"from_:("o'brien"* OR "obrien"*)"#)
+        #expect(build("subject: O'Brien") == #"subject:("O'Brien"* OR "OBrien"*)"#)
+        #expect(build("from:o'brien abcd") == #"from_:("o'brien"* OR "obrien"*) AND "abcd"*"#)
+        #expect(build(#"from:"o'brien""#) == #"from_:"o'brien""#)
         // A spelling group leaves its neighbours' stars alone, and a kept NOT excludes both
         // spellings.
         #expect(build("don't forg") == #"("don't" OR "dont"*) AND "forg"*"#)
