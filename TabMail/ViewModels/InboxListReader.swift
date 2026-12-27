@@ -28,8 +28,9 @@ enum InboxListReader {
     /// directly, same rationale as `fetchFullRange`'s deliberate rawPool
     /// read — skips the read-through NSE merge so a slow merge can't block
     /// the inbox repaint. Used for reloads.
+    /// `nil` = the read failed or was cancelled, which says nothing about the emails; `[]` = there are none.
     @MainActor
-    static func fetch(folders: [Folder], query: InboxListQuery) async -> [MessageSnapshot] {
+    static func fetch(folders: [Folder], query: InboxListQuery) async -> [MessageSnapshot]? {
         let overlay = AccountManager.shared.snapshotOverlay()
         let staged = NSEDataBridge.latestStagedRows.withLock { $0 }
         let gathered: GatherResult
@@ -39,7 +40,7 @@ enum InboxListReader {
             }
         } catch {
             if DebugModeManager.isLoggingEnabled() { BackgroundSyncLogger.logDebug("[InboxListReader] fetch error: \(error)") }
-            return []
+            return nil
         }
         return InboxListComposer.compose(ComposeInputs(
             durable: gathered.durable,
@@ -56,8 +57,9 @@ enum InboxListReader {
     /// here since this pool's sync `read` overload passes straight through,
     /// see `PrioritizedDatabase.read`). Used where today's code is already
     /// sync (init / pagination — §2.1b).
+    /// `nil` = the read failed, as in `fetch`.
     @MainActor
-    static func fetchSync(folders: [Folder], query: InboxListQuery) -> [MessageSnapshot] {
+    static func fetchSync(folders: [Folder], query: InboxListQuery) -> [MessageSnapshot]? {
         let overlay = AccountManager.shared.snapshotOverlay()
         let staged = NSEDataBridge.latestStagedRows.withLock { $0 }
         let gathered: GatherResult
@@ -67,7 +69,7 @@ enum InboxListReader {
             }
         } catch {
             if DebugModeManager.isLoggingEnabled() { BackgroundSyncLogger.logDebug("[InboxListReader] fetchSync error: \(error)") }
-            return []
+            return nil
         }
         return InboxListComposer.compose(ComposeInputs(
             durable: gathered.durable,
@@ -139,8 +141,8 @@ enum InboxListReader {
     /// cursor-less, unread-OFF first paint, which is what the range changed.
     ///
     /// ⚠️ A migration that renames or drops `messageHeader_triage_display`
-    /// makes this statement THROW — `fetch`/`fetchSync` catch it and return an
-    /// empty list, i.e. an empty inbox until the next reload. Loud, and never a
+    /// makes this statement THROW — `fetch`/`fetchSync` catch it and return
+    /// `nil`, i.e. an inbox opened then is empty until the next reload. Loud, and never a
     /// wrong row. Same fail-safe rationale as `MessageContentStore.ownersSQL`.
     static func durableQuerySQL(folderId: String, query: InboxListQuery) -> (sql: String, arguments: StatementArguments) {
         var sql = "SELECT * FROM messageHeader"

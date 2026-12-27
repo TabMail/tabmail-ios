@@ -250,7 +250,7 @@ struct NSEFailedStagingReadTests {
 
         let query = InboxListQuery(displayedFolderIds: [env.inbox.id], filterUnread: false, filterLabelIds: [],
                                    mode: .normal, targetCount: 50, before: nil)
-        let list = await InboxListReader.fetch(folders: [env.inbox], query: query)
+        let list = try #require(await InboxListReader.fetch(folders: [env.inbox], query: query))
         #expect(Set(list.map(\.id)) == [first.id, answer], "the Inbox shows \(list.count) of 2 emails")
         let answerRow = try #require(AccountManager.stagedHeadersForAction(ids: [answer])[answer], "control: the email is still staged")
         let page = MessageDetailViewModel(messageId: first.id, dbPool: env.pool, fetchBodyOverride: { _ in })

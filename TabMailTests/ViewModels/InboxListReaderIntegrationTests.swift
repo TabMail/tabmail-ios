@@ -134,12 +134,12 @@ struct InboxListReaderIntegrationTests {
         NSEDataBridge.latestStagedRows.withLock { $0 = [row] }
         let q = query(folders: [inbox])
 
-        let asyncResult = await InboxListReader.fetch(folders: [inbox], query: q)
+        let asyncResult = try #require(await InboxListReader.fetch(folders: [inbox], query: q))
         #expect(asyncResult.count == 1)
         #expect(asyncResult.first?.messageId == "m-staged-only")
         #expect(asyncResult.first?.actionTag == .reply)
 
-        let syncResult = InboxListReader.fetchSync(folders: [inbox], query: q)
+        let syncResult = try #require(InboxListReader.fetchSync(folders: [inbox], query: q))
         #expect(syncResult.count == 1)
         #expect(syncResult.first?.messageId == "m-staged-only")
         #expect(syncResult == asyncResult, "fetch and fetchSync diverged for the same inputs")
@@ -169,14 +169,14 @@ struct InboxListReaderIntegrationTests {
         }
         let q = query(folders: [inbox], targetCount: 3)
 
-        let asyncResult = await InboxListReader.fetch(folders: [inbox], query: q)
+        let asyncResult = try #require(await InboxListReader.fetch(folders: [inbox], query: q))
         #expect(asyncResult.count == 3)
         guard asyncResult.count == 3 else { return }
         #expect(asyncResult[0].messageId == "m-0")
         #expect(asyncResult[1].messageId == "m-1")
         #expect(asyncResult[2].messageId == "m-2")
 
-        let syncResult = InboxListReader.fetchSync(folders: [inbox], query: q)
+        let syncResult = try #require(InboxListReader.fetchSync(folders: [inbox], query: q))
         #expect(syncResult == asyncResult, "fetch and fetchSync diverged for the same inputs")
     }
 
@@ -204,10 +204,10 @@ struct InboxListReaderIntegrationTests {
         NSEDataBridge.latestStagedRows.withLock { $0 = [staged] }
         let q = query(folders: [inbox])
 
-        let asyncResult = await InboxListReader.fetch(folders: [inbox], query: q)
+        let asyncResult = try #require(await InboxListReader.fetch(folders: [inbox], query: q))
         #expect(asyncResult.isEmpty, "stale staged row resurrected despite the rfc822-linked archived durable copy (async)")
 
-        let syncResult = InboxListReader.fetchSync(folders: [inbox], query: q)
+        let syncResult = try #require(InboxListReader.fetchSync(folders: [inbox], query: q))
         #expect(syncResult.isEmpty, "stale staged row resurrected despite the rfc822-linked archived durable copy (sync)")
     }
 
@@ -233,12 +233,12 @@ struct InboxListReaderIntegrationTests {
         ))
         let q = query(folders: [inbox])
 
-        let asyncResult = await InboxListReader.fetch(folders: [inbox], query: q)
+        let asyncResult = try #require(await InboxListReader.fetch(folders: [inbox], query: q))
         #expect(asyncResult.count == 1, "undone row missing from fetch — P-step did not pin it")
         #expect(asyncResult.first?.id == archived.id)
         #expect(asyncResult.first?.isInInbox == true, "overlay isInInbox not applied to the pinned row")
 
-        let syncResult = InboxListReader.fetchSync(folders: [inbox], query: q)
+        let syncResult = try #require(InboxListReader.fetchSync(folders: [inbox], query: q))
         #expect(syncResult == asyncResult, "fetch and fetchSync diverged for the undo shape")
     }
 
@@ -268,7 +268,7 @@ struct InboxListReaderIntegrationTests {
         }
         let q = query(folders: [inbox], filterLabelIds: ["acc1:label-x"])
 
-        let asyncResult = await InboxListReader.fetch(folders: [inbox], query: q)
+        let asyncResult = try #require(await InboxListReader.fetch(folders: [inbox], query: q))
         #expect(asyncResult.count == 1, "expected exactly the labeled row to survive the label filter (async)")
         guard asyncResult.count == 1 else { return }
         #expect(asyncResult.first?.id == labeled.id)
@@ -278,7 +278,7 @@ struct InboxListReaderIntegrationTests {
         )
         #expect(!asyncResult.contains { $0.id == unlabeled.id }, "unlabeled durable sibling leaked through the label filter")
 
-        let syncResult = InboxListReader.fetchSync(folders: [inbox], query: q)
+        let syncResult = try #require(InboxListReader.fetchSync(folders: [inbox], query: q))
         #expect(syncResult == asyncResult, "fetch and fetchSync diverged for the durable label filter")
         #expect(
             syncResult.first?.userLabels.map(\.id) == ["acc1:label-x"],
@@ -318,7 +318,7 @@ struct InboxListReaderIntegrationTests {
         ))
         let q = query(folders: [inbox], filterLabelIds: ["acc1:label-x"])
 
-        let asyncResult = await InboxListReader.fetch(folders: [inbox], query: q)
+        let asyncResult = try #require(await InboxListReader.fetch(folders: [inbox], query: q))
         #expect(asyncResult.count == 1, "expected exactly the labeled pinned row to survive the label filter (async)")
         guard asyncResult.count == 1 else { return }
         #expect(asyncResult.first?.id == labeled.id)
@@ -332,7 +332,7 @@ struct InboxListReaderIntegrationTests {
             "unlabeled archived+pinned sibling leaked through the label filter"
         )
 
-        let syncResult = InboxListReader.fetchSync(folders: [inbox], query: q)
+        let syncResult = try #require(InboxListReader.fetchSync(folders: [inbox], query: q))
         #expect(syncResult == asyncResult, "fetch and fetchSync diverged for the pinned label filter")
         #expect(
             syncResult.first?.userLabels.map(\.id) == ["acc1:label-x"],
@@ -439,11 +439,11 @@ struct InboxListReaderIntegrationTests {
         NSEDataBridge.latestStagedRows.withLock { $0 = [staged] }
         let q = query(folders: [inbox])
 
-        let asyncResult = await InboxListReader.fetch(folders: [inbox], query: q)
+        let asyncResult = try #require(await InboxListReader.fetch(folders: [inbox], query: q))
         #expect(asyncResult.count == 1, "unrelated cross-folder UID collision wrongly suppressed the staged row (async)")
         #expect(asyncResult.first?.messageId == "101")
 
-        let syncResult = InboxListReader.fetchSync(folders: [inbox], query: q)
+        let syncResult = try #require(InboxListReader.fetchSync(folders: [inbox], query: q))
         #expect(syncResult.count == 1, "unrelated cross-folder UID collision wrongly suppressed the staged row (sync)")
         #expect(syncResult == asyncResult, "fetch and fetchSync diverged for the cross-folder collision case")
     }
@@ -469,12 +469,12 @@ struct InboxListReaderIntegrationTests {
         NSEDataBridge.latestStagedRows.withLock { $0 = [staged] }
         let q = query(folders: [inbox])
 
-        let asyncResult = await InboxListReader.fetch(folders: [inbox], query: q)
+        let asyncResult = try #require(await InboxListReader.fetch(folders: [inbox], query: q))
         #expect(asyncResult.count == 1, "row vanished in the FTS-flush window (blanket identity-existence suppression — the §2.1a defect)")
         #expect(asyncResult.first?.messageId == "m-window")
         #expect(asyncResult.first?.actionTag == .reply, "staged AI fields missing in the FTS-flush window")
 
-        let syncResult = InboxListReader.fetchSync(folders: [inbox], query: q)
+        let syncResult = try #require(InboxListReader.fetchSync(folders: [inbox], query: q))
         #expect(syncResult == asyncResult, "fetch and fetchSync diverged inside the FTS-flush window")
     }
 
@@ -496,7 +496,7 @@ struct InboxListReaderIntegrationTests {
     /// harness cannot pass by paging in a way production does not.
     private func pageThroughEverything(
         folders: [Folder], mode: InboxMode, pageSize: Int, maxPages: Int = 12
-    ) -> (ordered: [String], pages: Int) {
+    ) throws -> (ordered: [String], pages: Int) {
         var cursor: InboxPageCursor?
         var loadedIds: Set<String> = []
         var ordered: [String] = []
@@ -509,7 +509,7 @@ struct InboxListReaderIntegrationTests {
             )
             // Mirrors `fetchPage`'s belt filter + `prefix(pageSize)`.
             let page = Array(
-                InboxListReader.fetchSync(folders: folders, query: q)
+                try #require(InboxListReader.fetchSync(folders: folders, query: q))
                     .filter { !loadedIds.contains($0.id) }
                     .prefix(pageSize))
             if page.isEmpty { break }
@@ -551,14 +551,14 @@ struct InboxListReaderIntegrationTests {
         // all seven rows are visible to an UNPAGED read, so a later "row N is
         // missing from the union" cannot be satisfied by a row that was never
         // stored (e.g. a primary-key collision silently evicting a sibling).
-        let unpaged = InboxListReader.fetchSync(
+        let unpaged = try #require(InboxListReader.fetchSync(
             folders: [inbox],
-            query: query(folders: [inbox], targetCount: 50))
+            query: query(folders: [inbox], targetCount: 50)))
         #expect(unpaged.count == 7,
                 "fixture did not stage 7 visible rows — every reachability claim below would be vacuous. Got \(unpaged.count): \(unpaged.map(\.messageId))")
         guard unpaged.count == 7 else { return }
 
-        let (ordered, pages) = pageThroughEverything(folders: [inbox], mode: .normal, pageSize: 3)
+        let (ordered, pages) = try pageThroughEverything(folders: [inbox], mode: .normal, pageSize: 3)
         #expect(pages < 12, "paging did not terminate")
         #expect(Set(ordered) == Set(unpaged.map(\.id)),
                 "paging did not reach every locally stored inbox row — missing \(Set(unpaged.map(\.id)).subtracting(ordered).count) of 7. A row that falls through the page boundary never returns: later pages ask for something strictly older and a refresh rebuilds the same initial window. Saw \(ordered.count) rows in \(pages) pages.")
@@ -592,14 +592,14 @@ struct InboxListReaderIntegrationTests {
             for h in headers { try h.insert(db) }
         }
 
-        let unpaged = InboxListReader.fetchSync(
+        let unpaged = try #require(InboxListReader.fetchSync(
             folders: [inbox],
-            query: query(folders: [inbox], mode: .triage, targetCount: 50))
+            query: query(folders: [inbox], mode: .triage, targetCount: 50)))
         #expect(unpaged.count == 5,
                 "fixture did not stage 5 visible rows — the reachability claim below would be vacuous. Got \(unpaged.count)")
         guard unpaged.count == 5 else { return }
 
-        let (ordered, pages) = pageThroughEverything(folders: [inbox], mode: .triage, pageSize: 3)
+        let (ordered, pages) = try pageThroughEverything(folders: [inbox], mode: .triage, pageSize: 3)
         #expect(pages < 12, "paging did not terminate")
         #expect(Set(ordered) == Set(unpaged.map(\.id)),
                 "paging did not reach every locally stored inbox row in triage mode — missing \(Set(unpaged.map(\.id)).subtracting(ordered).count) of 5. A date-keyed cutoff excludes an entire later tag bucket whose rows are NEWER than the previous page's last row. Saw \(ordered.count) rows in \(pages) pages.")
@@ -643,7 +643,7 @@ struct InboxListReaderIntegrationTests {
             let q = InboxListQuery(
                 displayedFolderIds: [inbox.id], filterUnread: false, filterLabelIds: [],
                 mode: .normal, targetCount: 2, before: cursor, excludeIds: [])
-            let page = InboxListReader.fetchSync(folders: [inbox], query: q)
+            let page = try #require(InboxListReader.fetchSync(folders: [inbox], query: q))
             if page.isEmpty { break }
             ordered.append(contentsOf: page.map(\.id))
             cursor = page.last.map(InboxPageCursor.init(row:))
@@ -739,14 +739,14 @@ struct InboxListReaderIntegrationTests {
         // …and that all five are actually visible to an unpaged read, so
         // "unreachable by paging" below cannot be satisfied by a row that was
         // never stored.
-        let unpaged = InboxListReader.fetchSync(
+        let unpaged = try #require(InboxListReader.fetchSync(
             folders: folders,
-            query: query(folders: folders, targetCount: 50))
+            query: query(folders: folders, targetCount: 50)))
         #expect(unpaged.count == 5,
                 "fixture did not stage 5 visible rows — the reachability claim would be vacuous. Got \(unpaged.count)")
         guard unpaged.count == 5 else { return }
 
-        let (ordered, pages) = pageThroughEverything(folders: folders, mode: .normal, pageSize: 2)
+        let (ordered, pages) = try pageThroughEverything(folders: folders, mode: .normal, pageSize: 2)
         #expect(pages < 12, "paging did not terminate")
         #expect(Set(ordered) == Set(unpaged.map(\.id)),
                 """

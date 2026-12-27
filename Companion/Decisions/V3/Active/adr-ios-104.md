@@ -526,7 +526,25 @@ lost. The cases, so that no later check files them again:
 
 Sync timing promise 1 is unchanged for a signal that reaches the app while it can read: it leads to a read
 within seconds, and a busy account gets its follow-up. No clock, gate or skip may lean on this limit. A pull
-to refresh is not part of it (#1539 stays open): there the user asks for new mail inside the app.
+to refresh is not part of it (#1539, below): there the user asks for new mail inside the app.
 **Rejected:** a read of every account when the network returns, a read after each reopened IDLE connection, and
 a retry or a second flag for cases 3 to 6 (more triggers and state in the sync path for a wait that ends at the
 next read).
+
+**Amended 2026-12-26 (tabmail-ios #1539): a pull to refresh always does its own read.** A pull while the folder
+view's own sync ran (`InboxViewModel.startSync`: opening a folder, coming back to it, the first view at launch) only
+waited for that sync to end. Mail that arrived after that sync had listed the folder was then not there when the pull
+ended, and without IDLE it stayed away until the next trigger. `refreshSync` now always runs `performSync`. The two
+runs meet only at the account's turn: the pull's listing waits in line for the running work, its change read finds the
+account free or sets the follow-up flag. Both change reads that set it before the follow-up starts share one follow-up
+stage 2; one that sets it later gets another.
+- Measured in the simulator against the mock mail server, 80 ms per answer: a new email was there at the end of 0 of 20
+  pulls before and 20 of 20 after. The spinner of a pull during the opening sync took 415 ms before and 285 ms after
+  (median). Beside a second account that answers in 500 ms it took 0.6 s before and 1.6 s after: the pull now reads
+  that account too.
+- Beside a server that never answers, the opening sync's listing and then the pull's own run into their time limits:
+  roughly 2 minutes of spinner (estimated from the limits, not measured) where the pull gave up after 30 s before.
+- `isRefreshing` covers both runs. The first to end clears it, so the view may start one more sync of its own; it
+  never keeps a sync from starting.
+
+Tests: `RefreshChangeReadTests`, section "A pull during the folder view's own sync".

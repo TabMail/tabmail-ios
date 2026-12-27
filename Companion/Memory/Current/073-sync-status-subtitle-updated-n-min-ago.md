@@ -6,6 +6,8 @@ had read mail before it. The pass itself reports that (`SyncEngine.ForegroundPas
 or its full sync listed a folder); it is never worked out from how the pass ended. A background run follows the same
 rule: one that had no time left, or no bookmark, to read with moves nothing (`backgroundDeltaSync`'s `readMail`). A busy
 account still holds the time back until its follow-up has read it. A pull to refresh is stricter: any failed account keeps the time.
+A pull always runs its own read (2026-12-26, #1539): `refreshSync` no longer waits for the view's running sync, so a
+stuck `isRefreshing` can't make a pull do nothing, as the text below says it could.
 <!-- COMPANION-CURRENT-NOTE-END -->
 
 ### Sync-status subtitle ("Updated N min ago")

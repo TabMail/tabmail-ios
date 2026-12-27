@@ -1055,7 +1055,7 @@ final class InboxViewModel {
         // explicit `insertStagedRows` re-seed that used to follow this fetch is
         // gone — the reader makes it redundant.
         let readStamp = FolderResetGeneration.current()
-        loadedMessages = fetchPage(before: nil)
+        loadedMessages = fetchPage(before: nil) ?? []
         if displayStamp != readStamp { displayStamp = readStamp }
         loadedIds = Set(loadedMessages.map(\.id))
         hasMoreMessages = loadedMessages.count >= targetWindowSize
@@ -1114,7 +1114,11 @@ final class InboxViewModel {
         #if DEBUG
         await Self.afterStampBeforeFullReadForTesting?()
         #endif
-        let freshMessages = await fetchFullRange()
+        guard let freshMessages = await fetchFullRange() else {
+            // A failed or cancelled read says nothing about the emails: the rows on screen stay.
+            requeueVisibleSnippets()
+            return
+        }
         let fetchMs = Int((CFAbsoluteTimeGetCurrent() - tFetch) * 1000)
         if fetchMs >= 250 {
             BootProfiler.mark("[\(instanceTag)] reloadMessages async fetch (rawPool, merge OFF critical path) \(fetchMs)ms fresh=\(freshMessages.count)")
@@ -1322,7 +1326,8 @@ final class InboxViewModel {
     /// used to inline, now owned by the reader/shell) which also folds in
     /// overlay-pinned (P) and staged (S) rows, so a reload no longer needs a
     /// separate staged-row re-seed. See InboxListReader.swift / InboxListComposer.swift.
-    private func fetchFullRange() async -> [MessageSnapshot] {
+    /// `nil` = the read failed or was cancelled.
+    private func fetchFullRange() async -> [MessageSnapshot]? {
         // Nothing loaded — first page (sync read, only on initial load)
         guard !loadedMessages.isEmpty else {
             return fetchPage(before: nil)
@@ -1392,8 +1397,8 @@ final class InboxViewModel {
         }
         let cursor = deepest.map(InboxPageCursor.init(row:))
 
-        // Phase 1: try local data first
-        let nextPage = fetchPage(before: cursor)
+        // Phase 1: try local data first. A failed read isn't "no more local data": the next scroll tries again.
+        guard let nextPage = fetchPage(before: cursor) else { return }
 
         if !nextPage.isEmpty {
             for msg in nextPage { loadedIds.insert(msg.id) }
@@ -1415,7 +1420,7 @@ final class InboxViewModel {
                 if error != nil { error = nil }
                 if pull.inserted > 0 {
                     // Network fetch added messages to GRDB; now load them locally
-                    let freshPage = fetchPage(before: cursor)
+                    guard let freshPage = fetchPage(before: cursor) else { return }
                     for msg in freshPage { loadedIds.insert(msg.id) }
                     loadedMessages.append(contentsOf: freshPage)
                     targetWindowSize += SyncConfig.inboxPageSize
@@ -1454,7 +1459,8 @@ final class InboxViewModel {
     /// staged (S) rows the same way `fetchFullRange` now does. This is why
     /// `resetMessages`' page-1 fetch (`fetchPage(before: nil)`) already returns
     /// staged rows — its trailing `insertStagedRows` re-seed is now a no-op belt.
-    private func fetchPage(before: InboxPageCursor?) -> [MessageSnapshot] {
+    /// `nil` = the read failed.
+    private func fetchPage(before: InboxPageCursor?) -> [MessageSnapshot]? {
         let pageSize = SyncConfig.inboxPageSize
         let tStart = CFAbsoluteTimeGetCurrent()
 
@@ -1472,7 +1478,7 @@ final class InboxViewModel {
             // and flip `hasMoreMessages` false prematurely.
             excludeIds: loadedIds
         )
-        let allResults = InboxListReader.fetchSync(folders: folders, query: query)
+        guard let allResults = InboxListReader.fetchSync(folders: folders, query: query) else { return nil }
 
         // Timing: the reader owns the read+compose split internally now, so we
         // can only time the call as a whole (no more wait/query split) — still
@@ -1832,17 +1838,10 @@ final class InboxViewModel {
     }
 
     /// Awaitable sync for pull-to-refresh (keeps spinner visible until done).
+    /// A pull does its own read also while the view's sync runs: that one may have
+    /// listed the folder before the mail the user pulls for arrived (#1539). Both
+    /// take the account's turn, so they never read it at the same time.
     func refreshSync() async {
-        if isRefreshing {
-            // Wait for in-progress sync with a timeout to prevent infinite loop
-            // if isRefreshing is never cleared (e.g., cancelled task).
-            var waited = 0
-            while isRefreshing && waited < 150 { // 30s max (150 * 200ms)
-                try? await Task.sleep(for: .milliseconds(200))
-                waited += 1
-            }
-            return
-        }
         await performSync()
     }
 
@@ -1883,9 +1882,9 @@ final class InboxViewModel {
         // `defer` guarantees the in-progress guard clears on EVERY exit — including
         // task cancellation mid-sync (user navigated away) or a throw from
         // reloadMessages below. Without it, a torn-down sync could leave
-        // `isRefreshing` stuck true, which makes refreshSync() silently no-op
-        // (wait-then-return) for all future pull-to-refreshes — a stuck-stale
-        // "Updated N min ago" subtitle with no way to refresh it.
+        // `isRefreshing` stuck true, and the view would never start its own sync
+        // again (`startSync`). A pull can run beside that sync: the first to end
+        // clears it, which allows one more sync of the view, never fewer.
         defer { isRefreshing = false }
         error = nil
         // Priority: sync ONLY the currently viewed folders first.
