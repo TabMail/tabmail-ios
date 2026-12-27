@@ -24,8 +24,6 @@ struct SignalReceiveOnFenceTests {
         "TabMail/Views/Message/MessageCardView.swift: .inboxDataDidChange",
         "TabMail/Views/Message/MessageCardView.swift: .previewFreezeReleased",
         "TabMail/Views/Message/SummaryBubbleView.swift: .aiDidFailForMessage",
-        "TabMail/Views/RootView.swift: .tabMailDidSignIn",
-        "TabMail/Views/RootView.swift: .tabMailDidSignOut",
         "TabMail/Views/RootView.swift: .tabMailSessionEnded",
         "TabMail/Views/Settings/TabMailSettingsView.swift: UserDefaults.didChangeNotification",
     ]
@@ -61,6 +59,8 @@ struct SignalReceiveOnFenceTests {
         "TabMail/Views/Previews/Inbox/UsageThrottleBanner+Preview.swift: .navigateToAIProvider",
         "TabMail/Views/Previews/Inbox/UsageThrottleBanner+Preview.swift: .navigateToPlanPicker",
         "TabMail/Views/RootView.swift: .proactiveNotificationTapped",
+        "TabMail/Views/RootView.swift: .tabMailDidSignIn",
+        "TabMail/Views/RootView.swift: .tabMailDidSignOut",
     ]
 
     /// The signals of the `.onReceive` calls in `source` whose publisher has a `.receive(on:`,
