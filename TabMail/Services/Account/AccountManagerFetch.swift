@@ -310,6 +310,26 @@ extension AccountManager {
     /// Same address check as `fetchAttachment(for:)`: the list belongs to the
     /// message at `(folderPath, messageId)`.
     func fetchAttachedEmailAttachments(for message: MessageHeader, section: String) async throws -> [AttachmentInfo] {
+        let messageId = message.messageId
+        return try await withProviderForAttachedEmail(of: message) {
+            try await $0.fetchAttachedEmailAttachments(messageId: messageId, section: section)
+        }
+    }
+
+    /// The attached email at `section` of `message`, for one whose text isn't in the stored email; called when the
+    /// user opens it. Its bytes come as any attachment's do, unless the provider has another way to it.
+    func fetchAttachedEmail(for message: MessageHeader, section: String, encoding: String?) async throws -> AttachedEmail {
+        let messageId = message.messageId
+        let read = try await withProviderForAttachedEmail(of: message) {
+            try await $0.fetchAttachedEmail(messageId: messageId, section: section)
+        }
+        if let read { return read }
+        return .bytes(try await fetchAttachment(for: message, section: section, encoding: encoding))
+    }
+
+    private func withProviderForAttachedEmail<T: Sendable>(
+        of message: MessageHeader, _ read: @escaping @Sendable (any EmailProvider) async throws -> T
+    ) async throws -> T {
         guard await !attachmentFetchIsBlockedByPendingAddress(for: message) else {
             throw ProviderError.addressPendingMove(message.id)
         }
@@ -323,10 +343,7 @@ extension AccountManager {
             throw ProviderError.notConnected
         }
         let provider = queue.provider
-        let messageId = message.messageId
-        return try await queue.execute(priority: .userAction) {
-            try await provider.fetchAttachedEmailAttachments(messageId: messageId, section: section)
-        }
+        return try await queue.execute(priority: .userAction) { try await read(provider) }
     }
 
     /// Download one attachment by its provider coordinates. The caller owns the

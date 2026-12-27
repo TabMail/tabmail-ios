@@ -164,6 +164,23 @@ enum GraphParse {
         return (nil, nil)
     }
 
+    /// Whether an attachment is an attached Outlook item (`#microsoft.graph.itemAttachment`), such as an attached
+    /// email, by its `@odata.type`. The app's reader and the notification's list one by these three rules.
+    static func isAttachedItem(_ odataType: String?) -> Bool {
+        (odataType ?? "").lowercased().contains("itemattachment")
+    }
+
+    /// The type an attached item is listed with: Graph's own, else an email's. Microsoft's examples give it
+    /// `"contentType": null`.
+    static func attachedItemType(_ contentType: String?) -> String {
+        contentType.flatMap { $0.isEmpty ? nil : $0 } ?? "message/rfc822"
+    }
+
+    /// The name an attached item is listed with, and its marker's `data-filename`: the two have to match.
+    static func attachedItemName(_ name: String?) -> String {
+        name.flatMap { $0.isEmpty ? nil : $0 } ?? "attached-email.eml"
+    }
+
     /// Enumerate attachments from a Graph attachment list (`GraphAPI.messageFull`
     /// lists them with `GraphAPI.attachmentMetadataQuery`, metadata only).
     /// Section = Graph attachment ID (used for per-attachment fetch later).
@@ -171,8 +188,9 @@ enum GraphParse {
         guard let atts = attachments else { return [] }
         return atts.compactMap { att in
             guard let id = att["id"] as? String else { return nil }
-            let name = att["name"] as? String ?? ""
-            let mime = att["contentType"] as? String ?? ""
+            let isItem = isAttachedItem(att["@odata.type"] as? String)
+            let name = isItem ? attachedItemName(att["name"] as? String) : att["name"] as? String ?? ""
+            let mime = isItem ? attachedItemType(att["contentType"] as? String) : att["contentType"] as? String ?? ""
             let size = att["size"] as? Int ?? 0
             return AttachmentRef(
                 filename: name, contentType: mime,

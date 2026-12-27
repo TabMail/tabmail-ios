@@ -264,9 +264,9 @@ struct ChatBubbleActionTests {
         // leaves out an attached email with no sheet to open (ios#1822): it opens as a file.
         #expect(list.components(separatedBy: "if Self.opensRenderedEmail(attachment) && bodyHtml == nil { chips.openCard() } else { open(attachment) }").count == 2,
                 "the chip opens the card for an attached email by the rule")
-        #expect(list.components(separatedBy: "} else if Self.opensRenderedEmail(attachment), let html = bodyHtml {").count == 2,
+        #expect(list.components(separatedBy: "} else if Self.opensRenderedEmail(attachment), let html = bodyHtml.flatMap(").count == 2,
                 "the row opens the sheet for an attached email by the rule")
-        #expect(list.components(separatedBy: "Self.opensRenderedEmail(attachment)").count == 3, "the rule at those two taps only")
+        #expect(list.components(separatedBy: "Self.opensRenderedEmail(attachment)").count == 4, "the rule at those two taps only, the row's for a stored and a downloaded email")
         let thread = try Self.source("TabMail/Views/Chat/ChatThreadView.swift")
         #expect(thread.components(separatedBy: "onOpen: { cardMessage = item.header })").count == 2)
         #expect(thread.components(separatedBy: "MessageDetailView(messageId: msg.id, expectedRfc822MessageId: msg.rfc822MessageId, asChatCard: true, onChatReplyTag: { cardReplyTagTapped() })").count == 2)

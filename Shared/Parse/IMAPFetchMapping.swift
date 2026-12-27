@@ -681,19 +681,19 @@ enum IMAPFetchMapping {
 
     /// The body of a carried message's marker: its own HTML, then each message
     /// it carries under an HTML header block, recursively. A carried message with
-    /// no HTML at any depth contributes nothing, header included.
+    /// no HTML at any depth contributes nothing, header included; one that only
+    /// carries HTML shows its own plain text first.
     private static func htmlWithEmbeddedHeaders(_ message: Message) -> String {
         // Each part can be a whole HTML document. Only their body contents go together: the block is stored by its first
         // `<body>` and last `</body>` (`extractBodyContent`), which would cut through the documents inside it.
-        var html = ownBodies(of: "text/html", in: message).compactMap(\.textContent).filter { !$0.isEmpty }
+        var html = ownBodies(of: "text/html", in: message).compactMap(\.textContent).filter { !$0.allSatisfy(\.isWhitespace) }
             .map(EmlMarker.extractBodyContent).joined()
         for carried in message.embeddedMessagesWithParts {
             let nested = htmlWithEmbeddedHeaders(carried.message)
             guard !nested.isEmpty else { continue }
-            // A block of its own, so the sheet doesn't read these header rows as a quote (`collapseQuotesJS`).
-            html += "<div class=\"tm-eml-nested\">"
-            html += EmlMarker.embeddedHeadersHtml(envelope: envelope(of: carried.message.header), filename: carried.part.filename)
-            html += nested + "</div>"
+            if html.isEmpty { html = EmailFilter.plainTextToHTML(ownBodyContent(of: "text/plain", in: message)) }
+            html += EmlMarker.nestedEmailHtml(
+                envelope: envelope(of: carried.message.header), filename: carried.part.filename, bodyHtml: nested)
         }
         return html
     }

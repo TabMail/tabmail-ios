@@ -346,7 +346,9 @@ struct GmailOwnTextTests {
             #expect(!read.html.contains("File words."))
             #expect(!read.text.contains("File words."))
             #expect(!read.shown.contains("Other words."))
-            #expect(read.files == ["report.html"])
+            // The app also lists the attached email, whose text is stored. The notification stores none.
+            let listsOther = reader == .app && (email["parts"] as? [Any])?.count == 2
+            #expect(read.files == ["report.html"] + (listsOther ? ["attached-email.eml"] : []))
         }
     }
 

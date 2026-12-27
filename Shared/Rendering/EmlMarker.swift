@@ -115,6 +115,12 @@ enum EmlMarker {
 
     // MARK: - HTML helpers (exposed for reuse)
 
+    /// An email that an attached one carries, inside that one's block: its header rows, then `bodyHtml`. A block of its
+    /// own, so the sheet doesn't read the header rows as a quote (`collapseQuotesJS`).
+    static func nestedEmailHtml(envelope: Envelope, filename: String?, bodyHtml: String) -> String {
+        "<div class=\"tm-eml-nested\">" + embeddedHeadersHtml(envelope: envelope, filename: filename) + bodyHtml + "</div>"
+    }
+
     /// Render the envelope as an HTML header block (filename banner + Subject/From/Date/To/CC table).
     /// Output is wrapped by `build(...)` in `<div class="tm-eml-headers">` but also exposed so
     /// providers can render the banner without the marker wrapper if needed.

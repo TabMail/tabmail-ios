@@ -414,14 +414,15 @@ actor GmailProvider: EmailProvider {
         // looked completely blank, and it got stranded in the body/AI retry pipeline
         // (confirmed-empty → reply job re-enqueued forever). Mirror walkParts here.
         let parts = msg.payload?.parts ?? []
+        // An email that is itself of an attached one's type is no attachment of its own: only what it carries is.
         let attachmentRoots: [GmailPart]
-        if let payload = msg.payload {
+        if let payload = msg.payload, payload.mimeType?.lowercased().hasPrefix("message/rfc822") != true {
             attachmentRoots = [GmailPart(
                 mimeType: payload.mimeType, filename: payload.filename,
                 headers: payload.headers, body: payload.body, parts: payload.parts
             )]
         } else {
-            attachmentRoots = []
+            attachmentRoots = parts
         }
         var attachments = extractAttachments(from: attachmentRoots)
 
@@ -2232,34 +2233,20 @@ actor GmailProvider: EmailProvider {
 
             if pmt.hasPrefix("message/rfc822") {
                 // Nested email — don't let its body become the email's own.
-                let inner = part.parts ?? []
-                let innerHasUnnamedText = Self.hasUnnamedText(inner)
+                let text = try await attachedText(in: part.parts ?? [], messageId: messageId, mimeType: mimeType) ?? ""
                 if mimeType == "text/html" {
                     let envelope = Self.envelopeFromHeaders(part.parts?.first?.headers ?? [])
-                    // Prefer text/html inside the nested email; fall back to text/plain.
-                    let nestedHtml: String
-                    if let html = try await extractFirstBody(parts: inner, messageId: messageId, mimeType: "text/html", hasUnnamedText: innerHasUnnamedText) {
-                        nestedHtml = html
-                    } else if let plain = try await extractFirstBody(parts: inner, messageId: messageId, mimeType: "text/plain", hasUnnamedText: innerHasUnnamedText) {
-                        nestedHtml = MessageBody.plainTextToHTML(plain)
-                    } else {
-                        nestedHtml = ""
-                    }
-                    let partSection = part.body?.attachmentId ?? "gmail-rfc822-\(tail.count)"
-                    let filename = part.filename.flatMap { $0.isEmpty ? nil : $0 } ?? "attached-email.eml"
+                    let listed = Self.attachedEmail(part)
                     tail += EmlMarker.build(
-                        filename: filename,
-                        partSection: partSection,
+                        filename: listed.filename,
+                        partSection: listed.section,
                         envelope: envelope,
-                        bodyHtml: nestedHtml
+                        bodyHtml: text
                     )
                 } else {
                     // text/plain: emit plain-text header block + nested plain body
                     let envelope = Self.envelopeFromHeaders(part.parts?.first?.headers ?? [])
-                    tail += EmlMarker.embeddedHeadersPlainText(envelope: envelope, filename: part.filename)
-                    if let plain = try await extractFirstBody(parts: inner, messageId: messageId, mimeType: "text/plain", hasUnnamedText: innerHasUnnamedText) {
-                        tail += plain
-                    }
+                    tail += EmlMarker.embeddedHeadersPlainText(envelope: envelope, filename: part.filename) + text
                 }
                 continue
             }
@@ -2328,29 +2315,56 @@ actor GmailProvider: EmailProvider {
         return ExtractedBody(own: own, attached: tail)
     }
 
-    /// Find the first body matching `mimeType` inside a subtree. Used only for the
+    /// Find the first body matching `mimeType` inside a subtree that isn't blank. Used only for the
     /// contents of a `message/rfc822` part — never exposed to the outer top-level
-    /// extraction, so no marker embedding here.
+    /// extraction, so no marker embedding here. An email carried further inside isn't searched (`attachedText`).
     private func extractFirstBody(
         parts: [GmailPart], messageId: String, mimeType: String, hasUnnamedText: Bool
     ) async throws -> String? {
         for part in parts {
             let pmt = (part.mimeType ?? "").lowercased()
             if pmt == mimeType, !Self.isTextFile(part, hasUnnamedText: hasUnnamedText) {
+                var text: String?
                 if let data = part.body?.data {
-                    return decodeBase64URL(data)
+                    text = decodeBase64URL(data)
+                } else if let attId = part.body?.attachmentId {
+                    text = try await fetchAttachmentBody(messageId: messageId, attachmentId: attId)
                 }
-                if let attId = part.body?.attachmentId {
-                    return try await fetchAttachmentBody(messageId: messageId, attachmentId: attId)
-                }
+                if let text, !text.allSatisfy(\.isWhitespace) { return text }
             }
-            if let nested = part.parts,
+            if !GmailParse.isMessagePart(pmt), let nested = part.parts,
                let result = try await extractFirstBody(
                 parts: nested, messageId: messageId, mimeType: mimeType, hasUnnamedText: hasUnnamedText) {
                 return result
             }
         }
         return nil
+    }
+
+    /// What an attached email with these parts shows: its own text, a page falling back to the plain one. Without any,
+    /// the first email it carries that has some, below that one's own header rows.
+    private func attachedText(in parts: [GmailPart], messageId: String, mimeType: String) async throws -> String? {
+        let hasUnnamedText = Self.hasUnnamedText(parts)
+        for type in mimeType == "text/html" ? ["text/html", "text/plain"] : [mimeType] {
+            if let own = try await extractFirstBody(
+                parts: parts, messageId: messageId, mimeType: type, hasUnnamedText: hasUnnamedText) {
+                return type == mimeType ? own : MessageBody.plainTextToHTML(own)
+            }
+        }
+        for carried in Self.carriedEmails(in: parts) {
+            let inner = carried.parts ?? []
+            guard let text = try await attachedText(in: inner, messageId: messageId, mimeType: mimeType) else { continue }
+            let envelope = Self.envelopeFromHeaders(inner.first?.headers ?? [])
+            let filename = Self.attachedEmail(carried).filename
+            return mimeType == "text/html"
+                ? EmlMarker.nestedEmailHtml(envelope: envelope, filename: filename, bodyHtml: EmlMarker.extractBodyContent(from: text))
+                : EmlMarker.embeddedHeadersPlainText(envelope: envelope, filename: filename) + text
+        }
+        return nil
+    }
+
+    private static func carriedEmails(in parts: [GmailPart]) -> [GmailPart] {
+        parts.flatMap { GmailParse.isMessagePart($0.mimeType) ? [$0] : carriedEmails(in: $0.parts ?? []) }
     }
 
     /// Build an `EmlMarker.Envelope` from the headers of the nested email. Gmail's API
@@ -2399,6 +2413,22 @@ actor GmailProvider: EmailProvider {
 
     // MARK: - Attachment Extraction
 
+    /// How a `message/rfc822` part is listed, and its stored text named. Gmail gives one whose own part has no file
+    /// name no attachment id either: its place in the email names it then, and only its stored text opens it.
+    private static func attachedEmail(_ part: GmailPart) -> (filename: String, section: String, isDownloadable: Bool) {
+        let id = part.body?.attachmentId.flatMap { $0.isEmpty ? nil : $0 }
+        return (part.filename.flatMap { $0.isEmpty ? nil : $0 } ?? "attached-email.eml",
+                id ?? "gmail-rfc822-\(part.partId ?? "")", id != nil)
+    }
+
+    /// The attached email that the children of `part` are listed in: `part` itself when it can be downloaded. The files
+    /// of one that can't stay in the main list, so a forward still carries them.
+    private static func parentOfFiles(in part: GmailPart, under parent: String?) -> String? {
+        guard part.mimeType?.lowercased().hasPrefix("message/rfc822") == true else { return parent }
+        let email = attachedEmail(part)
+        return email.isDownloadable ? email.section : parent
+    }
+
     /// Walk Gmail MIME parts fetching and parsing each file-uploaded `.eml`
     /// (filename-based detection, non-`message/rfc822` content-type). Returns
     /// `AttachmentInfo` for every nested attachment found inside, tagged with
@@ -2419,16 +2449,7 @@ actor GmailProvider: EmailProvider {
                 do {
                     let raw = try await fetchAttachment(messageId: messageId, attachmentId: attId)
                     if let parsed = EmlParsing.parse(rawBytes: raw) {
-                        for meta in parsed.nested {
-                            results.append(AttachmentInfo(
-                                filename: meta.filename,
-                                contentType: meta.contentType,
-                                section: EmlParsing.nestedSection(parent: attId, index: meta.index),
-                                size: meta.size,
-                                encoding: nil,
-                                parentEmlSection: attId
-                            ))
-                        }
+                        results += AttachmentInfo.files(of: parsed, section: attId, encoding: nil)
                     }
                 } catch {
                     // Same class as the two sites in `extractBodyAndEmlMarkers`:
@@ -2450,19 +2471,27 @@ actor GmailProvider: EmailProvider {
     /// Recursively extract attachment metadata from Gmail MIME parts.
     ///
     /// `parentEmlSection` tracks whether the current walk is inside a
-    /// `message/rfc822` subtree. When a part of type `message/rfc822` with a
-    /// filename is encountered, we recurse into its children with
-    /// `parentEmlSection = thatRfc822'sAttachmentId` so nested attachments are
+    /// `message/rfc822` subtree (`parentOfFiles`), so nested attachments are
     /// marked as "inside the .eml" — `AttachmentListView` filters them out of
     /// the top-level list and `EmlAttachmentPreview` surfaces them inside the
     /// .eml's preview, matching the IMAP path.
+    /// `inAttachedEmail`: `parts` are inside an attached email. One in there without
+    /// an attachment id is not listed: nothing is stored for it either.
     /// `inSignedBody`: `parts` are the children of a `multipart/signed` body,
     /// whose signature child is skipped (`GmailParse.isSignedBody`).
     private func extractAttachments(from parts: [GmailPart], parentEmlSection: String? = nil,
-                                    inSignedBody: Bool = false) -> [AttachmentInfo] {
+                                    inSignedBody: Bool = false, inAttachedEmail: Bool = false) -> [AttachmentInfo] {
         var attachments: [AttachmentInfo] = []
         for (index, part) in parts.enumerated() where !(inSignedBody && index == GmailParse.signatureIndex) {
-            if let filename = part.filename, !filename.isEmpty,
+            let isAttachedEmail = part.mimeType?.lowercased().hasPrefix("message/rfc822") == true
+            if isAttachedEmail, let mimeType = part.mimeType {
+                let email = Self.attachedEmail(part)
+                if email.isDownloadable || !inAttachedEmail {
+                    attachments.append(AttachmentInfo(
+                        filename: email.filename, contentType: mimeType, section: email.section,
+                        size: part.body?.size ?? 0, encoding: nil, parentEmlSection: parentEmlSection))
+                }
+            } else if let filename = part.filename, !filename.isEmpty,
                let mimeType = part.mimeType,
                let body = part.body,
                let attachmentId = body.attachmentId {
@@ -2476,19 +2505,9 @@ actor GmailProvider: EmailProvider {
                 ))
             }
             if let nested = part.parts {
-                // If this part is a message/rfc822 with a filename (a .eml attachment),
-                // attachments deeper in the tree are "nested inside" it. Otherwise
-                // (e.g. multipart/mixed wrapper, multipart/alternative), just pass
-                // parentEmlSection through unchanged.
-                let childParent: String?
-                if let mt = part.mimeType, mt.lowercased().hasPrefix("message/rfc822"),
-                   let attId = part.body?.attachmentId, part.filename?.isEmpty == false {
-                    childParent = attId
-                } else {
-                    childParent = parentEmlSection
-                }
                 attachments.append(contentsOf: extractAttachments(
-                    from: nested, parentEmlSection: childParent, inSignedBody: GmailParse.isSignedBody(part.mimeType)))
+                    from: nested, parentEmlSection: Self.parentOfFiles(in: part, under: parentEmlSection),
+                    inSignedBody: GmailParse.isSignedBody(part.mimeType), inAttachedEmail: inAttachedEmail || GmailParse.isMessagePart(part.mimeType)))
             }
         }
         return attachments
@@ -2534,16 +2553,9 @@ actor GmailProvider: EmailProvider {
                 }
             }
             if let nested = part.parts {
-                // The same parent rule as `extractAttachments`.
-                let childParent: String?
-                if let mt = part.mimeType, mt.lowercased().hasPrefix("message/rfc822"),
-                   let attId = part.body?.attachmentId, part.filename?.isEmpty == false {
-                    childParent = attId
-                } else {
-                    childParent = parentEmlSection
-                }
                 results.append(contentsOf: inlineImageParts(
-                    from: nested, parentEmlSection: childParent, inSignedBody: GmailParse.isSignedBody(part.mimeType)))
+                    from: nested, parentEmlSection: Self.parentOfFiles(in: part, under: parentEmlSection),
+                    inSignedBody: GmailParse.isSignedBody(part.mimeType)))
             }
         }
         return results
@@ -2894,6 +2906,8 @@ struct GmailPart: Codable {
     let headers: [GmailHeader]?
     let body: GmailBody?
     let parts: [GmailPart]?
+    /// The part's place in the email, such as "1.2": Gmail gives every part one.
+    var partId: String?
 }
 
 private struct GmailAttachment: Decodable {

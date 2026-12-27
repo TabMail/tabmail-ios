@@ -753,9 +753,16 @@ struct BodyAddressGateTests {
     /// throws the typed pending-move case before any provider is resolved; the settled control
     /// fails for some other reason (the fixture account has no `imapHost`, so provider resolution
     /// throws), proving the guard is what refused the first call.
-    @Test("Listing an attached email's files is refused mid-move, and only there")
-    func attachedEmailFileListIsRefusedMidMove() async throws {
-        let accountId = "gate-attached-email-files"
+    @Test("Listing an attached email's files, and opening it, is refused mid-move, and only there", arguments: [false, true])
+    func attachedEmailFileListIsRefusedMidMove(opening: Bool) async throws {
+        func read(_ header: MessageHeader) async throws {
+            if opening {
+                _ = try await AccountManager.shared.fetchAttachedEmail(for: header, section: "att", encoding: nil)
+            } else {
+                _ = try await AccountManager.shared.fetchAttachedEmailAttachments(for: header, section: "att")
+            }
+        }
+        let accountId = "gate-attached-email-files-\(opening)"
         let (pool, dir, previous) = try Self.fixture(accountId: accountId, provider: .imap)
         defer {
             AppDatabase.shared.withLock { $0 = previous }
@@ -771,7 +778,7 @@ struct BodyAddressGateTests {
         var pendingMoveId: String?
         var unexpected: Error?
         do {
-            _ = try await AccountManager.shared.fetchAttachedEmailAttachments(for: moved, section: "att")
+            try await read(moved)
             Issue.record("listing must refuse a mid-move address before it reaches the wire")
         } catch let ProviderError.addressPendingMove(id) {
             pendingMoveId = id
@@ -789,7 +796,7 @@ struct BodyAddressGateTests {
             accountId: accountId, folderPath: "Archive", uid: "77",
             rfc822: "settled@example.com", observedUidValidity: 202, pool: pool)
         do {
-            _ = try await AccountManager.shared.fetchAttachedEmailAttachments(for: settled, section: "att")
+            try await read(settled)
             Issue.record("fixture check: the settled control has no reachable provider and must fail")
         } catch let ProviderError.addressPendingMove(id) {
             Issue.record("a settled address must not be refused as mid-move (id: \(id))")

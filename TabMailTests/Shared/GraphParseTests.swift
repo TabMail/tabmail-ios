@@ -335,6 +335,24 @@ struct GraphParseTests {
     // GraphAPI.deltaWalk, itself called only by GraphAPI.inboxDelta; that path
     // currently has neither a production caller nor a test.
 
+    // MARK: - extractAttachmentRefs
+
+    @Test("An attached Outlook item is listed as an email, with or without a type or a name; a file keeps what Graph says")
+    func attachedItemRefs() {
+        let item = "#microsoft.graph.itemAttachment", file = "#microsoft.graph.fileAttachment"
+        let refs = GraphParse.extractAttachmentRefs(from: [
+            ["@odata.type": item, "id": "1", "name": "Q3/Q4", "contentType": NSNull(), "size": 9],
+            ["@odata.type": item, "id": "2", "name": "", "contentType": ""],
+            ["@odata.type": item, "id": "3", "contentType": "message/rfc822; x=y"],
+            ["@odata.type": file, "id": "4", "name": "a.pdf", "contentType": "application/pdf"],
+            ["@odata.type": file, "id": "5"],
+            ["id": "6", "name": "b.bin"],
+        ])
+        #expect(refs.map(\.section) == ["1", "2", "3", "4", "5", "6"])
+        #expect(refs.map(\.filename) == ["Q3/Q4", "attached-email.eml", "attached-email.eml", "a.pdf", "", "b.bin"])
+        #expect(refs.map(\.contentType) == ["message/rfc822", "message/rfc822", "message/rfc822; x=y", "application/pdf", "", ""])
+    }
+
     // MARK: - extractInlineImageRefs
 
     /// An inline image's own attachment GET returns a FileAttachment with its

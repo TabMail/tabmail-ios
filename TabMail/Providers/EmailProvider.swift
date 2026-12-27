@@ -229,6 +229,25 @@ struct AttachmentInfo: Sendable, Codable {
         self.parentEmlSection = parentEmlSection
         self.filesListedOnOpen = filesListedOnOpen ? true : nil
     }
+
+    /// The files of an attached email read from its own bytes, which are the attachment at `section`. `encoding` is
+    /// that attachment's: a tap on one of them fetches it again.
+    static func files(of email: EmlParsing.Parsed, section: String, encoding: String?) -> [AttachmentInfo] {
+        email.nested.map {
+            AttachmentInfo(
+                filename: $0.filename, contentType: $0.contentType,
+                section: EmlParsing.nestedSection(parent: section, index: $0.index),
+                size: $0.size, encoding: encoding, parentEmlSection: section)
+        }
+    }
+}
+
+/// What a provider gives for an attached email opened from its row (`EmailProvider.fetchAttachedEmail`).
+enum AttachedEmail: Sendable {
+    /// The email itself, or a file named like one.
+    case bytes(Data)
+    /// Its `tm-eml-section` marker, and whether its files are still to be listed (`AttachmentInfo.filesListedOnOpen`).
+    case marker(html: String, filesListedOnOpen: Bool)
 }
 
 /// A downloaded inline image, shown where the body references its Content-ID.
@@ -626,6 +645,10 @@ protocol EmailProvider: Sendable {
     /// result means the attached email has no files.
     func fetchAttachedEmailAttachments(messageId: String, section: String) async throws -> [AttachmentInfo]
 
+    /// The attached email at `section` of message `messageId`, for one whose text isn't in the stored email; called
+    /// when the user opens it. `nil` = its bytes download like any attachment's. THROWS when it could not be read.
+    func fetchAttachedEmail(messageId: String, section: String) async throws -> AttachedEmail?
+
     /// Reads what changed since `cursor` (ADR-IOS-111). Never touches the local
     /// database. `nil` = this provider has no change reader yet (the default in
     /// `EmailProviderChanges.swift`); the engine then keeps its remaining change path.
@@ -756,6 +779,9 @@ extension EmailProvider {
         throw ProviderError.actionIdentityResolutionFailed(
             "fetchAttachedEmailAttachments: provider lists attached emails' files with the message")
     }
+
+    /// Default for providers whose attached emails download as bytes. Outlook overrides it.
+    func fetchAttachedEmail(messageId: String, section: String) async throws -> AttachedEmail? { nil }
 
     /// Default `nil` — UIDVALIDITY is an IMAP concept, so every other provider
     /// (and every generic test double) reports "unknown". `nil` is the FAIL-SAFE

@@ -162,4 +162,51 @@ struct EmailFilterStripEmlTests {
         #expect(result.contains("Normal div after"))
         #expect(!result.contains("hidden"))
     }
+
+    // MARK: - The HTML of an attached email's sheet (ios#1827)
+
+    private func marker(_ section: String, _ text: String) -> String {
+        EmlMarker.build(filename: "Fwd: plan.eml", partSection: section, envelope: .init(subject: text), bodyHtml: "<div>\(text)</div>")
+    }
+
+    @Test("Of two attached emails with one name, each sheet's HTML holds its own alone")
+    func sheetOfTwoWithOneName() throws {
+        let html = "<p>OWN</p>" + marker("2", "FIRST") + marker("a&\"b", "SECOND")
+        let first = try #require(EmailFilter.emlSheetHtml(html, partSection: "2"))
+        #expect(first == marker("2", "FIRST"))
+        let second = try #require(EmailFilter.emlSheetHtml(html, partSection: "a&\"b"))
+        #expect(second == marker("a&\"b", "SECOND"))
+    }
+
+    @Test("An attached email whose HTML leaves a <div> open doesn't take the next one with it")
+    func sheetAfterADivLeftOpen() throws {
+        let open = EmlMarker.build(filename: "a.eml", partSection: "2", envelope: .init(subject: "A"), bodyHtml: "<div><div>FIRST")
+        let html = "<p>OWN</p>" + open + marker("3", "SECOND")
+        #expect(try #require(EmailFilter.emlSheetHtml(html, partSection: "2")) == open)
+        #expect(try #require(EmailFilter.emlSheetHtml(html, partSection: "3")) == marker("3", "SECOND"))
+        #expect(EmailFilter.stripEmbeddedEmlSections(html) == "<p>OWN</p>")
+    }
+
+    @Test("An attached email whose HTML has surplus closing tags keeps the text after them, alone or before another one")
+    func sheetWithSurplusClosingTags() throws {
+        let surplus = EmlMarker.build(filename: "a.eml", partSection: "2", envelope: .init(subject: "A"),
+                                      bodyHtml: "<table><tr><td>START</div></div></div></td></tr></table>END")
+        #expect(try #require(EmailFilter.emlSheetHtml("<p>OWN</p>" + surplus, partSection: "2")) == surplus)
+        let two = "<p>OWN</p>" + surplus + marker("3", "SECOND")
+        #expect(try #require(EmailFilter.emlSheetHtml(two, partSection: "2")) == surplus)
+        #expect(try #require(EmailFilter.emlSheetHtml(two, partSection: "3")) == marker("3", "SECOND"))
+    }
+
+    @Test("A quote leaves out an attached email whole, also one that has another one's section inside its own text")
+    func quoteWithASectionInside() {
+        let outer = EmlMarker.build(
+            filename: "a.eml", partSection: "2", envelope: .init(subject: "A"), bodyHtml: "FIRST" + marker("3", "INSIDE") + "REST")
+        #expect(EmailFilter.stripEmbeddedEmlSections("<p>OWN</p>" + outer) == "<p>OWN</p>")
+    }
+
+    @Test("An attached email the stored HTML has no text for has no sheet HTML", arguments: ["<p>OWN</p>", ""])
+    func noSheetHtml(own: String) {
+        #expect(EmailFilter.emlSheetHtml(own, partSection: "3") == nil)
+        #expect(EmailFilter.emlSheetHtml(own + marker("2", "FIRST"), partSection: "3") == nil)
+    }
 }
