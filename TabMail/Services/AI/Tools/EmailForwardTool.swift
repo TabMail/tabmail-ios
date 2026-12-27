@@ -30,6 +30,7 @@ struct EmailForwardTool: AgentTool, Sendable {
     /// `invocation.fieldWordsKey`: the request was sent from the chat's reply field; a sent card
     /// completes that send in `ChatFieldWords` (ADR-IOS-117).
     func execute(arguments: [String: JSONValue], invocation: ToolInvocation) async throws -> String {
+        let prompts = await RequestPromptSettings.current()
         // Parse unique_id (numeric ID from ChatIdTranslator)
         let numericId: Int
         if let n = arguments["unique_id"]?.wholeNumber {
@@ -117,6 +118,7 @@ struct EmailForwardTool: AgentTool, Sendable {
                     body: nil,
                     request: wrappedRequest,
                     mode: "edit_forward",
+                    prompts: prompts,
                     relatedHeader: header,
                     relatedBodyText: relatedBodyText,
                     sender: sender,

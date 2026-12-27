@@ -32,6 +32,7 @@ struct EmailComposeTool: AgentTool, Sendable {
     /// `invocation.fieldWordsKey`: the request was sent from the chat's reply field; a sent card
     /// completes that send in `ChatFieldWords` (ADR-IOS-117).
     func execute(arguments: [String: JSONValue], invocation: ToolInvocation) async throws -> String {
+        let prompts = await RequestPromptSettings.current()
         // Parse recipients
         let to = Self.parseStringArray(arguments["to"]) ?? Self.parseStringArray(arguments["recipients"]) ?? []
         let cc = Self.parseStringArray(arguments["cc"]) ?? []
@@ -97,6 +98,7 @@ struct EmailComposeTool: AgentTool, Sendable {
                     body: body,
                     request: composeRequest,
                     mode: "edit_new",
+                    prompts: prompts,
                     sender: account,
                     privacyRound: invocation.privacyRound,
                     composeEdit: composeEdit
@@ -164,7 +166,7 @@ struct EmailComposeTool: AgentTool, Sendable {
     }
 
     /// Shared compose edit flow matching TB's `runComposeEdit()`.
-    /// Resolves prompts, builds `ComposeEditContext`, and calls `performInlineEdit()`.
+    /// Builds `ComposeEditContext` with the settings of the start, and calls `performInlineEdit()`.
     /// Used by the email_compose (mode "edit_new") and email_forward (mode "edit_forward") tools
     /// for full TB parity. email_reply (mode "edit_reply") builds the same context with
     /// `ComposeEditContext.make`, as the compose card does.
@@ -178,17 +180,13 @@ struct EmailComposeTool: AgentTool, Sendable {
         body: String?,
         request: String,
         mode: String,
+        prompts: RequestPromptSettings,
         relatedHeader: MessageHeader? = nil,
         relatedBodyText: String? = nil,
         sender account: Account?,
         privacyRound: PrivacyRoundScope?,
         composeEdit: EmailReplyTool.ComposeEdit
     ) async throws -> InlineEditResult {
-        // Get composition prompt and KB text (MainActor-isolated)
-        let (kbText, compositionPrompt) = await MainActor.run {
-            (PromptStore.shared.kbText(), PromptStore.shared.compositionMarkdown())
-        }
-
         // Build related email metadata for reply/forward modes
         let relatedDate: String
         let relatedSubject: String
@@ -232,8 +230,8 @@ struct EmailComposeTool: AgentTool, Sendable {
             senderName: account?.displayName ?? "",
             senderEmail: account?.emailAddress ?? "",
             mode: mode,
-            compositionPrompt: compositionPrompt,
-            kbText: kbText,
+            compositionPrompt: prompts.compositionPrompt,
+            kbText: prompts.kbText,
             relatedDate: relatedDate,
             relatedSubject: relatedSubject,
             relatedFrom: relatedFrom,

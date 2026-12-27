@@ -438,8 +438,9 @@ extension AccountManager {
     /// Direct priority path for user-opened messages (matches TB's onMessagesDisplayed).
     /// Called when the user opens a message in MessageDetailView — bypasses the queue
     /// and processes AI immediately, mirroring how TB processes the displayed email
-    /// inline rather than through the background drain loop.
-    func processOpenedMessage(_ message: MessageHeader) async {
+    /// inline rather than through the background drain loop. `aiService` is a test seam, as `processMessage`'s.
+    func processOpenedMessage(_ message: MessageHeader, aiService: AIService = .shared) async {
+        let prompts = await RequestPromptSettings.current()
         // T4.V7: co-read the body AND capture the AI-write identity in ONE read.
         // The target is captured from the CURRENT row at `message.id`, never from
         // the caller's (possibly stale) snapshot — the caller's `observedUidValidity`
@@ -537,19 +538,21 @@ extension AccountManager {
             return
         }
         BackgroundSyncLogger.logDebug("[AI] Priority direct path for opened message \(current.messageId)")
-        await processMessage(current, body: body, account: account, target: target)
+        await processMessage(current, body: body, account: account, target: target, prompts: prompts, aiService: aiService)
     }
 
     /// Process a single message after its body is fetched (priority path for user-opened messages).
     /// Handles AI summary + action classification, matching TB's processMessage().
     /// `target` is the T4.V7 identity captured at the direct-path entry; every
-    /// header write below re-resolves through it. `aiService` is a test seam
+    /// header write below re-resolves through it. `prompts`: the settings as
+    /// the email was opened. `aiService` is a test seam
     /// (precedent: `AIService(backendClient:)`); production uses `shared`.
     func processMessage(
         _ message: MessageHeader,
         body: MessageBody,
         account: Account,
         target: AIWriteTarget,
+        prompts: RequestPromptSettings,
         aiService: AIService = .shared
     ) async {
         // `processOpenedMessage` captured this body, header and write target in
@@ -595,9 +598,9 @@ extension AccountManager {
         // for in the user's voice, as the queue asks (`PromptVariables.isSentByUser`).
         let isSentByUser = PromptVariables.isSentByUser(
             fromAddress: message.fromAddress, userAddresses: allAccountEmails, inSentFolder: folderRole == .sent)
-        let kbText = PromptStore.kbTextSnapshot()
-        let actionPrompt = PromptStore.actionMarkdownSnapshot()
-        let compositionPrompt = await MainActor.run { PromptStore.shared.compositionMarkdown() }
+        let kbText = prompts.kbText
+        let actionPrompt = prompts.actionPrompt
+        let compositionPrompt = prompts.compositionPrompt
         let accountId = account.id
 
         Task { @Sendable in

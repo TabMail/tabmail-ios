@@ -102,7 +102,7 @@ struct SummarizedTwiceTests {
                     target: target, aiService: service)
             }
             try await Self.waitUntil { asked.withLock { $0 } == 1 }
-            await AccountManager.shared.processMessage(header, body: body, account: account, target: target, aiService: service)
+            await AccountManager.shared.processMessage(header, body: body, account: account, target: target, prompts: await .current(), aiService: service)
             _ = await background.value
             try await Self.waitUntil { try row(1)?.summaryBlurb?.hasPrefix("Second") == true }
             let shown = try #require(try row(1))

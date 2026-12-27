@@ -65,7 +65,7 @@ struct OriginalCcInAIRequestsTests {
             case .openedEmail:
                 await AccountManager.shared.processMessage(
                     fixture.header, body: try fixture.body, account: fixture.account,
-                    target: fixture.target, aiService: backend.service)
+                    target: fixture.target, prompts: await .current(), aiService: backend.service)
                 // The direct path runs detached; wait for its write, bounded.
                 let deadline = Date().addingTimeInterval(20)
                 while try fixture.row()?.replyTextMessage == nil, Date() < deadline {

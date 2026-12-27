@@ -600,7 +600,7 @@ struct AITextMessageCallerTests {
 
             await AccountManager.shared.processMessage(
                 fixture.header, body: try fixture.body, account: fixture.account,
-                target: fixture.target, aiService: backend.service)
+                target: fixture.target, prompts: await .current(), aiService: backend.service)
 
             // The direct path runs detached; wait for both writes, bounded.
             let deadline = Date().addingTimeInterval(20)
@@ -637,7 +637,7 @@ struct AITextMessageCallerTests {
 
             await AccountManager.shared.processMessage(
                 fixture.header, body: try fixture.body, account: fixture.account,
-                target: fixture.target, aiService: backend.service)
+                target: fixture.target, prompts: await .current(), aiService: backend.service)
 
             // The direct path runs detached. For another sender's email it also asks for a reply: wait for
             // that write too, bounded, so the reply request never starts after `backend.close()` invalidates
@@ -683,7 +683,7 @@ struct AITextMessageCallerTests {
 
             await AccountManager.shared.processMessage(
                 fixture.header, body: try fixture.body, account: fixture.account,
-                target: fixture.target, aiService: backend.service)
+                target: fixture.target, prompts: await .current(), aiService: backend.service)
 
             // The direct path runs detached; wait for the reply write, bounded.
             let deadline = Date().addingTimeInterval(20)
@@ -715,7 +715,7 @@ struct AITextMessageCallerTests {
 
             await AccountManager.shared.processMessage(
                 fixture.header, body: try fixture.body, account: fixture.account,
-                target: fixture.target, aiService: backend.peerService)
+                target: fixture.target, prompts: await .current(), aiService: backend.peerService)
 
             // The direct path runs detached; wait for both writes, bounded.
             let deadline = Date().addingTimeInterval(20)
@@ -821,7 +821,7 @@ struct AITextMessageCallerTests {
             let service = AIService(backendClient: BackendClient(llmSession: backend.http.session), peerProbe: Self.peerWithEntries)
 
             await AccountManager.shared.processMessage(
-                fixture.header, body: try fixture.body, account: fixture.account, target: fixture.target, aiService: service)
+                fixture.header, body: try fixture.body, account: fixture.account, target: fixture.target, prompts: await .current(), aiService: service)
 
             // The direct path runs detached; wait for both writes, bounded.
             let deadline = Date().addingTimeInterval(20)
