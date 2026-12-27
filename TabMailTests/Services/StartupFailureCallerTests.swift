@@ -172,7 +172,7 @@ struct StartupFailureCallerTests {
             let content = UNMutableNotificationContent()
             EmailNotificationBuilder.fill(
                 content, signal: EmailNotificationBuilder.Signal(senderName: "S", subject: "T"),
-                accountId: "test-account", messageId: "test-message", observedUidValidity: 41)
+                accountId: "test-account", messageId: "test-message", rfc822MessageId: nil, observedUidValidity: 41)
             delegate.handleNotificationResponse(
                 actionId: action,
                 userInfo: content.userInfo

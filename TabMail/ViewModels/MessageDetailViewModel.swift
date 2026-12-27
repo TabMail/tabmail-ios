@@ -477,15 +477,20 @@ final class MessageDetailViewModel {
     /// fails closed on a nil accountId), so the tap ends at the inbox rather
     /// than on another account's message. Extracted so the nav layer's decision
     /// is unit-testable without a live View.
+    ///
+    /// A tap that names a Message-ID never takes the staged row's id: another email can still be stored under it
+    /// (an inbox the server numbered anew), so the page needs the Message-ID, which goes with the sentinel. Its
+    /// first frame shows the staged email all the same (`seedAtInit`).
     nonisolated static func notificationOpenId(
         messageId: String,
         accountId: String?,
+        rfc822MessageId: String? = nil,
         stagedRows: [StagedInboxRow]
     ) -> String {
         let stagedComposite = stagedRows.first {
             $0.messageId == messageId && accountId != nil && $0.accountId == accountId
         }?.headerId
-        if let stagedComposite { return stagedComposite }
+        if let stagedComposite, MessageIdentity.comparableRfc822Identity(rfc822MessageId) == nil { return stagedComposite }
         // Sentinel carries accountId so the async resolve ladder stays
         // account-scoped: `notifTap::<accountId>::<providerId>` (accountId is
         // `:`-free per MessageIdentity, so the first `::` is the boundary).
@@ -493,6 +498,23 @@ final class MessageDetailViewModel {
         let sentinelPayload = accountId.map { "\($0)::\(messageId)" } ?? messageId
         return notificationTapIdPrefix + sentinelPayload
     }
+
+    /// Whether the email with the Message-ID `found`, under a notification's provider id, is the notified one, as the
+    /// opened view checks it (`openAdmits`). An older notification names no Message-ID and admits any.
+    nonisolated static func tapAdmits(_ found: String?, notified: String?) -> Bool {
+        guard let notified = MessageIdentity.comparableRfc822Identity(notified) else { return true }
+        return MessageIdentity.comparableRfc822Identity(found) == notified
+    }
+
+    /// The Message-ID a notification tap named (`openIdentity`), nil for an older notification.
+    private var tappedRfc822MessageId: String? {
+        guard case .rfc822(let id)? = openIdentity?.witness else { return nil }
+        return id
+    }
+
+    /// Whether a notification tap made this open: it may show its own staged row (`seedFromStagedPublish`), and marks
+    /// read only after it read the stored one (`markReadOnOpenIfNeeded`).
+    @ObservationIgnored private var openedByTap = false
 
     /// 🚨 THE OPENING GESTURE'S CONTENT WITNESS — what the caller PROVED it was
     /// opening, carried across the navigation push so this VM's own re-resolve
@@ -698,6 +720,8 @@ final class MessageDetailViewModel {
         if messageId.hasPrefix(Self.notificationTapIdPrefix) {
             let payload = String(messageId.dropFirst(Self.notificationTapIdPrefix.count))
             let (tapAccountId, providerId) = Self.decodeTapSentinel(payload)
+            let tapped = tappedRfc822MessageId
+            openedByTap = true
             // Fail closed on a nil sentinel account (legacy shape): this seed
             // becomes `self.message`, which `markReadOnOpenIfNeeded` can
             // durably mark read, so a global messageId-only match could
@@ -706,6 +730,7 @@ final class MessageDetailViewModel {
             let stagedRow = NSEDataBridge.latestStagedRows.withLock { rows in
                 rows.first {
                     $0.messageId == providerId && tapAccountId != nil && $0.accountId == tapAccountId
+                        && Self.tapAdmits($0.rfc822MessageId, notified: tapped)
                 }
             }
             if var m = stagedRow?.toMessageHeader() {
@@ -743,8 +768,10 @@ final class MessageDetailViewModel {
         } else {
             let waitSeconds = _tapResolveWaitSecondsOverride ?? SyncConfig.notifTapStagedResolveWaitSeconds
             let pollMs = _tapResolvePollMsOverride ?? SyncConfig.notifTapStagedResolvePollMs
+            let tapped = tappedRfc822MessageId
             let t = Task {
-                await Self.resolveProviderTap(providerId, accountId: accountId, waitSeconds: waitSeconds, pollMs: pollMs)
+                await Self.resolveProviderTap(
+                    providerId, accountId: accountId, rfc822MessageId: tapped, waitSeconds: waitSeconds, pollMs: pollMs)
             }
             tapResolveTask = t
             task = t
@@ -776,7 +803,10 @@ final class MessageDetailViewModel {
     ///    tap-kicked merge's snapshot publish by ~100ms — and the
     ///    `.messagesStaged` seed observer covers the open independently the
     ///    instant the publish lands, so this poll is defense, not the gate),
-    /// 3. merge fallback (rare — no merge in flight ever read staging).
+    /// 3. merge fallback (rare — no merge in flight ever read staging),
+    /// 4. the email's Message-ID, once, when no email under the number is the notified one: a move gives it another
+    ///    number (IMAP, Outlook), and an inbox numbered anew gives its old one to another email. Last, because
+    ///    another inbox email can carry the same Message-ID while the notified one is still arriving.
     ///
     /// NO staging-FILE tier here (removed 2026-07-07): a direct file read
     /// resolves the id BEFORE the merge publishes the in-memory snapshot, so
@@ -786,6 +816,7 @@ final class MessageDetailViewModel {
     nonisolated static func resolveProviderTap(
         _ providerId: String,
         accountId: String? = nil,
+        rfc822MessageId: String? = nil,
         waitSeconds: TimeInterval = SyncConfig.notifTapStagedResolveWaitSeconds,
         pollMs: Int = SyncConfig.notifTapStagedResolvePollMs
     ) async -> String? {
@@ -804,6 +835,7 @@ final class MessageDetailViewModel {
             NSEDataBridge.latestStagedRows.withLock { rows in
                 rows.first {
                     $0.messageId == providerId && $0.accountId == accountId
+                        && tapAdmits($0.rfc822MessageId, notified: rfc822MessageId)
                 }?.headerId
             }
         }
@@ -837,7 +869,7 @@ final class MessageDetailViewModel {
                     accountId: row.accountId,
                     folderPath: row.folderPath,
                     messageId: row.messageId
-                )
+                ) && tapAdmits(row.rfc822MessageId, notified: rfc822MessageId)
             }?.id
         }
         if let id = stagedMatch() { mark("staged", hit: true); return id }
@@ -855,10 +887,34 @@ final class MessageDetailViewModel {
             }
         }
         await NSEDataBridge.mergeNSEStagingData()
-        let id = (try? await AppDatabase.dbPool.read(durableMatch)) ?? nil
-        mark("mergeFallback", hit: id != nil)
+        if let id = (try? await AppDatabase.dbPool.read(durableMatch)) ?? nil {
+            mark("mergeFallback", hit: true)
+            return id
+        }
+        guard let moved = MessageIdentity.comparableRfc822Identity(rfc822MessageId) else {
+            mark("mergeFallback", hit: false)
+            return nil
+        }
+        let id = (try? await AppDatabase.rawPool.read { db in
+            try inboxEmailId(rfc822MessageId: moved, accountId: accountId, db: db)
+        }) ?? nil
+        mark("messageId", hit: id != nil)
         return id
     }
+
+    /// The one inbox email of the account with this Message-ID; nil for none, and for several, where any pick would be
+    /// a guess.
+    nonisolated static func inboxEmailId(rfc822MessageId: String, accountId: String, db: Database) throws -> String? {
+        let ids = try String.fetchAll(db, sql: inboxEmailIdSQL, arguments: [rfc822MessageId, accountId])
+        return ids.count == 1 ? ids.first : nil
+    }
+
+    /// `INDEXED BY`: `ChatStore.findByStableIdSQL`'s, which also takes emails outside the inbox and picks one of several.
+    nonisolated static let inboxEmailIdSQL = """
+        SELECT id FROM messageHeader INDEXED BY messageHeader_rfc822MessageId
+        WHERE rfc822MessageId = ? AND accountId = ? AND isInInbox = 1
+        LIMIT 2
+        """
 
     deinit {
         if DebugModeManager.isLoggingEnabled() {
@@ -1164,6 +1220,7 @@ final class MessageDetailViewModel {
     private func seedFromStagedPublish() async {
         guard message == nil, !openRefused else { return }
         var seeded: MessageHeader?
+        let tapped = tappedRfc822MessageId
         if let providerId = pendingProviderTapId {
             // Account-scoped, and FAILS CLOSED on a nil sentinel account: this
             // seed rewrites `messageId` and re-arms `markReadOnOpenIfNeeded`
@@ -1173,12 +1230,14 @@ final class MessageDetailViewModel {
                 rows.first {
                     $0.messageId == providerId
                         && pendingTapAccountId != nil && $0.accountId == pendingTapAccountId
+                        && Self.tapAdmits($0.rfc822MessageId, notified: tapped)
                 }
             }
             seeded = row?.toMessageHeader()
         } else {
-            // A witnessed open never seeds from staged rows (see `seedAtInit`).
-            guard openIdentity == nil else { return }
+            // A witnessed open never seeds from staged rows (see `seedAtInit`), except a notification tap's, for its
+            // own email.
+            guard openIdentity == nil || openedByTap else { return }
             // EXACT headerId match ONLY — deliberately NOT `stagedRowFallback`,
             // whose fuzzy accountId+messageId arm ignores folderPath: a normal
             // open of an IMAP Archive message (`acc:Archive:N`) in its skeleton
@@ -1190,7 +1249,7 @@ final class MessageDetailViewModel {
             // is sufficient. (`seedAtInit` is exact for the same reason; only
             // `resolveMessageAsync`'s display-only self-heal keeps the fuzzy arm, for Gmail and Outlook.)
             seeded = NSEDataBridge.latestStagedRows.withLock { rows in
-                rows.first { $0.headerId == messageId }
+                rows.first { $0.headerId == messageId && Self.tapAdmits($0.rfc822MessageId, notified: tapped) }
             }?.toMessageHeader()
         }
         guard var m = seeded else { return }
@@ -3287,7 +3346,9 @@ final class MessageDetailViewModel {
         // Use it to flip the detail-view state and register the overlay BEFORE
         // any await — eliminates the perceived "popped back to inbox, row
         // still unread" beat.
-        if let msg = self.message {
+        // Not for a tap that names a Message-ID: the mark goes by id, and another email can be stored under the
+        // staged one's (`notificationOpenId`), so the read below checks the stored row first.
+        if let msg = self.message, !(openedByTap && tappedRfc822MessageId != nil) {
             guard !msg.isRead, !UserUnread.wasSet(msg.id, after: unreadTapsAtOpen) else { return }
             // C3 — the seeded row is the ADDRESS's current occupant (an NSE staged
             // row matched by composite id, or an earlier resolve), so it needs the

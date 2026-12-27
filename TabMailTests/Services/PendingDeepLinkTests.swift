@@ -23,7 +23,7 @@ struct PendingDeepLinkStoreTests {
     func storeAndConsumeMessage() {
         PendingDeepLinkStore.store(.message(id: "msg123", accountId: "acct1"))
         let result = PendingDeepLinkStore.consume()
-        guard case .message(let id, let accountId) = result else {
+        guard case .message(let id, let accountId, _) = result else {
             Issue.record("Expected .message deep link")
             return
         }
@@ -54,7 +54,7 @@ struct PendingDeepLinkStoreTests {
         PendingDeepLinkStore.store(.message(id: "first", accountId: nil))
         PendingDeepLinkStore.store(.message(id: "second", accountId: nil))
         let result = PendingDeepLinkStore.consume()
-        guard case .message(let id, _) = result else {
+        guard case .message(let id, _, _) = result else {
             Issue.record("Expected .message deep link")
             return
         }

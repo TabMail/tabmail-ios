@@ -162,7 +162,7 @@ struct NotificationDeepLinkThreadingTests {
         // The tap path MUST forward it or the wrong-account resolve + staging-direct tier
         // are dead (they gate on accountId). Regression: the old inline path reposted only
         // messageId.
-        guard let (link, messageId, accountId) = NotificationDelegate.nseMessageDeepLink(
+        guard let (link, messageId, accountId, _) = NotificationDelegate.nseMessageDeepLink(
             from: ["messageId": "100", "provider": "imap", "accountId": "acc-uuid-1"]
         ) else {
             Issue.record("expected an NSE message deep link")
@@ -171,7 +171,7 @@ struct NotificationDeepLinkThreadingTests {
         #expect(messageId == "100")
         #expect(accountId == "acc-uuid-1",
                 "accountId must be forwarded so the tap resolve can disambiguate accounts")
-        guard case .message(let linkId, let linkAccountId) = link else {
+        guard case .message(let linkId, let linkAccountId, _) = link else {
             Issue.record("expected .message")
             return
         }
@@ -181,7 +181,7 @@ struct NotificationDeepLinkThreadingTests {
 
     @Test("nseMessageDeepLink tolerates a legacy payload with no accountId")
     func nseDeepLinkLegacyNoAccountId() {
-        guard let (link, messageId, accountId) = NotificationDelegate.nseMessageDeepLink(
+        guard let (link, messageId, accountId, _) = NotificationDelegate.nseMessageDeepLink(
             from: ["messageId": "100", "provider": "imap"]
         ) else {
             Issue.record("expected a deep link")
@@ -189,11 +189,12 @@ struct NotificationDeepLinkThreadingTests {
         }
         #expect(messageId == "100")
         #expect(accountId == nil, "no accountId when the payload omits it")
-        guard case .message(_, let linkAccountId) = link else {
+        guard case .message(_, let linkAccountId, let linkRfc822MessageId) = link else {
             Issue.record("expected .message")
             return
         }
         #expect(linkAccountId == nil)
+        #expect(linkRfc822MessageId == nil, "an older notification carries no Message-ID")
     }
 
     @Test("nseMessageDeepLink returns nil for a non-NSE-message notification")

@@ -368,6 +368,16 @@ struct DatabaseIndexTests {
                 "the un-hinted form must still exhibit the regression, or the assertions above prove nothing: \(pre)")
     }
 
+    /// A tapped notification's lookup by Message-ID, on the database of a fresh install, which has no statistics.
+    @Test("The lookup of a tapped notification's email seeks its Message-ID and sorts nothing")
+    func tappedNotificationLookupSeeksTheRfcId() throws {
+        let db = try TestDatabase.make()
+        let p = try plan(db, MessageDetailViewModel.inboxEmailIdSQL)
+        #expect(p.contains("messageHeader_rfc822MessageId"), "\(p)")
+        #expect(p.contains("rfc822MessageId=?"), "\(p)")
+        #expect(!p.contains("SCAN") && !p.contains("TEMP B-TREE"), "\(p)")
+    }
+
     /// IOS-PERF-012 — all six production statements must seek the stable RFC id
     /// even in the statistics-poor state left by the production migration chain.
     /// A wall-clock threshold would be device-dependent; the account-or-folder

@@ -134,7 +134,7 @@ struct NotificationTapOpensItsOwnEmailTests {
             content,
             signal: .init(senderName: "Sender", subject: fixture.pushed.subject),
             accountId: fixture.accountId, messageId: Self.number,
-            observedUidValidity: fixture.pushed.observedUidValidity)
+            rfc822MessageId: fixture.pushed.rfc822MessageId, observedUidValidity: fixture.pushed.observedUidValidity)
         return content
     }
 
@@ -143,14 +143,14 @@ struct NotificationTapOpensItsOwnEmailTests {
         let content = notification(for: fixture)
         // The link the tap handler makes (`tapHandlerMakesTheLink`). The handler itself also tells the test
         // host's own window, which opens a second page for this email in the middle of the test.
-        guard case .message(let id, let accountId)? = NotificationDelegate.nseMessageDeepLink(from: content.userInfo)?.link else {
+        guard case .message(let id, let accountId, let rfc822MessageId)? = NotificationDelegate.nseMessageDeepLink(from: content.userInfo)?.link else {
             throw TapLost()
         }
         let openId = MessageDetailViewModel.notificationOpenId(
-            messageId: id, accountId: accountId, stagedRows: NSEDataBridge.latestStagedRows.withLock { $0 })
+            messageId: id, accountId: accountId, rfc822MessageId: rfc822MessageId, stagedRows: NSEDataBridge.latestStagedRows.withLock { $0 })
         let page = MessageDetailViewModel(messageId: openId, dbPool: fixture.pool, fetchBodyOverride: { message in
             fetches.record(message.id)
-        })
+        }, expectedRfc822MessageId: rfc822MessageId)
         page._tapResolvePollMsOverride = 10
         return page
     }
@@ -440,12 +440,12 @@ struct NotificationTapOpensItsOwnEmailTests {
         let fixture = try await makeFixture(.imap)
         defer { fixture.finish() }
         let content = notification(for: fixture)
-        guard case .message(let id, let accountId)? = NotificationDelegate.nseMessageDeepLink(from: content.userInfo)?.link else {
+        guard case .message(let id, let accountId, let rfc822MessageId)? = NotificationDelegate.nseMessageDeepLink(from: content.userInfo)?.link else {
             throw TapLost()
         }
         let (stored, told) = await tapThroughTheHandler(content, openId: MessageDetailViewModel.notificationOpenId(
-            messageId: id, accountId: accountId, stagedRows: []))
-        guard case .message(let storedId, let storedAccount)? = stored else { throw TapLost() }
+            messageId: id, accountId: accountId, rfc822MessageId: rfc822MessageId, stagedRows: []))
+        guard case .message(let storedId, let storedAccount, _)? = stored else { throw TapLost() }
         #expect(storedId == Self.number && storedAccount == fixture.accountId)
         #expect(id == storedId && accountId == storedAccount)
         #expect(told == [Self.number, fixture.accountId])

@@ -351,6 +351,7 @@ actor ProactiveNotifyService {
             "hash": reminder.hash, "messageId": reminder.email?.messageId ?? "", "source": reminder.source,
         ]
         if let email = reminder.email { info["accountId"] = email.accountId }
+        EmailNotificationBuilder.setRfc822MessageId(reminder.rfc822MessageId, in: &info)
         content.userInfo = info
         return content
     }
@@ -374,6 +375,7 @@ actor ProactiveNotifyService {
             ),
             accountId: r.email?.accountId ?? "",
             messageId: r.email?.messageId ?? "",
+            rfc822MessageId: r.rfc822MessageId,
             observedUidValidity: header?.observedUidValidity
         )
         var info = content.userInfo
