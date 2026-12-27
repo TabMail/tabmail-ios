@@ -44,6 +44,7 @@ struct EmailReplyTool: AgentTool, Sendable {
     /// view's closed field never comes here: its Send is the user's own message, written by
     /// `ChatFieldCompose` (ADR-IOS-114 decision 10, amended 2026-11-26).
     func execute(arguments: [String: JSONValue], invocation: ToolInvocation) async throws -> String {
+        let prompts = await RequestPromptSettings.current()
         // Parse unique_id (numeric ID from ChatIdTranslator)
         let numericId: Int
         if let n = arguments["unique_id"]?.wholeNumber {
@@ -74,11 +75,13 @@ struct EmailReplyTool: AgentTool, Sendable {
         }
 
         BackgroundSyncLogger.logDebug("[EmailReplyTool] Opening reply: numericId=\(numericId) subjectLen=\(header.subject.count)")
-        return try await reply(to: header, arguments: arguments, invocation: invocation)
+        return try await reply(to: header, arguments: arguments, prompts: prompts, invocation: invocation)
     }
 
     /// The reply to `header` the agent asks for.
-    private func reply(to header: MessageHeader, arguments: [String: JSONValue], invocation: ToolInvocation) async throws -> String {
+    private func reply(
+        to header: MessageHeader, arguments: [String: JSONValue], prompts: RequestPromptSettings, invocation: ToolInvocation
+    ) async throws -> String {
         // Parse delta-shaped overrides: per-field add/remove lists applied on top of reply-all
         // defaults. See email_reply-v1.5.16.json. Absent key = no delta (empty).
         let addTo = EmailComposeTool.parseStringArray(arguments["add_recipients"]) ?? []
@@ -141,8 +144,8 @@ struct EmailReplyTool: AgentTool, Sendable {
             }) else {
                 return ComposeOutcome.failed("the email changed since the request was sent; nothing was done").describeForLLM
             }
-            var context = await Self.editContext(
-                recipients: start.recipients, account: account, related: header, relatedBodyText: bodyText)
+            var context = Self.editContext(
+                recipients: start.recipients, account: account, related: header, relatedBodyText: bodyText, prompts: prompts)
             context.privacyRound = invocation.privacyRound
             do {
                 let result = try await composeEdit(context, "", "", request)
@@ -172,14 +175,12 @@ struct EmailReplyTool: AgentTool, Sendable {
 
     /// The compose edit's context for a reply draft with `recipients`, sent from `account`.
     private static func editContext(
-        recipients: ComposeDraftGuards.Recipients, account: Account?, related: MessageHeader, relatedBodyText: String?
-    ) async -> ComposeEditContext {
-        let (kbText, compositionPrompt) = await MainActor.run {
-            (PromptStore.shared.kbText(), PromptStore.shared.compositionMarkdown())
-        }
-        return ComposeEditContext.make(
+        recipients: ComposeDraftGuards.Recipients, account: Account?, related: MessageHeader, relatedBodyText: String?,
+        prompts: RequestPromptSettings
+    ) -> ComposeEditContext {
+        ComposeEditContext.make(
             recipients: recipients, account: account, mode: "edit_reply", related: related,
-            relatedBodyText: relatedBodyText, compositionPrompt: compositionPrompt, kbText: kbText)
+            relatedBodyText: relatedBodyText, compositionPrompt: prompts.compositionPrompt, kbText: prompts.kbText)
     }
 
     /// This call's add/remove lists for one field, as the card applies an edit's

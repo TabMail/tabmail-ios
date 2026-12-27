@@ -1331,3 +1331,18 @@ private extension PromptStore {
         ]
     }
 }
+
+/// The prompt settings one AI request is made with. The request takes them as its first step and hands them down, so a
+/// change made while it reads the database reaches the next request, never the running one (#2036).
+struct RequestPromptSettings: Sendable {
+    let kbText: PrivacyEncodedText
+    let actionPrompt: PrivacyEncodedText
+    let compositionPrompt: PrivacyEncodedText
+
+    @MainActor
+    static func current() -> RequestPromptSettings {
+        let store = PromptStore.shared
+        return RequestPromptSettings(
+            kbText: store.kbText(), actionPrompt: store.actionMarkdown(), compositionPrompt: store.compositionMarkdown())
+    }
+}

@@ -175,7 +175,7 @@ struct SuggestionProducerOrderingTests {
 
             await AccountManager.shared.processMessage(
                 fixture.header, body: try fixture.body, account: fixture.account,
-                target: fixture.target, aiService: backend.service)
+                target: fixture.target, prompts: await .current(), aiService: backend.service)
             try await waitUntil { backend.replyRequests == 1 }
             #expect(backend.replyRequests == 1, "control: the direct path is waiting for its reply")
 
@@ -352,7 +352,7 @@ struct SuggestionProducerOrderingTests {
 
             await AccountManager.shared.processMessage(
                 seeded, body: try fixture.body, account: fixture.account,
-                target: fixture.target, aiService: backend.peerService)
+                target: fixture.target, prompts: await .current(), aiService: backend.peerService)
             try await waitUntil { try fixture.cache()?.summaryBlurb == AITextMessageCallerTests.peerBlurb }
 
             let row = try #require(try fixture.row())

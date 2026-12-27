@@ -89,7 +89,7 @@ struct UserTagStaysTests {
             case .openedWithoutSummary, .openedWithSummary:
                 await AccountManager.shared.processMessage(
                     header, body: try fixture.body, account: fixture.account,
-                    target: fixture.target, aiService: backend.service)
+                    target: fixture.target, prompts: await .current(), aiService: backend.service)
                 // The direct path runs detached: wait for its writes, then for a late one.
                 try await waitUntil {
                     let row = try fixture.row()

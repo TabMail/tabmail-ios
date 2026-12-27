@@ -70,6 +70,7 @@ enum SentEmailSummary {
     /// Summarizes the queued email `outboxId` and writes the result to the AI cache under its Sent
     /// folder and Message-ID. A Sent copy already there without a summary takes it at once.
     static func summarize(outboxId: String, aiService: AIService = .shared) async {
+        let kbText = PromptStore.kbTextSnapshot()
         await write(outboxId: outboxId) { source in
             try await aiService.generateSummary(
                 subject: source.subject,
@@ -79,7 +80,7 @@ enum SentEmailSummary {
                 bodyText: source.plainText,
                 htmlContent: nil,
                 userName: source.senderName,
-                kbText: PromptStore.kbTextSnapshot(),
+                kbText: kbText,
                 recipientStatus: PromptVariables.classifyRecipientStatus(
                     toField: source.to, ccField: source.cc, fromField: source.senderEmail,
                     claimEmails: [source.senderEmail], suppressEmails: source.userAddresses),

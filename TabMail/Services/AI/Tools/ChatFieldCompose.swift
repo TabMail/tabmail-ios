@@ -98,6 +98,7 @@ struct ChatFieldCompose: Sendable {
     /// A request that fails, or answers with no email, opens nothing: a card without the user's
     /// words is not what was asked.
     func reply(_ words: String, invocation: ToolInvocation) async -> Written {
+        let prompts = await RequestPromptSettings.current()
         guard let field = invocation.fieldReply else { return .failed("no reply field sent this request") }
         guard let origin = invocation.composeOrigin else { return .failed(ComposeOrigin.noScreenReason) }
         let shown: Shown?
@@ -120,11 +121,11 @@ struct ChatFieldCompose: Sendable {
         let start = field.onlyTo.map { ChatReplyCompose.onlyTo($0, replying: header) }
             ?? ChatReplyCompose.suggestionEnvelope(for: header, accounts: shown.accounts)
         let mode = ComposeTextMode.thread(sentByUser: shown.sentByUser)
-        let context = await Self.context(
+        let context = Self.context(
             // Signed as the account the card sends from: From's pick, else the email's own
             // (`ComposeOrigin.sendingAccountId(for:)`; the field's email is always of its thread).
             recipients: start.recipients, account: shown.accounts.first { $0.id == origin.sendingAccountId(for: header) },
-            mode: mode, related: header, relatedBodyText: shown.bodyText)
+            mode: mode, related: header, relatedBodyText: shown.bodyText, prompts: prompts)
         guard let written = await write(words, mode: mode, subject: start.subject, context: context) else {
             return .failed("the reply could not be written; nothing was done")
         }
@@ -151,6 +152,7 @@ struct ChatFieldCompose: Sendable {
     /// subject when it shows one (`subject`; empty: the email written gives one). The card opens where
     /// the chat that asked opens it.
     func newEmail(_ words: String, to: [String], subject: String, invocation: ToolInvocation) async -> Written {
+        let prompts = await RequestPromptSettings.current()
         guard let origin = invocation.composeOrigin else { return .failed(ComposeOrigin.noScreenReason) }
         let accounts: [Account]
         do {
@@ -166,9 +168,9 @@ struct ChatFieldCompose: Sendable {
         }
         let recipients = ComposeDraftGuards.Recipients()
             .filling(to: RecipientEntry(to), cc: RecipientEntry([]), bcc: RecipientEntry([]))
-        let context = await Self.context(
+        let context = Self.context(
             recipients: recipients, account: account,
-            mode: .new, related: nil, relatedBodyText: nil)
+            mode: .new, related: nil, relatedBodyText: nil, prompts: prompts)
         guard let written = await write(words, mode: .new, subject: subject, context: context) else {
             return .failed("the email could not be written; nothing was done")
         }
@@ -223,13 +225,10 @@ struct ChatFieldCompose: Sendable {
     /// edit's (`ComposeEditContext.make`).
     private static func context(
         recipients: ComposeDraftGuards.Recipients, account: Account?, mode: ComposeTextMode,
-        related: MessageHeader?, relatedBodyText: String?
-    ) async -> ComposeEditContext {
-        let (kbText, compositionPrompt) = await MainActor.run {
-            (PromptStore.shared.kbText(), PromptStore.shared.compositionMarkdown())
-        }
-        return ComposeEditContext.make(
+        related: MessageHeader?, relatedBodyText: String?, prompts: RequestPromptSettings
+    ) -> ComposeEditContext {
+        ComposeEditContext.make(
             recipients: recipients, account: account, mode: mode.rawValue, related: related,
-            relatedBodyText: relatedBodyText, compositionPrompt: compositionPrompt, kbText: kbText)
+            relatedBodyText: relatedBodyText, compositionPrompt: prompts.compositionPrompt, kbText: prompts.kbText)
     }
 }
