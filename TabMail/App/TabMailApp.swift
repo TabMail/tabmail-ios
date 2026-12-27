@@ -529,11 +529,7 @@ struct TabMailApp: App {
                         }
                         .onOpenURL { url in
                             guard let request = MailtoRequest.parse(url) else { return }
-                            NotificationCenter.default.post(
-                                name: .contactPillComposeTapped,
-                                object: nil,
-                                userInfo: request.toUserInfo()
-                            )
+                            PendingMailtoStore.open(request)
                         }
                         .onChange(of: scenePhase) { _, newPhase in
                             if newPhase == .active {

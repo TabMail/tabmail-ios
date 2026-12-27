@@ -839,11 +839,13 @@ struct InboxView: View {
             // row (`selectedMessageId`) or an email pill (`pushedMessageId`), takes it itself, its
             // chat or its email screen, and so does an email opened in Search. While the new email its
             // compose button pushed is open (`newEmail`), or with a sheet or cover of its own up
-            // (`isAnyListPresentation`), the list takes none: a new email being written is not covered.
+            // (`isAnyListPresentation`), the list takes none. A link from another app is then the
+            // root's to open (`PendingMailtoStore`): over the pushed new email, which keeps all it has,
+            // and after a sheet or cover has closed.
             // Nor while a compose, a draft or a preview is up anywhere (`composeOrPreviewIsUp`).
             guard selectedMessageId == nil, pushedMessageId == nil, newEmail == nil, !isAnyListPresentation,
                   !ChatNewEmailCover.composeOrPreviewIsUp else { return }
-            guard let request = MailtoRequest.from(userInfo: notification.userInfo) else { return }
+            guard let request = ChatNewEmailCover.request(from: notification) else { return }
             openNewEmail(request)
         }
         .fullScreenCover(item: $newEmailCover) { ChatNewEmailCoverView(cover: $0) }
@@ -1059,8 +1061,6 @@ struct InboxView: View {
             // parent re-renders never get onAppear and therefore never set up
             // observers/VO. See InboxViewModel.init + start() for context.
             viewModel.start()
-            // A mail address tapped while a launch page covered the inbox.
-            if let request = PendingMailtoStore.consume() { openNewEmail(request) }
             // loadInitialPage already ran in VM init — this call is a no-op
             // guard via hasLoadedInitialPage. Kept defensively in case a future
             // refactor moves loadInitialPage out of init.

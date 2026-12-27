@@ -2837,8 +2837,9 @@ struct ChatNewThreadScreenTests {
     }
 
     /// The card's own Send, as `sendFromTheCard` taps it, once the card is over the chat.
-    private static func sendTheCard(screen: Screen, fixture: Fixture) async throws -> OutboxMessage {
-        try await waitUntil { card(screen) != nil }
+    /// `chat`: the chat is itself presented, and stays up.
+    private static func sendTheCard(screen: Screen, over chat: UIViewController? = nil, fixture: Fixture) async throws -> OutboxMessage {
+        try await waitUntil { card(screen) != nil && card(screen) !== chat }
         let card = try #require(card(screen), "the card opens over the chat")
         func sendEnabled() -> Bool {
             HostedAccessibility.elements(under: card.view).contains {
@@ -2861,7 +2862,7 @@ struct ChatNewThreadScreenTests {
         try await fixture.pool.write { db in
             try db.execute(sql: "UPDATE outboxMessage SET holdUntil = ? WHERE id = ?", arguments: [hold, id])
         }
-        try await waitUntil { topPresented(screen) == nil }
+        try await waitUntil { topPresented(screen) === chat }
         return row
     }
 
@@ -3813,6 +3814,75 @@ struct ChatNewThreadScreenTests {
         }
         try await Self.waitUntil { !DraftSessionRegistry.shared.isActive(model.draftId) }
         ChatPillState.shared.endSession(for: model.sessionKey)
+    }
+
+    @Test("A mail link from outside opens its new email over one being written, once the question that one asks is answered; closed or sent, it leaves the first its words, people, account, file and draft",
+          arguments: [false, true])
+    func linkOverAStartedEmail(sent: Bool) async throws {
+        #expect(HostedAccessibility.isAvailable, "control: accessibility automation is available")
+        _ = PendingMailtoStore.consume()
+        defer { _ = PendingMailtoStore.consume() }
+        try await TestHostRoot.setAside {
+            try await HostedAccessibility.withAutomation {
+                try await Self.withChatView(true) {
+                    try await withCardSend(bringsBack: true) { fixture, first, screen in
+                        try await linkOverAStartedEmailBody(sent: sent, fixture, first, screen)
+                    }
+                }
+            }
+        }
+    }
+
+    private func linkOverAStartedEmailBody(
+        sent: Bool, _ fixture: Fixture, _ first: ChatNewThreadModel, _ screen: Screen
+    ) async throws {
+        let people = first.people
+        let account = try FolderEpochTestFixture.makeAccount(id: "the-other-account", provider: .imap, pool: fixture.pool)
+        first.setAccount(account)
+        first.addAttachment(Self.menu)
+        #expect(ThreadChatTests.type("First words", in: screen.view), "control: the field takes words")
+        try await Self.waitUntil { first.words == "First words" }
+
+        // To nobody, its Send asks: the link waits under the question.
+        first.setPeople([])
+        try await Self.settle()
+        #expect(HostedAccessibility.activate("chatSend", in: screen.view), "Send takes a tap")
+        try await Self.waitUntil { Self.alert(screen) != nil }
+        let question = try #require(Self.alert(screen), "control: the question is up")
+        PendingMailtoStore.open(MailtoRequest(to: ["Sam Park <sam@example.com>"], body: "Second words"))
+        try await Self.waitPastTheReturn()
+        #expect(Self.alert(screen) === question && PendingMailtoStore.isWaiting, "the link waits under the question")
+        try Self.press("Cancel", on: question)
+        first.setPeople(people)
+
+        try await Self.waitUntil { Self.card(screen).flatMap { Self.fieldText(in: $0.view) } == "Second words" }
+        let over = try #require(Self.card(screen), "the link's new email is up over the first")
+        let second = try #require(Self.newEmailModels().first { !$0.isLeft && $0.people.map(\.address) == ["sam@example.com"] })
+        #expect(second.draftId != first.draftId && second.sessionKey != first.sessionKey, "each email has its own draft")
+        // A sent email's draft stays until it has gone out, and the test holds it back.
+        var goingOut: String?
+        if sent {
+            #expect(HostedAccessibility.activate("chatSend", in: over.view), "its Send takes a tap")
+            let row = try await Self.sendTheCard(screen: screen, over: over, fixture: fixture)
+            #expect(row.draftId != nil && row.draftId != first.draftId)
+            goingOut = row.draftId
+        } else {
+            #expect(ThreadChatTests.type("Second words, changed", in: over.view))
+            try await Self.waitUntil { second.words == "Second words, changed" }
+        }
+        #expect(HostedAccessibility.activate(ChatNewThreadView.backId, in: over.view), "its Back takes a tap")
+        try await Self.waitUntil { Self.topPresented(screen) == nil }
+        #expect(Self.topPresented(screen) == nil, "closed, the link's new email is gone")
+
+        #expect(Self.fieldText(in: screen.view) == "First words" && first.words == "First words")
+        #expect(first.people == people && first.account?.id == account.id && first.attachments == [Self.menu])
+        #expect(HostedAccessibility.activate(ChatNewThreadView.backId, in: screen.view), "the first email's Back takes a tap")
+        try await Self.waitUntil { screen.stage.pushed == nil }
+        let drafts = try await fixture.pool.read { db in try Draft.fetchAll(db) }
+        let kept = try #require(drafts.first { $0.id == first.draftId }, "the first email is in Drafts")
+        #expect(kept.body == "First words" && kept.accountId == account.id && kept.attachmentsDirName != nil)
+        let others = drafts.filter { $0.id != first.draftId && $0.id != goingOut }.map(\.body)
+        #expect(others == (sent ? [] : ["Second words, changed"]), "the link's email is a draft of its own, or sent")
     }
 
     @Test("A reopened new email's draft, in the Drafts list's cover and pushed in a message screen's navigation: the field's Send opens the card over its chat")

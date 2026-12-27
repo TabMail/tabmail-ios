@@ -412,6 +412,26 @@ struct TutorialChatViewRunTests {
         try await body()
     }
 
+    @Test("While the tutorial runs no screen takes a mail link from outside; the link is still there after it")
+    func linkWaitsForTheTutorial() async throws {
+        let fixture = try install()
+        defer { InstalledTestDatabaseLifetime.finish(previous: fixture.2, pool: fixture.0, directory: fixture.1) }
+        _ = PendingMailtoStore.consume()
+        defer { _ = PendingMailtoStore.consume() }
+        let link = MailtoRequest(to: ["Maria Lee <maria@example.com>"], subject: "Lunch")
+        let announced = Notification(name: .contactPillComposeTapped)
+        try await TestHostRoot.setAside {
+            try await withSettings(chatView: true) {
+                try await whileRunning(.reuseReply) {
+                    PendingMailtoStore.open(link)
+                    #expect(ChatNewEmailCover.request(from: announced) == nil, "the made-up mail opens no new email")
+                    #expect(PendingMailtoStore.isWaiting)
+                }
+            }
+            #expect(ChatNewEmailCover.request(from: announced) == link, "taken once the tutorial is over")
+        }
+    }
+
     @Test("With Chat View on or off, the run teaches in the chat view from its start to the switch, whatever the setting does meanwhile",
           arguments: [true, false])
     func chatViewRun(chatView: Bool) async throws {

@@ -159,11 +159,5 @@ struct AIRecipientsView: View {
         }
         .background(Palette.previewPaneBg)
         .lockOrientation(.portrait)
-        // The inbox opens a tapped mail address as a new email. It isn't on screen yet, so it finds
-        // the address here when it appears.
-        .onSignal(.contactPillComposeTapped) { notification in
-            guard let request = MailtoRequest.from(userInfo: notification.userInfo) else { return }
-            PendingMailtoStore.store(request)
-        }
     }
 }

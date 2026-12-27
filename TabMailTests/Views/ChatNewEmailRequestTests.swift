@@ -5,6 +5,7 @@
 import Foundation
 import GRDB
 import SwiftUI
+import TipKit
 import Synchronization
 import Testing
 import UIKit
@@ -354,6 +355,8 @@ struct ChatNewEmailRequestTests {
         #expect(Self.count("askForNewEmail(request)", in: detail) == 1, "a contact pill or a link")
         #expect(Self.count("guard viewModel.isViewVisible, !isAnyCoverPresented, listPresentationBesideDetail?.isUp != true, !ChatNewEmailCover.composeOrPreviewIsUp else { return }", in: detail) == 1,
                 "none under a screen pushed over it, while something is up over it, while the list beside it has something up, or under a compose, a draft or a preview anywhere")
+        #expect(Self.count("returns.cover = .make( request: request, opensInChat: ChatViewConfig.opensInChat, signedIn: hasTabMailSession, chatAccount: Account.primary(), composeAccount: Account.primary())", in: try Self.source("TabMail/Views/Chat/ChatNewEmailCover.swift")) == 1,
+                "the mail root, for a link no screen took")
         #expect(Self.count("askForNewEmail(nil)", in: detail) == 1, "its compose button")
         #expect(Self.count("newEmailCover != nil || replyMessage != nil", in: detail) == 1, "counted among its presentations")
         #expect(Self.count(cover, in: detail) == 1)
@@ -384,12 +387,12 @@ struct ChatNewEmailRequestTests {
         let view = try Self.source("TabMail/Views/Chat/ChatNewThreadView.swift")
         #expect(Self.count(".safeAreaBar(edge: .top, spacing: 0) { ChatNewEmailSubjectLine(subject: model.carried.shownSubject) }", in: view) == 1)
         // Exactly these three screens take a request: a structural check only. The hosted tests
-        // below show each one taking it, or not, as mounted. The recipients page, up before any of
-        // them, only keeps it for the list (`AIRecipientsPageTests`).
+        // below show each one taking it, or not, as mounted. The mail root's
+        // presenter hears a link from outside that none of them took (`linkFromOutside`).
         let takers = try Self.swiftFiles(under: "TabMail").filter {
             try Self.source($0).contains("onSignal(.contactPillComposeTapped)")
         }
-        #expect(takers.sorted() == [chatPath, detailPath, inboxPath, "TabMail/Views/AIConsentView.swift"].sorted())
+        #expect(takers.sorted() == [chatPath, detailPath, inboxPath, "TabMail/Views/Chat/ChatNewEmailCover.swift"].sorted())
     }
 
     // MARK: - Helpers
@@ -597,26 +600,225 @@ struct ChatNewEmailRequestHostedTests {
         }
     }
 
-    @Test("A link opened while a launch page covered the list opens as a new email when the list appears, once")
-    func linkKeptForTheList() async throws {
-        #expect(HostedAccessibility.isAvailable, "control: accessibility automation is available")
-        PendingMailtoStore.store(Self.link)
-        defer { _ = PendingMailtoStore.consume() }
-        try await HostedAccessibility.withAutomation {
-            try await withScreen { seed in
-                NavigationStack {
-                    InboxView(title: "Inbox", folders: seed.inbox, selection: .unified(.inbox),
-                              selectedMessageId: .constant(nil), pushedMessageId: .constant(nil))
-                }
-                .environment(\.listPresentationWriter, seed.state)
-            } body: { screen in
-                try await ThreadChatTests.wait { Self.newEmailView(screen) != nil }
-                #expect(Self.newEmailView(screen) != nil, "the link's new email is up")
-                #expect(PendingMailtoStore.consume() == nil, "taken once")
-                try await Self.backClosesAndSavesNothing(screen)
-                let stayed = try await Self.keeps { screen.topPresented() == nil }
-                #expect(stayed, "it doesn't come back")
+    // MARK: - A link from outside the app (#2287)
+
+    /// Where the user is as the link arrives; up before it.
+    enum Place: CaseIterable {
+        /// A screen that takes no link, as Mailboxes and the settings pages; the inbox; the inbox
+        /// with TabMail Account pushed over it, which takes the link all the same and opens its new
+        /// email over that page; an open chat; an open email with the chat view off.
+        case otherScreen, inbox, accountOverInbox, chat, emailScreen
+
+        /// Takes a link itself, as it is announced; the mail root opens it over the others.
+        var isMailScreen: Bool { self != .otherScreen }
+    }
+
+    /// TabMail Account pushed on the inbox's navigation, as the inbox chat's warning opens it.
+    private struct AccountOverInbox: View {
+        let seed: Seed
+        @State private var accountPushed = false
+
+        var body: some View {
+            NavigationStack {
+                InboxView(title: "Inbox", folders: seed.inbox, selection: .unified(.inbox),
+                          selectedMessageId: .constant(nil), pushedMessageId: .constant(nil), accountPushed: accountPushed)
+                    .navigationDestination(isPresented: $accountPushed) { Text("Some page") }
+                    .task { accountPushed = true }
             }
+            .environment(\.listPresentationWriter, seed.state)
+        }
+    }
+
+    @MainActor @ViewBuilder
+    private static func place(_ place: Place, _ seed: Seed) -> some View {
+        switch place {
+        case .otherScreen: NavigationStack { Text("Some page") }.modifier(ChatNewEmailReturnHost())
+        case .inbox: list(seed).modifier(ChatNewEmailReturnHost())
+        case .accountOverInbox: AccountOverInbox(seed: seed).modifier(ChatNewEmailReturnHost())
+        case .chat: NavigationStack { ChatThreadView(messageId: seed.email.id) }.modifier(ChatNewEmailReturnHost())
+        case .emailScreen: NavigationStack { MessageDetailView(messageId: seed.email.id) }.modifier(ChatNewEmailReturnHost())
+        }
+    }
+
+    @MainActor
+    private static func list(_ seed: Seed) -> some View {
+        NavigationStack {
+            InboxView(title: "Inbox", folders: seed.inbox, selection: .unified(.inbox),
+                      selectedMessageId: .constant(nil), pushedMessageId: .constant(nil))
+        }
+        .environment(\.listPresentationWriter, seed.state)
+    }
+
+    /// `body` with `place` up under the mail root's presenter and no link waiting, before or after.
+    private func outside(
+        _ place: Place, chatView: Bool = true, signedIn: Bool = true, body: @MainActor (Screen) async throws -> Void
+    ) async throws {
+        #expect(HostedAccessibility.isAvailable, "control: accessibility automation is available")
+        _ = PendingMailtoStore.consume()
+        defer { _ = PendingMailtoStore.consume() }
+        try await TestHostRoot.setAside {
+            try await HostedAccessibility.withAutomation {
+                try await withScreen(chatView: chatView, signedIn: signedIn) { Self.place(place, $0) } body: { screen in
+                    switch place {
+                    case .inbox: break
+                    case .otherScreen, .accountOverInbox: try await Self.shown("Some page", screen)
+                    case .chat: try await Self.shown("Ann Example", screen)
+                    case .emailScreen: try await ThreadChatTests.wait { Self.emailScreenIsUp(screen.view) }
+                    }
+                    try await ThreadChatTests.settle()
+                    #expect(screen.topPresented() == nil, "control: nothing is up")
+                    try await body(screen)
+                }
+            }
+        }
+    }
+
+    @Test("A link from outside opens its new email over any screen, once, and Back leaves that screen as it was", arguments: Place.allCases)
+    func linkFromOutside(place: Place) async throws {
+        try await outside(place) { screen in
+            PendingMailtoStore.open(Self.link)
+            #expect(PendingMailtoStore.isWaiting == !place.isMailScreen, "a mail screen takes it as it is announced; no other does")
+            try await ThreadChatTests.wait { Self.newEmailView(screen) != nil }
+            #expect(Self.newEmailView(screen) != nil, "the link's new email is up")
+            #expect(!PendingMailtoStore.isWaiting, "taken")
+            let first = screen.topPresented()
+            let one = try await Self.keeps { screen.topPresented() === first }
+            #expect(one, "one new email, not two")
+            try await Self.backClosesAndSavesNothing(screen)
+            let stayed = try await Self.keeps { screen.topPresented() == nil }
+            #expect(stayed, "it doesn't come back")
+            if place == .otherScreen || place == .accountOverInbox {
+                #expect(ThreadChatTests.shows("Some page", in: screen.view), "still the same page")
+            }
+        }
+    }
+
+    /// The link's new email is written from the account every new email starts from.
+    @Test("A link from outside is written from the primary account, over any screen", arguments: Place.allCases)
+    func linkFromThePrimaryAccount(place: Place) async throws {
+        try await outside(place) { screen in
+            let primary = ThreadChatTests.accountB
+            try await screen.pool.write { db in
+                try db.execute(sql: "UPDATE account SET isPrimary = (id = ?)", arguments: [primary])
+            }
+            PendingMailtoStore.open(Self.link)
+            try await ThreadChatTests.wait { Self.newEmailView(screen) != nil }
+            #expect(Self.newEmailView(screen) != nil, "control: the link's new email is up")
+            let models = NSMutableArray()
+            NotificationCenter.default.post(name: .chatNewEmailModelForTesting, object: models)
+            let open = models.compactMap { $0 as? ChatNewThreadModel }.filter { !$0.isLeft && !$0.people.isEmpty }
+            let accounts = open.compactMap { $0.account?.id }
+            #expect(accounts == [primary])
+        }
+    }
+
+    @Test("Signed out, or with the chat view off, a link from outside opens compose over a screen that takes none, filled with its To, Cc, Bcc, subject and body",
+          arguments: [(true, false), (false, true)])
+    func linkFromOutsideOpensCompose(chatView: Bool, signedIn: Bool) async throws {
+        try await outside(.otherScreen, chatView: chatView, signedIn: signedIn) { screen in
+            PendingMailtoStore.open(Self.link)
+            try await Self.composeIsFilled(screen)
+        }
+    }
+
+    /// The app's own way in: iOS hands the link to the app's root. Held as while a compose is up, so
+    /// the screens the test host has open leave it.
+    @Test("A mail link iOS hands to the app is kept as it reads, and announced")
+    func linkThroughTheSystem() async throws {
+        _ = PendingMailtoStore.consume()
+        let compose = UUID()
+        AgentToolRouter.shared.composePresentationDidBegin(presenter: compose)
+        defer {
+            _ = PendingMailtoStore.consume()
+            AgentToolRouter.shared.composePresentationDidEnd(presenter: compose)
+        }
+        let heard = Mutex(0)
+        let listener = NotificationCenter.default.addObserver(forName: .contactPillComposeTapped, object: nil, queue: nil) { note in
+            if note.userInfo == nil { heard.withLock { $0 += 1 } }
+        }
+        defer { NotificationCenter.default.removeObserver(listener) }
+        let url = try #require(URL(string: "mailto:john@example.com?cc=sam@example.com&subject=Lunch%20on%20Friday&body=At%20noon"))
+        let opened = await UIApplication.shared.open(url)
+        #expect(opened, "control: iOS opens the link")
+        try await ThreadChatTests.wait { PendingMailtoStore.isWaiting }
+        let kept = try #require(PendingMailtoStore.consume(), "the app kept the link")
+        #expect(kept == MailtoRequest(to: ["john@example.com"], cc: ["sam@example.com"], subject: "Lunch on Friday", body: "At noon"))
+        #expect(heard.withLock { $0 } == 1, "announced once")
+    }
+
+    @Test("A link that started the app, or came while a launch page was up, opens once the mail root is there")
+    func linkBeforeTheRoot() async throws {
+        #expect(HostedAccessibility.isAvailable, "control: accessibility automation is available")
+        try await TestHostRoot.setAside {
+            PendingMailtoStore.open(Self.link)
+            defer { _ = PendingMailtoStore.consume() }
+            try await HostedAccessibility.withAutomation {
+                try await withScreen { Self.place(.inbox, $0) } body: { screen in
+                    try await ThreadChatTests.wait { Self.newEmailView(screen) != nil }
+                    #expect(Self.newEmailView(screen) != nil, "the link's new email is up")
+                    #expect(!PendingMailtoStore.isWaiting, "taken once")
+                    try await Self.backClosesAndSavesNothing(screen)
+                    let stayed = try await Self.keeps { screen.topPresented() == nil }
+                    #expect(stayed, "it doesn't come back")
+                }
+            }
+        }
+    }
+
+    @Test("While a sheet is up a link waits; the last one opens once the sheet has closed", arguments: Place.allCases)
+    func linkWaitsForASheet(place: Place) async throws {
+        try await outside(place) { screen in
+            let sheet = UIViewController()
+            screen.controller.present(sheet, animated: false)
+            try await ThreadChatTests.wait { screen.topPresented() === sheet }
+            PendingMailtoStore.open(Self.other)
+            PendingMailtoStore.open(Self.link)
+            let waited = try await Self.keeps { screen.topPresented() === sheet && PendingMailtoStore.isWaiting }
+            #expect(waited, "nothing takes the link, and the sheet stays")
+            #expect(Self.tapIsReadAtOnce, "a tap in the app never waits")
+            sheet.dismiss(animated: false)
+            try await ThreadChatTests.wait { Self.newEmailView(screen) != nil }
+            #expect(Self.newEmailView(screen) != nil, "the last link's new email is up")
+            #expect(!PendingMailtoStore.isWaiting, "taken")
+        }
+    }
+
+    @Test("While a compose is up anywhere a link waits, and opens once it has closed", arguments: Place.allCases)
+    func linkWaitsForACompose(place: Place) async throws {
+        try await outside(place) { screen in
+            let compose = UUID()
+            AgentToolRouter.shared.composePresentationDidBegin(presenter: compose)
+            PendingMailtoStore.open(Self.link)
+            let waited = try await Self.keeps { screen.topPresented() == nil && PendingMailtoStore.isWaiting }
+            #expect(waited, "nothing takes the link")
+            AgentToolRouter.shared.composePresentationDidEnd(presenter: compose)
+            try await ThreadChatTests.wait { Self.newEmailView(screen) != nil }
+            #expect(Self.newEmailView(screen) != nil, "the link's new email is up")
+        }
+    }
+
+    private struct SomeTip: Tip { var title: Text { Text("Some tip") } }
+
+    @Test("A link closes a tip that is up and opens its new email", arguments: Place.allCases)
+    func linkOverATip(place: Place) async throws {
+        try await outside(place) { screen in
+            let tip = TipUIPopoverViewController(SomeTip(), sourceItem: screen.view)
+            screen.controller.present(tip, animated: false)
+            try await ThreadChatTests.wait { screen.topPresented() === tip }
+            #expect(screen.topPresented() === tip, "control: the tip is up")
+            PendingMailtoStore.open(Self.link)
+            try await ThreadChatTests.wait { Self.newEmailView(screen) != nil }
+            #expect(Self.newEmailView(screen) != nil, "the link's new email is up")
+            #expect(!PendingMailtoStore.isWaiting, "taken")
+        }
+    }
+
+    @Test("A tap on an address in the app opens nothing over a screen that takes none, and nothing waits")
+    func tapInTheApp() async throws {
+        try await outside(.otherScreen) { screen in
+            NotificationCenter.default.post(name: .contactPillComposeTapped, object: nil, userInfo: Self.link.toUserInfo())
+            let stayed = try await Self.keeps { screen.topPresented() == nil && !PendingMailtoStore.isWaiting }
+            #expect(stayed)
         }
     }
 
@@ -744,22 +946,27 @@ struct ChatNewEmailRequestHostedTests {
             try await ThreadChatTests.settle()
             #expect(screen.topPresented() == nil, "control: nothing is presented over the email")
             NotificationCenter.default.post(name: .contactPillComposeTapped, object: nil, userInfo: Self.link.toUserInfo())
-            var fields: [String: String] = [:]
-            try await ThreadChatTests.wait {
-                fields = screen.topPresented().map { Self.composeRecipients($0.view) } ?? [:]
-                // Every field the checks below read, shown: the rows join the accessibility tree one by one (#1498).
-                return ["to", "cc", "bcc"].allSatisfy { fields[$0]?.isEmpty == false }
-            }
-            let presented = try #require(screen.topPresented(), "compose came up: \(fields)")
-            #expect(Self.addresses(fields["to"]) == ["john@example.com"], "compose, filled: \(fields)")
-            #expect(Self.addresses(fields["cc"]) == ["sam@example.com"])
-            #expect(Self.addresses(fields["bcc"]) == ["alex@example.com"], "Bcc stays Bcc")
-            let texts = Self.fieldTexts(in: presented.view)
-            let hasBody = texts.contains { $0.contains("Are you free at noon?") }
-            #expect(texts.contains("Lunch on Friday"), "the subject: \(texts)")
-            #expect(hasBody, "the body: \(texts)")
-            #expect(!HostedAccessibility.identifiers(in: presented.view).contains(ChatNewThreadView.backId), "not the chat")
+            try await Self.composeIsFilled(screen)
         }
+    }
+
+    /// Compose is up over the screen with everything the link brought.
+    private static func composeIsFilled(_ screen: Screen) async throws {
+        var fields: [String: String] = [:]
+        try await ThreadChatTests.wait {
+            fields = screen.topPresented().map { Self.composeRecipients($0.view) } ?? [:]
+            // Every field the checks below read, shown: the rows join the accessibility tree one by one (#1498).
+            return ["to", "cc", "bcc"].allSatisfy { fields[$0]?.isEmpty == false }
+        }
+        let presented = try #require(screen.topPresented(), "compose came up: \(fields)")
+        #expect(Self.addresses(fields["to"]) == ["john@example.com"], "compose, filled: \(fields)")
+        #expect(Self.addresses(fields["cc"]) == ["sam@example.com"])
+        #expect(Self.addresses(fields["bcc"]) == ["alex@example.com"], "Bcc stays Bcc")
+        let texts = Self.fieldTexts(in: presented.view)
+        let hasBody = texts.contains { $0.contains("Are you free at noon?") }
+        #expect(texts.contains("Lunch on Friday"), "the subject: \(texts)")
+        #expect(hasBody, "the body: \(texts)")
+        #expect(!HostedAccessibility.identifiers(in: presented.view).contains(ChatNewThreadView.backId), "not the chat")
     }
 
     // MARK: - Something up out of the screen's sight
@@ -1320,6 +1527,17 @@ struct ChatNewEmailRequestHostedTests {
     }
 
     // MARK: - Reading the screen
+
+    private static func shown(_ words: String, _ screen: Screen) async throws {
+        try await ThreadChatTests.wait { ThreadChatTests.shows(words, in: screen.view) }
+        #expect(ThreadChatTests.shows(words, in: screen.view), "control: the screen is up")
+    }
+
+    /// The new email a tap in the app asks for, read while a link from outside would wait.
+    private static var tapIsReadAtOnce: Bool {
+        ChatNewEmailCover.linkMustWait && ChatNewEmailCover.request(
+            from: Notification(name: .contactPillComposeTapped, object: nil, userInfo: other.toUserInfo())) == other
+    }
 
     /// The new email's chat up over the screen with the link's person, else nil.
     private static func newEmailView(_ screen: Screen) -> UIView? {

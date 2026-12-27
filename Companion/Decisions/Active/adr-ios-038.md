@@ -139,11 +139,10 @@ AI on, is shown one page at the next launch (`AIRecipientsView`): what changed, 
   both began to tell the original email's Cc after this text. The other requests told it before and don't wait.
 - `RootView` reads it once per launch and shows it after every gate and the splash, before the new look choice and the
   inbox. The demo and the guided tutorial come before it and never show it. It doesn't open the plan picker.
-- An email opened from a notification waits in `PendingDeepLinkStore` as it does for any gate. A `mailto:` link's
-  notification has no such store, so the page keeps the link in `PendingMailtoStore` and the inbox opens it when it
-  appears.
+- An email opened from a notification waits in `PendingDeepLinkStore` as it does for any gate. A `mailto:` link
+  from another app waits in `PendingMailtoStore`, and the mail root opens it when it appears (ADR-IOS-114, #2287).
 
-Tests: `AIRecipientsPageTests`; the kept link in `ChatNewEmailRequestTests.linkKeptForTheList`; the Cc in
+Tests: `AIRecipientsPageTests`; the kept link in `ChatNewEmailRequestHostedTests.linkBeforeTheRoot`; the Cc in
 `OriginalCcInAIRequestsTests` and `ComposeEditRecipientRolesRequestTests`.
 <!-- COMPANION-CURRENT-NOTE-END -->
 
