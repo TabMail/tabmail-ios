@@ -13,6 +13,7 @@ import SwiftUI
             content: "Active subscription required. Go to TabMail Account to subscribe.",
             timestamp: Date()
         ))
+        ChatBubble(message: ChatMessage(role: .warning, content: SignInEndedError().localizedDescription, timestamp: Date()))
         ChatBubble(message: ChatMessage(
             role: .agent,
             content: "Here's a normal agent message for comparison.",

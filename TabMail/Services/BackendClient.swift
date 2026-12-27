@@ -55,9 +55,13 @@ actor BackendClient {
     /// The limits every AI request of the process obeys (`AIRequestLimits`). Test seam: production shares one.
     let limits: AIRequestLimits
 
+    /// Where the session's token comes from. Test seam: production shares one.
+    private let tokens: TabMailTokenCoordinator
+
     init(llmSession: URLSession? = nil, isAIOff: @escaping @Sendable () -> Bool = { AIService.isAIOff },
-         limits: AIRequestLimits = .shared, needsSignIn: Bool? = nil) {
+         limits: AIRequestLimits = .shared, needsSignIn: Bool? = nil, tokens: TabMailTokenCoordinator = .shared) {
         self.limits = limits
+        self.tokens = tokens
         self.needsSignIn = needsSignIn ?? (llmSession == nil)
         self.llmSession = llmSession ?? {
             let config = URLSessionConfiguration.ephemeral
@@ -83,7 +87,7 @@ actor BackendClient {
     }
 
     /// An AI request without a token is not sent, whoever asked for it. Read on the request itself: its token is the one
-    /// `currentAuthToken` found for it. Signed out, it ends as the server's own refusal would. Signed in, or in the demo, a
+    /// `aiRequestToken` found for it. Signed out, it ends as the server's own refusal would. Signed in, or in the demo, a
     /// token that can't be had now (offline, the sign-in service busy) is a connection failure, which the caller can try again.
     private func refuseWithoutSignIn(_ request: URLRequest) throws {
         guard needsSignIn, request.value(forHTTPHeaderField: "Authorization") == nil else { return }
@@ -183,7 +187,21 @@ actor BackendClient {
                 return .transientFailure
             }
         }
-        return await TabMailTokenCoordinator.shared.validToken()
+        return await tokens.validToken()
+    }
+
+    /// The token of an AI request about to be built, nil when there is none now (`refuseWithoutSignIn` then refuses the
+    /// request). A sign-in that the sign-in service has ended is no connection failure: trying again can't help.
+    private func aiRequestToken() async throws -> String? {
+        switch await currentSession() {
+        case .success(let token): return token
+        case .transientFailure, .noSession: return nil
+        case .permanentFailure:
+            guard needsSignIn else { return nil }
+            try refuseIfAIOff()
+            BackgroundSyncLogger.logAIProcessing("[HTTP] request not sent: the sign-in has ended")
+            throw SignInEndedError()
+        }
     }
 
     /// Throws while the guided tutorial runs, before a request that would be
@@ -254,8 +272,12 @@ extension BackendClient {
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue("ios", forHTTPHeaderField: "X-Client-Type")
         request.setValue(Self.clientVersion, forHTTPHeaderField: "X-Client-Version")
-        if let token = await currentAuthToken() {
-            request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        do {
+            if let token = try await aiRequestToken() {
+                request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+            }
+        } catch is SignInEndedError {
+            throw DictationError.unauthorized
         }
         request.httpBody = try JSONEncoder().encode(TranscriptionBody(
             audio: flac.base64EncodedString(), format: "flac", language: language,
@@ -1159,7 +1181,7 @@ extension BackendClient {
         urlRequest.setValue("application/json", forHTTPHeaderField: "Content-Type")
         urlRequest.setValue("ios", forHTTPHeaderField: "X-Client-Type")
         urlRequest.setValue(Self.clientVersion, forHTTPHeaderField: "X-Client-Version")
-        if let token = await currentAuthToken() {
+        if let token = try await aiRequestToken() {
             urlRequest.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         }
         let body = try JSONEncoder().encode(request)
@@ -2285,7 +2307,7 @@ extension BackendClient {
         var errorDetail: String? = response?.error_detail ?? response?.error
         if errorCode == nil, let te = transportError {
             switch te {
-            case BackendError.unauthorized: errorCode = "unauthorized"
+            case BackendError.unauthorized, is SignInEndedError: errorCode = "unauthorized"
             case BackendError.forbidden: errorCode = "forbidden"
             case BackendError.requestFailed(let st): errorCode = "http_\(st)"
             default: errorCode = "transport_error"
@@ -2385,6 +2407,13 @@ struct ChatConnectionLostError: Error, LocalizedError, CustomStringConvertible, 
     /// property, the whole `resumeRequest` included. Fixed, whatever the request.
     var description: String { "ChatConnectionLostError: connection lost, the round can be resumed" }
     var debugDescription: String { description }
+}
+
+/// An AI request the client did not send because the sign-in service has ended the user's session
+/// (`TabMailTokenCoordinator.RefreshResult.permanentFailure`): only a new sign-in helps. Apart from
+/// `BackendError.unauthorized`, which our server's 401 is too: that doesn't say that the sign-in has ended.
+struct SignInEndedError: Error, LocalizedError {
+    var errorDescription: String? { "You've been signed out. Go to TabMail Account to sign in again." }
 }
 
 /// An AI request the client did not send because AI is turned off (Settings → Opt Out of

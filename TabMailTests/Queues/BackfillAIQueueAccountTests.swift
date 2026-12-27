@@ -53,7 +53,8 @@ struct BackfillAIQueueAccountTests {
     /// `needsSignIn`: the backend client asks for a token, as the app's own does. `clientAIOff`: AI is turned off by the time a
     /// request goes out. `unresolved`: the answer holds a hidden value nobody sent.
     private func withQueue(_ user: TabMailAuthService.SignedInUser, needsSignIn: Bool = false, clientAIOff: Bool = false,
-                           unresolved: Bool = false, _ body: @MainActor @Sendable (Env) async throws -> Void) async throws {
+                           unresolved: Bool = false, tokens: TabMailTokenCoordinator = .shared,
+                           _ body: @MainActor @Sendable (Env) async throws -> Void) async throws {
         UserDefaults.standard.set(false, forKey: "device_sync_auto_enabled")
         DeviceSyncService.shared.disconnect()
         let connected = NetworkMonitor.checkConnected()
@@ -89,7 +90,7 @@ struct BackfillAIQueueAccountTests {
             }
         }
         let backend = BackendClient(llmSession: http.session, isAIOff: { clientAIOff }, limits: AIRequestLimits(),
-                                    needsSignIn: needsSignIn)
+                                    needsSignIn: needsSignIn, tokens: tokens)
         let signIn = SignIn(user)
         let queue = BackfillAIQueue(ai: AIService(backendClient: backend), kbRefiner: KBRefinementService(backendClient: backend),
                                     signedInUser: { signIn.now })
@@ -309,6 +310,25 @@ struct BackfillAIQueueAccountTests {
                 #expect(env.requests == 1)
                 #expect(try await env.rows() == 0)
             }
+        }
+    }
+
+    @Test("After the sign-in has ended an entry is not sent and uses no try; the sign-out that follows drops it", arguments: Kind.allCases)
+    func anEndedSignInUsesNoTry(kind: Kind) async throws {
+        let signIn = try EndedSignIn(.ended)
+        try await withQueue(.user("user-a"), needsSignIn: true, tokens: signIn.tokens) { env in
+            try await store(kind, owner: "user-a", env)
+            for _ in 0..<(SyncConfig.maxQueueRetries + 3) { await env.queue.processOne(dedupKey: Self.key(kind)) }
+            #expect(signIn.requests == SyncConfig.maxQueueRetries + 3, "control: the service was asked each time")
+            #expect(env.requests == 0)
+            #expect(try await env.rows() == 1)
+
+            // What `RootView` does at a sign-out.
+            env.signIn.set(.nobody)
+            await env.queue.retryNow()
+            await env.queue.awaitDrain()
+            #expect(try await env.rows() == 0)
+            #expect(env.requests == 0)
         }
     }
 
