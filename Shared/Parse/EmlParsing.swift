@@ -68,14 +68,12 @@ enum EmlParsing {
             cc: message.cc
         )
 
-        let bodyHtml: String
-        if let html = message.htmlBody, !html.isEmpty {
-            bodyHtml = html
-        } else if let text = message.textBody, !text.isEmpty {
-            bodyHtml = EmailFilter.plainTextToHTML(text)
-        } else {
-            bodyHtml = ""
+        // Some mail programs write an empty text part before the real one.
+        func text(_ type: String) -> String? {
+            message.bodies.filter { $0.contentType.lowercased().hasPrefix(type) }.compactMap(\.textContent)
+                .first { !$0.allSatisfy(\.isWhitespace) }
         }
+        let bodyHtml = text("text/html") ?? text("text/plain").map(EmailFilter.plainTextToHTML) ?? ""
 
         // A signed body's signature is not an attachment (ios#1731).
         let nested: [NestedMeta] = message.attachments.enumerated().compactMap { (idx, part) in

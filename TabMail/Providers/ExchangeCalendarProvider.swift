@@ -2687,7 +2687,7 @@ actor ExchangeCalendarProvider: CalendarProvider {
     /// Whether a Graph attachment is an attached Outlook item (`#microsoft.graph.itemAttachment`),
     /// named by its `@odata.type` as a file is (`ExchangeProvider.isFileAttachment`).
     nonisolated static func isItemAttachment(_ attachment: GraphAttachmentMeta) -> Bool {
-        (attachment.odataType ?? "").lowercased().contains("itemattachment")
+        GraphParse.isAttachedItem(attachment.odataType)
     }
 
     /// The name a split pairs and writes a copied file under: its own, or the name a draft read

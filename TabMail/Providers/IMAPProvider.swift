@@ -4634,18 +4634,7 @@ actor IMAPProvider: EmailProvider, MessageExistenceProbe {
             && !part.contentType.lowercased().hasPrefix("message/rfc822") {
             guard let raw = part.decodedData() ?? part.data,
                   let parsed = EmlParsing.parse(rawBytes: raw) else { continue }
-            let parentSection = part.section.description
-            let parentEncoding = part.encoding
-            for meta in parsed.nested {
-                attachments.append(AttachmentInfo(
-                    filename: meta.filename,
-                    contentType: meta.contentType,
-                    section: EmlParsing.nestedSection(parent: parentSection, index: meta.index),
-                    size: meta.size,
-                    encoding: parentEncoding,
-                    parentEmlSection: parentSection
-                ))
-            }
+            attachments += AttachmentInfo.files(of: parsed, section: part.section.description, encoding: part.encoding)
         }
 
         // Extract ICS calendar data from already-fetched parts (avoids re-fetch in renderBody)

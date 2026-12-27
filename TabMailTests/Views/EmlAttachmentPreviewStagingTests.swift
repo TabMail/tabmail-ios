@@ -199,15 +199,9 @@ struct EmlAttachmentPreviewStagingTests {
 @Suite("AttachmentListView: which attached email lists its files on open")
 @MainActor
 struct AttachedEmailFilesListerTests {
-    private static func chip(filesListedOnOpen: Bool) -> AttachmentInfo {
-        AttachmentInfo(
-            filename: "Fwd: plan.eml", contentType: "message/rfc822", section: "fwd",
-            size: 100, encoding: nil, filesListedOnOpen: filesListedOnOpen)
-    }
-
     @Test("A chip marked to list its files on open gets a lister for its own section")
     func flaggedChipListsItsOwnSection() async throws {
-        let lister = AttachmentListView.filesLister(for: Self.chip(filesListedOnOpen: true)) { section in
+        let lister = AttachmentListView.filesLister(section: "fwd", onOpen: true) { section in
             [AttachmentInfo(filename: "report.pdf", contentType: "application/pdf",
                             section: "\(section)|report", size: 1, encoding: nil, parentEmlSection: section)]
         }
@@ -218,7 +212,7 @@ struct AttachedEmailFilesListerTests {
 
     @Test("A chip whose files came with the message gets no lister")
     func unflaggedChipHasNoLister() {
-        let lister = AttachmentListView.filesLister(for: Self.chip(filesListedOnOpen: false)) { _ in
+        let lister = AttachmentListView.filesLister(section: "fwd", onOpen: false) { _ in
             Issue.record("a chip whose files came with the message must not list them again")
             return []
         }

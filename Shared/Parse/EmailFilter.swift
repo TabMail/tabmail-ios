@@ -632,6 +632,26 @@ enum EmailFilter {
         return result
     }
 
+    /// The HTML an attached email's sheet shows: the section of the attachment at `partSection` alone. The carrying
+    /// email's own HTML stays out, as an element it leaves open would take the section in and hide it. `nil` = the
+    /// stored HTML has no text for that attachment.
+    ///
+    /// The sections stand one after another behind the email's own text, so one ends where the next begins. Its `<div>`s
+    /// aren't counted: the attached email may leave some open or close too many, which a page puts right by itself.
+    static func emlSheetHtml(_ html: String, partSection: String) -> String? {
+        let scalars = Array(html.unicodeScalars)
+        var start: Int?
+        for i in scalars.indices {
+            guard let openEnd = matchEmlSectionOpen(scalars, count: scalars.count, from: i) else { continue }
+            if let start { return String(String.UnicodeScalarView(scalars[start..<i])) }
+            if let section = attrValue(scalars, range: (i + 4)..<(openEnd - 1), name: "data-part-section"),
+               decodeHTMLEntities(section) == partSection {
+                start = i
+            }
+        }
+        return start.map { String(String.UnicodeScalarView(scalars[$0...])) }
+    }
+
     /// Try to match `<div ... class="tm-eml-section" ... >` starting at `from` (which
     /// must point at `<`). Returns the index just after the closing `>` on success, or
     /// `nil` if this is not an opening `.tm-eml-section` div.

@@ -23,6 +23,17 @@ above stays true and still governs; only the disposition moved. Read *🧾 OWNER
 at the end of this file for the decision, the reopening condition, and the five findings folded in from
 the 2026-08-18 verification.
 
+## 2026-12-26 census change (#1827): a tap finds its section by attachment
+
+- `EmailFilter.emlSheetHtml(_:partSection:)` reads a marker's `data-part-section`: the sheet gets the section of the
+  tapped attachment and no other, forged ones for other attachments included. The header and the preview CSS still
+  match by file name, inside that HTML. Where the text below says that `data-part-section` has no production read,
+  this replaces it.
+- A missing section starts a download: the tapped attachment's own, addressed by `AttachmentInfo.section`, never by
+  marker text. So no fetch address, identity or account decision comes from a marker, and the disposition stands.
+- A sender can still forge a section for an attachment of the same email. Its text comes from the same email, though
+  not always from the same writer: an earlier attached email can stand in for a later one.
+
 ## 2026-08-15 current-main revalidation and narrowed candidate
 
 - Reproduced structurally at `origin/main` `98dde448b8587c9a47828a8aaaf64ff5e747cdc6` on the IMAP,

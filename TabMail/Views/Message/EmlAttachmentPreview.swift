@@ -9,9 +9,10 @@ import QuickLook
 ///
 /// The envelope (subject, from, date, to/cc) is rendered natively in SwiftUI from
 /// `data-*` attributes on the `.tm-eml-section` marker — no HTML duplicate. The
-/// body is the already-stored `MessageBody.htmlContent`, re-rendered by the same
+/// body is the attached email's own section, cut out of the stored `MessageBody.htmlContent`
+/// or built from what the tap downloaded, re-rendered by the same
 /// `AutoSizingHTMLView` used for the main message (quote-collapse, dark-mode,
-/// cleanup-JS, and table-block CSS all apply identically). No re-fetch, no re-parse.
+/// cleanup-JS, and table-block CSS all apply identically).
 ///
 /// Nested attachments (files inside the `.eml`, e.g. a PDF attached to a forwarded
 /// email) are surfaced HERE — not in the parent message's attachment list — so the
@@ -88,13 +89,12 @@ struct EmlAttachmentPreview: View {
                     // ⚠️ MEASURED 2026-08-12, and it CONTRADICTS the plan's grading. §10.1
                     // C5 graded this path "LIKELY-provenance-free — the attachment's own
                     // bytes, not the persisted parent body — confirm during
-                    // implementation". Confirmed FALSE: `AttachmentListView` builds
-                    // `EmlPreviewState(html: bodyHtml, …)` from its own `bodyHtml`
-                    // parameter, and both `AttachmentListView(...)` call sites in
-                    // `MessageCardView` pass `bodyHtml: body.htmlContent` — the persisted
-                    // parent `MessageBody.htmlContent`. This sheet re-renders the PARENT
-                    // body with preview-mode CSS that shows only the selected `.eml`
-                    // section; it never parses the attachment's bytes. So it is
+                    // implementation". Confirmed FALSE: `AttachmentListView` cuts the
+                    // attached email's section out of its own `bodyHtml`, and both
+                    // `AttachmentListView(...)` call sites in `MessageCardView` pass
+                    // `bodyHtml: body.htmlContent` — the persisted parent
+                    // `MessageBody.htmlContent`. Only an attached email without a stored
+                    // section is built from downloaded bytes (#1827). So this sheet is
                     // provenance-BEARING and can carry `tabmail-asset://` refs.
                     //
                     // That is not a P1d regression either: this call site has never passed

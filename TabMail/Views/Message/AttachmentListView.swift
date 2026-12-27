@@ -12,8 +12,8 @@ struct AttachmentListView: View {
     /// Rendered HTML of the parent message (MessageBody.htmlContent). Used to power
     /// `.eml` attachment previews — the embedded email is already inside this string
     /// as a `<div class="tm-eml-section" data-filename="…">` marker, so the preview
-    /// sheet just re-renders it with preview-mode CSS. `nil` means .eml taps fall
-    /// back to the old QuickLook flow (which shows a file, not a rendered email).
+    /// sheet just re-renders it with preview-mode CSS. An attached email with no marker
+    /// in it is downloaded on the tap (`downloadAndOpenEmail`).
     let bodyHtml: String?
 
     /// Shown as chips instead of rows (the chat bubble), or `nil` for the rows.
@@ -23,6 +23,8 @@ struct AttachmentListView: View {
     @State private var downloadedFiles: [String: URL] = [:]
     @State private var emlPreview: EmlPreviewState?
     @State private var error: String?
+    /// Whether the list is on screen: an attached email that finishes downloading after it left opens nothing.
+    @State private var isShown = false
 
     private let manager = AccountManager.shared
 
@@ -61,11 +63,10 @@ struct AttachmentListView: View {
     /// chip's section when its files are listed on open
     /// (`AttachmentInfo.filesListedOnOpen`), else `nil`.
     static func filesLister(
-        for attachment: AttachmentInfo,
+        section: String, onOpen: Bool,
         list: @escaping (String) async throws -> [AttachmentInfo]
     ) -> (() async throws -> [AttachmentInfo])? {
-        guard attachment.filesListedOnOpen == true else { return nil }
-        let section = attachment.section
+        guard onOpen else { return nil }
         return { try await list(section) }
     }
 
@@ -186,7 +187,9 @@ struct AttachmentListView: View {
                 emlPreview = nil
             }
         }
+        .onAppear { isShown = true }
         .onDisappear {
+            isShown = false
             // Safety net: if the view tears down with the .eml sheet still
             // presented, release the gate so the app doesn't stay frozen. The
             // QuickLook path is imperative (AttachmentQuickLook owns its own gate
@@ -204,38 +207,96 @@ struct AttachmentListView: View {
     }
 
     /// A tap on one attachment, the same for a row and a chip: a calendar file imports, an attached
-    /// email opens its rendered sheet when the body is at hand, a downloaded file opens in
-    /// QuickLook, else it downloads and opens.
+    /// email opens its rendered sheet, from the stored body or downloaded, a downloaded file opens
+    /// in QuickLook, else it downloads and opens.
     private func open(_ attachment: AttachmentInfo) {
         if attachment.contentType.lowercased().contains("text/calendar") {
             downloadAndImportICS(attachment)
-        } else if Self.opensRenderedEmail(attachment), let html = bodyHtml {
+        } else if Self.opensRenderedEmail(attachment),
+                  let html = bodyHtml.flatMap({ EmailFilter.emlSheetHtml($0, partSection: attachment.section) }) {
             // .eml has no QuickLook renderer — use our own sheet that
             // re-renders the already-stored body HTML with preview-mode
             // CSS showing only this attachment's section. Pass along
             // the nested attachments (filtered by parentEmlSection
             // matching this .eml's section) so the preview sheet can
             // surface them as a mini attachment strip.
-            PreviewFreezeGate.shared.begin()
-            let nested = attachments.filter { $0.parentEmlSection == attachment.section }
-            let manager = manager, message = message
-            let listFiles = Self.filesLister(for: attachment) { section in
-                try await manager.fetchAttachedEmailAttachments(for: message, section: section)
-            }
-            emlPreview = EmlPreviewState(
-                html: html,
-                filename: attachment.filename,
-                nestedAttachments: nested,
-                listFiles: listFiles
-            )
+            showEmail(attachment, html: html, filesListedOnOpen: attachment.filesListedOnOpen == true)
         } else if let existing = downloadedFiles[attachment.section] {
             // Imperative QuickLook — detached from this re-rendering
             // List row (see AttachmentQuickLook). It raises the
             // freeze gate for the duration and releases on dismiss.
             AttachmentQuickLook.present(url: existing)
+        } else if Self.opensRenderedEmail(attachment) {
+            downloadAndOpenEmail(attachment)
         } else {
             downloadAndPreview(attachment)
         }
+    }
+
+    /// `ownFiles`: the attached email's files read from its bytes, for an email that lists none for it.
+    private func showEmail(
+        _ attachment: AttachmentInfo, html: String, ownFiles: [AttachmentInfo] = [], filesListedOnOpen: Bool = false
+    ) {
+        PreviewFreezeGate.shared.begin()
+        let listed = attachments.filter { $0.parentEmlSection == attachment.section }
+        let manager = manager, message = message
+        emlPreview = EmlPreviewState(
+            html: html,
+            filename: attachment.filename,
+            nestedAttachments: listed.isEmpty ? ownFiles : listed,
+            listFiles: Self.filesLister(section: attachment.section, onOpen: filesListedOnOpen) { section in
+                try await manager.fetchAttachedEmailAttachments(for: message, section: section)
+            }
+        )
+    }
+
+    /// The sheet's HTML and files for an attached email's own bytes; `nil` = they aren't an email.
+    private static func readEmail(_ data: Data, of attachment: AttachmentInfo) async -> (html: String, files: [AttachmentInfo])? {
+        await Task.detached(priority: .userInitiated) {
+            EmlParsing.parse(rawBytes: data).map {
+                (EmlMarker.build(filename: attachment.filename, partSection: attachment.section,
+                                 envelope: $0.envelope, bodyHtml: $0.bodyHtml),
+                 AttachmentInfo.files(of: $0, section: attachment.section, encoding: attachment.encoding))
+            }
+        }.value
+    }
+
+    /// An attached email whose text isn't in the stored email (ios#1827): downloaded like a file and shown in the
+    /// same sheet. A file named like an email that isn't one opens as a file.
+    private func downloadAndOpenEmail(_ attachment: AttachmentInfo) {
+        downloadingSection = attachment.section
+        error = nil
+        Task {
+            do {
+                switch try await manager.fetchAttachedEmail(
+                    for: message, section: attachment.section, encoding: attachment.encoding) {
+                case .marker(let html, let filesListedOnOpen):
+                    downloadingSection = nil
+                    guard isShown else { return }
+                    showEmail(attachment, html: html, filesListedOnOpen: filesListedOnOpen)
+                case .bytes(let data):
+                    let email = await Self.readEmail(data, of: attachment)
+                    downloadingSection = nil
+                    guard isShown else { return }
+                    if let email {
+                        showEmail(attachment, html: email.html, ownFiles: email.files)
+                    } else {
+                        downloadAndPreview(attachment, downloaded: data)
+                    }
+                }
+            } catch {
+                downloadingSection = nil
+                self.error = Self.downloadFailure(error)
+                if DebugModeManager.isLoggingEnabled() {
+                    BackgroundSyncLogger.logDebug("[Attachment] Attached email download failed: \(DebugModeManager.escapedForLogLine(String(describing: error)))")
+                }
+            }
+        }
+    }
+
+    private static func downloadFailure(_ error: any Error) -> String {
+        SyncEngine.isConnectionError(error)
+            ? "Download failed. Check your connection and try again." : "Download failed: \(error.localizedDescription)"
     }
 
     /// The chips (`ChipStyle`): each named one opens its attachment, "+N" the card.
@@ -325,7 +386,7 @@ struct AttachmentListView: View {
                     self.error = "No new event to add."
                 }
             } catch {
-                self.error = SyncEngine.isConnectionError(error) ? "Download failed. Check your connection and try again." : "Download failed: \(error.localizedDescription)"
+                self.error = Self.downloadFailure(error)
                 if DebugModeManager.isLoggingEnabled() {
                     BackgroundSyncLogger.logDebug("[Attachment] ICS download failed: \(DebugModeManager.escapedForLogLine(String(describing: error)))")
                 }
@@ -334,7 +395,8 @@ struct AttachmentListView: View {
         }
     }
 
-    private func downloadAndPreview(_ attachment: AttachmentInfo) {
+    /// `downloaded`: the attachment's bytes, when the tap has them already.
+    private func downloadAndPreview(_ attachment: AttachmentInfo, downloaded: Data? = nil) {
         // Refused BEFORE the fetch: the staged file's last path component is this
         // name, `AttachmentPreviewStager` will not create an attempt for it, and
         // downloading bytes nothing can open costs the user data for nothing. The
@@ -395,7 +457,9 @@ struct AttachmentListView: View {
                 // cached FOR THIS MESSAGE, skip the network. User tap on a cached
                 // attachment counts as a message access, so bump LRU.
                 let data: Data
-                if let identityStamp,
+                if let downloaded {
+                    data = downloaded
+                } else if let identityStamp,
                    let assetId = BodyAssetStore.attachmentAssetId(
                     contentKey: ContentKey(rawValue: message.id), section: attachment.section,
                     identityStamp: identityStamp),
@@ -456,7 +520,7 @@ struct AttachmentListView: View {
                 downloadedFiles[attachment.section] = fileURL
                 presented = true
             } catch {
-                self.error = SyncEngine.isConnectionError(error) ? "Download failed. Check your connection and try again." : "Download failed: \(error.localizedDescription)"
+                self.error = Self.downloadFailure(error)
                 if DebugModeManager.isLoggingEnabled() {
                     BackgroundSyncLogger.logDebug("[Attachment] Download failed: \(DebugModeManager.escapedForLogLine(String(describing: error)))")
                 }

@@ -347,8 +347,7 @@ actor ExchangeProvider: EmailProvider {
                 }
             }
 
-            let isItemAttachment = (att.odataType ?? "").lowercased().contains("itemattachment")
-            if isItemAttachment {
+            if GraphParse.isAttachedItem(att.odataType) {
                 // Nested email (.eml equivalent). Read its envelope and body, without
                 // its files, and inline them as a `<div class="tm-eml-section">`
                 // marker, so the main message render, search, AI and
@@ -362,8 +361,8 @@ actor ExchangeProvider: EmailProvider {
                     // Top-level itemAttachment chip still appears in the list
                     // (filtered by parentEmlSection == nil), same as IMAP/Gmail.
                     attachments.append(AttachmentInfo(
-                        filename: att.name ?? "attached-email.eml",
-                        contentType: att.contentType ?? "message/rfc822",
+                        filename: GraphParse.attachedItemName(att.name),
+                        contentType: GraphParse.attachedItemType(att.contentType),
                         section: att.id,
                         size: att.size ?? 0,
                         encoding: nil,
@@ -374,8 +373,8 @@ actor ExchangeProvider: EmailProvider {
                     // User won't be able to preview inline, but at least sees it exists.
                     if DebugModeManager.isLoggingEnabled() { BackgroundSyncLogger.logDebug("[Exchange] Failed to expand itemAttachment \(att.id): \(error)") }
                     attachments.append(AttachmentInfo(
-                        filename: att.name ?? "attached-email.eml",
-                        contentType: att.contentType ?? "message/rfc822",
+                        filename: GraphParse.attachedItemName(att.name),
+                        contentType: GraphParse.attachedItemType(att.contentType),
                         section: att.id,
                         size: att.size ?? 0,
                         encoding: nil
@@ -440,16 +439,7 @@ actor ExchangeProvider: EmailProvider {
                                 bodyHtml: parsed.bodyHtml
                             )
                             htmlBody = (htmlBody ?? "") + markerHtml
-                            for meta in parsed.nested {
-                                attachments.append(AttachmentInfo(
-                                    filename: meta.filename,
-                                    contentType: meta.contentType,
-                                    section: EmlParsing.nestedSection(parent: att.id, index: meta.index),
-                                    size: meta.size,
-                                    encoding: nil,
-                                    parentEmlSection: att.id
-                                ))
-                            }
+                            attachments += AttachmentInfo.files(of: parsed, section: att.id, encoding: nil)
                         } else {
                             if DebugModeManager.isLoggingEnabled() { BackgroundSyncLogger.logDebug("[Exchange] Failed to parse \(name) as RFC 822 — rendering as plain attachment") }
                         }
@@ -485,7 +475,7 @@ actor ExchangeProvider: EmailProvider {
         let expanded = try await expandAttachedEmail(
             messageId: messageId, itemAttachmentId: itemAttachmentId,
             expand: Self.attachedEmailEnvelopeExpand, as: GraphItemAttachmentExpanded.self)
-        let filename = expanded.name ?? fallbackName ?? "attached-email.eml"
+        let filename = GraphParse.attachedItemName(expanded.name ?? fallbackName)
 
         var envelope = EmlMarker.Envelope()
         var nestedBodyHtml = ""
@@ -510,6 +500,20 @@ actor ExchangeProvider: EmailProvider {
             bodyHtml: nestedBodyHtml
         )
         return (markerHtml, expanded.item?.hasAttachments == true)
+    }
+
+    /// An attached email opened from its row. The attachment's own answer says which kind it is: a file comes with its
+    /// bytes, an attached Outlook item without, and its text is read as `fetchMessage` reads it.
+    func fetchAttachedEmail(messageId: String, section: String) async throws -> AttachedEmail? {
+        let encodedMessageId = try Self.encodedGraphPathSegment(messageId, context: "Graph message id")
+        let encodedAttachmentId = try Self.encodedGraphPathSegment(section, context: "Graph attachment id")
+        let path = "/messages/\(encodedMessageId)/attachments/\(encodedAttachmentId)"
+        let attachment = try JSONDecoder().decode(GraphAttachmentDetail.self, from: try await request(path: path))
+        if let bytes = attachment.contentBytes.flatMap({ Data(base64Encoded: $0) }) { return .bytes(bytes) }
+        guard GraphParse.isAttachedItem(attachment.odataType) else { throw ProviderError.messageNotFound }
+        let (markerHtml, hasFiles) = try await fetchAttachedEmail(
+            messageId: messageId, itemAttachmentId: section, fallbackName: attachment.name)
+        return .marker(html: markerHtml, filesListedOnOpen: hasFiles)
     }
 
     /// The files of the attached email at `section`, listed when the user opens
@@ -2350,6 +2354,13 @@ struct GraphInlinePlacement: Sendable, Equatable {
 struct GraphAttachmentDetail: Decodable {
     let contentBytes: String?
     let contentId: String?
+    let name: String?
+    let odataType: String?
+
+    enum CodingKeys: String, CodingKey {
+        case contentBytes, contentId, name
+        case odataType = "@odata.type"
+    }
 }
 
 /// Response to `/messages/{id}/attachments/{attId}?$expand=`
