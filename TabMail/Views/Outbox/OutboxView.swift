@@ -253,6 +253,22 @@ struct OutboxView: View {
     }
 }
 
+// MARK: - Why an email waits
+
+/// Why a `.waits` email waits, under its row in the Outbox and under its bubble in a chat.
+struct OutboxWaitLine: View {
+    let wait: OutboxWait
+    /// The address of the account it is sent from.
+    let account: String?
+
+    var body: some View {
+        // Drawn again when its time is over: a TimelineView draws the first date at once and does not redraw at the last.
+        TimelineView(.explicit([wait.since, wait.until, .distantFuture].compactMap(\.self))) { _ in
+            Text(wait.line(account: account, now: Date()))
+        }
+    }
+}
+
 // MARK: - Outbox Row
 
 /// Kept internal so `@testable` can host this exact production row and pin the
@@ -292,17 +308,6 @@ struct OutboxRow: View {
     /// display names (#1031).
     nonisolated static func recipientLine(_ to: [String]) -> String {
         RecipientEntry.shownAddresses(to).joined(separator: ", ")
-    }
-
-    /// Why a `.waits` email waits and when it is tried again. Once its time is over, the reason alone: it goes out
-    /// in the next round, which may wait for the network.
-    nonisolated static func waitingLine(_ message: OutboxMessage, account: String?, now: Date) -> String {
-        guard let hold = message.holdUntil else { return "Waiting until you sign in to \(account ?? "this account") again." }
-        let reason = message.errorMessage ?? ""
-        guard hold > now else { return reason }
-        let sameDay = Calendar.current.isDate(hold, inSameDayAs: now)
-        let time = hold.formatted(date: sameDay ? .omitted : .abbreviated, time: .shortened)
-        return "\(reason) TabMail will try again after \(time)."
     }
 
     private var statusIcon: String {
@@ -381,13 +386,10 @@ struct OutboxRow: View {
                     Text("Checking if this email was sent")
                         .font(.caption2)
                         .foregroundStyle(.secondary)
-                } else if message.outboxStatus == .waits {
-                    // Drawn again when its time is over: a TimelineView draws the first date at once and does not redraw at the last.
-                    TimelineView(.explicit([message.createdAt, message.holdUntil, .distantFuture].compactMap(\.self))) { _ in
-                        Text(Self.waitingLine(message, account: account, now: Date()))
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
-                    }
+                } else if let wait = message.wait {
+                    OutboxWaitLine(wait: wait, account: account)
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
                 } else if message.outboxStatus == .failed, let error = message.errorMessage {
                     // In full: it can end with the server's own reason (`failedSendLine`).
                     Text(error)

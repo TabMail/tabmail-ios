@@ -226,14 +226,16 @@ struct ChatUndoSendFill<Content: View>: View {
     }
 }
 
-/// The status line under a reply still in the outbox: "Sending · Undo 4s" while Undo is offered,
-/// otherwise the reply's caption.
+/// The status line under a reply still in the outbox: "Sending · Undo 4s" while Undo is offered, why
+/// it waits when it has to, otherwise the reply's caption.
 struct ChatUndoSendStatus: View {
     let reply: ChatUnsentReply
     let secondsLeft: Int?
     let undo: () -> Void
 
     static let undoId = "chat.unsentReply.undo"
+
+    @Environment(NavigationStore.self) private var navigationStore: NavigationStore?
 
     var body: some View {
         if let seconds = secondsLeft {
@@ -253,6 +255,11 @@ struct ChatUndoSendStatus: View {
                 .accessibilityIdentifier(Self.undoId)
             }
             .font(.caption2)
+        } else if let wait = reply.isSent ? nil : reply.wait {
+            OutboxWaitLine(wait: wait, account: navigationStore?.accounts.first { $0.id == wait.accountId }?.emailAddress)
+                .font(.caption2)
+                .foregroundStyle(Theme.textSecondary)
+                .multilineTextAlignment(.trailing)
         } else {
             Text(reply.caption)
                 .font(.caption2)

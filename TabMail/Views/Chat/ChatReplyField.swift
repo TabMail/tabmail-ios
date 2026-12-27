@@ -726,8 +726,8 @@ struct ChatFieldMessage: Equatable {
 /// own emails, with nothing kept in memory: every outbox row whose parent (a reply's In-Reply-To,
 /// or the last References id of a forward, `AccountManager.queuedParentRfc822MessageId`) is the
 /// Message-ID of an email in the chat, from any account (the send may go out from another account
-/// than the email it answers). A failed row reads "Not sent", with Retry and Delete; any other
-/// "Sending". Its text is the email's text version (`SentEmailSummary.texts`): the one written
+/// than the email it answers). A failed row reads "Not sent", with Retry and Delete; one that
+/// waits says why, as its row in the Outbox does (`OutboxWaitLine`); any other "Sending". Its text is the email's text version (`SentEmailSummary.texts`): the one written
 /// with its body when it was sent unchanged, from its first value; otherwise the summary made at
 /// Send, "Summarizing" until then.
 ///
@@ -764,6 +764,8 @@ struct ChatUnsentReply: Identifiable, Equatable, Sendable {
     /// The email's attachment chips, as its own bubble will show them (`OutboxMessage.attachmentChips`):
     /// on the bubble from the Send on, never tappable while it sends (#1704).
     var attachmentChips: ChatExtras? = nil
+    /// Why the email waits, which the bubble then says in place of "Sending", as the Outbox does.
+    var wait: OutboxWait? = nil
 
     var id: String { outboxId }
 
@@ -790,7 +792,7 @@ struct ChatUnsentReply: Identifiable, Equatable, Sendable {
             return ChatUnsentReply(outboxId: row.id, status: row.outboxStatus, sentAt: row.sentAt, holdUntil: row.holdUntil,
                                    draftId: row.draftId, instanceEpoch: row.instanceEpoch,
                                    textMessage: texts.shown, summaryTextMessage: texts.summary,
-                                   attachmentChips: row.attachmentChips())
+                                   attachmentChips: row.attachmentChips(), wait: row.wait)
         }
     }
 

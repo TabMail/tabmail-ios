@@ -53,7 +53,8 @@ struct ChatNewEmailSend: Equatable, Sendable {
         let reply = ChatUnsentReply(
             outboxId: row.id, status: row.outboxStatus, sentAt: row.sentAt, holdUntil: row.holdUntil,
             draftId: row.draftId, instanceEpoch: row.instanceEpoch,
-            textMessage: texts.shown, summaryTextMessage: texts.summary, attachmentChips: row.attachmentChips())
+            textMessage: texts.shown, summaryTextMessage: texts.summary, attachmentChips: row.attachmentChips(),
+            wait: row.wait)
         return ChatNewEmailSend(reply: reply, email: email, sentCopyId: sentCopyId)
     }
 

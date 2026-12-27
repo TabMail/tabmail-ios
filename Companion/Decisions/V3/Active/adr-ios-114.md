@@ -1180,6 +1180,13 @@ same AI result, kept as long as the email itself is shown.
    none, and the send again keeps the toast (`PendingSendService.chatModalOpened(_:closesForOutcome:)`,
    `reopenStaysOverTheUndo`). Never two Undos for one send, and never none. Test:
    `ChatUndoSendRoutingTests.searchReopenedComposeHasTheToast`.
+   *Amended 2026-12-27 (a send that has to wait, #2327):* in place of "Sending" the bubble says why, with the
+   same line as its row in the Outbox (`OutboxWait.line`, drawn by `OutboxWaitLine` in both, so the two can't
+   say different things): its mail server asked to try again later, in the server's words as plain text, or its
+   account waits for a sign-in. VoiceOver reads the line once, as a stop of its own after the bubble, like
+   "Sending", "Not sent" and "Sent". Tried again, it reads "Sending" by itself; an email the send already filed
+   reads "Sent" whatever its row said last. No query, nothing stored. Tests: `OutboxWaitingTests.theChatSaysWhy`,
+   `ChatSendingBubbleTests.waitingLineKeepsTheChatAtItsEnd`.
    **Superseded by the rebuild (2026-11-09), kept for history:**
    **The Sending bubble follows its queued email (decided 2026-11-07):** a reply sent from
    the chat (the ready AI Reply, or an agent compose) reports its queued email's outbox row

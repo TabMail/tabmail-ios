@@ -94,7 +94,9 @@ struct OutboxWaitingTests {
         }
     }
 
-    private static func withAccount(_ body: (Fixture) async throws -> Void) async throws {
+    private static func withAccount(
+        isolation: isolated (any Actor)? = #isolation, _ body: (Fixture) async throws -> Void
+    ) async throws {
         let (pool, dir, previous) = try FolderEpochTestFixture.makeAppDB()
         defer { InstalledTestDatabaseLifetime.finish(previous: previous, pool: pool, directory: dir) }
         let account = try FolderEpochTestFixture.makeAccount(
@@ -110,6 +112,7 @@ struct OutboxWaitingTests {
         let result: Result<Void, any Error>
         do {
             try await TestProviderRegistry.withRegisteredProvider(accountId: account.id, provider: fixture.mail) {
+                _ = isolation
                 try await body(fixture)
             }
             result = .success(())
@@ -482,7 +485,7 @@ struct OutboxWaitingTests {
         var message = OutboxMessage(accountId: "a", draft: DraftMessage(to: ["recipient@example.com"], subject: "S", body: "B"))
         message.status = OutboxStatus.waits.rawValue
         let noon = try #require(Calendar.current.date(bySettingHour: 12, minute: 0, second: 0, of: Date()))
-        func line(_ account: String?) -> String { OutboxRow.waitingLine(message, account: account, now: noon) }
+        func line(_ account: String?) -> String? { message.wait?.line(account: account, now: noon) }
         #expect(line("name@example.com") == "Waiting until you sign in to name@example.com again.")
         #expect(line(nil) == "Waiting until you sign in to this account again.")
         message.errorMessage = Self.laterLine
@@ -494,6 +497,10 @@ struct OutboxWaitingTests {
         // Its time is over: the next round takes it.
         message.holdUntil = noon
         #expect(line(nil) == Self.laterLine)
+        for status in [OutboxStatus.queued, .sending, .lookThenSend, .failed] {
+            message.status = status.rawValue
+            #expect(message.wait == nil, "only an email that waits has a line: \(status)")
+        }
     }
 
     @Test("On screen, the time leaves the row once it is over, with nothing else changed; the reason stays")
@@ -527,6 +534,98 @@ struct OutboxWaitingTests {
             }
             #expect(line()?.contains("try again after") == false, "\(line() ?? "no line")")
             #expect(line()?.contains(Self.laterLine) == true)
+        }
+    }
+
+    // MARK: - The chat it was written in
+
+    /// What a screen with only `view` says, `account` being the second of the user's accounts. Nothing on it opens an address.
+    @MainActor
+    private static func words(_ view: some View, account: Account) async throws -> [String] {
+        let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let store = NavigationStore()
+        store.accounts = [Account(emailAddress: "first@example.com", displayName: "First", provider: .imap), account]
+        let controller = UIHostingController(rootView: view.environment(store))
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(x: 0, y: 0, width: 393, height: 400)
+        window.rootViewController = controller
+        window.makeKeyAndVisible()
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+        }
+        return try await HostedAccessibility.withAutomation {
+            try await ThreadChatTests.settle()
+            let links = HostedAccessibility.elements(under: controller.view).filter { $0.accessibilityTraits.contains(.link) }
+            #expect(links.isEmpty, "nothing to tap: \(links.map(\.accessibilityLabel))")
+            return HostedAccessibility.labels(in: controller.view)
+        }
+    }
+
+    @MainActor
+    private static func bubble(_ reply: ChatUnsentReply) -> ChatUnsentReplyBubble {
+        ChatUnsentReplyBubble(reply: reply, retry: {}, delete: {}, undo: {})
+    }
+
+    @Test("While it waits, the chat it was written in says what its row in the Outbox says, then Sending, then Sent",
+          arguments: [false, true], [false, true])
+    @MainActor
+    func theChatSaysWhy(isReply: Bool, signInRefused: Bool) async throws {
+        #expect(HostedAccessibility.isAvailable, "control: the test can read the screen")
+        // Read as Markdown, the asterisks would be gone and the addresses would open.
+        let serverWords = "*Greylisted*, see https://example.com/why or write to help@example.com"
+        try await Self.withAccount { fixture in
+            if signInRefused { await fixture.refuseSignIn() } else { await fixture.mail.setSendThrows(Self.reply(451, "4.7.1 \(serverWords)")) }
+            var message = OutboxMessage(
+                accountId: fixture.account.id,
+                draft: DraftMessage(to: ["recipient@example.com"], subject: "Lunch", body: "Tuesday works",
+                                    inReplyTo: isReply ? "parent-1@example.com" : nil))
+            message.holdUntil = Date().addingTimeInterval(-60)
+            message.draftId = "draft-1"
+            message.instanceEpoch = "E1"
+            let queued = message
+            try await fixture.pool.write { try queued.insert($0) }
+            try await fixture.round()
+
+            // No round takes it while the screens are read.
+            let later = Date().addingTimeInterval(3600)
+            if !signInRefused { try fixture.change(queued.id, "holdUntil", later) }
+
+            /// The email as its chat reads it: the chat of the email it answers, or a new email's own.
+            func inTheChat() async throws -> ChatUnsentReply {
+                let found = try await fixture.pool.read { db in
+                    isReply ? try ChatUnsentReply.fetch(answering: ["parent-1@example.com"], db: db).first
+                        : try ChatNewEmailSend.fetch(.init(draftId: "draft-1"), db: db).reply
+                }
+                return try #require(found, "control: the chat shows the email")
+            }
+            let row = try #require(try fixture.row(queued.id))
+            #expect(row.outboxStatus == .waits, "control: it waits")
+            let expected = try #require(row.wait?.line(account: fixture.account.emailAddress, now: Date()))
+            #expect(expected.contains(signInRefused ? fixture.account.emailAddress : serverWords), "control: \(expected)")
+
+            let outbox = try await Self.words(
+                List { OutboxRow(message: row, actionController: OutboxActionController(), account: fixture.account.emailAddress) },
+                account: fixture.account)
+            #expect(outbox.contains { $0.contains(expected) }, "the Outbox says: \(outbox)")
+            var reply = try await inTheChat()
+            let waiting = try await Self.words(Self.bubble(reply), account: fixture.account)
+            #expect(waiting.contains(expected), "the chat says: \(waiting)")
+            #expect(!waiting.contains("Sending"), "the chat says: \(waiting)")
+
+            // It has left while the chat still holds what it read last.
+            reply.isSent = true
+            let filed = try await Self.words(Self.bubble(reply), account: fixture.account)
+            #expect(filed.contains("Sent") && !filed.contains(expected), "the chat says: \(filed)")
+
+            // Without its epoch the bubble offers no Undo beside the word.
+            try fixture.change(queued.id, "instanceEpoch", nil)
+            try fixture.change(queued.id, "holdUntil", later)
+            for status in [OutboxStatus.queued, .sending] {
+                try fixture.change(queued.id, "status", status.rawValue)
+                let again = try await Self.words(Self.bubble(try await inTheChat()), account: fixture.account)
+                #expect(again.contains("Sending") && !again.contains(expected), "tried again, the chat says: \(again)")
+            }
         }
     }
 }
