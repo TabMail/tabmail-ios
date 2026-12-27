@@ -3007,7 +3007,7 @@ actor IMAPProvider: EmailProvider, MessageExistenceProbe {
     }
 
     /// Fire-and-forget teardown logout used by `markDirty()` and, for the IDLE
-    /// connection, `tearDownIdleConnection()`.
+    /// connection, `tearDownIdleConnection()` and `onIdleStreamEnded(owner:delay:)`.
     ///
     /// ⚑ ADAPTED (structure only, no behavioural difference) — the reference
     /// writes `Task { [beforeLogoutTestHook, generation] in … }` inline at each
@@ -3422,9 +3422,9 @@ actor IMAPProvider: EmailProvider, MessageExistenceProbe {
     /// connection some OTHER task still holds: `disconnect()` and `markDirty()`
     /// — the two EXTERNAL teardowns (cross-field invariant #1's void set).
     /// It also fires for the IDLE connection's teardown in `stopIdle()`, which
-    /// shares `markDirty()`'s IDLE path (`tearDownIdleConnection`); the IDLE
-    /// connection is never checked out, so that call can never look like a
-    /// held connection being logged out. `evictIdleConnection()` logs its IDLE
+    /// shares `markDirty()`'s IDLE path (`tearDownIdleConnection`), and in
+    /// `onIdleStreamEnded`; the IDLE connection is never checked out, so those
+    /// calls can never look like a held connection being logged out. `evictIdleConnection()` logs its IDLE
     /// connection out on its own path, without this hook.
     ///
     /// NOT wired into `releaseActionConnection(healthy:false)` /
@@ -3435,9 +3435,7 @@ actor IMAPProvider: EmailProvider, MessageExistenceProbe {
     /// entry-gen-vs-logout-gen alone, i.e. a guaranteed false positive. Also
     /// deliberately NOT wired into call sites that only ever log out a
     /// connection nobody else could hold: a just-created `fresh` being
-    /// discarded before it was ever returned to any caller, or an
-    /// already-superseded IDLE owner logging out its own dead connection
-    /// (`onIdleStreamEnded`'s identity-mismatch branch).
+    /// discarded before it was ever returned to any caller.
     private var beforeLogoutTestHook: (@Sendable (IMAPServer, Int) -> Void)?
 
     /// Test seam: install `beforeLogoutTestHook`.
@@ -3869,14 +3867,14 @@ actor IMAPProvider: EmailProvider, MessageExistenceProbe {
     /// scheduling a redundant relaunch — the successor is already healthy.
     /// Pre-fix this function read `idleServer` directly and nil'd it
     /// unconditionally.
+    ///
+    /// DONE goes first here as well (#1434): the server may have ended IDLE itself
+    /// while its socket is still open. With IDLE already over, `done()` closes the
+    /// connection and the LOGOUT finds nothing to write on; with no IDLE it does
+    /// nothing. The relaunch below waits for neither.
     private func onIdleStreamEnded(owner: IMAPServer, delay: TimeInterval = 5) {
-        guard idleServer === owner else {
-            noteLogoutAttempt(owner)
-            Task { try? await owner.logout() }
-            return
-        }
-        noteLogoutAttempt(owner)
-        Task { try? await owner.logout() }
+        detachedTeardownLogout(owner, sendDoneFirst: true)
+        guard idleServer === owner else { return }
         idleServer = nil
         idleListenerTask = nil
         guard idleEnabled else { return }
