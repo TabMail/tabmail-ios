@@ -26,8 +26,8 @@ final class FakeSMTPServer: @unchecked Sendable {
         case silence
         /// Accept with 220, wait for the client's first TLS bytes, answer them
         /// with these raw bytes instead of a handshake, then close once the
-        /// client has.
-        case acceptThenAnswerHandshake([UInt8])
+        /// client has. `saying` is plain text sent in one piece with the 220.
+        case acceptThenAnswerHandshake([UInt8], saying: String = "")
         /// Accept with 220 and never answer the client's TLS bytes.
         case acceptThenSilence
     }
@@ -212,8 +212,8 @@ final class FakeSMTPServer: @unchecked Sendable {
             return true
         case .silence?:
             return true
-        case .acceptThenAnswerHandshake(let bytes)?:
-            reply(fd, "220 2.0.0 Ready to start TLS\r\n")
+        case .acceptThenAnswerHandshake(let bytes, let more)?:
+            reply(fd, "220 2.0.0 Ready to start TLS\r\n" + more)
             var received = [UInt8](pending)
             var chunk = [UInt8](repeating: 0, count: 4096)
             defer {

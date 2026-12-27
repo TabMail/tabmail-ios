@@ -109,6 +109,26 @@ extension MailTransportEncryptionTests {
         await Self.expectOnlyTLSAfterUpgrade(smtp, connections: 1)
     }
 
+    /// The 220 is the last thing a server sends in plain text (RFC 3207, 4).
+    @Test("A server that says more in plain text behind its STARTTLS acceptance: nothing goes to it, and the send ends Failed after three strikes",
+          arguments: ["250 2.0.0 OK\r\n", "250"])
+    func moreTextBehindTheSTARTTLSAcceptanceEndsFailed(text: String) async throws {
+        let smtp = FakeSMTPServer(startTLSAnswer: .acceptThenAnswerHandshake([], saying: text))
+        try smtp.start()
+        defer { smtp.stop() }
+
+        let (states, last) = try await Self.drainSend(smtpPort: smtp.port, drains: 3)
+
+        #expect(states == ["\(Self.queued) 1", "\(Self.queued) 2", "\(Self.failed) 3"], "\(states)")
+        #expect(last?.errorMessage == InboxErrorBanner.encryptionMessage, "\(String(describing: last?.errorMessage))")
+        #expect(last?.sentAt == nil)
+        let lines = smtp.receivedLines()
+        #expect(Self.askedForSTARTTLS(lines) == 3, "\(lines)")
+        #expect(!Self.signedInOrSent(lines), "\(lines)")
+        let sessions = await smtp.bytesAfterSTARTTLS(count: 3, within: Self.upgradeCaptureWaitSeconds)
+        #expect(sessions.map(\.count) == [0, 0, 0], "bytes sent after the acceptance")
+    }
+
     /// The reply repeats the TLS-floor token in the server's own words: a reply is not the
     /// TLS layer refusing the version, so it is quoted as any refusal is
     /// (`OutboxServerReplyTests` has the others).
