@@ -963,6 +963,13 @@ final class FakeIMAPServer: @unchecked Sendable {
         withState { $0.heldGreetingCount }
     }
 
+    /// How many client sockets are open on the server's side now, logged in or not.
+    func openConnectionCount() -> Int {
+        stateLock.lock()
+        defer { stateLock.unlock() }
+        return clientFds.count
+    }
+
     /// How many connections the server has accepted: a client's connection
     /// attempts, counted whether or not the session got past the greeting.
     func acceptedConnectionCount() -> Int {
@@ -1262,7 +1269,10 @@ final class FakeIMAPServer: @unchecked Sendable {
     /// `testInitiatedCloseFds`), so it is not counted as an abandoned session.
     /// `shutdown`, not `close`: the client loop still owns the fd and closes it
     /// exactly once on its way out.
-    func endIdleSessionsFromServer() {
+    ///
+    /// `closingAfter`: how long the close follows the BYE. Until then the socket
+    /// stays open and the server answers what the client sends.
+    func endIdleSessionsFromServer(closingAfter seconds: Double = 0) {
         let fds = withState { state -> Set<Int32> in
             let fds = state.idlingFds
             state.idlingFds.removeAll()
@@ -1274,7 +1284,15 @@ final class FakeIMAPServer: @unchecked Sendable {
         }
         for fd in fds {
             sendLine(fd: fd, "* BYE Server shutting down\r\n")
-            shutdown(fd, SHUT_RDWR)
+            if seconds == 0 { shutdown(fd, SHUT_RDWR) }
+        }
+        guard seconds > 0 else { return }
+        DispatchQueue.global().asyncAfter(deadline: .now() + seconds) { [weak self] in
+            // Not a socket the client has closed since: its number may belong to
+            // a later session.
+            for fd in fds where self?.withState({ $0.testInitiatedCloseFds.contains(fd) }) == true {
+                shutdown(fd, SHUT_RDWR)
+            }
         }
     }
 

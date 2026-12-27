@@ -2184,6 +2184,104 @@ struct IMAPProviderPoolInvariantTests {
         await provider.stopIdle()
     }
 
+    /// **The property (ios#1434).** A server that ends IDLE with a BYE and closes
+    /// the socket a moment later gets no LOGOUT on that session, and IDLE
+    /// monitoring comes back without waiting for the old session's end.
+    @Test("A server that closes a moment after ending IDLE gets no LOGOUT, and IDLE monitoring resumes without waiting for the old session")
+    func serverClosingAfterItsByeGetsNoLogout() async throws {
+        let server = FakeIMAPServer(
+            username: Self.uniqueUsername(),
+            mailboxes: ["INBOX": [Self.message(uid: 97, id: "idle-late-close@example.com")]]
+        )
+        try server.start()
+        defer { server.stop() }
+        let provider = Self.provider(for: server)
+        defer { awaitDisconnect(provider) }
+
+        await provider.startIdle { _ in }
+        let idling = await waitUntil { server.idlingSessionCount() == 1 }
+        #expect(idling, "setup: no session reached IDLE")
+        guard idling, let original = await provider.currentIdleServerForTesting() else {
+            await provider.stopIdle()
+            return
+        }
+        let originalLogoutAttempts = Mutex(0)
+        provider.setLogoutAttemptTestHookForTesting { instance in
+            if instance === original { originalLogoutAttempts.withLock { $0 += 1 } }
+        }
+        // The old session's end is held until IDLE is back, so monitoring that
+        // waited for it would never resume.
+        let teardownEntered = Mutex(false)
+        let resumedSeen = Mutex(false)
+        await provider.setIdleTeardownBeforeDoneTestHookForTesting {
+            teardownEntered.withLock { $0 = true }
+            let deadline = Date().addingTimeInterval(20)
+            while Date() < deadline, !resumedSeen.withLock({ $0 }) {
+                try? await Task.sleep(for: .milliseconds(10))
+            }
+        }
+
+        // THE EVENT. The close comes long after the client has acted on the BYE.
+        server.endIdleSessionsFromServer(closingAfter: 60)
+
+        let resumed = await waitUntilAsync(timeoutSeconds: 15) {
+            let current = await provider.currentIdleServerForTesting()
+            return current != nil && current !== original && server.idlingSessionCount() == 1
+        }
+        #expect(resumed, "IDLE monitoring did not resume while the ended session was still being closed")
+        #expect(teardownEntered.withLock { $0 }, "the ended session was not closed the way every other IDLE session is")
+        await provider.setIdleTeardownBeforeDoneTestHookForTesting(nil)
+        resumedSeen.withLock { $0 = true }
+
+        // THE INVARIANT: the client itself closes the ended session, sends no
+        // LOGOUT on it, and disposes of it once.
+        let closed = await waitUntil(timeoutSeconds: 10) { server.openConnectionCount() == 1 }
+        #expect(closed, "the ended session was left open")
+        #expect(!server.recordedCommands().contains { $0.hasPrefix("LOGOUT") }, "LOGOUT was sent on a session in IDLE")
+        #expect(originalLogoutAttempts.withLock { $0 } == 1, "the server-ended IDLE connection must be disposed of exactly once")
+
+        provider.setLogoutAttemptTestHookForTesting(nil)
+        await provider.stopIdle()
+    }
+
+    /// The same for a listener whose connection no longer holds the slot when its
+    /// stream ends (`onIdleStreamEnded`'s identity-mismatch branch).
+    @Test("A replaced IDLE connection the server ends gets no LOGOUT either")
+    func serverClosingAfterItsByeGetsNoLogoutOnAReplacedConnection() async throws {
+        let server = FakeIMAPServer(
+            username: Self.uniqueUsername(),
+            mailboxes: ["INBOX": [Self.message(uid: 98, id: "idle-late-close-replaced@example.com")]]
+        )
+        try server.start()
+        defer { server.stop() }
+        let provider = Self.provider(for: server)
+        defer { awaitDisconnect(provider) }
+
+        await provider.startIdle { _ in }
+        let idling = await waitUntil { server.idlingSessionCount() == 1 }
+        #expect(idling, "setup: no session reached IDLE")
+        guard idling, let replaced = await provider.currentIdleServerForTesting() else {
+            await provider.stopIdle()
+            return
+        }
+        let logoutAttempts = Mutex(0)
+        provider.setLogoutAttemptTestHookForTesting { instance in
+            if instance === replaced { logoutAttempts.withLock { $0 += 1 } }
+        }
+        await provider.clearIdleServerForTesting()
+
+        // THE EVENT.
+        server.endIdleSessionsFromServer(closingAfter: 60)
+
+        let closed = await waitUntil(timeoutSeconds: 10) { server.openConnectionCount() == 0 }
+        #expect(closed, "the ended session was left open")
+        #expect(!server.recordedCommands().contains { $0.hasPrefix("LOGOUT") }, "LOGOUT was sent on a session in IDLE")
+        #expect(logoutAttempts.withLock { $0 } == 1, "the connection must be disposed of exactly once")
+
+        provider.setLogoutAttemptTestHookForTesting(nil)
+        await provider.stopIdle()
+    }
+
     /// **The property, for an IDLE launch cancelled mid-flight.** A quick
     /// `stopIdle()` + `startIdle()` (the app leaving and re-entering the
     /// foreground) while an earlier IDLE launch is still connecting must leave
