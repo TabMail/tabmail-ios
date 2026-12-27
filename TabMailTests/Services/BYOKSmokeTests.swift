@@ -410,11 +410,12 @@ struct AssembleSmokeResultComposeTests {
         #expect(result.errorDetail == "Incorrect API key")
     }
 
-    @Test("Transport unauthorized — errorCode normalized to 'unauthorized'")
-    func transportUnauthorized() {
+    @Test("Transport unauthorized, or an ended sign-in — errorCode normalized to 'unauthorized'",
+          arguments: [BackendError.unauthorized, SignInEndedError()] as [any Error])
+    func transportUnauthorized(error: any Error) {
         let result = BackendClient.assembleSmokeResult(
             response: nil,
-            transportError: BackendError.unauthorized,
+            transportError: error,
             snapshot: BYOKSmokeObserver.Snapshot(),
             latencyMs: 50,
             profile: .compose,

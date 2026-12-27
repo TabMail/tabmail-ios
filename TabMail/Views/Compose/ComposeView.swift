@@ -1437,6 +1437,9 @@ struct ComposeView: View {
     /// Snapshot of draft state at load time — used to detect actual changes for "Save?" prompt
     @State private var loadedBaseline = ComposeDraftGuards.Baseline.empty
     @FocusState private var bodyFocused: Bool
+    /// This Close came from the chat's line that names TabMail Account, which opens once the compose has closed.
+    @State private var closeOpensAccount = false
+    @State private var accountLineTaps = 0
     @Environment(\.dismiss) private var dismiss
     @Environment(NavigationStore.self) private var navigationStore
     @Environment(\.hasTabMailSession) private var hasTabMailSession
@@ -1932,7 +1935,10 @@ struct ComposeView: View {
 
                 // Layer 2: Close/Send — below chat when expanded
                 HStack {
-                    Button("Close") { Task { await closeCompose() } }
+                    Button("Close") {
+                        closeOpensAccount = false
+                        Task { await closeCompose() }
+                    }
                         .font(.subheadline)
                     Spacer()
                     if attachmentCarryGate.outstanding > 0 {
@@ -2062,6 +2068,12 @@ struct ComposeView: View {
                             showAgentToast(reply)
                         }
                     )
+                    // The account page behind an open compose would sign out, which closes it and loses its words.
+                    .environment(\.accountLineTaps, $accountLineTaps)
+                    .onChange(of: accountLineTaps) {
+                        closeOpensAccount = true
+                        Task { await closeCompose() }
+                    }
                     // The pill reads and keeps its chat and edit history under
                     // `draftId`, and restores them only when it expands. Until the load
                     // has bound the row, a reply or forward opened without an explicit
@@ -2196,7 +2208,7 @@ struct ComposeView: View {
             }
             .modifier(DiscardUnsavedEditsAlert(
                 isPresented: $showErrorDiscardEditsPrompt,
-                onDiscard: { dismiss() }))
+                onDiscard: { leave() }))
             .overlay { if isCheckingServerCopy { ServerCopyCheckCover() } }
             .alert("Empty Body", isPresented: $showEmptyBodyPrompt) {
                 Button("Send Anyway") { startSend() }
@@ -3409,7 +3421,7 @@ struct ComposeView: View {
         // #309: the prepared draft is not bound yet and took no edits, so the
         // saved row is exactly what the user opened: leave it as it is.
         if isHydratingPreparedDraft {
-            dismiss()
+            leave()
             return
         }
         guard agentSendFence.claimExclusiveDisposition() else {
@@ -3475,7 +3487,7 @@ struct ComposeView: View {
                     _ = try await DraftStore.shared.deleteAsync(
                         id: draftId, expectedInstanceEpoch: admissionCursor.newEpoch)
                 },
-                dismiss: { dismiss() },
+                dismiss: { leave() },
                 onDeleteFailure: { error in
                     problem = .init(.discarding, "The draft could not be deleted: \(error.localizedDescription)")
                     if DebugModeManager.isLoggingEnabled() {
@@ -3485,7 +3497,7 @@ struct ComposeView: View {
         case .dismiss:
             // Nothing to persist, no changes, OR a read-error (every mutation
             // blocked) — dismiss, leaving any on-disk draft intact.
-            dismiss()
+            leave()
         }
     }
 
@@ -3629,7 +3641,7 @@ struct ComposeView: View {
             },
             dismiss: {
                 onAgentOutcome?(.savedDraft)
-                dismiss()
+                leave()
             },
             onAdmissionFailure: { problem = .init(.saving, $0) })
     }
@@ -3647,8 +3659,14 @@ struct ComposeView: View {
             // A chat whose card this is drops what it handed the card (`ChatNewThreadView`); the
             // `.cancelled` that `.onDisappear` reports next is then a no-op (`tryResolve`).
             onAgentOutcome?(.discarded)
-            dismiss()
+            leave()
         }
+    }
+
+    /// Closes the compose once Close or its question has settled what happens to the email. A send does not come here.
+    private func leave() {
+        dismiss()
+        if closeOpensAccount { NotificationCenter.default.post(name: .navigateToAccount, object: nil) }
     }
 
     // MARK: - Prepopulate

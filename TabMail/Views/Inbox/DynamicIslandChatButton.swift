@@ -2388,12 +2388,8 @@ struct DynamicIslandChat: View {
             } catch {
                 timeoutTask.cancel()
                 guard !Task.isCancelled else { return }
-                if Self.isSubscriptionError(error) {
-                    chatMessages.append(ChatMessage(
-                        role: .warning,
-                        content: "Active subscription required. Go to TabMail Account to subscribe.",
-                        timestamp: Date()
-                    ))
+                if let line = Self.accountLine(error) {
+                    chatMessages.append(ChatMessage(role: .warning, content: line, timestamp: Date()))
                 } else if error is PrivacyFilterError {
                     // As the chat's turn: nothing of the stopped round or answer was sent or shown.
                     chatMessages.append(ChatMessage(role: .agent, content: Self.privacyStoppedMessage, timestamp: Date()))
@@ -3123,12 +3119,8 @@ struct DynamicIslandChat: View {
                 // Guard: if user pressed stop, stop button already handled UI
                 guard !Task.isCancelled else { return }
 
-                if Self.isSubscriptionError(error) {
-                    chatMessages.append(ChatMessage(
-                        role: .warning,
-                        content: "Active subscription required. Go to TabMail Account to subscribe.",
-                        timestamp: Date()
-                    ))
+                if let line = Self.accountLine(error) {
+                    chatMessages.append(ChatMessage(role: .warning, content: line, timestamp: Date()))
                 } else if error is PrivacyFilterError {
                     // The privacy filter stopped a round or the answer before anything of it was sent or shown.
                     // It is not a connection problem, so neither Retry nor a resume is offered: the turn's tool
@@ -3186,7 +3178,6 @@ struct DynamicIslandChat: View {
 
     // MARK: - Subscription Error Detection
 
-    /// Returns true if the error indicates the user needs an active subscription (402 or 403).
     /// A chat answer as the chat stores and shows it. The turn holds the stored form (each hidden value its
     /// token) with its entries, rendered with its email pills; the text shown now is that rendering decoded. An answer
     /// to a request that hid nothing is stored and shown as it came. The reasoning is stored the same way, its entries
@@ -3213,10 +3204,17 @@ struct DynamicIslandChat: View {
         return (turn, PrivacyStoredText.decode(rendered, values: values))
     }
 
-    private static func isSubscriptionError(_ error: any Error) -> Bool {
-        if case BackendError.requestFailed(statusCode: 402) = error { return true }
-        if case BackendError.forbidden = error { return true }
-        return false
+    /// The line that sends the user to TabMail Account (`WarningBubble`), for an error only they can end there: a missing
+    /// subscription, or a sign-in that has ended. Nil for any other error.
+    static func accountLine(_ error: any Error) -> String? {
+        switch error {
+        case BackendError.requestFailed(statusCode: 402), BackendError.forbidden:
+            return "Active subscription required. Go to TabMail Account to subscribe."
+        case let ended as SignInEndedError:
+            return ended.localizedDescription
+        default:
+            return nil
+        }
     }
 
     /// Reopen AI subscription gate on successful API response.
@@ -3301,12 +3299,8 @@ struct DynamicIslandChat: View {
                 }
             } catch {
                 guard !Task.isCancelled else { return }
-                if Self.isSubscriptionError(error) {
-                    chatMessages.append(ChatMessage(
-                        role: .warning,
-                        content: "Active subscription required. Go to TabMail Account to subscribe.",
-                        timestamp: Date()
-                    ))
+                if let line = Self.accountLine(error) {
+                    chatMessages.append(ChatMessage(role: .warning, content: line, timestamp: Date()))
                 } else if error is PrivacyFilterError {
                     // The privacy filter stopped a round or the answer before anything of it was sent or shown.
                     // It is not a connection problem, so neither Retry nor a resume is offered: the turn's tool

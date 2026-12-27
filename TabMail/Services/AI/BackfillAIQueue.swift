@@ -439,6 +439,11 @@ actor BackfillAIQueue {
             waitWithoutRetry(dedupKey, reason: "no connection or no token now")
             return
         }
+        // No try can succeed any more. The sign-out that follows drops the entry, as every sign-out does (`processOne`).
+        if error is SignInEndedError {
+            waitWithoutRetry(dedupKey, reason: "sign-in ended")
+            return
+        }
         // The provider of the user's own key refuses every request, not this entry (ios#2115). With a rejected key the
         // next attempts send nothing (`AIRequestLimits`) until the key changes.
         if error is BYOKKeyRejectedError {

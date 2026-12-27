@@ -83,15 +83,20 @@ struct ChatBubble: View {
 
 // MARK: - Warning Bubble
 
-/// Warning banner with orange styling for subscription/quota errors.
+/// Warning banner with orange styling for subscription/quota errors and an ended sign-in.
 /// "TabMail Account" is rendered as a tappable link that deep-links to the account dashboard.
 /// Tapping the banner navigates to the TabMail Account screen.
 struct WarningBubble: View {
     let content: String
+    @Environment(\.accountLineTaps) private var accountLineTaps
 
     var body: some View {
         Button {
-            NotificationCenter.default.post(name: .navigateToAccount, object: nil)
+            if let accountLineTaps {
+                accountLineTaps.wrappedValue += 1
+            } else {
+                NotificationCenter.default.post(name: .navigateToAccount, object: nil)
+            }
         } label: {
             HStack(spacing: 8) {
                 Image(systemName: "exclamationmark.triangle.fill")
@@ -120,6 +125,12 @@ struct WarningBubble: View {
                 .foregroundStyle(Palette.textColor)
         }
     }
+}
+
+extension EnvironmentValues {
+    /// Counts the taps on the line that names TabMail Account, for an open compose: it closes first, asking about
+    /// unsaved changes as Close does, and then opens the page. Nil everywhere else: the line opens the page itself.
+    @Entry var accountLineTaps: Binding<Int>?
 }
 
 // MARK: - Google's Question
