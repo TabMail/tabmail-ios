@@ -150,6 +150,9 @@ struct ChatNewEmailField {
     enum AttachSource: CaseIterable {
         case photos, camera, files
 
+        /// The choices the menu shows: Camera only with a camera (`CameraPickerView.isAvailable`).
+        static func offered(hasCamera: Bool) -> [Self] { allCases.filter { $0 != .camera || hasCamera } }
+
         var title: String {
             switch self {
             case .photos: "Photos"

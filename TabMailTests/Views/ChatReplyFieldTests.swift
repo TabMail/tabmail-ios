@@ -1130,6 +1130,19 @@ struct ChatReplyFieldTests {
         #expect(Self.count(".presentationCompactAdaptation(.popover)", in: text) >= 1, "a pop-up on iPhone too, never a sheet")
     }
 
+    /// A simulator has no camera, so only the source shows that one brings the choice back.
+    @Test("Every attachment menu offers Camera by asking iOS whether there is a camera (#1216)")
+    func cameraIsOfferedWithACamera() throws {
+        let picker = try Self.source("TabMail/Views/Compose/CameraPickerView.swift")
+        let chats = try Self.source("TabMail/Views/Chat/ChatNewThreadView.swift")
+        let compose = try Self.source("TabMail/Views/Compose/ComposeView.swift")
+        #expect(Self.count("static var isAvailable: Bool { UIImagePickerController.isSourceTypeAvailable(.camera) }", in: picker) == 1)
+        #expect(Self.count("ChatNewEmailField.AttachSource.offered(hasCamera: CameraPickerView.isAvailable)", in: chats) == 1)
+        #expect(Self.count(
+            "if CameraPickerView.isAvailable { Button { showCamera = true } label: { Label(\"Camera\", systemImage: \"camera\") } }",
+            in: compose) == 1)
+    }
+
     @Test("The ghost is dashed on a faded fill and captioned in one button; the line under it is a gray or, then the reply in blue; compose's stored edits refresh the chat")
     func suggestionLookWiring() throws {
         let bubble = try Self.source("TabMail/Views/Chat/ChatBubbleView.swift")
