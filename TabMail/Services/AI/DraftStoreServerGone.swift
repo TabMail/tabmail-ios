@@ -14,7 +14,11 @@ extension Draft {
             && instanceEpoch == other.instanceEpoch
             && pushAttemptVersion == other.pushAttemptVersion
             && serverPushStatus == other.serverPushStatus
-            && serverDraftId == other.serverDraftId
+            && hasSameServerAddress(as: other)
+    }
+
+    func hasSameServerAddress(as other: Draft) -> Bool {
+        serverDraftId == other.serverDraftId
             && serverDraftFolderPath == other.serverDraftFolderPath
             && serverDraftMessageId == other.serverDraftMessageId
             && serverDraftUidValidity == other.serverDraftUidValidity

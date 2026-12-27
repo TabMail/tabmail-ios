@@ -70,6 +70,14 @@ existed in shipped v1.6.38; the broader ingress and disposition census closed th
    the chat closes (`backComesFirst`), and in the one update in which the photo picker is closed and its selection not
    yet counted (`photoPickerItems`); and the question, and "Couldn't add", wait until the chat's own sheet or
    picker has closed (an alert raised under the sheet closed it and never showed).
+11. **Leaving the app saves a set that is still loading (2026-12-26, #2290).** `ComposeLeaveSave` writes the words and
+   the files that are in at once, since iOS may end the app in the background, and again once the rest has settled. It
+   is the one save that does not wait for the gate, and it says nothing about a file that failed: the user did not ask
+   for it, compose stays open with the gate as it was, and Save, Send and Close still wait, ask and refuse as above.
+   It also saves while Save waits for the gate, because Save gives up after a few seconds and asks, and nobody sees that
+   question once the user has left. Once Save writes, leaving saves nothing beside it.
+   An app that ends in between leaves a draft without that file (IOS-DRAFT-028), so a forward saved this way can reopen
+   without all its attachments, unlike one the agent's edit saved.
 
 **Rationale.** Completeness cannot be inferred from the current array length because the original
 expected set lives in asynchronous work, not in the draft row. One explicit completion authority

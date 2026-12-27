@@ -192,6 +192,29 @@ actor DraftStore {
         }
     }
 
+    /// Saves `draft`, the words and files of `before`, over what was saved since. When the server already had
+    /// `before`, and the row still records the same copy there, the row is again as that upload left it: nothing
+    /// new to send, so an upload queued since ends without a request and cannot overwrite what another device wrote.
+    nonisolated func putBackAsync(
+        _ draft: Draft,
+        before: Draft,
+        epoch newEpoch: String,
+        expectedPredecessor: String?
+    ) async throws -> SaveResult {
+        try await AppDatabase.dbPool.write { db in
+            let result = try Self.admitSave(
+                draft, newEpoch: newEpoch, expectedPredecessor: expectedPredecessor, db: db)
+            guard result == .applied, ["pushed", "unconfirmed"].contains(before.serverPushStatus),
+                  var row = try Draft.fetchOne(db, key: draft.id),
+                  row.accountId == before.accountId, row.hasSameServerAddress(as: before),
+                  row.rfc822MessageId == before.rfc822MessageId else { return result }
+            row.serverPushStatus = before.serverPushStatus
+            row.updatedAt = before.updatedAt
+            try row.update(db)
+            return result
+        }
+    }
+
     /// PORT — merge authored fields only and bump the Stage A/B conflict version.
     ///
     /// SUBTRACT — v2final's F3a BACK-SEED (`applySave`'s

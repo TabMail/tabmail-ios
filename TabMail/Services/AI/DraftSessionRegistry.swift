@@ -26,11 +26,11 @@ import Synchronization
 /// (`enforceTurnBudgets` via `appendTurn`, `evictHistoryBeyondCapImpl`,
 /// `evictComposeSessionsImpl`) until later the same day — the rule is a statement
 /// about every consumer, so the census is
-/// `rg -ln 'DraftSessionRegistry' TabMail/` (10 production files: this one, the two
+/// `rg -ln 'DraftSessionRegistry' TabMail/` (11 production files: this one, the two
 /// stores with `DraftStoreServerGone`, the two producers, `ComposeView` and `ChatNewThreadView`, a new
 /// email's chat in the chat view, `ChatNewEmailCover`, which gives that chat's mark back when the email
-/// does not come back, `ComposeDraftKey`, which asks before a saved draft is opened again, and two that
-/// only use the upload wait below, `DynamicIslandChatButton` and `AccountOperationSchedulingPolicy`). Use the snapshot as a cheap
+/// does not come back, `ComposeDraftKey`, which asks before a saved draft is opened again, and three that
+/// only use the upload wait below, `DynamicIslandChatButton`, `ComposeLeaveSave` and `AccountOperationSchedulingPolicy`). Use the snapshot as a cheap
 /// first filter if you like, but re-ask `isActive(_:)` / `activeComposeSessionIds()`
 /// INSIDE the write block — both are nonisolated synchronous `Mutex` reads precisely
 /// so that is legal.
@@ -96,9 +96,9 @@ final class DraftSessionRegistry: Sendable {
         /// screen. `&+` because wrapping after 2^64 registrations is still a
         /// CHANGE, which is all the check tests for.
         var registrations: UInt64 = 0
-        /// The open drafts whose queued upload waits (ADR-IOS-126): an AI edit is saved, and its
-        /// upload queued, at once, but the queue sends it only when the user saves or closes. In
-        /// memory only: the queued upload is on disk, so an app that ends meanwhile uploads it at
+        /// The open drafts whose queued upload waits (ADR-IOS-126): an AI edit, or the unfinished email
+        /// when the user leaves the app, is saved, and its upload queued, at once, but the queue sends
+        /// it only when the user saves or closes. In memory only: the queued upload is on disk, so an app that ends meanwhile uploads it at
         /// the next launch, where nothing is held.
         var heldUploads: Set<String> = []
     }
@@ -129,7 +129,7 @@ final class DraftSessionRegistry: Sendable {
         if uploads { Task { await AccountManager.shared.drainPendingQueue() } }
     }
 
-    /// An AI edit is about to be saved: the draft's upload waits until the user saves or closes it.
+    /// An AI edit, or the email the user leaves the app with, is about to be saved: the draft's upload waits until the user saves or closes it.
     /// Does nothing when the draft is no longer open, so an edit that lands after the close uploads.
     func holdUploadWhileOpen(_ draftId: String) {
         active.withLock { state in

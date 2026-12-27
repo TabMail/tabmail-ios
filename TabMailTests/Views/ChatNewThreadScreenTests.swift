@@ -3885,6 +3885,51 @@ struct ChatNewThreadScreenTests {
         #expect(others == (sent ? [] : ["Second words, changed"]), "the link's email is a draft of its own, or sent")
     }
 
+    @Test("With a mail link's new email open over one being written, leaving the app saves both, whether the link opened a chat or compose",
+          arguments: [true, false])
+    func leavingWithALinkOverAStartedEmail(linkOpensAChat: Bool) async throws {
+        #expect(HostedAccessibility.isAvailable, "control: accessibility automation is available")
+        _ = PendingMailtoStore.consume()
+        defer { _ = PendingMailtoStore.consume() }
+        try await TestHostRoot.setAside {
+            try await HostedAccessibility.withAutomation {
+                try await Self.withChatView(linkOpensAChat) {
+                    try await withCardSend(bringsBack: true) { fixture, first, screen in
+                        #expect(ThreadChatTests.type("First words", in: screen.view), "control: the field takes words")
+                        try await Self.waitUntil { first.words == "First words" }
+                        PendingMailtoStore.open(MailtoRequest(to: ["Sam Park <sam@example.com>"], body: "Second words"))
+                        try await Self.waitUntil { Self.card(screen).flatMap { Self.textView(in: $0.view) } != nil }
+                        let over = try #require(Self.card(screen), "the link's new email is up over the first")
+                        #expect(HostedAccessibility.identifiers(in: over.view).contains(ChatNewThreadView.backId) == linkOpensAChat)
+                        // Compose compares with what it opened with, recorded once it has loaded.
+                        try await Task.sleep(for: .milliseconds(1000))
+                        let field = try #require(Self.textView(in: over.view), "control: its field")
+                        #expect(field.text == "Second words", "control: what the link brought")
+                        field.becomeFirstResponder()
+                        field.selectedRange = NSRange(location: field.text.utf16.count, length: 0)
+                        field.insertText(" Changed.")
+                        try await Self.settle()
+                        let before = try await rowCount(fixture)
+                        #expect(before == 0, "control: nothing is saved before the app leaves")
+
+                        screen.stage.phase = .background
+                        try await Self.waitUntil { try await rowCount(fixture) == 2 }
+                        let drafts = try await fixture.pool.read { db in try Draft.fetchAll(db) }
+                        #expect(drafts.first { $0.id == first.draftId }?.body == "First words", "the email below is saved")
+                        let others = drafts.filter { $0.id != first.draftId }
+                        #expect(others.map(\.body) == ["Second words Changed."], "the link's email is saved as a draft of its own")
+                        #expect(others.first?.toArray.first?.contains("sam@example.com") == true)
+                        #expect(Self.card(screen) === over && screen.stage.pushed === first, "both stay open")
+                    }
+                }
+            }
+        }
+    }
+
+    private static func textView(in view: UIView) -> UITextView? {
+        (view as? UITextView).flatMap { $0.isEditable ? $0 : nil } ?? view.subviews.lazy.compactMap { textView(in: $0) }.first
+    }
+
     @Test("A reopened new email's draft, in the Drafts list's cover and pushed in a message screen's navigation: the field's Send opens the card over its chat")
     func reopenedDraftChatOpensItsCard() async throws {
         #expect(HostedAccessibility.isAvailable, "control: accessibility automation is available")

@@ -10,7 +10,9 @@ import UniformTypeIdentifiers
 
 /// Completion boundary for every asynchronous attachment preparation path.
 /// Send, explicit Save and agent autosave all wait here before they snapshot the
-/// compose attachment list, so no producer can persist an in-flight prefix.
+/// compose attachment list, so none of them can persist an in-flight prefix. Only
+/// the save made when the user leaves the app does, and it saves again once the
+/// rest is in (`ComposeLeaveSave`, ADR-IOS-074 decision 11).
 @MainActor @Observable
 final class ComposeAttachmentCarryGate {
     private var items: [(id: Int, attachment: ComposeLoadingAttachment)] = []
@@ -506,7 +508,8 @@ enum ComposeDraftGuards {
     /// Owner 2026-10-22 (#254): Discard on a draft that already exists on the
     /// server drops only this session's unsaved edits and leaves the draft as it
     /// was; deleting it stays an explicit action. Compose writes the row only on
-    /// Save, Send and agent autosave, so closing without a write leaves exactly
+    /// Save, Send, agent autosave and when the user leaves the app; the last is
+    /// taken back first (`ComposeLeaveSave.takeBack`), so closing leaves exactly
     /// the last saved copy. A draft that never reached the server is deleted, as
     /// before.
     static func discardDisposition(scope: DiscardScope, serverDraftId: String?) -> DiscardDisposition {
@@ -1311,6 +1314,8 @@ struct ComposeView: View {
     @State private var attachmentImportFailures: [String] = []
     @State private var attachmentImportCollected: [String] = []
     @State private var attachmentCarryGate = ComposeAttachmentCarryGate()
+    /// Saves the unfinished email when the user leaves the app (#2290).
+    @State private var leaveSave = ComposeLeaveSave()
     /// Asks whether to go on without the attachments still loading (#2125).
     @State private var loadingQuestion: ComposeLoadingQuestion?
     /// True when at least one of those failures was `ProviderError.addressPendingMove` — the
@@ -2222,6 +2227,7 @@ struct ComposeView: View {
             // (manual New, contact, reply, replyAll, forward, agent compose, agent draft).
             .onAppear { performLifecycleAppear() }
             .onDisappear { performDisappear() }
+            .modifier(OnLeavingTheApp { await leaveSave.leave(files: attachmentCarryGate) { leaveWish } })
             .onChange(of: showingSuggestion) { old, new in logShowingSuggestionChange(old, new) }
             // The AI follows its email to a new row. The name's type is spelled out: the implicit
             // `.mailPointersMoved` can take a long chain past the type checker's limit (memory 163).
@@ -3377,6 +3383,27 @@ struct ComposeView: View {
         list.map { "\($0.filename)|\($0.data.count)|\($0.mimeType)|\($0.isAlternative)" }
     }
 
+    /// What leaving the app does with the email (#2290). Nothing while Save or Send has it, while it is
+    /// still loading, and when the draft or its files could not be read. A Save that waits for files has
+    /// written nothing yet, and may give up and ask (`settledAttachmentSnapshot`), so leaving saves then too.
+    private var leaveWish: ComposeLeaveSave.Wish {
+        guard !isSending, !isSavingDraft || attachmentCarryGate.outstanding > 0, !isLoadingSavedDraft,
+              !isHydratingPreparedDraft, !attachmentLoadFailed else { return .nothing }
+        let current = currentBaseline()
+        switch ComposeLeaveSave.decision(
+            current, loaded: loadedBaseline, loadedIsUnsaved: prefillTreatAsUnsavedChanges, readState: draftReadState) {
+        case .promptSave:
+            guard case .save(let account) = ComposeDraftGuards.saveAccount(resolved: resolvedAccount) else { return .nothing }
+            return .keep(.init(
+                draftId: draftId, cursor: admissionCursor, accountId: account.id, content: current,
+                attachments: attachments, replyTo: draftOriginal, isForward: isForward, isReplyAll: isReplyAll))
+        case .dismiss, .deleteThenDismiss:
+            return draftReadState == .error ? .nothing : .takeBack
+        case .promptDelete, .promptDiscardEdits:
+            return .nothing
+        }
+    }
+
     // MARK: - Close / Discard
 
     /// PORT — v2final `ComposeView.commitPendingRecipientInput` (F3).
@@ -3410,6 +3437,7 @@ struct ComposeView: View {
     /// Handle close button: prompt Save/Discard/Cancel when there are actual
     /// changes. Draft is saved BEFORE dismiss (persist before acknowledge).
     private func closeCompose() async {
+        await leaveSave.settled()
         // A durable disposition owns the compose across its suspensions. Do not
         // let Close race Save/Send, or dismiss while an agent edit is still
         // computing an authored replacement.
@@ -3484,6 +3512,8 @@ struct ComposeView: View {
             // so dismiss. Only a THROWN delete keeps the compose open.
             await ComposeDraftGuards.runCheckedLocalDeleteThenDismiss(
                 delete: {
+                    // First what leaving the app saved, whose files only it knows.
+                    _ = await leaveSave.takeBack()
                     _ = try await DraftStore.shared.deleteAsync(
                         id: draftId, expectedInstanceEpoch: admissionCursor.newEpoch)
                 },
@@ -3496,8 +3526,13 @@ struct ComposeView: View {
                 })
         case .dismiss:
             // Nothing to persist, no changes, OR a read-error (every mutation
-            // blocked) — dismiss, leaving any on-disk draft intact.
-            leave()
+            // blocked) — dismiss, leaving any on-disk draft intact, but for what
+            // leaving the app saved into it before the email was changed back.
+            if let refusal = await leaveSave.takeBack() {
+                problem = .init(.discarding, refusal)
+            } else {
+                leave()
+            }
         }
     }
 
@@ -3571,6 +3606,7 @@ struct ComposeView: View {
         // retry Save, or discard and restart the forward.
         guard let capAttachments = await settledAttachmentSnapshot(
             for: .explicitSave) else { return }
+        await leaveSave.settled()
         let now = Date().timeIntervalSince1970
         // Capture MainActor-isolated properties before entering Sendable closure
         let capDraftId = draftId
@@ -3578,14 +3614,16 @@ struct ComposeView: View {
         let capSubject = subject
         let capBody = messageBody
         let original = draftOriginal
+        var rowBefore: Draft?
 
         // The write itself, in compose's order (fail-closed read, staging, the save
         // through this compose's generation, cleanup after commit), is
         // `ComposeDraftSave.run`, shared with the chat view's new email.
         let written = await ComposeDraftSave.run(
             draftId: capDraftId, accountId: account.id, attachments: capAttachments, now: now,
-            fields: { _ in
-                ComposeDraftSave.Fields(
+            fields: { row in
+                rowBefore = row
+                return ComposeDraftSave.Fields(
                     to: capTo, cc: capCc, bcc: capBcc,
                     subject: capSubject, body: capBody, replyTo: original,
                     isForward: isForward, isReplyAll: isReplyAll)
@@ -3643,18 +3681,25 @@ struct ComposeView: View {
                 onAgentOutcome?(.savedDraft)
                 leave()
             },
-            onAdmissionFailure: { problem = .init(.saving, $0) })
+            onAdmissionFailure: {
+                leaveSave.savedInVain(over: rowBefore, savedAt: now)
+                problem = .init(.saving, $0)
+            })
     }
 
     private func discardDraftAndDismiss(_ scope: ComposeDraftGuards.DiscardScope) async {
+        await leaveSave.settled()
+        // From here on leaving saves nothing, or it would bring back what this takes away.
+        leaveSave.isDiscarded = true
         switch await ComposeDraftDiscard.run(
             scope, draftId: draftId, epoch: admissionCursor.newEpoch,
             readState: draftReadState, isSavingDraft: isSavingDraft,
-            isSending: isSending, agentSendFence: agentSendFence) {
+            isSending: isSending, agentSendFence: agentSendFence, putBack: leaveSave.takeBack) {
         case .ignored:
-            break
+            leaveSave.isDiscarded = false
         case .refused(let message):
             problem = .init(.discarding, message)
+            leaveSave.isDiscarded = false
         case .dismiss:
             // A chat whose card this is drops what it handed the card (`ChatNewThreadView`); the
             // `.cancelled` that `.onDisappear` reports next is then a no-op (`tryResolve`).
@@ -4206,6 +4251,7 @@ struct ComposeView: View {
         // to replace/retry the missing file.
         guard let settledAttachments = await settledAttachmentSnapshot(
             for: .send) else { return }
+        await leaveSave.settled()
 
         // Commit the addresses in any pending input. An entry that names no
         // address is never sent: it stays a rejected entry and Send says so (ADR-IOS-092).
@@ -4339,9 +4385,8 @@ struct ComposeView: View {
             }
             stagingDirName = staging
         }
+        let nowEpoch = Date().timeIntervalSince1970
         do {
-            let nowEpoch = Date().timeIntervalSince1970
-
             var ownedDraft = Draft(
                 id: snapshot.draftId,
                 accountId: snapshot.account.id,
@@ -4460,6 +4505,7 @@ struct ComposeView: View {
             // user can retry (their last chance to preserve the message; never
             // dismiss on failure — Outbox Reliability Rule 1).
             isSending = false
+            leaveSave.savedInVain(over: draftRecord, savedAt: nowEpoch)
             problem = .notQueued(error)
             // Not the card's outcome: it is still open, and what the user does next is
             // (Send again, Discard, Save or close). The refused write left its words kept.
@@ -4493,6 +4539,18 @@ struct ComposeView: View {
         dismiss()
     }
 
+}
+
+/// Runs `action` when the user leaves the app. A `ViewModifier` for the reason `DiscardUnsavedEditsAlert` gives.
+private struct OnLeavingTheApp: ViewModifier {
+    @Environment(\.scenePhase) private var scenePhase
+    let action: () async -> Void
+
+    func body(content: Content) -> some View {
+        content.onChange(of: scenePhase) { _, phase in
+            if phase == .background { Task { await action() } }
+        }
+    }
 }
 
 // MARK: - Discard-unsaved-edits confirmation
