@@ -58,6 +58,10 @@ struct ChatHeaderView: View {
                 .accessibilityIdentifier(Self.namesId)
             }
         }
+        // Never without a size, also with nobody in it yet: iOS 26.0 leaves a title that is first laid
+        // out with no size out of the bar, also once its people come (ios#2308). With people it is
+        // larger than this anyway.
+        .frame(minWidth: ChatViewLayout.headerAvatarSize, minHeight: ChatViewLayout.headerAvatarSize)
         .accessibilityElement(children: .contain)
     }
 

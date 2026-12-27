@@ -470,13 +470,26 @@ struct ChatComposeRoutingTests {
         try await close()
     }
 
-    /// Waits for the pushed chat's header and reply field.
+    /// Waits for the pushed chat's header and reply field, and for the slide's end: until then the
+    /// screen under the chat is still on screen, and takes the request it asked for.
     private static func waitForChat(in screens: Screens) async throws {
         try await waitUntil { namesButton(in: screens.view) != nil }
         #expect(namesButton(in: screens.view) != nil, "control: the chat shows its header: \(HostedAccessibility.labels(in: screens.view).prefix(12))")
         try await waitUntil { type("", in: screens.view) }
         #expect(type("", in: screens.view), "control: the chat shows its reply field")
+        try await waitUntil { coveredScreensAreGone(in: screens) }
+        #expect(coveredScreensAreGone(in: screens), "control: the chat has slid in, over a screen that is gone")
         try await Task.sleep(for: .milliseconds(300))
+    }
+
+    /// Whether every screen under the pushed one has left the window, as at the end of the slide.
+    private static func coveredScreensAreGone(in screens: Screens) -> Bool {
+        guard let stack = navigation(in: screens.controller), stack.viewControllers.count > 1 else { return false }
+        return stack.viewControllers.dropLast().allSatisfy { $0.viewIfLoaded?.window == nil }
+    }
+
+    private static func navigation(in controller: UIViewController) -> UINavigationController? {
+        (controller as? UINavigationController) ?? controller.children.lazy.compactMap { navigation(in: $0) }.first
     }
 
     /// The header's names, which open Reply to.

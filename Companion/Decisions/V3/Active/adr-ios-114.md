@@ -1977,7 +1977,11 @@ by `ChatSwipeTests.bubbleSwipeWiring` and `ChatReplyFieldTests.recipientsWiring`
    the app holds (`NavigationStore.accounts`, read only until the context has its own, so a sidebar
    refresh does not redraw the chat); once the context is read, `ChatThread.replyPeople`. A message
    the chat finds gone shows nobody in the header beside its Not Found; no email found shows an
-   empty header. "Reply to" lists its people only once the thread's emails and its context are in,
+   empty header, which still takes up one avatar's room (`headerAvatarSize`; 2026-12-27, #2308): iOS
+   26.0 puts no title view into the bar for a title first laid out with no size and adds none when
+   its people come, so a chat opened by the notification of a stored email (it opens on the
+   notification's own id, so the route's read finds nothing) never showed its names there. "Reply to"
+   lists its people only once the thread's emails and its context are in,
    with every email's account and folders in it (`ChatThreadView.knowsReplyAudience`, the same test the reply
    field's paperclip uses): before that the sheet, built from `ChatThread.replyPeople`,
    could list nobody, or the user beside the other person, while the header showed only the other
@@ -2013,7 +2017,10 @@ by `ChatSwipeTests.bubbleSwipeWiring` and `ChatReplyFieldTests.recipientsWiring`
    nobody, Reply to waiting for each of the three, the route handing over the email),
    `ChatReplyFieldTests.recipientsWiring` (the one principal header, Not Found dropping the opened
    email, the accounts read only before the context, `openReplyTo`'s guard), and
-   `ChatReplyAttachTests` (the paperclip's `knowsAudience` through the same helper).
+   `ChatReplyAttachTests` (the paperclip's `knowsAudience` through the same helper). For #2308:
+   `ChatHeaderPushTests.headerAfterNotification` (red on the earlier code on iOS 26.0 only),
+   `ChatHeaderFitAndRowOpenTests.emptyHeaderHasASize` (red on it on every system) and
+   `ChatNewThreadHostedTests.hostedThreadHeaderWithNobodyIsNotSpoken`.
    *Amendment 2026-12-05 (#1757), the chat slides in only once it is read:* an inbox row's tap and
    its Reply tag read the chat before the selection that pushes it is set
    (`ChatOpenPreparation.open`, then `ChatThreadOpened.read`): the email, the thread's other emails

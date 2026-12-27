@@ -920,6 +920,24 @@ struct ChatNewThreadHostedTests {
         #expect(shown.first?.contains("Maria") == true, "control: the header with someone is drawn")
     }
 
+    @Test("VoiceOver finds nothing to stop on in a thread's header with nobody in it")
+    func hostedThreadHeaderWithNobodyIsNotSpoken() async throws {
+        #expect(HostedAccessibility.isAvailable, "control: accessibility automation is available")
+        try await HostedAccessibility.withAutomation { try await hostedThreadHeaderWithNobodyIsNotSpokenBody() }
+    }
+
+    private func hostedThreadHeaderWithNobodyIsNotSpokenBody() async throws {
+        // The line beside it is in the same render: once VoiceOver finds it, the header is drawn too.
+        let window = try Self.host(VStack {
+            Text("Beside the header")
+            ChatHeaderView(people: []) {}
+        })
+        defer { window.isHidden = true }
+        _ = await Self.waitUntil { !HostedAccessibility.spokenElements(under: window).isEmpty }
+        let stops = HostedAccessibility.spokenElements(under: window).map { $0.accessibilityLabel ?? "no label" }
+        #expect(stops == ["Beside the header"], "only the line beside the header is read: \(stops)")
+    }
+
     @Test("The tray's x on an item removes that item")
     func hostedTrayRemove() async throws {
         #expect(HostedAccessibility.isAvailable, "control: accessibility automation is available")
