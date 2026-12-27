@@ -277,7 +277,6 @@ actor BackfillEmbeddingQueue {
                 )
                 let embedding = try embeddingService.embed(embedText)
                 succeeded.append((headerId: item.headerId, embedding: embedding))
-                storage.batchItemCompleted(item, shouldRetry: false, maxRetries: SyncConfig.maxQueueRetries)
             } catch {
                 BackgroundSyncLogger.logDebug("[BackfillEmbeddingQueue] Embed failed for \(item.headerId.prefix(30)): \(error)")
                 let hasMore = storage.batchItemCompleted(item, shouldRetry: true, maxRetries: SyncConfig.maxQueueRetries)
@@ -291,8 +290,16 @@ actor BackfillEmbeddingQueue {
                 try await SearchIndex.shared.storeEmbeddings(succeeded.map {
                     (contentKey: ContentKey(rawValue: $0.headerId), embedding: $0.embedding)
                 })
+                for item in succeeded {
+                    storage.batchItemCompleted(Item(headerId: item.headerId), shouldRetry: false, maxRetries: SyncConfig.maxQueueRetries)
+                }
             } catch {
-                BackgroundSyncLogger.logDebug("[BackfillEmbeddingQueue] Bulk embedding write failed: \(error)")
+                // Nothing was stored (a full disk, a suspended database), and the next batch would fare no better. The
+                // queue forgets what waits: those emails stay `embeddingComplete = 0`, so the next refill finds them.
+                BackgroundSyncLogger.logDebug("[BackfillEmbeddingQueue] Bulk embedding write failed, \(storage.count) items left for the next refill: \(error)")
+                storage.clearAll()
+                storage.decrementActiveJobs()
+                return
             }
         }
 

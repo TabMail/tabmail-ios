@@ -1708,8 +1708,9 @@ actor SearchIndex {
     }
 
     /// Bulk store embeddings in a single FTS write transaction.
+    /// Throws when the index cannot be opened: the caller marks the emails as done after this.
     func storeEmbeddings(_ items: [(contentKey: ContentKey, embedding: [Float])]) throws {
-        ensureReady()
+        try initialize()
         guard let dbPool, !items.isEmpty else { return }
         try dbPool.write { db in
             let vecTableExists = try Bool.fetchOne(db, sql: """
@@ -3105,8 +3106,9 @@ actor SearchIndex {
     }
 
     /// Bulk read body texts for multiple headers in a single FTS transaction.
+    /// Throws when the index cannot be opened: a missing entry means an email without text.
     func bodyTexts(contentKeys: [ContentKey]) throws -> [ContentKey: String] {
-        ensureReady()
+        try initialize()
         guard let dbPool, !contentKeys.isEmpty else { return [:] }
         return try dbPool.read { [self] db in
             var result: [ContentKey: String] = [:]

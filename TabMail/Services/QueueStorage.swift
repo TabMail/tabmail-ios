@@ -274,7 +274,7 @@ struct QueueStorage<Item: Hashable> {
         retryCount.removeValue(forKey: item)
     }
 
-    /// Clear the entire queue (used when processing is disabled).
+    /// Clear the entire queue (used when processing is disabled, and when the search index refuses a batch).
     /// Preserves recentlyCompleted to prevent re-enqueue churn on re-enable.
     mutating func clearAll() {
         queue.removeAll()
