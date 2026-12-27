@@ -272,6 +272,10 @@ actor AccountManager {
         didSet {
             let copy = authFailedAccounts
             Task { @MainActor in AccountManagerState.shared.authFailedAccounts = copy }
+            // The warning's end, whoever took it down: the account's emails that waited for the sign-in go out.
+            for accountId in oldValue.subtracting(authFailedAccounts) {
+                Task { await sendWhatWaitedForSignIn(accountId) }
+            }
         }
     }
 
@@ -1469,12 +1473,13 @@ actor AccountManager {
     var lostAnswerLooks: [String: Bool] = [:]
 
     /// When a round was last asked for from outside the Outbox: a new send or a Retry, a sync, a return to the app, the
-    /// network. Not a round the Outbox starts itself for a lost answer. See `lookForLostAnswer`.
+    /// network. Not a round the Outbox starts itself for a lost answer or an email that waits. See `lookForLostAnswer`.
     var outboxAskedAt = Date.distantPast
 
     /// The app started or came back while a round held the Outbox, so `reconcileOutbox` had to skip: it runs when
     /// that round ends. A send that a freeze ended can't write its result (the database refuses writes by then),
-    /// and only `reconcileOutbox` makes its message sendable again.
+    /// and only `reconcileOutbox` makes its message sendable again. Also when a sign-in queued emails during a round
+    /// (`sendWhatWaitedForSignIn`): the round after it sends them.
     var outboxReconcileIsDue = false
 
     /// How long a round waits for one send before it goes on (`SyncConfig.outboxSendWaitSeconds`).

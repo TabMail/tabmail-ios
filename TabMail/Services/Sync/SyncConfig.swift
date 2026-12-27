@@ -846,7 +846,8 @@ enum SyncConfig {
     /// up the other messages, or the sync passes that wait for the round.
     static let outboxSendWaitSeconds: TimeInterval = 30
     /// A send whose answer was lost (`OutboxStatus.lookThenSend`) goes out again when it isn't in Sent: this long
-    /// after the first lost answer, long enough for the server to file its copy.
+    /// after the first lost answer, long enough for the server to file its copy. An email its server asked to send
+    /// again later (`OutboxStatus.waits`) keeps the same gaps.
     static let outboxFirstLookGapSeconds: TimeInterval = 10
     /// The gap after the second lost answer; every later one doubles it (`OutboxTries.waitForAnotherSend`).
     static let outboxLostAnswerGapSeconds: TimeInterval = 30 * 60

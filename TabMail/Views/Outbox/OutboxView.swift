@@ -230,7 +230,8 @@ struct OutboxView: View {
             } else {
                 List {
                     ForEach(messages) { msg in
-                        OutboxRow(message: msg, actionController: actionController)
+                        OutboxRow(message: msg, actionController: actionController,
+                                  account: navigationStore.accounts.first { $0.id == msg.accountId }?.emailAddress)
                             .listRowBackground(Color.clear)
                             .popoverTip(msg.id == messages.first?.id ? swipeTip : nil, arrowEdge: .top)
                     }
@@ -259,6 +260,8 @@ struct OutboxView: View {
 struct OutboxRow: View {
     let message: OutboxMessage
     let actionController: OutboxActionController
+    /// The address of the account it is sent from.
+    let account: String?
     private let deadlineClock: @MainActor () -> Date
     private let deadlineSleep: @MainActor (UInt64) async throws -> Void
     private let didRenderHeldState: @MainActor (OutboxHeldState) -> Void
@@ -270,6 +273,7 @@ struct OutboxRow: View {
     init(
         message: OutboxMessage,
         actionController: OutboxActionController,
+        account: String?,
         deadlineClock: @escaping @MainActor () -> Date = { Date() },
         deadlineSleep: @escaping @MainActor (UInt64) async throws -> Void = {
             try await Task.sleep(nanoseconds: $0)
@@ -278,6 +282,7 @@ struct OutboxRow: View {
     ) {
         self.message = message
         self.actionController = actionController
+        self.account = account
         self.deadlineClock = deadlineClock
         self.deadlineSleep = deadlineSleep
         self.didRenderHeldState = didRenderHeldState
@@ -289,9 +294,20 @@ struct OutboxRow: View {
         RecipientEntry.shownAddresses(to).joined(separator: ", ")
     }
 
+    /// Why a `.waits` email waits and when it is tried again. Once its time is over, the reason alone: it goes out
+    /// in the next round, which may wait for the network.
+    nonisolated static func waitingLine(_ message: OutboxMessage, account: String?, now: Date) -> String {
+        guard let hold = message.holdUntil else { return "Waiting until you sign in to \(account ?? "this account") again." }
+        let reason = message.errorMessage ?? ""
+        guard hold > now else { return reason }
+        let sameDay = Calendar.current.isDate(hold, inSameDayAs: now)
+        let time = hold.formatted(date: sameDay ? .omitted : .abbreviated, time: .shortened)
+        return "\(reason) TabMail will try again after \(time)."
+    }
+
     private var statusIcon: String {
         switch message.outboxStatus {
-        case .queued, .lookThenSend: return "clock"
+        case .queued, .lookThenSend, .waits: return "clock"
         case .sending: return "arrow.up.circle"
         case .failed: return "exclamationmark.triangle"
         }
@@ -299,7 +315,7 @@ struct OutboxRow: View {
 
     private var statusColor: Color {
         switch message.outboxStatus {
-        case .queued, .lookThenSend: return .secondary
+        case .queued, .lookThenSend, .waits: return .secondary
         case .sending: return Theme.accent
         case .failed: return .red
         }
@@ -365,6 +381,13 @@ struct OutboxRow: View {
                     Text("Checking if this email was sent")
                         .font(.caption2)
                         .foregroundStyle(.secondary)
+                } else if message.outboxStatus == .waits {
+                    // Drawn again when its time is over: a TimelineView draws the first date at once and does not redraw at the last.
+                    TimelineView(.explicit([message.createdAt, message.holdUntil, .distantFuture].compactMap(\.self))) { _ in
+                        Text(Self.waitingLine(message, account: account, now: Date()))
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    }
                 } else if message.outboxStatus == .failed, let error = message.errorMessage {
                     // In full: it can end with the server's own reason (`failedSendLine`).
                     Text(error)

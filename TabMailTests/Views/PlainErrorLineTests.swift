@@ -417,7 +417,7 @@ struct PlainErrorLineTests {
                 accountId: "acc1", draft: DraftMessage(to: ["to@example.com"], subject: "Lunch", body: "See you."))
             message.status = OutboxStatus.failed.rawValue
             message.errorMessage = reason
-            let row = OutboxRow(message: message, actionController: OutboxActionController())
+            let row = OutboxRow(message: message, actionController: OutboxActionController(), account: nil)
             return UIHostingController(rootView: row)
                 .sizeThatFits(in: CGSize(width: 340, height: CGFloat.greatestFiniteMagnitude)).height
         }

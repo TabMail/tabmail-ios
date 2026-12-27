@@ -223,7 +223,7 @@ extension AccountManager {
     }
 
     /// In-flight outbox row id for `draftId`, or nil. The double-send firewall
-    /// predicate: dedup ONLY against non-terminal (`.queued`/`.sending`/`.lookThenSend`) rows. A
+    /// predicate: dedup ONLY against non-terminal (`.queued`/`.sending`/`.lookThenSend`/`.waits`) rows. A
     /// `.failed` row does NOT block — re-sending an explicitly-failed draft is
     /// legitimate user intention, not a duplicate. MUST be called inside the same
     /// write transaction as the insert so two concurrent sends can't both pass it
@@ -239,7 +239,7 @@ extension AccountManager {
                 SELECT id, instanceEpoch, status, holdUntil
                 FROM outboxMessage
                 WHERE accountId = ? AND draftId = ?
-                  AND status IN ('queued', 'sending', 'lookThenSend')
+                  AND status IN ('queued', 'sending', 'lookThenSend', 'waits')
                 LIMIT 2
                 """,
             arguments: [accountId, draftId])
@@ -371,7 +371,8 @@ extension AccountManager {
                     guard existing.instanceEpoch == instanceEpoch else {
                         throw OutboxAdmissionError.inFlightGenerationMismatch(draftId: draftId)
                     }
-                    guard existing.status != OutboxStatus.lookThenSend.rawValue else {
+                    // Its `holdUntil` is no undo window: the time of its next try.
+                    guard ![OutboxStatus.lookThenSend, .waits].map(\.rawValue).contains(existing.status) else {
                         throw OutboxAdmissionError.stillSending(draftId: draftId)
                     }
                     // The kept row's OWN hold governs — it was stamped when THAT
@@ -431,17 +432,19 @@ extension AccountManager {
     /// sleeps `outboxMinSendGapSeconds` (global rate limit), then re-fetches. Per-
     /// iteration re-fetch catches messages whose hold expires during our sleep.
     /// An `attempted` set prevents transient-failure rows from being retried
-    /// within this drain pass (they'd spin the loop forever). After the loop,
-    /// if any queued rows remain with future `holdUntil`, schedule a fire-and-
+    /// within this drain pass (they'd spin the loop forever). It keeps the time each row
+    /// waited for: only one its server postponed again (`.waits` with a new time) gets
+    /// another try, since the timer below no longer sees a time that ends during the pass.
+    /// After the loop, if any waiting rows remain with future `holdUntil`, schedule a fire-and-
     /// forget wake-up Task for the earliest one.
     ///
-    /// Only processes `.queued` messages — `.failed` messages require explicit
+    /// Only processes `.queued` messages and the `.waits` ones whose time has come — `.failed` messages require explicit
     /// user retry (swipe-to-retry sets status back to `.queued`).
     ///
     /// All DB writes use `do/catch` (never `try?`) because silent failures on
     /// status transitions can cause double-sends via crash recovery.
     ///
-    /// `forLostAnswer`: the Outbox itself starts this round, after a lost answer (`outboxAskedAt`).
+    /// `forLostAnswer`: the Outbox itself starts this round, for a lost answer or an email that waits (`outboxAskedAt`).
     func drainOutbox(forLostAnswer: Bool = false) async {
         // Before the guards: a round that runs already serves this call too.
         if !forLostAnswer { outboxAskedAt = Date() }
@@ -483,7 +486,7 @@ extension AccountManager {
         await drainPendingSentAppends(reachable: reachable)
 
         // Phase 2: Serial drain of ready (past-hold) queued messages.
-        var attempted: Set<String> = []
+        var attempted: [String: Date] = [:]
         var drainedCount = 0
 
         while !Task.isCancelled {
@@ -491,17 +494,17 @@ extension AccountManager {
             // Optional would produce a double-Optional that doesn't auto-flatten.
             let queuedAll: [OutboxMessage] = (try? await dbPool.read { db in
                 try OutboxMessage
-                    .filter(Column("status") == OutboxStatus.queued.rawValue)
+                    .filter([OutboxStatus.queued, .waits].map(\.rawValue).contains(Column("status")))
                     .order(Column("createdAt").asc)
                     .fetchAll(db)
             }) ?? []
             guard let msg = queuedAll.first(where: {
-                !attempted.contains($0.id) &&
+                (attempted[$0.id] == nil || $0.outboxStatus == .waits && $0.holdUntil != attempted[$0.id]) &&
                 reachable($0.accountId) &&
-                ($0.holdUntil ?? .distantPast) <= Date() &&
+                Self.isDue($0, at: Date()) &&
                 workQueues[$0.accountId] != nil
             }) else { break }
-            attempted.insert(msg.id)
+            attempted[msg.id] = msg.holdUntil ?? .distantPast
 
             guard let (current, messageId) = await atomicClaim(msg) else { continue }
 
@@ -551,7 +554,8 @@ extension AccountManager {
         if let interval = Self.wakeUpDelay(for: earliest, at: Date()) {
             // One timer: a wait of hours outlives many rounds, and each would leave its own.
             outboxWakeUp?.cancel()
-            let forLostAnswer = earliest?.outboxStatus == .lookThenSend
+            // Only the end of a send's undo window is the user's own round.
+            let forLostAnswer = earliest?.outboxStatus != .queued
             outboxWakeUp = Task { [weak self] in
                 try? await Task.sleep(nanoseconds: UInt64(interval * 1_000_000_000))
                 guard !Task.isCancelled else { return }
@@ -574,8 +578,8 @@ extension AccountManager {
     /// This NARROWS the timer query; it widens nothing the drain acts on. Rows
     /// with a NULL or elapsed hold are already handled by the drain loop that
     /// runs above the timer, so excluding them from the *timer* removes no
-    /// intention. `.queued` and `.lookThenSend` (the round looks for it in Sent)
-    /// are considered; `.failed` still requires an explicit user Retry (Outbox
+    /// intention. `.queued`, `.lookThenSend` (the round looks for it in Sent)
+    /// and `.waits` are considered; `.failed` still requires an explicit user Retry (Outbox
     /// Reliability Rule 8).
     ///
     /// `now` is a parameter, not `Date()` inside the query, so the caller's
@@ -585,7 +589,7 @@ extension AccountManager {
         db: Database
     ) throws -> OutboxMessage? {
         try OutboxMessage
-            .filter([OutboxStatus.queued, .lookThenSend].map(\.rawValue).contains(Column("status")))
+            .filter([OutboxStatus.queued, .lookThenSend, .waits].map(\.rawValue).contains(Column("status")))
             .filter(Column("holdUntil") > now)
             .order(Column("holdUntil").asc)
             .fetchOne(db)
@@ -628,9 +632,18 @@ extension AccountManager {
         return max(0, hold.timeIntervalSince(instant))
     }
 
+    /// Whether a round may send the row now. A `.waits` row without a time waits for a sign-in, not for a round.
+    nonisolated static func isDue(_ message: OutboxMessage, at instant: Date) -> Bool {
+        switch message.outboxStatus {
+        case .queued: (message.holdUntil ?? .distantPast) <= instant
+        case .waits: (message.holdUntil ?? .distantFuture) <= instant
+        case .sending, .failed, .lookThenSend: false
+        }
+    }
+
     /// Atomic claim: re-read + status check + mark .sending + persist sentMessageId
     /// in a single write transaction. Returns nil if the row vanished (discarded)
-    /// or is no longer .queued. Same pattern as drainPendingQueue's atomic claim.
+    /// or is no longer waiting to go out. Same pattern as drainPendingQueue's atomic claim.
     private func atomicClaim(_ msg: OutboxMessage) async -> (message: OutboxMessage, messageId: String)? {
         // Look up sender email for Message-ID generation (outside the write txn).
         let senderEmail: String? = try? await dbPool.read { db in
@@ -660,31 +673,28 @@ extension AccountManager {
                     }
                     return nil
                 }
-                guard fetched.outboxStatus == .queued else {
-                    return nil // already claimed
-                }
                 // F0a: re-check the undo-hold window IN-TXN. drainOutbox's
                 // non-atomic Swift pre-filter (`($0.holdUntil ?? .distantPast)
                 // <= Date()`) already skips future-hold rows, but a bypassed or
                 // racing caller must never claim a row before its hold elapses —
                 // the claim (status→.sending) is the irreversible start of send.
-                guard (fetched.holdUntil ?? .distantPast) <= Date() else {
-                    return nil // hold window not yet elapsed
+                guard Self.isDue(fetched, at: Date()) else {
+                    return nil // already claimed, or its time has not come
                 }
                 let messageId = fetched.sentMessageId ?? AccountManager.generateMessageId(senderEmail: senderEmail ?? "user@tabmail.local")
                 // D12: the claim write is itself a compare-and-swap carrying the
-                // same two admission conditions (`status = 'queued'` AND
+                // same two admission conditions (the status just read AND
                 // `sentAt IS NULL`), and must transition EXACTLY one row. The
                 // firewall therefore travels with the UPDATE and cannot be
                 // bypassed by a later refactor that moves the re-read out of
                 // this transaction. A 0-row CAS fails CLOSED — no claim, the row
-                // stays `.queued` for the next drain — never a send.
+                // stays as it is for the next drain — never a send.
                 try db.execute(
                     sql: """
                         UPDATE outboxMessage SET status = ?, sentMessageId = ?
                         WHERE id = ? AND status = ? AND sentAt IS NULL
                         """,
-                    arguments: [OutboxStatus.sending.rawValue, messageId, fetched.id, OutboxStatus.queued.rawValue]
+                    arguments: [OutboxStatus.sending.rawValue, messageId, fetched.id, fetched.status]
                 )
                 guard db.changesCount == 1 else {
                     if DebugModeManager.isLoggingEnabled() {
@@ -851,12 +861,25 @@ extension AccountManager {
             await recordLostAnswer(current, serverError: (error as? HTTPAnswerLost)?.cause as? HTTPError)
             return
         }
-        // Send failed — three-tier error classification:
+        // Two failures only wait, and no try is counted for them: a server that asked to try again later, until the
+        // growing gap is over, and a sign-in refused while the app asks the user to sign in again, until they have.
+        // Neither is out: `SMTPSendError` is `.ambiguous` when it could be. Everything else:
+        if let line = Self.postponedLine(error) {
+            var tries = OutboxTries(retryCount: current.retryCount)
+            tries.unanswered += 1
+            await recordWait(current, error, tries: tries, until: Date().addingTimeInterval(tries.waitForAnotherSend), line: line)
+            return
+        }
+        if Self.isRefusedSignIn(error), authFailedAccounts.contains(current.accountId) {
+            await recordWait(current, error, tries: OutboxTries(retryCount: current.retryCount), until: nil, line: nil)
+            return
+        }
+        // Three-tier error classification:
         // 1. Fatal (invalid recipient, message too large): immediately mark 'failed',
         //    no retries. These will never succeed without user intervention.
         // 2. Transient (connection, timeout, a 421 reply): keep
         //    'queued' indefinitely without incrementing retryCount. Resolves on its own.
-        // 3. Permanent (auth, any other refusal by the server, a TLS handshake that failed):
+        // 3. Permanent (auth with no warning in the app, any other refusal by the server, a TLS handshake that failed):
         //    increment retryCount, mark 'failed' after 3 attempts so user can retry or move it to Drafts.
         let isFatal = Self.isFatalSendError(error)
         let isTransient = !isFatal && Self.isTransientSendError(error)
@@ -891,6 +914,60 @@ extension AccountManager {
             BackgroundSyncLogger.logDebug("[Outbox] Send failed for \(current.id) (permanent retry \(tries.refused)/3, will auto-retry): \(error.textFreeSummary)")
         } else {
             BackgroundSyncLogger.logDebug("[Outbox] Send failed for \(current.id) after \(tries.refused) permanent failures — marked as failed: \(error.textFreeSummary)")
+        }
+    }
+
+    // MARK: - Emails that wait
+
+    /// The row waits (`OutboxStatus.waits`): until `holdUntil`, or for the account's sign-in when that is nil.
+    func recordWait(
+        _ current: OutboxMessage, _ error: any Error, tries: OutboxTries, until holdUntil: Date?, line: String?
+    ) async {
+        BackgroundSyncLogger.logError("Send failed for \(current.id): \(error.textFreeSummary)", source: "outbox:\(current.accountId)")
+        do {
+            try await retryWrite(dbPool, label: "Outbox") { db in
+                try db.execute(
+                    sql: "UPDATE outboxMessage SET status = ?, errorMessage = ?, retryCount = ?, holdUntil = ? WHERE id = ?",
+                    arguments: [OutboxStatus.waits.rawValue, line, tries.retryCount, holdUntil, current.id])
+            }
+        } catch {
+            BackgroundSyncLogger.logDebug("[Outbox] CRITICAL: Could not update \(current.id) status — stays as 'sending'; the next reconcile looks for it in Sent")
+            return
+        }
+        NotificationCenter.default.post(name: .backgroundDataDidChange, object: nil)
+        if holdUntil != nil {
+            // A send can outlast its round, so the round that arms the timer may be over.
+            Task { await drainOutbox(forLostAnswer: true) }
+        } else if !authFailedAccounts.contains(current.accountId) {
+            // The user signed in while this was written: that sign-in's own go found no waiting row yet. Its own task,
+            // because the row counts as being sent (`liveOutboxSends`) until this returns.
+            Task { await sendWhatWaitedForSignIn(current.accountId) }
+        }
+    }
+
+    /// The account's emails that waited for a sign-in go out, each with a try of its own even when another warning is up
+    /// by then: a calendar permission the user left out raises one while the mail works.
+    func sendWhatWaitedForSignIn(_ accountId: String) async {
+        guard await queueWhatWaitedForSignIn(accountId) else { return }
+        // A round that runs may have had its try at them, so another one follows it.
+        if isDrainingOutbox { outboxReconcileIsDue = true } else { await drainOutbox() }
+    }
+
+    /// True when there was one. The next launch or return to the app tries again after a write that failed
+    /// (`performOutboxReconciliation`).
+    private func queueWhatWaitedForSignIn(_ accountId: String) async -> Bool {
+        do {
+            let queued = try await retryWrite(dbPool, label: "Outbox") { db in
+                try db.execute(
+                    sql: "UPDATE outboxMessage SET status = ? WHERE accountId = ? AND status = ? AND holdUntil IS NULL AND sentAt IS NULL",
+                    arguments: [OutboxStatus.queued.rawValue, accountId, OutboxStatus.waits.rawValue])
+                return db.changesCount > 0
+            }
+            if queued { NotificationCenter.default.post(name: .backgroundDataDidChange, object: nil) }
+            return queued
+        } catch {
+            BackgroundSyncLogger.logDebug("[Outbox] CRITICAL: could not queue what waited for a sign-in: \(error) — the next return to the app tries again")
+            return false
         }
     }
 
@@ -1069,6 +1146,35 @@ extension AccountManager {
         return false
     }
 
+    /// The line of an email whose mail server answered "try again later" (a 4yz reply), or nil for any other failure. Its
+    /// row adds when the email goes out. A 421 is none: the server is closing the connection (`isClosingReply`).
+    nonisolated static func postponedLine(_ error: any Error) -> String? {
+        let reply: SMTPResponse?
+        switch error {
+        case let refusal as SMTPSendError: reply = refusal.response
+        case SMTPError.unexpectedResponse(let answer): reply = answer
+        case SMTPError.authenticationFailed(let words): reply = postponedSignIn(words)
+        default: reply = nil
+        }
+        guard let reply, (400..<500).contains(reply.code), !isClosingReply(reply) else { return nil }
+        return "Your mail server asked to try again later." + (serverReason(reply).map { " It said: \"\($0)\"." } ?? "")
+    }
+
+    /// The reply of a server that didn't check the password now (454). The mail library hands over a refused sign-in's
+    /// words only, each way it tried ("PLAIN: 454 …; LOGIN: 454 …"): the first counts.
+    nonisolated private static func postponedSignIn(_ words: String) -> SMTPResponse? {
+        guard let reply = words.firstMatch(of: #/^(?:(?:PLAIN|LOGIN): )?((4\d\d)[ -].*?)(?:; LOGIN: .*)?$/#.dotMatchesNewlines()),
+              let code = Int(reply.2) else { return nil }
+        return SMTPResponse(code: code, message: String(reply.1))
+    }
+
+    /// The provider or the mail server refused the account's sign-in. An outage of the sign-in service looks the same, so
+    /// it only counts as one while the app asks the user to sign in again.
+    nonisolated static func isRefusedSignIn(_ error: any Error) -> Bool {
+        if case SMTPError.authenticationFailed = error { return true }
+        return InboxErrorBanner.isSignInError(error)
+    }
+
     /// The line a failed Outbox row shows: plain words and what to do next, never a library's own
     /// text. The log names the error (`Error.textFreeSummary`). A mail server that refused the message is
     /// quoted (`serverReason`): a daily limit or blocked content is only in its words.
@@ -1171,7 +1277,7 @@ extension AccountManager {
 
     /// The mail server answered: its reply code decides, never the reply's own words, which can
     /// say "connection" in a refusal. 421 says the server is closing the connection. Every other
-    /// reply is a strike, a 4yz too: a mailbox can stay full for days, and only a failed row says why.
+    /// 4yz makes the message wait (`postponedLine`), a 5yz is a strike.
     nonisolated private static func isClosingReply(_ reply: SMTPResponse) -> Bool { reply.code == 421 }
 
     /// How NIOSSL begins its two host-name check failures: a certificate that
@@ -2276,6 +2382,16 @@ extension AccountManager {
                 }
             }
         }
+        // What waits for a sign-in, once no warning stands: a launch forgets the warnings, so each email gets a try. In a
+        // running app it is what a failed write left waiting. The round after this pass sends it.
+        let waiting = (try? await dbPool.read { db in
+            try String.fetchAll(
+                db, sql: "SELECT DISTINCT accountId FROM outboxMessage WHERE status = ? AND holdUntil IS NULL",
+                arguments: [OutboxStatus.waits.rawValue])
+        }) ?? []
+        for accountId in waiting where !authFailedAccounts.contains(accountId) {
+            _ = await queueWhatWaitedForSignIn(accountId)
+        }
         await cleanOrphanedAttachmentDirs()
     }
 
@@ -2705,7 +2821,7 @@ extension AccountManager {
             // Rolled back: the row, its attachments and the original's marks are
             // as they were, at the status this write read.
             BackgroundSyncLogger.logDebug("[Outbox] not moved to Drafts, still in the Outbox: \(notReturned)")
-            return .refusedNotReturned(willSend: notReturned.status == .queued || notReturned.status == .lookThenSend)
+            return .refusedNotReturned(willSend: [.queued, .lookThenSend, .waits].contains(notReturned.status))
         } catch {
             // The write failed before or at its commit, so the row's state was not
             // confirmed: rolled back, nothing changed.

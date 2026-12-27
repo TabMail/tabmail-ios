@@ -242,12 +242,13 @@ struct RevokedMailGrantSignalTests {
             message.holdUntil = Date().addingTimeInterval(-60)
             let seeded = message
             try await f.pool.write { db in try seeded.insert(db) }
-            for _ in 0..<drains {
-                try #require(await OutboxDrainLatch.waitForClear(), "an earlier drain still owns the outbox")
-                await AccountManager.shared.drainOutbox()
-            }
-            try #require(await OutboxDrainLatch.waitForClear(), "the last send drain never let the outbox go")
+            await AccountManager.shared.drainOutbox()
+            try #require(await OutboxDrainLatch.waitForClear(), "the round of the send never let the outbox go")
             let refusalsOfTheSend = refusals.withLock { $0 } - refusalsOfTheAction
+            for _ in 1..<drains {
+                await AccountManager.shared.drainOutbox()
+                try #require(await OutboxDrainLatch.waitForClear(), "a later round never let the outbox go")
+            }
             #expect(refusalsOfTheSend > 0, "\(kind): the send never asked the refused sign-in for a token")
             #expect(await warningReaches(true, for: f.account.id),
                     "\(kind) \(code): the send's refusal did not tell the user to sign in again")
@@ -265,8 +266,10 @@ struct RevokedMailGrantSignalTests {
             #expect(held.sentAt == nil)
             #expect(held.to == draft.to && held.subject == draft.subject && held.body == draft.body,
                     "\(kind): the kept send lost its content")
-            #expect(held.outboxStatus == .failed,
-                    "\(kind): the send did not become failed (visible, with Retry) after three refused drains")
+            #expect(held.outboxStatus == .waits && held.retryCount == 0,
+                    "\(kind): the send does not wait for the sign-in")
+            #expect(refusals.withLock { $0 } == refusalsOfTheAction + refusalsOfTheSend,
+                    "\(kind): tried again while the app asks to sign in")
             #expect(reachedTheServer(routes.actionPath) == 0, "\(kind): an action went out without a token")
             #expect(reachedTheServer(routes.sendPath) == 0, "\(kind): a send went out without a token")
 
@@ -292,18 +295,12 @@ struct RevokedMailGrantSignalTests {
                 #expect(try queuedOperations(f).isEmpty, "\(kind): the kept mark-read did not go out after signing in")
                 #expect(reachedTheServer(routes.actionPath) == 1)
 
-                // A send that used up its automatic retries waits for the Outbox's Retry.
-                let current = try await f.pool.read { db in try OutboxMessage.fetchOne(db, key: seeded.id) }
-                #expect(current?.outboxStatus == .failed,
-                        "\(kind): the failed send changed state before the user pressed Retry")
-                #expect(AccountManager.shared.retryOutboxMessage(seeded.id))
-                // Retry starts its own drain in an unawaited task. When that drain
-                // takes the outbox first, this call returns at once
-                // (`isDrainingOutbox`) while the send is still on its way, so the
-                // row is read only once no drain owns the outbox.
-                await AccountManager.shared.drainOutbox()
+                // The send waited for the sign-in: it goes out with no round asked for here.
+                for _ in 0..<Self.pollAttempts where reachedTheServer(routes.sendPath) == 0 {
+                    try await Task.sleep(for: Self.pollInterval)
+                }
                 try #require(await OutboxDrainLatch.waitForClear(),
-                             "\(kind): the drain after Retry never let the outbox go")
+                             "\(kind): the round after signing in never let the outbox go")
                 let sent = try await f.pool.read { db in try OutboxMessage.fetchOne(db, key: seeded.id) }
                 #expect(sent == nil, "\(kind): the kept send did not go out after signing in")
                 #expect(reachedTheServer(routes.sendPath) == 1)

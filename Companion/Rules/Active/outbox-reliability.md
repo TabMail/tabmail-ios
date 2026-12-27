@@ -17,13 +17,13 @@ Added after the line beginning "10. **Discard guard** — Cannot discard a `send
 
 Added after the line beginning "9. **Auto-retry then escalate** ":
 
-   Since #2101 a mail server's reply code decides which failures count: every reply that does not take
-   the message is a strike, a 4yz ("not now") too, so no message stays `queued` for days without a word. The one exception is 421 (the
-   server closes the connection), which keeps it `queued` with no strike. The words of the reply are never read for this;
+   Since #2101 a mail server's reply code decides which failures count: a final refusal (5yz) is a strike; 421 (the
+   server closes the connection) keeps the message `queued` with no strike. Every other 4yz ("not now") was a strike too
+   until #654: now the message is `waits`, with the server's words on its row and no strike. The words of the reply are never read for this;
    they are read only for an error without a reply (`AccountManager.isTransientSendError`). A connection lost after the
    whole message went out has no reply: see `lookThenSend` below.
-   Since #2110 this holds before the message too: a refusal in the server's greeting, of `EHLO` or of `STARTTLS` (a 454
-   too) arrives as `SMTPError.unexpectedResponse` with the reply, and is a strike unless it is 421. It is never a refused
+   Since #2110 this holds before the message too: a refusal in the server's greeting, of `EHLO` or of `STARTTLS`
+   arrives as `SMTPError.unexpectedResponse` with the reply, and is judged by the same codes. It is never a refused
    sign-in. A connection that closes or is lost has no reply and keeps the message `queued`. A server that connects and
    never answers is a strike: the app ends connecting and signing in after `SyncConfig.smtpConnectTimeoutSeconds` (30 s).
    This also covers a server that accepts STARTTLS and then says nothing, where SwiftMail waits without a limit.
@@ -60,6 +60,14 @@ Added after the line beginning "9. **Auto-retry then escalate** ":
    The requests that carry an email being sent, or its files (`AuthedHTTP.sendsEmail`), have no limit as a whole either:
    they end after 180 s without movement (`HTTPConfig.sendIdleTimeoutSeconds`, which says why no sooner). Every other web
    request keeps 60 s without movement and 300 s as a whole.
+   Since #654 and #2108 a message that was not taken but only has to wait is `waits`; it goes out by itself and never ends
+   as Failed for this. Two causes: (1) the server asked to try later (4yz except 421, a 454 to the sign-in too):
+   `holdUntil` is its next try, with the growing gap of a lost answer (10 s, 30 minutes, 1 h, 2 h and so on, counted in
+   the tens of `retryCount`), and rounds and returns to the app don't try earlier. It needs no look in Sent, because the
+   reply says that the message was not taken. (2) The sign-in was refused and the app shows the account's sign-in
+   warning (`authFailedAccounts`): `holdUntil` is NULL and nothing is counted. When the warning ends, whatever ended it,
+   `AccountManager.sendWhatWaitedForSignIn` queues what waits; at a launch the messages of an account without a warning
+   get one try. A refused sign-in without a warning stays a strike. Move to Drafts stays offered, Retry isn't.
 <!-- COMPANION-CURRENT-NOTE-END -->
 ## Outbox Reliability Rules
 
