@@ -442,7 +442,7 @@ struct InboxEndToEndInvariantTests {
             filterLabelIds: vm.filterLabelIds, mode: vm.mode,
             targetCount: SyncConfig.inboxPageSize, before: nil
         )
-        let readerTruth = InboxListReader.fetchSync(folders: vm.folders, query: query)
+        let readerTruth = try #require(InboxListReader.fetchSync(folders: vm.folders, query: query))
         #expect(
             Set(composed.map(\.id)) == Set(readerTruth.map(\.id)),
             "I10 screen-truth convergence VIOLATED: screen diverges from InboxListReader — \(detail) readerIds=\(readerTruth.map(\.id))"
@@ -1046,7 +1046,7 @@ struct InboxEndToEndInvariantTests {
             displayedFolderIds: [fixture.inbox.id], filterUnread: false, filterLabelIds: [],
             mode: .normal, targetCount: 3, before: nil
         )
-        let composed = InboxListReader.fetchSync(folders: [fixture.inbox], query: query)
+        let composed = try #require(InboxListReader.fetchSync(folders: [fixture.inbox], query: query))
         #expect(composed.count == 3)
         guard composed.count == 3 else { return }
         #expect(composed[0].messageId == "104", "newest staged row missing from the trimmed window")

@@ -1,3 +1,9 @@
+<!-- COMPANION-CURRENT-NOTE-BEGIN -->
+A list read that failed or was cancelled answers `nil`, never an empty list (2026-12-26, #2293): a reload then keeps the
+rows on screen, and a page of older rows isn't taken for the end of the stored mail. Before, switching between the list
+and triage during a pull cancelled the pull's last read, and the inbox showed "No Messages" until the next reload.
+Tests: `InboxFailedListReadTests`, `RefreshChangeReadTests.switchingTheListDuringAPull`.
+<!-- COMPANION-CURRENT-NOTE-END -->
 
 ## Inbox list = ONE merged read-model (ADR-IOS-055, 2026-07-09 evening) — supersedes the same-day guard/carry-over fixes
 

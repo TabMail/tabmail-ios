@@ -128,7 +128,7 @@ struct GestureProducerStampFenceTests {
             "if displayStamp != readStamp { displayStamp = readStamp }",
         ], "the list reads its own stamp only where a full read is applied: \(reads)")
         // resetMessages is synchronous: the stamp is the line before its read.
-        #expect(inbox.contains("let readStamp = FolderResetGeneration.current()\n        loadedMessages = fetchPage(before: nil)\n"),
+        #expect(inbox.contains("let readStamp = FolderResetGeneration.current()\n        loadedMessages = fetchPage(before: nil) ?? []\n"),
                 "resetMessages takes its stamp somewhere other than immediately before its read")
     }
 

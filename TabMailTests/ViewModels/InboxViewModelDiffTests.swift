@@ -1066,7 +1066,8 @@ struct InboxViewModelDiffTests {
     /// The oracle is deliberately the READER, never a second copy of the
     /// comparator written here.
     @MainActor
-    private func readerOrder(_ vm: InboxViewModel) -> [String] {
+    /// `nil` = the read failed, which equals no list.
+    private func readerOrder(_ vm: InboxViewModel) -> [String]? {
         let query = InboxListQuery(
             displayedFolderIds: Set(vm.folders.map(\.id)),
             filterUnread: vm.filterUnread,
@@ -1075,7 +1076,7 @@ struct InboxViewModelDiffTests {
             targetCount: SyncConfig.inboxPageSize,
             before: nil
         )
-        return InboxListReader.fetchSync(folders: vm.folders, query: query).map(\.id)
+        return InboxListReader.fetchSync(folders: vm.folders, query: query)?.map(\.id)
     }
 
     /// Insert one durable, inbox-visible header with an explicit date and tag.
@@ -1147,7 +1148,7 @@ struct InboxViewModelDiffTests {
             already holds; they burn SQL LIMIT slots, the page comes back short, and \
             `hasMoreMessages` goes false with mail still unread below.
             vm     = \(vm.loadedMessages.map(\.id))
-            reader = \(readerOrder(vm))
+            reader = \(readerOrder(vm) ?? ["the read failed"])
             """)
     }
 
@@ -1190,7 +1191,7 @@ struct InboxViewModelDiffTests {
             """
             the triage reload-diff's arrangement disagrees with the reader's.
             vm     = \(vm.loadedMessages.map(\.id))
-            reader = \(readerOrder(vm))
+            reader = \(readerOrder(vm) ?? ["the read failed"])
             """)
     }
 
@@ -1224,7 +1225,7 @@ struct InboxViewModelDiffTests {
             """
             the undo path's targeted insert disagrees with the reader's arrangement.
             vm     = \(vm.loadedMessages.map(\.id))
-            reader = \(readerOrder(vm))
+            reader = \(readerOrder(vm) ?? ["the read failed"])
             """)
     }
 
@@ -1272,7 +1273,7 @@ struct InboxViewModelDiffTests {
             """
             the staged instant-insert put the row in a slot the durable read does not agree with.
             vm     = \(vm.loadedMessages.map(\.id))
-            reader = \(readerOrder(vm))
+            reader = \(readerOrder(vm) ?? ["the read failed"])
             """)
     }
 }
