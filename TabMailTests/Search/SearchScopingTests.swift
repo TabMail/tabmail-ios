@@ -46,10 +46,10 @@ struct SearchScopingTests {
         #expect(result.contains("john@example.com"))
     }
 
-    @Test("from with an apostrophe searches the value as typed")
+    @Test("from with an apostrophe searches both spellings of the name")
     func fromApostrophe() {
         let result = SearchQueryParser.buildFTSMatch("from:o'brien")
-        #expect(result == #"from_:"o'brien"*"#)
+        #expect(result == #"from_:("o'brien"* OR "obrien"*)"#)
     }
 
     // MARK: - FTS folderIds parameter

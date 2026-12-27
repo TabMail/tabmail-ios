@@ -5,7 +5,7 @@
 import Foundation
 
 // FTS5 query builder, ported from tabmail-native-fts `fts::query::build_fts_match` (ADR-NF-011,
-// native-fts #14 and #31). Thunderbird is the reference (ADR-IOS-008): keep the two in step.
+// native-fts #14, #31, #38 and #39). Thunderbird is the reference (ADR-IOS-008): keep the two in step.
 // Text is read as Unicode scalars throughout, as Rust reads chars, and lengths are UTF-8 bytes.
 
 enum SearchQueryParser {
@@ -31,7 +31,8 @@ enum SearchQueryParser {
     /// A capital AND, OR or NOT between two terms stays the operator; anywhere else it is dropped.
     /// At most `SearchConfig.searchMaxKeptNots` NOTs are kept, and a later exclusion is left out
     /// (FTS5 nests each NOT and refuses an expression deeper than 256).
-    /// A word whose only punctuation is an inner apostrophe searches both spellings (`don't`, `dont`).
+    /// A word or field value whose only punctuation is an inner apostrophe searches both spellings
+    /// (`don't`, `dont`).
     /// `name:word`, `name:"phrase"` and `name: word` scope to a column only when `queryColumns`
     /// names it (typed name, ASCII case-insensitive → table column); any other `x:` is text.
     static func buildFTSMatch(_ query: String?) -> String {
@@ -78,14 +79,14 @@ enum SearchQueryParser {
                             case .phrase(let p)?:
                                 term = phrase(p).map { ("\(column):\($0)", false) }
                             case .word(let v)?:
-                                term = word(v, useSynonyms: false, spellings: false, hasOrGroups: hasOrGroups)
+                                term = word(v, useSynonyms: false, hasOrGroups: hasOrGroups)
                                     .map { ("\(column):\($0.text)", false) }
                             case nil:
                                 term = nil
                             }
                         } else {
-                            // A field's value is searched as typed: no synonyms, no second spelling.
-                            term = word(value, useSynonyms: false, spellings: false, hasOrGroups: hasOrGroups)
+                            // A field's value has no synonyms.
+                            term = word(value, useSynonyms: false, hasOrGroups: hasOrGroups)
                                 .map { ("\(column):\($0.text)", false) }
                         }
                     } else {
@@ -93,7 +94,7 @@ enum SearchQueryParser {
                         // side's too (`invoice NOT receipt` would find nothing). Both spellings are
                         // the word typed, so `NOT don't` excludes "Dont" too.
                         let excluded = pendingOperator == "NOT" && !out.isEmpty
-                        term = word(w, useSynonyms: !excluded, spellings: true, hasOrGroups: hasOrGroups)
+                        term = word(w, useSynonyms: !excluded, hasOrGroups: hasOrGroups)
                     }
                 }
                 guard let term else { continue }
@@ -119,9 +120,9 @@ enum SearchQueryParser {
         if groupedRuns.contains(true) {
             return join(render(groupedRuns), " AND ")
         }
-        // Only a group starts with "(": words and phrases start with a quote, scoped terms with
-        // their column.
-        if terms.contains(where: { $0.text.hasPrefix("(") }) {
+        // Only a group, a field's included, ends with ")": every other term ends with a quote or a
+        // star.
+        if terms.contains(where: { $0.text.hasSuffix(")") }) {
             return join(terms, " AND ")
         }
         return join(terms, " ")
@@ -239,6 +240,9 @@ enum SearchQueryParser {
         hasText(p.unicodeScalars) ? "\"\(p)\"" : nil
     }
 
+    /// The marks that end a word without being part of it.
+    private static let endMarks: Set<Unicode.Scalar> = ["/", "?", ".", ",", "!"]
+
     /// Quote marks removed from either end of a word (`'budget'`).
     private static let quoteMarks: Set<Unicode.Scalar> = ["'", "\u{2018}", "\u{2019}"]
 
@@ -246,9 +250,10 @@ enum SearchQueryParser {
     private static let apostrophes: Set<Unicode.Scalar> = ["'", "\u{2019}"]
 
     /// A word's searched text, whether the user ended it with `*`, and whether a possessive was
-    /// removed: one trailing `*`, then trailing `/` and `?`, then quote marks at either end
-    /// (`'budget'`), then one possessive `'s` are removed. A possessive is found at the end of the
-    /// word's text, so `Sarah's.` reads as `Sarah's`. Any other apostrophe stays: the tokenizer
+    /// removed: one trailing `*`, then the marks and quote marks that end it and the quote marks that
+    /// start it (`don't.`, `'budget,'`), then one possessive `'s` are removed. A mark inside a word
+    /// stays (`3.14`, `example.com`). A possessive is found at the end of the word's text, so
+    /// `(Sarah's)` reads as `Sarah's`. Any other apostrophe stays: the tokenizer
     /// splits `O'Brien` into `o` and `brien`, and the quoted word searches them as a phrase.
     /// `John's` searches `John`, which (stemmed) also finds "John's".
     private static func prepareWord(_ w: String) -> (core: String, star: Bool, possessive: Bool)? {
@@ -257,10 +262,7 @@ enum SearchQueryParser {
         if star {
             s.removeLast()
         }
-        while let last = s.last, last == "/" || last == "?" {
-            s.removeLast()
-        }
-        while let last = s.last, quoteMarks.contains(last) {
+        while let last = s.last, endMarks.contains(last) || quoteMarks.contains(last) {
             s.removeLast()
         }
         while let first = s.first, quoteMarks.contains(first) {
@@ -287,9 +289,8 @@ enum SearchQueryParser {
         return joined.utf8.count < core.utf8.count && !hasPunctuation(joined) ? joined : nil
     }
 
-    /// The FTS5 text of a word, and whether it is a synonym group. `spellings` lets a word with an
-    /// inner apostrophe search both spellings.
-    private static func word(_ w: String, useSynonyms: Bool, spellings: Bool, hasOrGroups: Bool) -> (text: String, synonymGroup: Bool)? {
+    /// The FTS5 text of a word, and whether it is a synonym group.
+    private static func word(_ w: String, useSynonyms: Bool, hasOrGroups: Bool) -> (text: String, synonymGroup: Bool)? {
         guard let (core, star, possessive) = prepareWord(w) else { return nil }
         // A possessive looks up its word with the `s`, as 0.11.8 did: `comment's` gets the synonyms
         // of `comments`, and `client's` (`clients` has none) keeps its neighbours' prefix stars.
@@ -305,7 +306,7 @@ enum SearchQueryParser {
         // is a prefix, as any word with punctuation, unless its last part is one letter: `t*` would
         // merge every indexed word starting with t (no one-letter prefix index), and finds "Don took".
         // The joined spelling is a plain word.
-        if spellings, let joined = joinedSpelling(core) {
+        if let joined = joinedSpelling(core) {
             let scalars = Array(core.unicodeScalars)
             let lastPart = scalars.lastIndex(where: { apostrophes.contains($0) }).map { scalars.count - $0 - 1 }
             let typed = star || lastPart != 1

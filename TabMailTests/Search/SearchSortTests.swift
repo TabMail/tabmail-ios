@@ -140,7 +140,8 @@ struct SearchSortTests {
     func queryOfOnlyFieldsIsFieldOnly() {
         for q in ["from:alice@example.com", "from: alice@example.com", "from:\"Alice Example\"",
                   "from:a@example.com OR to:a@example.com", "subject:budget NOT from:bob@example.com",
-                  "To:bob@example.com cc:carol@example.com bcc:dan@example.com", "body:quarterly"] {
+                  "To:bob@example.com cc:carol@example.com bcc:dan@example.com", "body:quarterly",
+                  "from:o'brien", "from:o'brien subject: don't"] {
             let built = SearchQueryParser.buildFTSMatch(q)
             #expect(SearchIndex.queryIsFieldOnly(built), "\(q) -> \(built)")
         }
