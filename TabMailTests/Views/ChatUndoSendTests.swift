@@ -735,6 +735,11 @@ struct ChatUndoSendTests {
 
     @Test("An Undo refused by the database can be tapped again once the fault is gone, and then cancels and reopens")
     func refusedUndoCanBeRetried() async throws {
+        // The app's own screen behind the tests shows the same notice, and UIKit raises when it is cleared while it comes up.
+        try await TestHostRoot.setAside { try await undoRefusedOnceIsRetried() }
+    }
+
+    private func undoRefusedOnceIsRetried() async throws {
         let (pool, directory, previous) = try FolderEpochTestFixture.makeAppDB()
         let service = PendingSendService.shared
         defer {

@@ -494,6 +494,11 @@ struct RefreshChangeReadTests {
     /// its place, over the same rows.
     @Test("switching between list and triage while a pull waits keeps the rows on screen", arguments: [true, false])
     func switchingTheListDuringAPull(openingSyncRuns: Bool) async throws {
+        // The app's own inbox behind the tests would show this account too, and hand its list to the hook below.
+        try await TestHostRoot.setAside { try await switchTheListDuringAPull(openingSyncRuns: openingSyncRuns) }
+    }
+
+    private func switchTheListDuringAPull(openingSyncRuns: Bool) async throws {
         #expect(HostedAccessibility.isAvailable, "control: the test can read the hosted inbox")
         try await withAccounts(1) { pool, members in
             let member = try #require(members.first)
@@ -515,9 +520,12 @@ struct RefreshChangeReadTests {
                 if openingSyncRuns { await gate.hold() }
                 return Self.nothingChanged(request)
             }
-            final class Shown { var list: InboxViewModel? }
+            // An inbox the test host put aside still holds a list of its own, and that one reloads too.
+            final class Shown { var lists: [InboxViewModel] = [] }
             let shown = Shown()
-            InboxViewModel.beforeReloadDiffForTesting = { shown.list = $0 }
+            InboxViewModel.beforeReloadDiffForTesting = { list in
+                if !shown.lists.contains(where: { $0 === list }) { shown.lists.append(list) }
+            }
             defer { InboxViewModel.beforeReloadDiffForTesting = nil }
 
             let root = NavigationStack {
@@ -554,8 +562,7 @@ struct RefreshChangeReadTests {
                     let holds = await Self.eventually { await gate.isHolding }
                     #expect(holds, "control: another pass holds the account's turn")
                 }
-                let list = try #require(shown.list)
-                #expect(list.loadedMessages.count == 2, "control: the rows are on screen")
+                let rowsBefore = shown.lists.map(\.loadedMessages.count)
                 let control = try #require(refreshControl(in: controller.view), "control: the list has its refresh control")
                 control.beginRefreshing()
                 control.sendActions(for: .valueChanged)
@@ -564,7 +571,11 @@ struct RefreshChangeReadTests {
 
                 #expect(HostedAccessibility.activate(labelled: "Switch to triage", in: controller.view), "control: the tap")
                 try await Task.sleep(for: .milliseconds(1500))
-                #expect(list.mode == .triage)
+                let switched = shown.lists.indices.filter { shown.lists[$0].mode == .triage }
+                #expect(switched.count == 1, "the tap switched \(switched.count) lists")
+                let index = try #require(switched.first)
+                let list = shown.lists[index]
+                #expect(index < rowsBefore.count && rowsBefore[index] == 2, "control: the rows were on screen before the tap")
                 let triage = list.loadedMessages.map(\.messageId)
                 #expect(triage == ["to-answer", "shown"], "control: the other list, the one to answer first")
                 await gate.release()

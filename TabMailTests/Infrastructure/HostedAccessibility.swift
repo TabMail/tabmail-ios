@@ -153,9 +153,15 @@ enum HostedAccessibility {
         return element.accessibilityActivate()
     }
 
+    /// The first element that reads as `label`. On iOS 26 a bar button's container has the label too,
+    /// but isn't an element and takes no activation.
+    static func element(labelled label: String, in view: UIView) -> NSObject? {
+        elements(under: view).first { $0.isAccessibilityElement && $0.accessibilityLabel == label }
+    }
+
     /// `activate`, of the first element that reads as `label`.
     static func activate(labelled label: String, in view: UIView) -> Bool {
-        elements(under: view).first { $0.accessibilityLabel == label }?.accessibilityActivate() ?? false
+        element(labelled: label, in: view)?.accessibilityActivate() ?? false
     }
 
     /// Performs the named action of the element `identifier` under `view`, as VoiceOver's actions

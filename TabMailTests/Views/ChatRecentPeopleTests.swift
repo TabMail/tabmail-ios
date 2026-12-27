@@ -668,14 +668,16 @@ struct ChatRecentPeopleHostedTests {
         return nil
     }
 
-    /// Types `text` into the search field and presses Return, then waits for a row to be added.
+    /// Types `text` into the search field and presses Return, then waits for its row: people can be listed before it.
     private static func typeAndReturn(_ text: String, in window: UIWindow) async throws {
         _ = await waitUntil { textField(in: window) != nil }
         let field = try #require(textField(in: window), "the sheet has the search field")
         #expect(ThreadChatTests.type(text, in: window), "the search takes typed text")
         try? await Task.sleep(for: .milliseconds(100))
         await pressReturn(in: field)
-        _ = await waitUntil { !elements(ChatReplyToSheet.personId, in: window).isEmpty && (field.text ?? "").isEmpty }
+        _ = await waitUntil {
+            elements(ChatReplyToSheet.personId, in: window).contains { ($0.accessibilityLabel ?? "").contains(text) } && (field.text ?? "").isEmpty
+        }
     }
 
     /// Presses Return in `field` as the keyboard does: in the focused field, UIKit asks the field's
