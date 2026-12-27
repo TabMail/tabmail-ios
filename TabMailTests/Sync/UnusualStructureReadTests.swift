@@ -392,6 +392,14 @@ struct UnusualStructureReadTests {
         let description = String(describing: ProviderStructureUnreadable(underlying: NSError(
             domain: "IMAPDecoderError", code: 1, userInfo: [NSLocalizedDescriptionKey: "Private subject"])))
         #expect(!description.contains("Private subject"))
+        // Wrapped, both still take their connection out of use, and only the decoder's counts as a lost one.
+        struct IMAPDecoderError: Error {}
+        let tooLarge = ProviderStructureUnreadable(underlying: PayloadTooLargeError())
+        let undecodable = ProviderStructureUnreadable(underlying: IMAPDecoderError())
+        #expect(IMAPProvider.pooledConnectionUnusable(after: tooLarge))
+        #expect(IMAPProvider.pooledConnectionUnusable(after: undecodable))
+        #expect(!SyncEngine.isConnectionError(tooLarge))
+        #expect(SyncEngine.isConnectionError(undecodable))
     }
 
     // MARK: - The sender

@@ -27,8 +27,8 @@ struct GmailOwnTextTests {
     }
 
     static func text(_ mime: String, _ value: String, largeAs id: String? = nil) -> Part {
-        var body: Part = ["size": value.utf8.count]
-        if let id { body["attachmentId"] = id } else { body["data"] = base64URL(value) }
+        // Gmail gives a large text its size without its content.
+        let body: Part = id.map { ["size": 3_000_000, "attachmentId": $0] } ?? ["size": value.utf8.count, "data": base64URL(value)]
         return ["mimeType": mime, "filename": "", "body": body]
     }
 
@@ -115,9 +115,8 @@ struct GmailOwnTextTests {
     }
 
     /// Some senders put an HTML part with nothing in it beside the text, and Gmail can answer a part without content.
-    /// An empty text part leaves the notification without a text; the app then reads the email itself.
     @Test("An empty part doesn't hide the email's own text",
-          arguments: [(Reader.app, EmptyPart.html), (.app, .text), (.notification, .html)])
+          arguments: Reader.allCases, EmptyPart.allCases)
     func emptyPart(reader: Reader, empty: EmptyPart) async throws {
         let other = Self.attached(Self.text("text/html", "<p>Other words.</p>"))
         let read = try await read(empty.ownParts + [other], with: reader)
@@ -217,6 +216,17 @@ struct GmailOwnTextTests {
         #expect(read.shown.contains("Own words."))
         #expect(!read.shown.contains("Other words."))
         #expect(read.html.contains("Other words."))
+    }
+
+    /// The attached email has a section of its own, so its words aren't the email's text too.
+    @Test("An uploaded .eml that is sent as a web page is an attached email all the same")
+    func uploadedEmlAsAPage() async throws {
+        let file: Part = ["mimeType": "text/html", "filename": "other.eml", "body": ["size": 80, "attachmentId": "eml"]]
+        let read = try await read(
+            [file], with: .app,
+            large: ["eml": "From: sam@example.com\r\nSubject: Inner\r\nContent-Type: text/html\r\n\r\n<p>Other words.</p>"])
+        #expect(!read.shown.contains("Other words."))
+        #expect(read.html.components(separatedBy: "Other words.").count == 2)
     }
 
     @Test("A large text is loaded once, and never an attached email's as the email's own", arguments: Reader.allCases)

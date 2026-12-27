@@ -72,7 +72,7 @@ the 2026-08-18 verification.
 `tm-eml-section`; `tm-eml-headers`; `tm-*` namespace; class-attribute forgery; sender-authored markup;
 `EmailFilter.parseEmlSectionMetadata`; first-match-wins; `EmailFilter.matchEmlSectionOpen`;
 `findClassAttr`; `containsToken`; `EmlMarker.build`; `IMAPFetchMapping.renderBodyWithEmbeddedHeaders`;
-`GmailProvider.extractBodyAndEmlMarkers`; `ExchangeProvider.fetchMessage`; `BodyRenderer.render`;
+`GmailProvider.attachedEmails`; `ExchangeProvider.fetchMessage`; `BodyRenderer.render`;
 `EmailHTMLWrapper.unwrapFullHTMLDocument`; `EmlAttachmentPreview.metadata`;
 `EmailFilter.stripEmbeddedEmlSections`; `body.tm-preview-mode`; `data-filename`
 
@@ -87,7 +87,7 @@ The only place author `class` is touched at all is `EmailHTMLWrapper.unwrapFullH
 
 - **IMAP** — `IMAPFetchMapping.renderBodyWithEmbeddedHeaders`: `var result = topLevelContent` (the
   sender's `part.textContent` verbatim), then `result += EmlMarker.build(…)` per nested/attached `.eml`.
-- **Gmail** — `GmailProvider.extractBodyAndEmlMarkers`: markers accumulate in `tail`, returned as
+- **Gmail** — `GmailProvider.attachedEmails`: markers accumulate in `tail`, returned as
   `(topLevel ?? "") + tail` where `topLevel` is the decoded raw sender body.
 - **Exchange** — `ExchangeProvider.fetchMessage`: `htmlBody` starts as the raw Graph body, then
   `htmlBody = (htmlBody ?? "") + markerHtml` at both marker sites.

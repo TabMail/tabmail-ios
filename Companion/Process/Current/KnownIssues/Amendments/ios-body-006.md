@@ -19,6 +19,9 @@ each attempt paying a full TCP + TLS + LOGIN + SELECT and tearing down a connect
 using — and `BackfillProgress.pendingBodyCount` never reached 0, so "Sync Complete" was
 unsatisfiable for the account.
 
+Since #2323 the same mark also sets aside a Gmail email whose text Gmail doesn't give (404, 410 or no readable content),
+though it has just answered the email itself: no size and no connection is involved there.
+
 The stop-gap records the observation durably in `messageHeader.bodyMetadataOversized` and refuses
 the row at the fetch funnel. This record collects what that costs.
 
@@ -93,7 +96,7 @@ microseconds before the gesture can commit after it and re-quarantine the row. O
 ## When revisited
 
 1. Raise `IMAPFetchMapping.responseBufferLimit` and ship the one-statement clearing migration. That
-   retires this record's whole population and is entirely within this repository's control.
+   retires this record's whole population (but not the Gmail emails of #2323) and is entirely within this repository's control.
 2. If **A** is judged unacceptable, the smallest change is a strike counter reusing the
    `emptyFetchCount` shape — a new column, and therefore a new migration.
 3. If **B** is judged unacceptable, let `ActiveBodyQueue.markOversizedDurably` accept an optional
