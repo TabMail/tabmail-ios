@@ -5135,7 +5135,7 @@ private var eatGutterMarginsJS: String {
 internal var _monitorHeightJS: String { monitorHeightJS }
 private let monitorHeightJS = """
     (function() {
-        var lastH = 0;
+        var lastH = 0, lastVp = 0;
         // Defense-in-depth scroll pin. The webview is sized to content height
         // and the parent SwiftUI ScrollView owns scrolling, so <body> must
         // never hold a vertical scroll offset. overflow-x:clip on html/body
@@ -5195,8 +5195,12 @@ private let monitorHeightJS = """
             // window.innerWidth only before the first fit() has stamped it
             // (initial documentEnd report).
             var vp = window.__tmLayoutVp || window.__tmDeviceWidth || window.innerWidth;
-            if (h > 0 && h !== lastH) {
+            // The card's height is h at the scale vp gives it, so the same h for another vp is
+            // news too: a turned email of a fixed size measures the same h and would keep the
+            // height it had before the turn (ios#2321).
+            if (h > 0 && (h !== lastH || vp !== lastVp)) {
                 lastH = h;
+                lastVp = vp;
                 try {
                     window.webkit.messageHandlers.heightChanged.postMessage({
                         ...\(_consumeUserDisclosureExpression),

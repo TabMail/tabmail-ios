@@ -7,7 +7,7 @@
 ## Status
 
 📋 **ACCEPTED LIMITATION (2026-12-22, #1330, #1310, #1284, #1591, #1592; 2026-12-25, #2209, #1044, #818, #1282,
-#1298; 2026-12-26, #887, #971, #1141, #1204, #1205, #1346, #1530, #1690, #1691, #954, #1105, #1170, #1430, #1435).** Nineteen rare glitches that only show something wrong, and five that show nothing at all, not fixed (the
+#1298; 2026-12-26, #887, #971, #1141, #1204, #1205, #1346, #1530, #1690, #1691, #954, #1105, #1170, #1430, #1435; 2026-12-27, a window resized in steps).** Twenty rare glitches that only show something wrong, and five that show nothing at all, not fixed (the
 standing rule for harmless display glitches). None of them writes, moves, sends, deletes or marks an email.
 
 ## Subsystem and search terms
@@ -19,11 +19,11 @@ Inbox sync line "Checking"; `AccountManager.foregroundSyncOne`; `setSyncPhase(.c
 `InboxErrorBanner`; refusal for now inside a reconnect; gray chat link; `ChatIdTranslator.remapRealId`; `isRetiredPill`; Undo offered for a refused move; `UndoService.push`; `AccountManager.move`; "Some messages were not moved back."; `markReadBeforeRoleMove`; #1330; #1310; #1284; #1591; #1592; #2209; #1044; #818; #1282; #1298;
 draft placeholder's conversation, `AccountManager.writeDraftsEntry`; `retireStoredMappings`, COPYUID; `recomputeThreadSplit`;
 `ChatThreadView.scrollTarget`; `followSends`; "Unable to refresh mail", `finishSyncRun`; `ChatHeldGhost.ends`;
-`monitorHeightJS`, `lastH`; sender `<details>`, `toggle`; LOGOUT; `folderWaiters`, `folderCapacityWaiters`; Settings reset,
+`monitorHeightJS`, `lastH`; `lastMeasuredWidth`, `fitViewportJS`, `toFix`; sender `<details>`, `toggle`; LOGOUT; `folderWaiters`, `folderCapacityWaiters`; Settings reset,
 `BackfillBodyQueue`; `sweepStaleActionTags`; `purgeBodyAssetsForFolder`, `pruneOrphanFiles`;
 #887; #971; #1141; #1204; #1205; #1346; #1530; #1690; #1691; #954; #1105; #1170; #1430; #1435
 
-## The nineteen cases
+## The twenty cases
 
 - **"Checking" in the sync line (#1330).** A sync start writes "Checking" before it is known whether
   it will run, and a poll clears the phase of every account at its end. So the line can say
@@ -82,9 +82,16 @@ draft placeholder's conversation, `AccountManager.writeDraftsEntry`; `retireStor
 - **A held AI Suggestion goes a moment early (#1530).** With an earlier reply still being sent, or with
   the user's own email as the newest, the held suggestion ends when the card closes, not when the new
   reply shows.
-- **An email's card keeps an old height (#1690).** Fixed-size content whose width was fitted again, or
-  whose height changed and came back, can leave the card too short or too tall until the email is opened
-  again. Kept on purpose: every other email relies on the same check (memory 167).
+- **An email's card keeps an old height (#1690).** Fixed-size content whose height changed and came back
+  can leave the card too short or too tall until the email is opened again. Kept on purpose: every other
+  email relies on the same check (memory 167). Its other case, a card fitted again at a new width such as
+  a turned phone, is solved since 2026-12-27 (#2321).
+- **A wide email after the width changed.** Two small faults of the fit, seen with a made-up email in fixed
+  boxes. When the email screen's width changes in several steps, only the first step was fitted: from 508
+  to 668, 718 and 812 points the page kept the scale of 508 (hosted test). And after a phone was turned
+  there and back, the card was 532 points high instead of 537: the fit ran while the page was still laid
+  out at the old width and took the fixed width off a box that was wider than the new card. All text was
+  there. Opening the email again corrects both.
 - **A sender's details section below the card (#1691).** In an email laid out only with fixed positions,
   text the sender hid until a section is opened can open below the card's edge. Traced in the code, not
   seen in real mail.
