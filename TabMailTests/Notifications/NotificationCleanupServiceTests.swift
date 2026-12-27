@@ -282,7 +282,7 @@ struct NotificationCleanupServiceTests {
             signal: EmailNotificationBuilder.Signal(
                 senderName: "Sender", senderEmail: "sender@example.com", subject: "Subject",
                 summaryBlurb: "Summary", actionTag: actionTag),
-            accountId: "acc1", messageId: "42", observedUidValidity: nil)
+            accountId: "acc1", messageId: "42", rfc822MessageId: nil, observedUidValidity: nil)
         return content
     }
 
@@ -367,7 +367,7 @@ struct NotificationCleanupServiceTests {
                 signal: EmailNotificationBuilder.Signal(
                     senderName: "Sender", senderEmail: "sender@example.com", subject: "Subject",
                     summaryBlurb: "Summary", actionTag: "reply"),
-                accountId: accountId, messageId: messageId, observedUidValidity: nil)
+                accountId: accountId, messageId: messageId, rfc822MessageId: nil, observedUidValidity: nil)
             return content
         }
         let push = Self.pushUserInfo(provider: EmailNotificationBuilder.newMailPushProviders.sorted()[0])
@@ -401,7 +401,7 @@ struct NotificationCleanupServiceTests {
             EmailNotificationBuilder.fill(
                 content,
                 signal: EmailNotificationBuilder.Signal(senderName: "Sender", subject: "Subject", actionTag: "reply"),
-                accountId: accountId, messageId: "42", observedUidValidity: epoch)
+                accountId: accountId, messageId: "42", rfc822MessageId: nil, observedUidValidity: epoch)
             return content
         }
         let nudge = filled("acc1", epoch: 90)

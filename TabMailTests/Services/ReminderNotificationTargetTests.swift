@@ -136,8 +136,9 @@ struct ReminderNotificationTargetTests {
         let delegate = NotificationDelegate(readiness: { true }, action: { _, _, _, _ in })
         delegate.handleNotificationResponse(
             actionId: UNNotificationDefaultActionIdentifier, userInfo: content.userInfo) {}
-        guard case .message(let id, let accountId)? = PendingDeepLinkStore.consume() else { return nil }
-        return await MessageDetailViewModel.resolveProviderTap(id, accountId: accountId, waitSeconds: 0.05, pollMs: 10)
+        guard case .message(let id, let accountId, let rfc822MessageId)? = PendingDeepLinkStore.consume() else { return nil }
+        return await MessageDetailViewModel.resolveProviderTap(
+            id, accountId: accountId, rfc822MessageId: rfc822MessageId, waitSeconds: 0.05, pollMs: 10)
     }
 
     @Test("A tap opens the email: the new reminder's notification, and the due and overdue ones", arguments: mailboxes)
@@ -220,6 +221,11 @@ struct ReminderNotificationTargetTests {
         #expect(try await emailOpened(byTapOn: request.content) == nil)
         let due = ProactiveNotifyService.dueContent(for: fixture.reminder, fallbackLabel: "Upcoming")
         #expect(try await emailOpened(byTapOn: due) == nil)
+        try #require(fixture.header.rfc822MessageId?.isEmpty == false, "control: the email has a Message-ID")
+        for content in [request.content, due] as [UNNotificationContent] {
+            let named = content.userInfo[EmailNotificationBuilder.rfc822MessageIdUserInfoKey] as? String
+            #expect(named == nil, "it names no email, by Message-ID either")
+        }
         for actionId in ["MARK_READ", "ARCHIVE", "DELETE"] {
             try await respond(actionId, to: request.content)
         }

@@ -37,6 +37,8 @@ struct Reminder: Sendable {
     /// move into the inbox has not landed yet: its id is still the old folder's, which on IMAP can be another inbox
     /// email's UID.
     var email: NotifiedEmail? = nil
+    /// That email's Message-ID, by which a tap finds it after a move changed its provider id. Nil without `email`.
+    var rfc822MessageId: String? = nil
 
     /// `content` as a person reads it, or as an action matches it: decoded from the reminder's own entries.
     var shownContent: String { PrivacyStoredText.decode(content, values: values) }
@@ -194,7 +196,8 @@ enum ReminderBuilder {
                 from: r.from,
                 instruction: nil, scheduleDays: nil, scheduleDate: nil, scheduleTime: nil, timezone: nil, rawLine: nil,
                 values: r.values,
-                email: r.email
+                email: r.email,
+                rfc822MessageId: r.email == nil ? nil : r.rfc822MessageId
             )
         }
 
@@ -215,7 +218,8 @@ enum ReminderBuilder {
                     subject: r.subject, from: r.from,
                     instruction: r.instruction, scheduleDays: r.scheduleDays,
                     scheduleDate: r.scheduleDate, scheduleTime: r.scheduleTime,
-                    timezone: r.timezone, rawLine: r.rawLine, values: r.values, email: r.email
+                    timezone: r.timezone, rawLine: r.rawLine, values: r.values, email: r.email,
+                    rfc822MessageId: r.rfc822MessageId
                 )
             }
         }

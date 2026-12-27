@@ -1002,6 +1002,7 @@ extension AccountManager {
         EmailNotificationBuilder.fill(
             content, signal: signal,
             accountId: email?.accountId ?? "", messageId: email?.messageId ?? "",
+            rfc822MessageId: email == nil ? nil : header.rfc822MessageId,
             observedUidValidity: header.observedUidValidity
         )
         let identifier = email.map {

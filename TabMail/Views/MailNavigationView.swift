@@ -114,6 +114,8 @@ struct MailNavigationView: View {
     @State private var pushedMessageId: String?
     /// The detail a notification tap opened, so its chat can highlight that email.
     @State private var notificationOpenedId: String?
+    /// The Message-ID of the email that open is looking for (`MessageDetailViewModel.openIdentity`).
+    @State private var notificationRfc822MessageId: String?
     /// The email the inbox's Reply tag opened, while that open is the selection and its chat has not
     /// yet opened the AI Suggestion's card (`ChatReplyStart`).
     @State private var replyStartId: String?
@@ -619,6 +621,7 @@ struct MailNavigationView: View {
             // SwiftUI skips MessageDetailContainer.body when selectedMessageId
             // hasn't changed, even if the parent re-renders.
             MessageDetailContainer(selectedMessageId: selectedMessageId, notificationOpenedId: notificationOpenedId,
+                                   notificationRfc822MessageId: notificationRfc822MessageId,
                                    replyStartId: $replyStartId)
                 .environment(\.listPresentationBesideDetail, listPresentation)
                 .environment(\.chatNavigationSlot, navigationSlot(.detail))
@@ -858,7 +861,7 @@ struct MailNavigationView: View {
             guard !TutorialCoordinator.shared.isRunning else { return }
             if let pending = PendingDeepLinkStore.consume() {
                 switch pending {
-                case .message(let id, let accountId):
+                case .message(let id, let accountId, let rfc822MessageId):
                     // Route cold-start message taps through the SAME handler as the
                     // warm path (`.proactiveNotificationTapped`) so they get the
                     // provider-id resolve ladder + account scoping. The old naive
@@ -866,6 +869,7 @@ struct MailNavigationView: View {
                     // (never matched) and silently fell back to inbox.
                     var info: [AnyHashable: Any] = ["messageId": id]
                     if let accountId { info["accountId"] = accountId }
+                    info[EmailNotificationBuilder.rfc822MessageIdUserInfoKey] = rfc822MessageId
                     handleNotificationDeepLink(info)
                 case .inbox:
                     selection = .unified(.inbox)
@@ -931,9 +935,10 @@ struct MailNavigationView: View {
         // fallback — with nothing on screen). The push payload's `messageId`
         // is the PROVIDER id (Gmail id / Graph AQMk… / IMAP UID), NOT the
         // composite MessageHeader.id the detail view expects:
-        // - In-memory staged snapshot hit (fresh push, the common case) →
-        //   push the composite id directly, content in the first frame.
-        // - Miss → push the sentinel-prefixed provider id; the detail view
+        // - In-memory staged snapshot hit, from a notification without a
+        //   Message-ID → push the composite id directly.
+        // - Otherwise → push the sentinel-prefixed provider id. A staged hit (fresh
+        //   push, the common case) is still in the first frame; else the detail view
         //   shows the loading skeleton while MessageDetailViewModel runs the
         //   resolve ladder (`resolveProviderTap` — durable indexed read →
         //   bounded staged/durable poll → merge fallback) and dissolves to
@@ -954,9 +959,11 @@ struct MailNavigationView: View {
         // lands on the inbox instead of risking a cross-account open (UID sweep).
         // The routing decision itself is the pure, testable `notificationOpenId`.
         let accountId = userInfo?["accountId"] as? String
+        let rfc822MessageId = userInfo?[EmailNotificationBuilder.rfc822MessageIdUserInfoKey] as? String
         let openId = MessageDetailViewModel.notificationOpenId(
             messageId: messageId,
             accountId: accountId,
+            rfc822MessageId: rfc822MessageId,
             stagedRows: NSEDataBridge.latestStagedRows.withLock { $0 }
         )
         let isSentinel = openId.hasPrefix(MessageDetailViewModel.notificationTapIdPrefix)
@@ -974,9 +981,10 @@ struct MailNavigationView: View {
             selection = .unified(.inbox)
         }
         BootProfiler.mark(isSentinel
-            ? "notifTap: pushed instantly (pending resolve → skeleton) \(messageId.prefix(24))"
+            ? "notifTap: pushed instantly (staged first frame, or skeleton) \(messageId.prefix(24))"
             : "notifTap: pushed instantly (staged) \(messageId.prefix(24))")
         notificationOpenedId = openId
+        notificationRfc822MessageId = rfc822MessageId
         selectedMessageId = openId
         BackgroundSyncLogger.logDebug("[MailNav] Notification deep link: navigating to message \(messageId.prefix(30))")
     }
@@ -1299,6 +1307,8 @@ private struct MessageDetailContainer: View {
     let selectedMessageId: String?
     /// The id a notification tap opened, while it is the selection.
     var notificationOpenedId: String?
+    /// The Message-ID of the email that open is looking for.
+    var notificationRfc822MessageId: String?
     /// The id the inbox's Reply tag opened, until its chat's request ends (`ChatReplyStart`).
     @Binding var replyStartId: String?
 
@@ -1306,6 +1316,7 @@ private struct MessageDetailContainer: View {
         if let messageId = selectedMessageId {
             MessageDetailResolvedContent(
                 messageId: messageId, opensWithSkeletonDwell: false,
+                expectedRfc822MessageId: messageId == notificationOpenedId ? notificationRfc822MessageId : nil,
                 highlightsMessage: messageId == notificationOpenedId,
                 startsReply: messageId == replyStartId,
                 replyStartEnded: { if replyStartId == messageId { replyStartId = nil } })
@@ -1333,6 +1344,7 @@ private struct MessageDetailContainer: View {
 private struct MessageDetailResolvedContent: View {
     let messageId: String
     let opensWithSkeletonDwell: Bool
+    var expectedRfc822MessageId: String? = nil
     /// Opened from a notification or an email reference: the chat scrolls to it and highlights
     /// it.
     var highlightsMessage = false
@@ -1345,6 +1357,7 @@ private struct MessageDetailResolvedContent: View {
     var body: some View {
         MessageOpenView(
             messageId: openedMessage.currentId(for: messageId),
+            expectedRfc822MessageId: expectedRfc822MessageId,
             opensWithSkeletonDwell: opensWithSkeletonDwell,
             highlightsMessage: highlightsMessage,
             startsReply: startsReply, replyStartEnded: replyStartEnded)

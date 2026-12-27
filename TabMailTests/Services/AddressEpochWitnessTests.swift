@@ -76,12 +76,12 @@ struct AddressEpochWitnessTests {
         let signal = EmailNotificationBuilder.Signal(senderName: "Eve", subject: "Hi")
         let content = UNMutableNotificationContent()
         _ = EmailNotificationBuilder.fill(
-            content, signal: signal, accountId: "acc1", messageId: "7", observedUidValidity: 41)
+            content, signal: signal, accountId: "acc1", messageId: "7", rfc822MessageId: "mine@example.com", observedUidValidity: 41)
         #expect(EmailNotificationBuilder.observedUidValidity(from: content.userInfo) == 41)
 
         let bare = UNMutableNotificationContent()
         _ = EmailNotificationBuilder.fill(
-            bare, signal: signal, accountId: "acc1", messageId: "7", observedUidValidity: nil)
+            bare, signal: signal, accountId: "acc1", messageId: "7", rfc822MessageId: "mine@example.com", observedUidValidity: nil)
         #expect(bare.userInfo[EmailNotificationBuilder.observedUidValidityUserInfoKey] == nil)
         #expect(EmailNotificationBuilder.observedUidValidity(from: ["observedUidValidity": 0]) == nil)
     }
@@ -89,14 +89,17 @@ struct AddressEpochWitnessTests {
     /// Source fence: every production notification producer forwards the epoch
     /// of the message it notifies about. A producer passing a literal `nil`
     /// would silently switch the tap-time veto off for that delivery path.
-    @Test("every production notification producer passes the message's own observed epoch")
+    @Test("every production notification producer passes the message's own observed epoch and Message-ID")
     func everyProducerForwardsTheEpoch() throws {
         let root = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-        let expected: [(file: String, calls: Int, epoch: String)] = [
-            ("TabMailNotificationService/NotificationService.swift", 6, "observedUidValidity: (msg|partial)\\.observedUidValidity"),
-            ("TabMail/Services/Account/AccountManagerAI.swift", 1, "observedUidValidity: header\\.observedUidValidity"),
-            ("TabMail/Services/AI/ProactiveNotifyService.swift", 1, "observedUidValidity: header\\?\\.observedUidValidity"),
+        let expected: [(file: String, calls: Int, epoch: String, rfc: String)] = [
+            ("TabMailNotificationService/NotificationService.swift", 6, "observedUidValidity: (msg|partial)\\.observedUidValidity",
+             "rfc822MessageId: (msg|partial)\\.rfc822MessageId, observedUidValidity"),
+            ("TabMail/Services/Account/AccountManagerAI.swift", 1, "observedUidValidity: header\\.observedUidValidity",
+             "rfc822MessageId: email == nil \\? nil : header\\.rfc822MessageId"),
+            ("TabMail/Services/AI/ProactiveNotifyService.swift", 1, "observedUidValidity: header\\?\\.observedUidValidity",
+             "rfc822MessageId: r\\.rfc822MessageId,"),
         ]
         for site in expected {
             let source = try String(contentsOf: root.appendingPathComponent(site.file), encoding: .utf8)
@@ -106,6 +109,9 @@ struct AddressEpochWitnessTests {
                 .numberOfMatches(in: source, range: NSRange(source.startIndex..., in: source))
             #expect(calls == site.calls, "\(site.file): producer census changed (\(calls)); re-check each forwards its epoch")
             #expect(forwarded == site.calls, "\(site.file): \(forwarded) of \(calls) producers forward the message's epoch")
+            let named = try NSRegularExpression(pattern: site.rfc)
+                .numberOfMatches(in: source, range: NSRange(source.startIndex..., in: source))
+            #expect(named == site.calls, "\(site.file): \(named) of \(calls) producers forward the message's Message-ID")
         }
     }
 
@@ -113,9 +119,10 @@ struct AddressEpochWitnessTests {
     func partialHolderKeepsTheEpoch() throws {
         let holder = PartialSignalHolder()
         holder.set(EmailNotificationBuilder.Signal(senderName: "Eve", subject: "Hi"),
-                   accountId: "acc1", messageId: "7", observedUidValidity: 41)
+                   accountId: "acc1", messageId: "7", rfc822MessageId: "mine@example.com", observedUidValidity: 41)
         let partial = try #require(holder.get())
         #expect(partial.observedUidValidity == 41)
         #expect(partial.messageId == "7")
+        #expect(partial.rfc822MessageId == "mine@example.com")
     }
 }

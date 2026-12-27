@@ -15,7 +15,9 @@ enum PendingDeepLink: Sendable {
     /// push payload. `accountId` is the local `Account.id` the NSE stamped into
     /// the notification (`EmailNotificationBuilder`), carried so the tap resolve
     /// can disambiguate a provider id that collides across accounts (IMAP UIDs).
-    case message(id: String, accountId: String?)
+    /// `rfc822MessageId`: the email's Message-ID (`EmailNotificationBuilder.rfc822MessageIdUserInfoKey`), which finds
+    /// it after a move changed its provider id; nil for an older notification.
+    case message(id: String, accountId: String?, rfc822MessageId: String? = nil)
     case inbox
 }
 
@@ -643,13 +645,15 @@ final class NotificationDelegate: NSObject, UNUserNotificationCenterDelegate {
     /// Swift-6 `sending` data-race error.
     static func nseMessageDeepLink(
         from userInfo: [AnyHashable: Any]
-    ) -> (link: PendingDeepLink, messageId: String, accountId: String?)? {
+    ) -> (link: PendingDeepLink, messageId: String, accountId: String?, rfc822MessageId: String?)? {
         guard let messageId = userInfo["messageId"] as? String, !messageId.isEmpty else { return nil }
         let accountId = userInfo["accountId"] as? String
         // A push names its provider. The app's own reply notification (`AccountManager.replyRequest`) names only the
         // email; a reminder's `hash` sends it to the reminder branch below.
         guard userInfo["provider"] != nil || (accountId != nil && userInfo["hash"] == nil) else { return nil }
-        return (.message(id: messageId, accountId: accountId), messageId, accountId)
+        let rfc822MessageId = userInfo[EmailNotificationBuilder.rfc822MessageIdUserInfoKey] as? String
+        return (.message(id: messageId, accountId: accountId, rfc822MessageId: rfc822MessageId),
+                messageId, accountId, rfc822MessageId)
     }
 
     /// Handle notification tap — deep link to relevant message or chat.
@@ -806,13 +810,14 @@ final class NotificationDelegate: NSObject, UNUserNotificationCenterDelegate {
         }
 
         // Handle NSE notification tap — deep link to message
-        if let (link, messageId, accountId) = Self.nseMessageDeepLink(from: userInfo) {
+        if let (link, messageId, accountId, rfc822MessageId) = Self.nseMessageDeepLink(from: userInfo) {
             PendingDeepLinkStore.store(link)
             DispatchQueue.main.async {
                 // Build the userInfo INSIDE the closure — a captured
                 // `[AnyHashable: Any]` is non-Sendable (Swift-6 `sending` error).
                 var post: [AnyHashable: Any] = ["messageId": messageId]
                 if let accountId { post["accountId"] = accountId }
+                post[EmailNotificationBuilder.rfc822MessageIdUserInfoKey] = rfc822MessageId
                 NotificationCenter.default.post(
                     name: .proactiveNotificationTapped,
                     object: nil,
@@ -831,7 +836,9 @@ final class NotificationDelegate: NSObject, UNUserNotificationCenterDelegate {
             let reminderAccountId = userInfo["accountId"] as? String
             let deepLink: PendingDeepLink
             if let messageId, !messageId.isEmpty, source == "message" {
-                deepLink = .message(id: messageId, accountId: reminderAccountId)
+                deepLink = .message(
+                    id: messageId, accountId: reminderAccountId,
+                    rfc822MessageId: userInfo[EmailNotificationBuilder.rfc822MessageIdUserInfoKey] as? String)
             } else {
                 deepLink = .inbox
             }
@@ -841,9 +848,10 @@ final class NotificationDelegate: NSObject, UNUserNotificationCenterDelegate {
 
             DispatchQueue.main.async {
                 switch deepLink {
-                case .message(let id, let accountId):
+                case .message(let id, let accountId, let rfc822MessageId):
                     var info: [AnyHashable: Any] = ["messageId": id]
                     if let accountId { info["accountId"] = accountId }
+                    info[EmailNotificationBuilder.rfc822MessageIdUserInfoKey] = rfc822MessageId
                     NotificationCenter.default.post(
                         name: .proactiveNotificationTapped,
                         object: nil,

@@ -430,7 +430,7 @@ struct NSEStagingZombieWriterTests {
                 dueDate: cached?.reminderDate,
                 dueTime: cached?.reminderTime),
             accountId: Self.accountId, messageId: successor.messageId,
-            observedUidValidity: successor.observedUidValidity)
+            rfc822MessageId: nil, observedUidValidity: successor.observedUidValidity)
         let delivered = [content.title, content.subtitle, content.body].joined(separator: "\u{1}")
         #expect(
             delivered.contains(token) == false,

@@ -96,11 +96,11 @@ final class LeaseHolder: @unchecked Sendable {
 /// `EmailNotificationBuilder.fill` without threading extra state through the
 /// watchdog closure.
 final class PartialSignalHolder: @unchecked Sendable {
-    private let slot = Mutex<(signal: EmailNotificationBuilder.Signal, accountId: String, messageId: String, observedUidValidity: Int?)?>(nil)
-    func set(_ signal: EmailNotificationBuilder.Signal, accountId: String, messageId: String, observedUidValidity: Int?) {
-        slot.withLock { $0 = (signal, accountId, messageId, observedUidValidity) }
+    private let slot = Mutex<(signal: EmailNotificationBuilder.Signal, accountId: String, messageId: String, rfc822MessageId: String?, observedUidValidity: Int?)?>(nil)
+    func set(_ signal: EmailNotificationBuilder.Signal, accountId: String, messageId: String, rfc822MessageId: String?, observedUidValidity: Int?) {
+        slot.withLock { $0 = (signal, accountId, messageId, rfc822MessageId, observedUidValidity) }
     }
-    func get() -> (signal: EmailNotificationBuilder.Signal, accountId: String, messageId: String, observedUidValidity: Int?)? {
+    func get() -> (signal: EmailNotificationBuilder.Signal, accountId: String, messageId: String, rfc822MessageId: String?, observedUidValidity: Int?)? {
         slot.withLock { $0 }
     }
 }
@@ -334,7 +334,7 @@ final class NotificationService: UNNotificationServiceExtension {
     ) {
         if let partial = partialHolder.get() {
             NSELog.step("NSE \(source): delivering PARTIAL (summary=\(partial.signal.summaryBlurb != nil ? "yes" : "no"))")
-            EmailNotificationBuilder.fill(c, signal: partial.signal, accountId: partial.accountId, messageId: partial.messageId, observedUidValidity: partial.observedUidValidity)
+            EmailNotificationBuilder.fill(c, signal: partial.signal, accountId: partial.accountId, messageId: partial.messageId, rfc822MessageId: partial.rfc822MessageId, observedUidValidity: partial.observedUidValidity)
             // The action vote is unknown at this point — force passive/no
             // sound regardless of what `fill` decided (it only goes active
             // for actionTag == "reply", which is always nil in a partial
@@ -579,7 +579,7 @@ final class NotificationService: UNNotificationServiceExtension {
         partialHolder.set(
             EmailNotificationBuilder.Signal(senderName: msg.senderName, senderEmail: msg.senderEmail, subject: msg.subject),
             accountId: accountId, messageId: msg.messageId,
-            observedUidValidity: msg.observedUidValidity
+            rfc822MessageId: msg.rfc822MessageId, observedUidValidity: msg.observedUidValidity
         )
 
         // ── GRADUAL STAGING stage 1: header ──
@@ -679,7 +679,7 @@ final class NotificationService: UNNotificationServiceExtension {
                     dueTime: peerHit.reminderTime
                 ),
                 accountId: accountId, messageId: msg.messageId,
-                observedUidValidity: msg.observedUidValidity
+                rfc822MessageId: msg.rfc822MessageId, observedUidValidity: msg.observedUidValidity
             )
             c.badge = NSNumber(value: NSEBadge.badgeForDelivery(
                 db: db, suite: SharedNSEData.suite.defaults,
@@ -733,7 +733,7 @@ final class NotificationService: UNNotificationServiceExtension {
                     dueTime: cached.reminderTime
                 ),
                 accountId: accountId, messageId: msg.messageId,
-                observedUidValidity: msg.observedUidValidity
+                rfc822MessageId: msg.rfc822MessageId, observedUidValidity: msg.observedUidValidity
             )
             // Idempotent: a staging-cache hit means a previous NSE run already
             // counted this message, so this returns the current value unbumped.
@@ -952,7 +952,7 @@ final class NotificationService: UNNotificationServiceExtension {
                         dueDate: reminderDate, dueTime: reminderTime
                     ),
                     accountId: accountId, messageId: msg.messageId,
-                    observedUidValidity: msg.observedUidValidity
+                    rfc822MessageId: msg.rfc822MessageId, observedUidValidity: msg.observedUidValidity
                 )
                 break
             }
@@ -1066,7 +1066,7 @@ final class NotificationService: UNNotificationServiceExtension {
         EmailNotificationBuilder.fill(
             c, signal: signal,
             accountId: accountId, messageId: msg.messageId,
-            observedUidValidity: msg.observedUidValidity
+            rfc822MessageId: msg.rfc822MessageId, observedUidValidity: msg.observedUidValidity
         )
         NSELog.step("NSE step8: \(active ? "ACTIVE (reply)" : "PASSIVE"), badge=\(newBadge)")
         c.badge = NSNumber(value: newBadge)

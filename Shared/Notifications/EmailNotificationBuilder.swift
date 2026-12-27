@@ -165,12 +165,22 @@ enum EmailNotificationBuilder {
         return value
     }
 
+    /// userInfo key carrying the notified email's Message-ID, put in on the phone and never logged: after a move its
+    /// provider id can name another email or none, and a tap finds it by this (`MessageDetailViewModel.resolveProviderTap`).
+    static let rfc822MessageIdUserInfoKey = "rfc822MessageId"
+
+    /// `info` naming the email by `rfc822MessageId`, or by none when it has no usable one.
+    static func setRfc822MessageId(_ rfc822MessageId: String?, in info: inout [AnyHashable: Any]) {
+        info[rfc822MessageIdUserInfoKey] = MessageIdentity.comparableRfc822Identity(rfc822MessageId)
+    }
+
     @discardableResult
     static func fill(
         _ c: UNMutableNotificationContent,
         signal s: Signal,
         accountId: String,
         messageId: String,
+        rfc822MessageId: String?,
         observedUidValidity: Int?
     ) -> Bool {
         c.title = s.senderName.isEmpty ? "New email" : "New email - \(s.senderName)"
@@ -180,6 +190,7 @@ enum EmailNotificationBuilder {
         var info = c.userInfo
         info["messageId"] = messageId
         info["accountId"] = accountId
+        setRfc822MessageId(rfc822MessageId, in: &info)
         // The UIDVALIDITY under which `messageId` (an IMAP UID) was observed, so
         // a tap days later can refuse whatever a turnover re-seated at that UID
         // (`NotificationActionRouter`, tabmail-ios #538). Absent when unproven
