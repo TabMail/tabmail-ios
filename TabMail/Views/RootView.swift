@@ -465,7 +465,7 @@ struct RootView: View {
         // here because RootView stays mounted through the tutorial's splash
         // and finish screens, where MailNavigationView is not. The pending
         // link stays stored for the restored inbox to open.
-        .onReceive(NotificationCenter.default.publisher(for: .proactiveNotificationTapped).receive(on: DispatchQueue.main)) { _ in
+        .onSignal(.proactiveNotificationTapped) { _ in
             guard tutorial.isRunning else { return }
             BackgroundSyncLogger.logDebug("[RootView] Notification tap during the tutorial: ending it first")
             Task { await tutorial.end() }

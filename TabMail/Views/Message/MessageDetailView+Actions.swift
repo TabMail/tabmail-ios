@@ -60,11 +60,19 @@ extension MessageDetailView {
     /// inbox — archive, delete — pass `nil`. **Deliberately not defaulted:** a new dismiss
     /// caller must state which of the two it is rather than silently inheriting `nil`.
     func dismissMessage(destinationFolderId: String?) {
-        NotificationCenter.default.post(
-            name: .messageDismissedFromDetail,
-            object: viewModel.messageId,
-            userInfo: destinationFolderId.map { [Self.dismissDestinationFolderIdKey: $0] })
+        Self.hideRowBehind(viewModel.messageId, destinationFolderId: destinationFolderId)
         dismiss()
+    }
+
+    /// Tells the list behind to hide the row of `messageId`, one step later: the screen's close has
+    /// started by then, and the row folds away while the email slides off.
+    static func hideRowBehind(_ messageId: String, destinationFolderId: String?) {
+        DispatchQueue.main.async {
+            NotificationCenter.default.post(
+                name: .messageDismissedFromDetail,
+                object: messageId,
+                userInfo: destinationFolderId.map { [dismissDestinationFolderIdKey: $0] })
+        }
     }
 
     /// `userInfo` key carrying `dismissMessage`'s `destinationFolderId`.

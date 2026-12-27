@@ -274,7 +274,7 @@ struct MessageDetailView: View {
             }
             .fullScreenCover(item: $newEmailCover) { ChatNewEmailCoverView(cover: $0) }
             .dismissKeyboardOnTap()
-            .onReceive(NotificationCenter.default.publisher(for: .openMessageWithChat).receive(on: DispatchQueue.main)) { notification in
+            .onSignal(.openMessageWithChat) { notification in
                 guard let msgId = notification.userInfo?["messageId"] as? String,
                       msgId == viewModel.messageId else { return }
                 // Reload body (may be stale if view was cached) and expand chat
@@ -285,12 +285,12 @@ struct MessageDetailView: View {
                     }
                 }
             }
-            .onReceive(NotificationCenter.default.publisher(for: .emailPillTapped).receive(on: DispatchQueue.main)) { _ in
+            .onSignal(.emailPillTapped) { _ in
                 withAnimation(.spring(response: 0.45, dampingFraction: 0.82)) {
                     chatExpanded = false
                 }
             }
-            .onReceive(NotificationCenter.default.publisher(for: .contactPillComposeTapped).receive(on: DispatchQueue.main)) { notification in
+            .onSignal(.contactPillComposeTapped) { notification in
                 // Only while it shows: under a screen pushed over it (an email pill's email) it
                 // takes none, that screen does. With a sheet or cover of its own up (a new email's
                 // included), it takes none: what is up is not replaced. In the detail column it
@@ -316,7 +316,7 @@ struct MessageDetailView: View {
             }
             // The open reads the opened email's copies as the thread loads them (ios#1772).
             .onChange(of: viewModel.threadCopies.map(\.id), initial: true) { _, _ in viewModel.noteOpenedCopies() }
-            .onReceive(NotificationCenter.default.publisher(for: .agentSessionDidFinish).receive(on: DispatchQueue.main)) { notification in
+            .onSignal(.agentSessionDidFinish) { notification in
                 guard let sessionKey = notification.userInfo?["sessionKey"] as? String else { return }
                 if let myKey = messageSessionKey, sessionKey == myKey {
                     if let response = ActiveAgentTracker.shared.consumePendingResponse(sessionKey) {

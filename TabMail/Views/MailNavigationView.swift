@@ -696,7 +696,7 @@ struct MailNavigationView: View {
             // before this view mounted; later applies re-fire the change.
             consumePendingPlanNavigation()
         }
-        .onReceive(NotificationCenter.default.publisher(for: .emailPillTapped).receive(on: DispatchQueue.main)) { notification in
+        .onSignal(.emailPillTapped) { notification in
             // Fallback handler: ensures email navigation works even when InboxView
             // isn't mounted (e.g., user is viewing Settings/Calendar/Contacts).
             // When InboxView IS mounted, both handlers fire — harmless (same state).
@@ -713,7 +713,7 @@ struct MailNavigationView: View {
         .fullScreenCover(item: $pillDraftOpen) { open in
             DraftComposePresenter(source: open.source)
         }
-        .onReceive(NotificationCenter.default.publisher(for: .templatePillOpenTapped).receive(on: DispatchQueue.main)) { notification in
+        .onSignal(.templatePillOpenTapped) { notification in
             // Sole sheet host for template-detail. InboxView's matching listener
             // collapses the chat surface; this one presents the detail sheet.
             guard let templateId = notification.userInfo?["templateId"] as? String else { return }
@@ -750,10 +750,10 @@ struct MailNavigationView: View {
                     }
             }
         }
-        .onReceive(NotificationCenter.default.publisher(for: .proactiveNotificationTapped).receive(on: DispatchQueue.main)) { notification in
+        .onSignal(.proactiveNotificationTapped) { notification in
             handleNotificationDeepLink(notification.userInfo)
         }
-        .onReceive(NotificationCenter.default.publisher(for: .notificationTapUnresolved).receive(on: DispatchQueue.main)) { notification in
+        .onSignal(.notificationTapUnresolved) { notification in
             // MessageDetailViewModel's resolve ladder exhausted for a
             // notification-tap open (NSE never staged it, sync hasn't landed
             // it yet). Only pop when the unresolved id still matches the
@@ -1049,10 +1049,10 @@ private struct NavigationNotificationHandlers: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .onReceive(NotificationCenter.default.publisher(for: .navigateToSettings).receive(on: DispatchQueue.main)) { _ in
+            .onSignal(.navigateToSettings) { _ in
                 selection = .settings
             }
-            .onReceive(NotificationCenter.default.publisher(for: .navigateToAccount).receive(on: DispatchQueue.main)) { _ in
+            .onSignal(.navigateToAccount) { _ in
                 // ADR-IOS-054: a real push, not a `selection = .account` write —
                 // the List(selection:) binding can reconcile a programmatic
                 // selection away mid re-render, cancelling the dashboard's
@@ -1063,10 +1063,10 @@ private struct NavigationNotificationHandlers: ViewModifier {
                 guard selection != .account else { return }
                 pushedShowsAccount = true
             }
-            .onReceive(NotificationCenter.default.publisher(for: .navigateToPlanPicker).receive(on: DispatchQueue.main)) { _ in
+            .onSignal(.navigateToPlanPicker) { _ in
                 selection = .planPicker
             }
-            .onReceive(NotificationCenter.default.publisher(for: .navigateToAIProvider).receive(on: DispatchQueue.main)) { _ in
+            .onSignal(.navigateToAIProvider) { _ in
                 // BYOK setup needs BOTH provider selection and keys, which live
                 // together in TabMail Settings' "AI Provider" section. Land on
                 // that page and flag it to scroll to the section.

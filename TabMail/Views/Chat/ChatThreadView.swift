@@ -496,11 +496,11 @@ struct ChatThreadView: View {
         // However the panel closes, its opening's mark goes with it (`ChatReplyField.listensOnOpen`),
         // so a later opening that is not the user's never listens.
         .onChange(of: chatExpanded) { _, open in if !open { panelOpenedByUser = false } }
-        .onReceive(NotificationCenter.default.publisher(for: .openMessageWithChat).receive(on: DispatchQueue.main)) { notification in
+        .onSignal(.openMessageWithChat) { notification in
             guard let msgId = notification.userInfo?["messageId"] as? String, msgId == viewModel.messageId else { return }
             withAnimation(Self.pillSpring) { chatExpanded = true }
         }
-        .onReceive(NotificationCenter.default.publisher(for: .emailPillTapped).receive(on: DispatchQueue.main)) { _ in
+        .onSignal(.emailPillTapped) { _ in
             withAnimation(Self.pillSpring) { chatExpanded = false }
         }
         // A contact pill or a `mailto:` link: one screen takes each request, the one on top. This
@@ -508,7 +508,7 @@ struct ChatThreadView: View {
         // takes it while that card is up, and a pushed screen (`isOnScreen`) takes it itself. In
         // the detail column it takes none while the list beside it has a sheet or cover up (iPad).
         // Nor while a compose, a draft or a preview is up anywhere (`composeOrPreviewIsUp`).
-        .onReceive(NotificationCenter.default.publisher(for: .contactPillComposeTapped).receive(on: DispatchQueue.main)) { notification in
+        .onSignal(.contactPillComposeTapped) { notification in
             guard isOnScreen, !isAnyPresentation, listPresentationBesideDetail?.isUp != true,
                   !ChatNewEmailCover.composeOrPreviewIsUp else { return }
             guard let request = MailtoRequest.from(userInfo: notification.userInfo) else { return }
@@ -1343,10 +1343,7 @@ struct ChatThreadView: View {
     /// that label's list, which has no way to show a hidden row again.
     private func dismissChat(moved: Set<String>, destinationFolderId: String?) {
         if moved.contains(viewModel.messageId) {
-            NotificationCenter.default.post(
-                name: .messageDismissedFromDetail,
-                object: viewModel.messageId,
-                userInfo: destinationFolderId.map { [MessageDetailView.dismissDestinationFolderIdKey: $0] })
+            MessageDetailView.hideRowBehind(viewModel.messageId, destinationFolderId: destinationFolderId)
         }
         dismiss()
     }

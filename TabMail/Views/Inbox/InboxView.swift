@@ -818,7 +818,7 @@ struct InboxView: View {
             }
         }
         .dismissKeyboardOnTap()
-        .onReceive(NotificationCenter.default.publisher(for: .emailPillTapped).receive(on: DispatchQueue.main)) { notification in
+        .onSignal(.emailPillTapped) { notification in
             guard let realId = notification.userInfo?["realId"] as? String else { return }
             // Collapse chat and navigate to the email
             withAnimation(.spring(response: 0.45, dampingFraction: 0.82)) {
@@ -834,7 +834,7 @@ struct InboxView: View {
             BackgroundSyncLogger.logDebug("[DynamicIslandChat] Email pill Open Email: navigating to \(realId.prefix(30))")
         }
         .modifier(CollapseChatOnNavigateModifier(chatExpanded: $chatExpanded))
-        .onReceive(NotificationCenter.default.publisher(for: .contactPillComposeTapped).receive(on: DispatchQueue.main)) { notification in
+        .onSignal(.contactPillComposeTapped) { notification in
             // One screen takes each request, the one on top: an email opened over the list, by a
             // row (`selectedMessageId`) or an email pill (`pushedMessageId`), takes it itself, its
             // chat or its email screen, and so does an email opened in Search. While the new email its
@@ -945,7 +945,7 @@ struct InboxView: View {
             // (`ComposeRequest.openingAccount`): a new email's, the one the tool signed its body as.
             req.composeView(account: req.openingAccount, onOutcome: req.onOutcome)
         }
-        .onReceive(NotificationCenter.default.publisher(for: .agentSessionDidFinish).receive(on: DispatchQueue.main)) { notification in
+        .onSignal(.agentSessionDidFinish) { notification in
             guard let sessionKey = notification.userInfo?["sessionKey"] as? String else { return }
             if let response = ActiveAgentTracker.shared.consumePendingResponse(sessionKey) {
                 showAgentToast(response, sessionKey: sessionKey)
@@ -978,7 +978,7 @@ struct InboxView: View {
         // `.onChange` of the sidebar's folder set used to call `updateFolders` too, and SwiftUI can
         // run a pending `.onChange` synchronously inside an observed write: inside a reload's diff,
         // that reset replaced the list mid-diff and its removal pass trapped (ios#1935).
-        .onReceive(NotificationCenter.default.publisher(for: .messageDismissedFromDetail).receive(on: DispatchQueue.main)) { notification in
+        .onSignal(.messageDismissedFromDetail) { notification in
             if let messageId = notification.object as? String {
                 // `dismissMessage()`'s MOVE caller (`MessageDetailView.handleMove`) can
                 // name a destination THIS list renders — Archive → Inbox from a
@@ -1002,7 +1002,7 @@ struct InboxView: View {
         // write. Extracted to a ViewModifier so the (already-heavy) body's modifier
         // chain stays under the SwiftUI type-checker's complexity limit.
         .modifier(StagedRowsReceiver(viewModel: viewModel))
-        .onReceive(NotificationCenter.default.publisher(for: .messagesUndone).receive(on: DispatchQueue.main)) { notification in
+        .onSignal(.messagesUndone) { notification in
             if let ids = notification.object as? [String] {
                 BackgroundSyncLogger.logDebug("[MoveTrace] InboxView.messagesUndone — ids=\(ids) dismissedMessages=\(dismissedMessages)")
                 let missing = ids.filter { id in !viewModel.loadedMessages.contains { $0.id == id } }
@@ -1098,7 +1098,7 @@ struct InboxView: View {
                 showAgentToast(response, sessionKey: "inbox")
             }
         }
-        .onReceive(NotificationCenter.default.publisher(for: .proactiveNotificationTapped).receive(on: DispatchQueue.main)) { notification in
+        .onSignal(.proactiveNotificationTapped) { notification in
             // Task result deep link — expand chat pill and navigate to the task session
             if notification.userInfo?["expandChat"] as? Bool == true {
                 let session = ChatPillState.shared.session(for: "inbox")
@@ -2461,14 +2461,14 @@ private struct CollapseChatOnNavigateModifier: ViewModifier {
     @Binding var chatExpanded: Bool
 
     func body(content: Content) -> some View {
-        content.onReceive(
-            NotificationCenter.default.publisher(for: .templatePillOpenTapped)
-                .merge(with: NotificationCenter.default.publisher(for: .navigateToAccount))
-                .receive(on: DispatchQueue.main)
-        ) { _ in
-            withAnimation(.spring(response: 0.45, dampingFraction: 0.82)) {
-                chatExpanded = false
-            }
+        content
+            .onSignal(.templatePillOpenTapped) { _ in collapse() }
+            .onSignal(.navigateToAccount) { _ in collapse() }
+    }
+
+    private func collapse() {
+        withAnimation(.spring(response: 0.45, dampingFraction: 0.82)) {
+            chatExpanded = false
         }
     }
 }
@@ -2485,10 +2485,7 @@ private struct CollapseChatOnNavigateModifier: ViewModifier {
 private struct StagedRowsReceiver: ViewModifier {
     let viewModel: InboxViewModel
     func body(content: Content) -> some View {
-        content.onReceive(
-            NotificationCenter.default.publisher(for: .messagesStaged)
-                .receive(on: DispatchQueue.main)
-        ) { notification in
+        content.onSignal(.messagesStaged) { notification in
             if let rows = notification.object as? [StagedInboxRow] {
                 viewModel.insertStagedRows(rows)
             }

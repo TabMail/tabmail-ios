@@ -387,7 +387,7 @@ struct ChatNewEmailRequestTests {
         // below show each one taking it, or not, as mounted. The recipients page, up before any of
         // them, only keeps it for the list (`AIRecipientsPageTests`).
         let takers = try Self.swiftFiles(under: "TabMail").filter {
-            try Self.source($0).contains("publisher(for: .contactPillComposeTapped)")
+            try Self.source($0).contains("onSignal(.contactPillComposeTapped)")
         }
         #expect(takers.sorted() == [chatPath, detailPath, inboxPath, "TabMail/Views/AIConsentView.swift"].sorted())
     }
