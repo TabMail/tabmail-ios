@@ -192,6 +192,59 @@ struct ChatHeaderPushTests {
         #expect(settledNamesAlex, "the settled header names who the chat is with: \(settled)")
     }
 
+    /// A tapped notification opens the chat on the notification's own id, so the open's read finds no
+    /// email and the header starts with nobody. Its people come with the chat's own read, and the
+    /// bar has to show them then. On iOS 26.0 a title that was first laid out with no size never came
+    /// into the bar (ios#2308); later systems show it either way.
+    @Test("A chat opened from a notification shows who it is with once its email is read")
+    func headerAfterNotification() async throws {
+        try await HostedAccessibility.withAutomation { try await headerAfterNotificationBody() }
+    }
+
+    private func headerAfterNotificationBody() async throws {
+        let saved = ChatSummaryQueueTests.SavedChatViewState()
+        let (pool, directory, previous) = try FolderEpochTestFixture.makeAppDB()
+        defer {
+            saved.restore()
+            InstalledTestDatabaseLifetime.finish(previous: previous, pool: pool, directory: directory)
+        }
+        saved.setChatView(on: true)
+        let header = try Self.insertEmail(group: false, pool: pool)
+        let accounts = try await pool.read { db in try Account.fetchAll(db) }
+        let tapped = MessageDetailViewModel.notificationOpenId(
+            messageId: header.messageId, accountId: Self.account, stagedRows: [])
+        let opened = MessageOpenView.resolve(messageId: tapped, opensInChat: true, pool: AppDatabase.dbPool).opened
+        #expect(opened == nil, "control: the open's own read finds no email, so the header starts with nobody")
+
+        let store = NavigationStore()
+        store.accounts = accounts
+        let path = Path()
+        let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(x: 0, y: 0, width: 393, height: 852)
+        window.rootViewController = UIHostingController(rootView: Host(path: path).environment(store))
+        window.makeKeyAndVisible()
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+        }
+        try await Task.sleep(for: .milliseconds(300))
+
+        path.ids = [tapped]
+        let showsEmail = await Self.waitUntil {
+            HostedAccessibility.identifiers(in: window).contains(ChatBubbleView.bubbleId)
+        }
+        try #require(showsEmail, "control: the chat has read its email")
+        func names() -> [String] {
+            HostedAccessibility.labelsAndValues(of: ChatHeaderView.namesId, in: window).compactMap { $0.label }
+        }
+        _ = await Self.waitUntil { !names().isEmpty }
+        let shown = names()
+        #expect(shown.count == 1, "the bar shows who the chat is with: \(shown)")
+        let namesAlex = shown.allSatisfy { $0.contains("Alex") }
+        #expect(namesAlex, "and names the sender: \(shown)")
+    }
+
     /// Holds a read at its point until `open()`; only the first arrival holds.
     @MainActor
     final class Gate {
