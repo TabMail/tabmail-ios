@@ -7,8 +7,8 @@
 ## Status
 
 📋 **ACCEPTED LIMITATION (2026-12-26, #2264).** In a Gmail account, a text file that was sent as an attachment without
-any file name can still be shown as the email's text, in place of the email's own words. Both readers do it, the
-app's and the notification's, and search and the summary follow.
+any file name can still be shown as part of the email's text, joined to the email's own words (since #2323; before, it
+could stand in their place). Both readers do it, the app's and the notification's, and search and the summary follow.
 
 ## Why it stays
 
@@ -20,7 +20,7 @@ rare, and the app did the same before #2264. If a real email shows it, look at G
 ## Subsystem and search terms
 
 Attached .html file; attached .txt file; nameless attachment; `Content-Disposition: attachment` without `filename`;
-`hasUnnamedText`; `extractBodyAndEmlMarkers`; `findPartBody`; `bodyAttachmentId`; own text; #2264
+`hasUnnamedText`; `GmailTextPart`; own text; #2264
 
 ## Related
 

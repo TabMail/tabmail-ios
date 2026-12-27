@@ -927,7 +927,7 @@ extension EmailProvider {
     ///
     /// Semantics contract: **an ID missing from the returned dictionary means the
     /// server has confirmed that message is permanently gone — HTTP 404/410
-    /// ONLY.** It does NOT mean "we had some trouble fetching it." Any other
+    /// for the message itself (not for one of its texts, #2323) ONLY.** It does NOT mean "we had some trouble fetching it." Any other
     /// failure — transient auth refresh (401), rate limit (429), server error
     /// (5xx), network timeout, parse failure — re-throws so the caller fails
     /// the entire batch and retries later.
@@ -1315,13 +1315,16 @@ struct ProviderFolderNotListable: Error, CustomStringConvertible {
 /// The client could not take the answer to a read of message headers or
 /// structures (#1008). Asking again with less in the answer can succeed; asking
 /// the same again cannot. The next read uses a new connection.
+/// Also an email whose text Gmail doesn't give, though it has just answered the
+/// email itself (#2323): that is no connection's fault, and not named as one.
 struct ProviderStructureUnreadable: Error, CustomStringConvertible {
     let underlying: any Error
     /// Content-free: the refused answer can hold message text, so only the kind
     /// of the failure is named. The kind keeps the two words the connection and
     /// size checks look for.
     var description: String {
-        "Structure unreadable: " + ("\(underlying)".contains("PayloadTooLargeError") ? "PayloadTooLargeError" : "IMAPDecoderError")
+        let text = "\(underlying)"
+        return "Structure unreadable: " + (["PayloadTooLargeError", "IMAPDecoderError"].first(where: text.contains) ?? "a text of the email")
     }
 
     /// Whether `error` is the parser refusing an answer, not a lost connection,

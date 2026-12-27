@@ -58,6 +58,7 @@ punctuation sequences differently, some to two-scalar sequences ending in privat
   `gb2312` now decode as GB18030 mojibake (every well-formed UTF-8 sequence is also valid GB18030)
   instead of the strict decoder failing and falling through. That is what browsers and Thunderbird
   show; do not add UTF-8 sniffing ahead of the label.
+  Exception, Gmail readers: UTF-8 first, then the named set; Google doesn't say whether it converts (memory 174).
 
 ## Already-stored mail (owner decision 2026-10-03: fix going forward only)
 
