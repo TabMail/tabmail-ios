@@ -742,7 +742,7 @@ struct RootView: View {
                 BackgroundSyncLogger.logDebug("[RootView] hasTabMailSession \(old) -> \(new)")
             }
         }
-        .onReceive(NotificationCenter.default.publisher(for: .tabMailDidSignOut).receive(on: DispatchQueue.main)) { _ in
+        .onSignal(.tabMailDidSignOut) { _ in
             if DebugModeManager.isLoggingEnabled() {
                 BackgroundSyncLogger.logDebug("[RootView] received .tabMailDidSignOut")
             }
@@ -809,7 +809,7 @@ struct RootView: View {
                     + "and could not be restored. Choose a plan to subscribe again."
             )
         }
-        .onReceive(NotificationCenter.default.publisher(for: .tabMailDidSignIn).receive(on: DispatchQueue.main)) { _ in
+        .onSignal(.tabMailDidSignIn) { _ in
             // Idempotent BACKSTOP only. The authoritative epoch bump happens at
             // the session write in `TabMailAuthService`, which is where identity
             // actually changes; this notification is posted by UI callers after

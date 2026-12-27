@@ -31,6 +31,11 @@ the effect right after the post instead.
   folding away behind the closing screen.
 - `.messagesStaged` (ADR-IOS-049) goes through it too: staged mail is normally in the list before its durable write,
   as before.
+- `.tabMailDidSignIn` and `.tabMailDidSignOut` are the only things that change `RootView.hasTabMailSession`, so a missed
+  one leaves the old screens up until the next start. Their handlers run inside the login page's callback and inside
+  `TabMailAuthService.completeSession`: what a handler reads (the deletion's receipt, the age check's flag against a second
+  message) has to be set before the call. Pinned by `SignInSignalTests`; in the test host its own start screen hears them
+  too, also while `TestHostRoot.setAside` holds it, so those tests count it.
 - `AccountDetailView`'s two debounced listeners wait on purpose and stay as they are.
 
 Pinned by `SignalNotLostTests` (the app's own screens, drawn again right after the signal) and
