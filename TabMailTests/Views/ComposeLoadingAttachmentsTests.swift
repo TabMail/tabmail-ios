@@ -511,22 +511,54 @@ struct ComposeLoadingAttachmentsTests {
     }
 
     /// The report waits for the answer: an alert that replaced the open question closed the whole card,
-    /// and the email with it.
+    /// and the email with it. (Save without it: `failedThenSavedWithoutIt`.)
     @Test("A photo that fails while the question is open is reported once it is answered; the card stays and nothing is saved",
-          arguments: [true, false], [true, false])
-    func failingWhileAsked(_ saving: Bool, _ leavingOut: Bool) async throws {
+          arguments: ["Stay", "Remove it", "Keep waiting"])
+    func failingWhileAsked(_ answer: String) async throws {
         try await withCard { card in
-            let asked = saving ? try await askToSave(card) : try await askToSend(card)
+            let asked = answer == "Stay" ? try await askToSave(card) : try await askToSend(card)
             card.photo.finish(nil)
             try await Task.sleep(for: .milliseconds(500))
             #expect(card.alert === asked, "the question stays")
-            try Self.press(leavingOut ? (saving ? "Save without it" : "Remove it") : (saving ? "Stay" : "Keep waiting"), on: asked)
+            try Self.press(answer, on: asked)
             try await Self.waitUntil { card.alert?.title == "Attachments Not Added" }
             #expect(card.alert?.title == "Attachments Not Added")
             try await Task.sleep(for: .milliseconds(500))
             #expect(card.stage.isOpen)
             let saved = try await card.draft()
             #expect(saved == nil)
+        }
+    }
+
+    /// The answer starts Save again and brings up the report, and the two can meet either way (#2298). A report nobody has
+    /// read yet stops the Save: the email stays open, and the next Save saves it. A report that SwiftUI closed by itself
+    /// before that counts as read, and the Save goes on. Both end in the one draft that was asked for.
+    @Test("A photo that fails while Save asks: Save without it ends in one draft, with every word and without the photo")
+    func failedThenSavedWithoutIt() async throws {
+        try await withCard { card in
+            // Without words of the user's own, Close has nothing to save once the report is read.
+            try await card.type(" Bye.")
+            let asked = try await askToSave(card)
+            card.photo.finish(nil)
+            try await Task.sleep(for: .milliseconds(500))
+            #expect(card.alert === asked, "the question stays")
+            try Self.press("Save without it", on: asked)
+            try await Self.waitUntil { !card.stage.isOpen || (card.alert != nil && card.alert !== asked) }
+            // Until it is clear whether the report stays or SwiftUI closes it.
+            try await Task.sleep(for: .milliseconds(500))
+            if card.stage.isOpen {
+                let early = try await card.draft()
+                #expect(early == nil, "the Save was stopped")
+                let report = try #require(card.alert, "and the email says why")
+                #expect(report.title == "Attachments Not Added")
+                try Self.press("OK", on: report)
+                try await Self.waitUntil { card.alert == nil }
+                try await tapSave(card)
+            }
+            try await Self.waitUntil { !card.stage.isOpen }
+            #expect(!card.stage.isOpen, "the card closes")
+            let saved = try await card.pool.read { try Draft.fetchAll($0) }
+            #expect(saved.map(\.body) == ["Here they are. Bye."] && saved.allSatisfy { $0.attachmentsDirName == nil })
         }
     }
 }

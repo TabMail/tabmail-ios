@@ -101,8 +101,9 @@ The full records are split into [`Companion/Process/Current/KnownIssues/`](Compa
 
 ## Post-freeze amendments
 
-> **Current tracker census (2026-12-26, #2290): unchanged at 6 `open` records.** Adds one `accepted` record,
-> `IOS-DRAFT-028`: an app that iOS ends while a file still loads leaves a draft without that file.
+> **Current tracker census (2026-12-26, #2290, #2298): unchanged at 6 `open` records.** Adds two `accepted`
+> records. `IOS-DRAFT-028`: an app that iOS ends while a file still loads leaves a draft without that file.
+> `IOS-DRAFT-029`: after "Save without it", the message about a photo that failed may close before it is read.
 
 > **Current tracker census (2026-12-26, #1827): unchanged at 6 `open` records.** Adds one `accepted` record,
 > `IOS-BODY-009`: a Gmail attached email without an attachment ID can be read but not forwarded as a file.
@@ -463,6 +464,7 @@ above, whose bytes cannot change. For example `IOS-OUTBOX-007` still reads `acce
 | [IOS-DRAFT-026](Companion/Process/Current/KnownIssues/Amendments/ios-draft-026.md) | `accepted` | 📋 **ACCEPTED LIMITATION (2026-11-08, owner, #422)** — an Outlook send with files goes through a draft that any failure tries once to delete; a refused cleanup, a lost create answer or an app kill leaves that attempt's draft in Drafts, one per affected attempt, not replaced by a later successful send. Recoverable by one ordinary delete; no mechanism, since finding it by Message-ID could delete the user's own draft. |
 | [IOS-DRAFT-027](Companion/Process/Current/KnownIssues/Amendments/ios-draft-027.md) | `accepted` | 📋 **ACCEPTED LIMITATION (2026-12-26, #1569)** — Reply or Forward finds the draft saved before TabMail moved its email; it starts empty when the email was moved in another mail app, when the server didn't prove where a move put it, or when a just-sent email's placeholder was replaced by the server's copy. The draft stays in Drafts and opens there. |
 | [IOS-DRAFT-028](Companion/Process/Current/KnownIssues/Amendments/ios-draft-028.md) | `accepted` | 📋 **ACCEPTED LIMITATION (2026-12-26, #2290)** — leaving the app saves an unfinished email; if iOS then ends the app while a photo or a forwarded attachment still loads, the draft lacks that file, and a chat's new email with the written card open leaves two drafts |
+| [IOS-DRAFT-029](Companion/Process/Current/KnownIssues/Amendments/ios-draft-029.md) | `accepted` | 📋 **ACCEPTED LIMITATION (2026-12-26, #2298)** — a photo fails while Save asks about it; after "Save without it" the message "Attachments Not Added" may close by itself before it is read; the draft is saved without the photo, as chosen (seen only with a test's presses). When the message stays and the photo was the only change, Close then saves nothing. Nothing the user typed is lost. |
 
 ### GRAPH (3)
 
