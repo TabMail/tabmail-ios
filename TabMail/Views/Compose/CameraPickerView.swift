@@ -6,6 +6,10 @@ import SwiftUI
 import UIKit
 
 struct CameraPickerView: UIViewControllerRepresentable {
+    /// Whether there is a camera to use now: UIKit ends the app when the picker is made without one (#1216), so what
+    /// offers Camera asks first.
+    static var isAvailable: Bool { UIImagePickerController.isSourceTypeAvailable(.camera) }
+
     let onCapture: (UIImage) -> Void
     @Environment(\.dismiss) private var dismiss
 

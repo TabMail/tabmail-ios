@@ -880,13 +880,14 @@ struct ChatPaperclipButton: View {
     static let id = "chatPaperclip"
 }
 
-/// The paperclip's pop-up: Photos, Camera and Files, one row each.
+/// The paperclip's pop-up: Photos, Camera (with a camera) and Files, one row each.
 struct ChatAttachChoices: View {
     let choose: (ChatNewEmailField.AttachSource) -> Void
 
     var body: some View {
+        let offered = ChatNewEmailField.AttachSource.offered(hasCamera: CameraPickerView.isAvailable)
         VStack(alignment: .leading, spacing: 0) {
-            ForEach(ChatNewEmailField.AttachSource.allCases, id: \.self) { source in
+            ForEach(offered, id: \.self) { source in
                 Button { choose(source) } label: {
                     Label(source.title, systemImage: source.systemImage)
                         .font(.body)
@@ -897,7 +898,7 @@ struct ChatAttachChoices: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityIdentifier(Self.id(source))
-                if source != ChatNewEmailField.AttachSource.allCases.last {
+                if source != offered.last {
                     Divider()
                 }
             }

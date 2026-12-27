@@ -1998,8 +1998,10 @@ struct ComposeView: View {
                                 Button { showFilePicker = true } label: {
                                     Label("Files", systemImage: "folder")
                                 }
-                                Button { showCamera = true } label: {
-                                    Label("Camera", systemImage: "camera")
+                                if CameraPickerView.isAvailable {
+                                    Button { showCamera = true } label: {
+                                        Label("Camera", systemImage: "camera")
+                                    }
                                 }
                             } label: {
                                 Image(systemName: "paperclip")

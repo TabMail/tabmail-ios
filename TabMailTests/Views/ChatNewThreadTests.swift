@@ -426,11 +426,12 @@ struct ChatNewThreadTests {
         state.endSession(for: "never-made-\(UUID().uuidString)")
     }
 
-    @Test("The paperclip offers Photos, Camera and Files, in that order")
+    @Test("The paperclip offers Photos, Camera and Files, in that order, and no Camera without a camera (#1216)")
     func attachSources() {
-        let titles = ChatNewEmailField.AttachSource.allCases.map(\.title)
+        let titles = ChatNewEmailField.AttachSource.offered(hasCamera: true).map(\.title)
         let images = ChatNewEmailField.AttachSource.allCases.map(\.systemImage)
         #expect(titles == ["Photos", "Camera", "Files"])
+        #expect(ChatNewEmailField.AttachSource.offered(hasCamera: false) == [.photos, .files])
         #expect(Set(images).count == images.count)
     }
 
