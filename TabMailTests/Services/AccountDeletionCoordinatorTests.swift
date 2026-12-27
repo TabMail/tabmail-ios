@@ -1018,13 +1018,13 @@ struct AccountDeletionConfirmationWiringTests {
         let decision = "if let receipt = AccountDeletionReceipt.take() { deletionReceipt = receipt } " +
             "else if !suppressNextSignedOutAlert { showSignedOutAlert = true } suppressNextSignedOutAlert = false }"
         // The decision closes the sign-out receiver itself, with no other receiver between them.
-        let receiver = try #require(text.range(of: ".onReceive(NotificationCenter.default.publisher(for: .tabMailDidSignOut)"))
+        let receiver = try #require(text.range(of: ".onSignal(.tabMailDidSignOut)"))
         let alert = try #require(text.range(of: ".alert(\"Signed Out\", isPresented: $showSignedOutAlert)"))
         #expect(receiver.upperBound < alert.lowerBound)
         guard receiver.upperBound < alert.lowerBound else { return }
         let body = String(text[receiver.upperBound..<alert.lowerBound])
         #expect(body.hasSuffix(" " + decision + " "), "taken in the sign-out receiver")
-        #expect(!body.contains(".onReceive(") && !body.contains(".onChange("), "taken in the sign-out receiver")
+        #expect(!body.contains(".onReceive(") && !body.contains(".onSignal(") && !body.contains(".onChange("), "taken in the sign-out receiver")
         #expect(Self.count("AccountDeletionReceipt.take()", in: text) == 1)
         // The alert's flag is declared, set in that one place and bound to the alert, so nothing
         // else shows the alert beside the sheet.

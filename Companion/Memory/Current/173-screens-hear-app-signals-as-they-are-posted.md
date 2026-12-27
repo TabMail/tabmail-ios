@@ -32,7 +32,7 @@ the effect right after the post instead.
 - `.messagesStaged` (ADR-IOS-049) goes through it too: staged mail is normally in the list before its durable write,
   as before.
 - `.tabMailDidSignIn` and `.tabMailDidSignOut` are the only things that change `RootView.hasTabMailSession`, so a missed
-  one leaves the old screens up until the next start. Their handlers run inside the login page's callback and inside
+  one leaves the old screens up, after a sign-in until the next start. Their handlers run inside the login page's callback and inside
   `TabMailAuthService.completeSession`: what a handler reads (the deletion's receipt, the age check's flag against a second
   message) has to be set before the call. Pinned by `SignInSignalTests`; in the test host its own start screen hears them
   too, also while `TestHostRoot.setAside` holds it, so those tests count it.

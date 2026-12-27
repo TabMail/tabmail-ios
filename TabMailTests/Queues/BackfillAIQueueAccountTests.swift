@@ -223,7 +223,7 @@ struct BackfillAIQueueAccountTests {
     func theRootDropsThem() throws {
         let text = try String(contentsOf: URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
             .deletingLastPathComponent().appendingPathComponent("TabMail/Views/RootView.swift"), encoding: .utf8)
-        let receiver = try #require(text.range(of: ".onReceive(NotificationCenter.default.publisher(for: .tabMailDidSignOut)"))
+        let receiver = try #require(text.range(of: ".onSignal(.tabMailDidSignOut)"))
         let alert = try #require(text.range(of: ".alert(\"Signed Out\", isPresented: $showSignedOutAlert)"))
         try #require(receiver.upperBound < alert.lowerBound)
         #expect(text[receiver.upperBound..<alert.lowerBound].contains("Task { await BackfillAIQueue.shared.retryNow() }"))
