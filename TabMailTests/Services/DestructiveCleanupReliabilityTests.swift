@@ -437,8 +437,9 @@ struct DestructiveCleanupReliabilityTests {
     /// waiting for its Sent copy) is not unsent. As many as the warning said removes the account, and
     /// so do fewer (one sent while the alert was up). Another account's unsent email is never
     /// counted, and it survives the removal.
-    @Test("account removal refuses, changing nothing, when more unsent Outbox emails exist than the user was warned of")
-    func accountRemovalRecountsUnsentEmails() async throws {
+    @Test("account removal refuses, changing nothing, when more unsent Outbox emails exist than the user was warned of",
+          arguments: [OutboxStatus.queued, .waits])
+    func accountRemovalRecountsUnsentEmails(status: OutboxStatus) async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         var config = Configuration()
@@ -467,7 +468,9 @@ struct DestructiveCleanupReliabilityTests {
 
         var account = Account(emailAddress: "unsent-\(UUID().uuidString)@example.com", displayName: "Unsent", provider: .gmail)
         account.id = "unsent-emails-account-\(UUID().uuidString)"
-        let unsent = OutboxMessage(accountId: account.id, draft: DraftMessage(to: ["a@example.com"], subject: "Waiting", body: "Waiting"))
+        var unsentEmail = OutboxMessage(accountId: account.id, draft: DraftMessage(to: ["a@example.com"], subject: "Waiting", body: "Waiting"))
+        unsentEmail.status = status.rawValue
+        let unsent = unsentEmail
         var sent = OutboxMessage(accountId: account.id, draft: DraftMessage(to: ["b@example.com"], subject: "Gone", body: "Gone"))
         sent.sentAt = Date()
         var other = Account(emailAddress: "other-\(UUID().uuidString)@example.com", displayName: "Other", provider: .gmail)

@@ -43,19 +43,22 @@ final class FakeSMTPServer: @unchecked Sendable {
     private let ehloRefusal: String?
     private let startTLSAnswer: StartTLSAnswer?
     private let startTLSKeyword: String
+    private let authAnswer: String
 
     /// `greeting` is the server's first reply (CRLF appended), `nil` for a server
     /// that never greets. `ehloRefusal`, when given, answers every EHLO.
     /// `startTLSKeyword` is the EHLO line that offers STARTTLS, as the server
-    /// spells it; it is advertised only with a `startTLSAnswer`.
+    /// spells it; it is advertised only with a `startTLSAnswer`. `authAnswer` answers every AUTH.
     init(
         greeting: String? = "220 smtp.example.com ESMTP", ehloRefusal: String? = nil,
-        startTLSAnswer: StartTLSAnswer? = nil, startTLSKeyword: String = "STARTTLS"
+        startTLSAnswer: StartTLSAnswer? = nil, startTLSKeyword: String = "STARTTLS",
+        authAnswer: String = "235 2.7.0 Accepted"
     ) {
         self.greeting = greeting
         self.ehloRefusal = ehloRefusal
         self.startTLSAnswer = startTLSAnswer
         self.startTLSKeyword = startTLSKeyword
+        self.authAnswer = authAnswer
     }
 
     private let lock = NSLock()
@@ -188,7 +191,7 @@ final class FakeSMTPServer: @unchecked Sendable {
                 reply(fd, "250-smtp.example.com\r\n\(offer)250-AUTH PLAIN\r\n250 8BITMIME\r\n")
             case "STARTTLS" where startTLSAnswer != nil:
                 if !answerStartTLS(fd, pending: buffer) { return }
-            case "AUTH": reply(fd, "235 2.7.0 Accepted\r\n")
+            case "AUTH": reply(fd, authAnswer + "\r\n")
             case "DATA":
                 inData = true
                 reply(fd, "354 End data with <CR><LF>.<CR><LF>\r\n")

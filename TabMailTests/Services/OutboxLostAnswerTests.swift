@@ -333,8 +333,8 @@ struct OutboxLostAnswerTests {
         }
     }
 
-    @Test("A server error's next try comes with the round of a new message's undo time, not with that of a lost answer",
-          arguments: [OutboxStatus.queued, .lookThenSend])
+    @Test("A server error's next try comes with the round of a new message's undo time, not with that of a lost answer or of an email that waits",
+          arguments: [OutboxStatus.queued, .lookThenSend, .waits])
     func whoseTimer(_ other: OutboxStatus) async throws {
         try await Self.withAccount { fixture in
             await AccountManager.shared.drainOutbox()

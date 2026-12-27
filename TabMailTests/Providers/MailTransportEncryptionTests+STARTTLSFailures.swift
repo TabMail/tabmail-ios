@@ -121,10 +121,10 @@ extension MailTransportEncryptionTests {
 
         let (states, last) = try await Self.drainSend(smtpPort: smtp.port, drains: 3)
 
-        #expect(states == ["\(Self.queued) 1", "\(Self.queued) 2", "\(Self.failed) 3"], "\(states)")
-        #expect(last?.errorMessage == "Your mail server refused the connection. It said: \"\(words)\".",
+        #expect(states == Array(repeating: "\(OutboxStatus.waits.rawValue) 10", count: 3), "\(states)")
+        #expect(last?.errorMessage == "Your mail server asked to try again later. It said: \"\(words)\".",
                 "\(String(describing: last?.errorMessage))")
-        #expect(Self.askedForSTARTTLS(smtp.receivedLines()) == 3)
+        #expect(Self.askedForSTARTTLS(smtp.receivedLines()) == 1)
     }
 
     // MARK: - Failures that can clear stay queued with no strike

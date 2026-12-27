@@ -10,14 +10,16 @@ import Testing
 /// What the Outbox does with a message its mail server answered with a reply code (#2101).
 ///
 /// THE SYSTEM PROPERTY: once the server has answered, its reply code alone decides. A message it did not take
-/// (5yz, or a 4yz "not now") ends Failed after three tries, where the user sees the reason and can retry: no
-/// message stays queued without end and without a word. Only 421 (the server closes the connection) is a
-/// connection problem, as an error without a reply can be. The words of the reply decide nothing.
+/// for good (5yz) ends Failed after three tries, where the user sees the reason and can retry; one it asks to send
+/// again later (4yz) waits with the reason on its row (`OutboxWaitingTests`): no message waits without a word. Only 421
+/// (the server closes the connection) is a connection problem, as an error without a reply can be. The words of the
+/// reply decide nothing.
 @Suite("Outbox: the server's reply code decides", .serialized, .processGlobalState)
 struct OutboxServerReplyTests {
 
     private static let queued = OutboxStatus.queued.rawValue
     private static let failed = OutboxStatus.failed.rawValue
+    private static let waits = OutboxStatus.waits.rawValue
 
     private static func reply(
         _ code: Int, _ words: String, _ phase: SMTPSendError.Phase = .rcptTo,
@@ -38,15 +40,23 @@ struct OutboxServerReplyTests {
         reply(554, "5.7.1 Refused, see the connection policy"),
         reply(552, "5.3.4 Rejected after a timeout of the content check", .content, .rejectedPermanently),
         reply(550, "5.1.1 No such user"),
-        reply(451, "4.7.1 Greylisted, try again later"),
-        reply(452, "4.2.2 Mailbox full, connection closed"),
-        reply(454, "4.7.0 Try again after a timeout", .content, .rejectedTransiently),
     ])
     func refusalEndsFailed(_ error: SMTPSendError) async throws {
         let (states, row) = try await Self.threeDrains(error)
         #expect(states == ["\(Self.queued) 1", "\(Self.queued) 2", "\(Self.failed) 3"], "\(states)")
         let line = row?.errorMessage
         #expect(line?.hasPrefix("Your mail server didn't accept the message. It said: ") == true, "\(String(describing: line))")
+    }
+
+    @Test("A message the server asks to send again later waits with no strike, whatever the words", arguments: [
+        reply(451, "4.7.1 Greylisted, try again later"),
+        reply(452, "4.2.2 Mailbox full, connection closed"),
+        reply(454, "4.7.0 Try again after a timeout", .content, .rejectedTransiently),
+    ])
+    func postponedMessageWaits(_ error: SMTPSendError) async throws {
+        let (states, row) = try await Self.threeDrains(error)
+        #expect(states == Array(repeating: "\(Self.waits) 10", count: 3), "\(states)")
+        #expect(row?.errorMessage?.hasPrefix("Your mail server asked to try again later. It said: ") == true)
     }
 
     @Test("A server that closes the connection keeps the message queued with no strike", arguments: [
@@ -87,10 +97,9 @@ struct OutboxServerReplyTests {
         return (states, row, smtp.receivedLines())
     }
 
-    @Test("A server that refuses the connection ends the send Failed after three tries, with its reason", arguments: Step.allCases, [
-        "554 5.7.1 No service for this address", "454 4.7.0 Not available, try the connection later",
-    ])
-    func refusedConnectionEndsFailed(_ step: Step, _ reply: String) async throws {
+    @Test("A server that refuses the connection ends the send Failed after three tries, with its reason", arguments: Step.allCases)
+    func refusedConnectionEndsFailed(_ step: Step) async throws {
+        let reply = "554 5.7.1 No service for this address"
         let (states, row, lines) = try await Self.threeDrains(refusedAt: step, with: reply)
         #expect(states == ["\(Self.queued) 1", "\(Self.queued) 2", "\(Self.failed) 3"], "\(states)")
         let words = String(reply.dropFirst("554 5.7.1 ".count))
@@ -98,6 +107,15 @@ struct OutboxServerReplyTests {
                 "\(String(describing: row?.errorMessage))")
         #expect(row?.sentAt == nil, "an unsent message was stamped sent")
         #expect(!lines.contains { $0.uppercased().hasPrefix("AUTH") || $0.uppercased().hasPrefix("MAIL FROM") }, "\(lines)")
+    }
+
+    @Test("A server that takes no connection for now makes the message wait, with one connection and its reason", arguments: Step.allCases)
+    func postponedConnectionWaits(_ step: Step) async throws {
+        let (states, row, lines) = try await Self.threeDrains(refusedAt: step, with: "454 4.7.0 Not available, try the connection later")
+        #expect(states == Array(repeating: "\(Self.waits) 10", count: 3), "\(states)")
+        #expect(row?.errorMessage == "Your mail server asked to try again later. It said: \"Not available, try the connection later\".",
+                "\(String(describing: row?.errorMessage))")
+        #expect(lines.count { $0.uppercased().hasPrefix("EHLO") } <= 1, "\(lines)")
     }
 
     @Test("A server that is closing (421) before the message keeps it queued with no strike", arguments: Step.allCases)
@@ -174,11 +192,10 @@ struct OutboxServerReplyTests {
         #expect(!AccountManager.isTransientSendError(other))
     }
 
-    /// A failed sign-in comes before the message, as its own error: the user has to act, so it is a strike.
-    @Test("A refused or postponed sign-in is a strike, as before", arguments: [
-        "535 5.7.8 Authentication credentials invalid", "454 4.7.0 Temporary authentication failure",
-    ])
-    func signInRefusalIsAStrike(_ words: String) {
-        #expect(!AccountManager.isTransientSendError(SMTPError.authenticationFailed(words)))
+    /// A failed sign-in comes before the message, as its own error: the user has to act, so it is a strike. Only while the
+    /// app asks them to sign in again the message waits (`OutboxWaitingTests`).
+    @Test("A refused sign-in is a strike, as before")
+    func signInRefusalIsAStrike() {
+        #expect(!AccountManager.isTransientSendError(SMTPError.authenticationFailed("535 5.7.8 Authentication credentials invalid")))
     }
 }

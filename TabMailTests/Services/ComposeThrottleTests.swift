@@ -1108,6 +1108,7 @@ struct OutboxListCancellationInvariantTests {
         let row = OutboxRow(
             message: message,
             actionController: controller,
+            account: nil,
             deadlineClock: { harness.clock() },
             deadlineSleep: { try await harness.sleep(nanoseconds: $0) },
             didRenderHeldState: { harness.record($0) })
@@ -1404,7 +1405,8 @@ struct OutboxListCancellationInvariantTests {
         // The list owns the controller, every row reports through it, and its
         // alert shows the failure's own title and message.
         #expect(outbox.contains("@State private var actionController = OutboxActionController()"))
-        #expect(outbox.contains("OutboxRow(message: msg, actionController: actionController)"))
+        #expect(outbox.contains("OutboxRow(message: msg, actionController: actionController, "
+            + "account: navigationStore.accounts.first { $0.id == msg.accountId }?.emailAddress)"))
         let alert = [
             ".alert(actionController.failure?.title ?? \"Couldn't update Outbox\", isPresented: Binding( ",
             "get: { actionController.failure != nil }, ",

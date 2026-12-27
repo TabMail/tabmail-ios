@@ -17,6 +17,14 @@
 > looks in Sent before it sends again (`outbox-reliability.md`, rule 9's note). Rejected: asking the user (they know no
 > more than the app), a separate table or columns for the counts (a migration for two small numbers), and a look before
 > every send (a cost for every email, for a case only a lost answer makes).
+>
+> **Amended 2026-12-26 (#654, #2108): waiting is no failed try (item 9, "Auto-retry + escalation").** A message the server
+> asks to send again later (4yz except 421), or whose account's sign-in was refused while the app asks the user to sign in
+> again, has the status `waits` and goes out by itself: after a growing gap, or when the sign-in warning ends. It uses no
+> retry and never becomes `failed` for this. The user can't know more than the app does, so the row says why it waits and
+> offers Move to Drafts, no Retry. A final refusal (5yz) keeps the three tries. No new column: a time in `holdUntil`
+> is the next try, NULL means that it waits for the sign-in. The working rule is rule 9 of
+> `Companion/Rules/Active/outbox-reliability.md`.
 <!-- COMPANION-CURRENT-NOTE-END -->
 
 ## ADR-IOS-019: Outbox — Persistent Offline Send Queue

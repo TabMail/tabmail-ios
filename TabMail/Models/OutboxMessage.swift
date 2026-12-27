@@ -13,10 +13,15 @@ enum OutboxStatus: String, Codable, Sendable {
     /// while sending. The app looks in Sent (`AccountManager.startLooksForLostAnswers`) and sends it again by itself only
     /// when it isn't there, not before `holdUntil`.
     case lookThenSend
+    /// The email isn't out and waits, then goes out by itself: at `holdUntil` when its mail server asked to try again
+    /// later (`errorMessage` says so on its row), or, without a `holdUntil`, once the user has signed in to the account
+    /// again (`AccountManager.sendWhatWaitedForSignIn`). No try is counted against it.
+    case waits
 }
 
 /// The two counts of one send, both in `OutboxMessage.retryCount`: refusals and errors by the server in the units
-/// (three end the send as Failed, so they never reach ten), sends whose answer was lost in the tens (they never end it).
+/// (three end the send as Failed, so they never reach ten), in the tens the sends whose answer was lost and those the
+/// server postponed (they never end it).
 struct OutboxTries: Equatable, Sendable {
     var refused: Int
     var unanswered: Int
@@ -26,8 +31,8 @@ struct OutboxTries: Equatable, Sendable {
     /// The third refusal: the message ends as Failed instead of going out again.
     var isUsedUp: Bool { refused >= 3 }
 
-    /// How long after its last try an unanswered send goes out again when it isn't in Sent: soon after the first,
-    /// then with a gap that doubles without an end.
+    /// How long after its last try a postponed send goes out again, and an unanswered one when it isn't in Sent: soon
+    /// after the first, then with a gap that doubles without an end.
     var waitForAnotherSend: TimeInterval {
         unanswered <= 1
             ? SyncConfig.outboxFirstLookGapSeconds
@@ -149,6 +154,7 @@ struct OutboxMessage: Codable, FetchableRecord, PersistableRecord, Identifiable,
     /// Wall-clock deadline before drain is allowed to claim this row. Set by
     /// queueSend to now + outboxUndoHoldSeconds + outboxClaimBufferSeconds.
     /// NULL for legacy pre-v49 rows (treated as "no hold" by the drain gate).
+    /// For `.lookThenSend` and `.waits` the time of the next try; NULL on `.waits` means it waits for a sign-in.
     var holdUntil: Date?
     /// Draft row id associated with this send. Used at atomic-claim time to
     /// fire DraftStore.delete — deferred from compose-time so Undo-Send can

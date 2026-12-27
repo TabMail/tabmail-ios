@@ -62,6 +62,7 @@ struct FixedDateFormatFenceTests {
         "TabMail/Views/Settings/AccountDeletionView.swift": 1,     // account deletion date
         "TabMail/Views/Settings/AccountDetailView.swift": 1,       // oldest synced month
         "TabMail/Views/Chat/ChatNewThread.swift": 1,               // a saved new email's time
+        "TabMail/Views/Outbox/OutboxView.swift": 1,                // when a waiting email goes out
     ]
 
     /// The stored reminder due-date (`yyyy-MM-dd`) read paths → the number of

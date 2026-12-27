@@ -77,7 +77,7 @@ enum OutboxCancellationPolicy {
             return instant < undoDeadline(for: holdUntil) ? .cancelSend : .moveToDrafts
         case .sending:
             return nil
-        case .failed, .lookThenSend:
+        case .failed, .lookThenSend, .waits:
             return .moveToDrafts
         }
     }
