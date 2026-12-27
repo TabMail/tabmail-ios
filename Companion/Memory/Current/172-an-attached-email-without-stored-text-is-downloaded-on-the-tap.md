@@ -4,10 +4,16 @@
 `GraphParse` and `GmailProvider`.
 
 An attached email's text is stored with the email that carries it, as a `tm-eml-section` block. A tap shows the block of
-exactly that attachment (`EmailFilter.emlSheetHtml(_:partSection:)`, by section and not by file name, up to the next block or the end, without counting
-`<div>`s: its HTML may leave some open or close too many).
+exactly that attachment (`EmailFilter.emlSheetHtml(_:partSection:)`, by section and not by file name).
 The sheet gets that block alone: an element that the carrying email's own HTML leaves open would hide it. Without one it
 downloads the attached email, builds the same block and opens the same sheet. Nothing downloaded is stored.
+
+**Where a block ends (#2301).** `EmlMarker.build` writes `EmlMarker.endMark` behind the block and takes that text out of the
+attached email first. The open email (`EmailHTMLWrapper.wrapHTML`), a quote (`EmailFilter.stripEmbeddedEmlSections`) and the
+sheet cut there. Never look for the end in the attached email's own tags: its HTML may leave some open or close too many,
+and a page then puts the rest of it behind the block. The sheet shows what stands there only when its HTML runs from the
+start of a block to its mark, since behind an unmarked one the carrying email's own text or invitation can follow. Emails
+stored before have no mark (`IOS-BODY-010`).
 
 **When there is no block:** the email was stored by the notification's reader, which writes none (Gmail, Outlook); on
 IMAP, the attached email has only plain text; on Outlook, the expansion failed when the email was read.
@@ -37,5 +43,6 @@ uploaded .eml) and, for an item, repeats the expansion its own reader makes. Byt
   another attached email isn't listed: no block exists for it. An email that is itself `message/rfc822` isn't its own
   attachment (`fetchMessage`); what is attached to it is listed.
 
-Tests: `AttachedEmailOpensOnATapTests` (the hosted list, a tap, the page that opens), `EmailFilterStripEmlTests`,
+Tests: `AttachedEmailOpensOnATapTests` (the hosted list, a tap, the page that opens, the open email and the quotes),
+`AttachedEmailTextIsShownTests`, `EmlMarkerBuildTests`, `EmailFilterStripEmlTests`,
 `GraphParseTests.attachedItemRefs`, `BodyAddressGateTests.attachedEmailFileListIsRefusedMidMove`.

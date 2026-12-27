@@ -578,7 +578,11 @@ enum EmailFilter {
     /// helper matches `<div class="tm-eml-section"` as a prefix (whitespace-insensitive
     /// between `<div` and `class`, case-insensitive for tag), then walks forward
     /// counting nested `<div>` openings until the matching `</div>` is reached.
+    ///
+    /// That count is for blocks stored before `EmlMarker.endMark`: an attached email whose HTML closes more than it opens
+    /// leaves text behind.
     static func stripEmbeddedEmlSections(_ html: String) -> String {
+        let html = withoutMarkedEmlSections(html)
         // Fast path: no marker anywhere
         if html.range(of: "tm-eml-section", options: [.caseInsensitive]) == nil {
             return html
@@ -632,24 +636,41 @@ enum EmailFilter {
         return result
     }
 
+    /// `html` without the attached emails that `EmlMarker.build` wrote, each from its start to its end mark.
+    static func withoutMarkedEmlSections(_ html: String) -> String {
+        var kept = ""
+        var rest = html[...]
+        while let end = rest.range(of: EmlMarker.endMark, options: .literal) {
+            let start = rest[..<end.lowerBound].range(of: EmlMarker.start, options: .literal)?.lowerBound
+            kept += rest[..<(start ?? end.upperBound)]
+            rest = rest[end.upperBound...]
+        }
+        return kept + rest
+    }
+
     /// The HTML an attached email's sheet shows: the section of the attachment at `partSection` alone. The carrying
     /// email's own HTML stays out, as an element it leaves open would take the section in and hide it. `nil` = the
     /// stored HTML has no text for that attachment.
     ///
-    /// The sections stand one after another behind the email's own text, so one ends where the next begins. Its `<div>`s
-    /// aren't counted: the attached email may leave some open or close too many, which a page puts right by itself.
+    /// A section ends at its end mark, or where the next section's tag stands if that comes first; one stored without a
+    /// mark has only that. Its `<div>`s aren't counted: the attached email may leave some open or close too many.
     static func emlSheetHtml(_ html: String, partSection: String) -> String? {
         let scalars = Array(html.unicodeScalars)
         var start: Int?
         for i in scalars.indices {
             guard let openEnd = matchEmlSectionOpen(scalars, count: scalars.count, from: i) else { continue }
-            if let start { return String(String.UnicodeScalarView(scalars[start..<i])) }
+            if let start { return upToEndMark(scalars[start..<i]) }
             if let section = attrValue(scalars, range: (i + 4)..<(openEnd - 1), name: "data-part-section"),
                decodeHTMLEntities(section) == partSection {
                 start = i
             }
         }
-        return start.map { String(String.UnicodeScalarView(scalars[$0...])) }
+        return start.map { upToEndMark(scalars[$0...]) }
+    }
+
+    private static func upToEndMark(_ section: ArraySlice<Unicode.Scalar>) -> String {
+        let html = String(String.UnicodeScalarView(section))
+        return html.range(of: EmlMarker.endMark, options: .literal).map { String(html[..<$0.upperBound]) } ?? html
     }
 
     /// Try to match `<div ... class="tm-eml-section" ... >` starting at `from` (which

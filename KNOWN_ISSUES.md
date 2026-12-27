@@ -101,6 +101,9 @@ The full records are split into [`Companion/Process/Current/KnownIssues/`](Compa
 
 ## Post-freeze amendments
 
+> **Current tracker census (2026-12-27, #2301): unchanged at 6 `open` records.** Adds one `accepted` record,
+> `IOS-BODY-010`: an email stored before its attached emails had an end mark can still show their text in a quote.
+
 > **Current tracker census (2026-12-26, #2290, #2298): unchanged at 6 `open` records.** Adds two `accepted`
 > records. `IOS-DRAFT-028`: an app that iOS ends while a file still loads leaves a draft without that file.
 > `IOS-DRAFT-029`: after "Save without it", the message about a photo that failed may close before it is read.
@@ -435,7 +438,7 @@ above, whose bytes cannot change. For example `IOS-OUTBOX-007` still reads `acce
 | [IOS-SEARCH-006](Companion/Process/Current/KnownIssues/Amendments/ios-search-006.md) | `accepted` | 📋 **ACCEPTED LIMITATION (2026-12-20, #1067).** A folder that vanishes from the server's folder list has its mail purged after the pass's reads; a row a queued action names, rows a failed or cancelled purge leaves, and rows of folders that vanished before #1067 stay, found only by search. Fail closed; the re-create guard keeps them out of a new folder's numbering. |
 | [IOS-SEARCH-007](Companion/Process/Current/KnownIssues/Amendments/ios-search-007.md) | `accepted` | 📋 **ACCEPTED LIMITATION (2026-12-26, #2262).** A damaged page in the search index under one email's old search data makes the index refuse that email's batch each time, so the embedding queue ends there and older emails get no data for search by meaning; search by words and new emails go on. Nothing rebuilds a damaged index by itself; Settings > "Delete All Email Index Data" does. |
 
-### BODY (4)
+### BODY (5)
 
 | ID | Class | Executive statement |
 |---|---|---|
@@ -443,6 +446,7 @@ above, whose bytes cannot change. For example `IOS-OUTBOX-007` still reads `acce
 | [IOS-BODY-007](Companion/Process/Current/KnownIssues/Amendments/ios-body-007.md) | `accepted` | 📋 **ACCEPTED LIMITATION (2026-11-24, #1400; narrowed 2026-12-24, #1455).** Each body queue's refill reads the newest `SyncConfig.bodyFetchRepopulateLimit` rows of each account waiting for a body through `messageHeader_bodyWaiting`, instead of every waiting row, and successive refills reach every row; once that index is built (the first background pass), one account's rows never hold back another's; the drain-time refill runs before the last batch gives up its count, so the queue does not look idle while rows wait. The window moves only as its rows leave the read: while every row of the window keeps failing (for example an account whose sign-in is refused), the active queue waits for the next full refill and the backfill queue re-admits the same rows at every drain, and the older waiting rows of that account in that queue's scope wait; rows whose search-index or flag write failed sit in the 30-second completion dedup. Mail sync hands over directly and messages the user opens are unaffected; inbox rows the notification extension merged without a body rely on the refill. Recoverable: signing the account in again, entering its password, or removing it lets the window move; a return to the app runs a full refill |
 | [IOS-BODY-008](Companion/Process/Current/KnownIssues/Amendments/ios-body-008.md) | `accepted` | 📋 **ACCEPTED LIMITATION (2026-12-26, #2264)** — in a Gmail account a text file sent as an attachment without any file name can be shown as the email's text, in place of its own words, as before #2264; the app lists only files that have a name and an attachment id. How Gmail answers for such a file isn't measured. |
 | [IOS-BODY-009](Companion/Process/Current/KnownIssues/Amendments/ios-body-009.md) | `accepted` | 📋 **ACCEPTED LIMITATION (2026-12-26, #1827)** — in a Gmail account an attached email without an attachment ID can be read but not forwarded as a file: Forward names it in its alert and carries the files inside. If its email arrives with a notification, one without a file name has no row in the list, and a named one has a row that ends in the error line. |
+| [IOS-BODY-010](Companion/Process/Current/KnownIssues/Amendments/ios-body-010.md) | `accepted` | 📋 **ACCEPTED LIMITATION (2026-12-27, #2301)** — an email stored before its attached emails had an end mark can still show the end of an attached email's text in a quote or in the open email, and miss it in the sheet, when that attached email closes more `<div>`s than it opens. |
 
 ### NSE (1)
 

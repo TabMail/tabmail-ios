@@ -239,6 +239,8 @@ enum EmailHTMLWrapper {
     ///   blocks so they don't appear inline in the message body.
     static func wrapHTML(_ body: String, previewFilename: String? = nil, timing: EmailRenderTiming? = nil) -> String {
         timing?.mark("wrap.begin")
+        // Only an attached email's sheet shows one. CSS hides those stored without an end mark.
+        let body = previewFilename == nil ? EmailFilter.withoutMarkedEmlSections(body) : body
         var content: String
         let lower = body.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         if lower.hasPrefix("<!doctype") || lower.hasPrefix("<html") {
@@ -324,8 +326,11 @@ enum EmailHTMLWrapper {
             // date, to/cc) from `data-*` attributes, so we also hide the embedded `.tm-eml-headers`
             // to avoid a duplicated HTML envelope below the native header.
             let escaped = escapeCSSAttrValue(filename)
+            // From its start to its end mark the page is that attached email alone, also what its surplus closing tags
+            // put behind the section. Without the mark, something of the carrying email can stand there.
+            let isItAlone = body.hasPrefix(EmlMarker.start) && body.hasSuffix(EmlMarker.endMark)
             viewModeCSS = """
-            body.tm-preview-mode > *:not(.tm-eml-section) { display: none !important; }
+            \(isItAlone ? "" : "body.tm-preview-mode > *:not(.tm-eml-section) { display: none !important; }")
             body.tm-preview-mode .tm-eml-section { display: none !important; }
             body.tm-preview-mode .tm-eml-section[data-filename="\(escaped)"] { display: block !important; }
             body.tm-preview-mode .tm-eml-headers { display: none !important; }

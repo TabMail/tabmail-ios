@@ -181,6 +181,105 @@ struct AttachedEmailOpensOnATapTests {
         return result
     }
 
+    // MARK: - The email that carries it
+
+    /// The attached email's HTML: whole, or with more closing tags than opening ones, inside a table cell or outside, or
+    /// in a comment for Outlook's programs, which a page doesn't read.
+    nonisolated enum Tags: CaseIterable {
+        case even, surplusInACell, surplus, surplusInAComment
+        var html: String {
+            switch self {
+            case .even: "<div><p>\(inner)-A</p></div><p>\(inner)-B</p>"
+            case .surplusInACell: "<table><tr><td>\(inner)-A</div></div></div></td></tr></table><p>\(inner)-B</p>"
+            case .surplus: "<p>\(inner)-A</p></div></div></div><p>\(inner)-B</p>"
+            case .surplusInAComment: "<p>\(inner)-A</p><!--[if mso]></div></div></div><![endif]--><p>\(inner)-B</p>"
+            }
+        }
+    }
+
+    nonisolated enum Screen: CaseIterable { case open, sheet, reply, replyAll, forward }
+
+    @Test("The text of an attached email shows in its sheet alone, not in the open email or the quote of a reply or forward",
+          arguments: Tags.allCases, Screen.allCases)
+    func attachedTextShowsInItsSheetAlone(tags: Tags, screen: Screen) async throws {
+        try await expectTextInItsSheetAlone(tags: tags, screen: screen, isFile: false)
+    }
+
+    @Test("The text of an attached .eml file shows in its sheet alone, not in the open email or the quote of a reply or forward",
+          arguments: Tags.allCases, Screen.allCases)
+    func attachedFileTextShowsInItsSheetAlone(tags: Tags, screen: Screen) async throws {
+        try await expectTextInItsSheetAlone(tags: tags, screen: screen, isFile: true)
+    }
+
+    private func expectTextInItsSheetAlone(tags: Tags, screen: Screen, isFile: Bool) async throws {
+        let html = tags.html
+        let raw = "From: Sam <sam@example.com>\r\nSubject: Inner\r\nDate: Wed, 01 Oct 2025 12:00:00 +0000\r\n"
+            + "Content-Type: text/html; charset=utf-8\r\n\r\n\(html)"
+        let part: String, header: String, body: String, bodies: [String: Data]
+        if isFile {
+            body = Data(raw.utf8).base64EncodedString()
+            part = "(\"APPLICATION\" \"OCTET-STREAM\" (\"NAME\" \"inner.eml\") NIL NIL \"BASE64\" \(body.utf8.count) NIL "
+                + "(\"attachment\" (\"filename\" \"inner.eml\")))"
+            header = "Content-Type: application/octet-stream; name=\"inner.eml\"\r\nContent-Transfer-Encoding: base64"
+            bodies = ["2": Data(body.utf8)]
+        } else {
+            let person = "((\"Sam\" NIL \"sam\" \"example.com\"))"
+            body = raw
+            part = "(\"MESSAGE\" \"RFC822\" (\"NAME\" \"inner.eml\") NIL NIL \"7BIT\" \(raw.utf8.count) "
+                + "(\"Wed, 01 Oct 2025 12:00:00 +0000\" \"Inner\" \(person) \(person) \(person) NIL NIL NIL NIL NIL) "
+                + "(\"TEXT\" \"HTML\" (\"CHARSET\" \"UTF-8\") NIL NIL \"7BIT\" \(html.utf8.count) 1) 6)"
+            header = "Content-Type: message/rfc822; name=\"inner.eml\""
+            bodies = ["2": Data(raw.utf8), "2.1": Data(html.utf8)]
+        }
+        try await withIMAP(part: part, header: header, body: body, bodies: bodies) { stored, files, provider in
+            #expect(stored?.contains("\(Self.inner)-B") == true, "control: the attached email's text is stored with the email")
+            if screen == .sheet {
+                let opened = try await tap("inner.eml", html: stored, files: files, id: "5", kind: .imap, provider: provider)
+                guard case .email(let shown) = opened else {
+                    Issue.record("opened: \(opened)")
+                    return
+                }
+                #expect(shown.contains("\(Self.inner)-A") && shown.contains("\(Self.inner)-B"), "\(shown)")
+                return
+            }
+            try await withScreen(html: stored, files: files, id: "5", kind: .imap, provider: provider, showing: { email, account in
+                AnyView(NavigationStack {
+                    if screen == .open {
+                        MessageDetailView(messageId: email.id)
+                    } else {
+                        ComposeView(replyTo: email, suggestedBody: "WRITTEN", account: account, isForward: screen == .forward,
+                                    isReplyAll: screen == .replyAll, prefillTo: screen == .forward ? ["kim@example.com"] : nil)
+                    }
+                }.environment(NavigationStore()).environment(\.hasTabMailSession, true))
+            }) { window, _ in
+                _ = await CanaryKit.waitUntil(15) { Self.webView(in: window) != nil }
+                let web = try #require(Self.webView(in: window), "the email's text is on screen")
+                _ = await CanaryKit.waitForInitialLoad(web)
+                var shown = ""
+                for _ in 0..<50 where !shown.contains(Self.outer) {
+                    shown = await CanaryKit.eval(web, "document.body.innerText")
+                    try? await Task.sleep(for: .milliseconds(100))
+                }
+                #expect(shown.contains(Self.outer), "control: the email's own text shows: \(shown)")
+                #expect(!shown.contains(Self.inner), "on screen: \(shown)")
+                guard screen != .open else { return }
+                let isEnabled = { HostedAccessibility.elements(under: window).contains {
+                    HostedAccessibility.identifier(of: $0) == ComposeView.sendButtonId && !$0.accessibilityTraits.contains(.notEnabled)
+                } }
+                _ = await CanaryKit.waitUntil(15) { isEnabled() }
+                try #require(HostedAccessibility.activate(ComposeView.sendButtonId, in: window), "control: Send was tapped")
+                var sent: OutboxMessage?
+                for _ in 0..<100 where sent == nil {
+                    sent = try await AppDatabase.rawPool.read { try OutboxMessage.fetchOne($0) }
+                    try? await Task.sleep(for: .milliseconds(50))
+                }
+                let out = try #require(sent, "Send queued the email")
+                #expect(out.body.contains(Self.outer), "control: it quotes the email's own text: \(out.body)")
+                #expect(!out.body.contains(Self.inner), "to \(out.toJSON): \(out.body)")
+            }
+        }
+    }
+
     // MARK: - Gmail
 
     @Test("On Gmail, an attached email of an email that came with its notification")

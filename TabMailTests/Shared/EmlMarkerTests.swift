@@ -165,6 +165,50 @@ struct EmlMarkerBuildTests {
         #expect(out == "<div class=\"tm-email-body\"><p>Just a fragment</p></div>")
     }
 
+    /// #2301: an attached email's HTML can close more than it opens, and hold what looks like the mark of its own end.
+    @Test("Whatever an attached email's HTML holds, the email's own text is all that its page and its quote show", arguments: 1...3)
+    func ownTextIsAllThatIsShown(attached: Int) {
+        let pieces = ["<div>", "<div class=\"tm-eml-section\" data-filename=\"x\">", "<div ", "</div>", "</div>", "</div", "<table><tr><td>",
+                      "</td></tr></table>", "<p>", "INNER", ">", "<", "<!--", "-->", "<!--[if mso]></div><![endif]-->", "<a title=\"</div>\">",
+                      "<a title='", "<textarea>", "</body>", "<style>", "</style>", "<!--tm-eml-end-->", "<!--tm-eml-", "end-->", "\u{301}"]
+        for _ in 0..<3_000 {
+            let html = (0..<attached).map { section in
+                EmlMarker.build(filename: "inner.eml", partSection: "\(section)", envelope: .init(subject: "INNER"),
+                                bodyHtml: (0..<Int.random(in: 1...12)).map { _ in pieces.randomElement()! }.joined())
+            }
+            // An invitation's block stands behind the attached emails.
+            let stored = "<p>OWN</p>" + html.joined() + "\u{301}<p>INVITE</p>"
+            let quote = EmailFilter.stripEmbeddedEmlSections(stored)
+            #expect(Array(quote.unicodeScalars) == Array("<p>OWN</p>\u{301}<p>INVITE</p>".unicodeScalars), "\(html)")
+            let page = EmailHTMLWrapper.wrapHTML(stored)
+            // By code points: `contains` takes the accent behind OWN's tag as part of its `>` and never finds it.
+            let holds = { (text: String) in page.range(of: text, options: .literal) != nil }
+            let (own, invite, inner) = (holds("<p>OWN</p>"), holds("<p>INVITE</p>"), holds("INNER"))
+            #expect(own && invite && !inner, "\(html)")
+        }
+    }
+
+    @Test("An attached email's sheet still holds its text")
+    func sheetHoldsTheText() throws {
+        let stored = "<p>OWN</p>" + EmlMarker.build(filename: "a.eml", partSection: "2", envelope: .init(), bodyHtml: "<p>FIRST</p></div></div></div>")
+            + EmlMarker.build(filename: "b.eml", partSection: "3", envelope: .init(), bodyHtml: "<p>SECOND</p>")
+        let sheet = try #require(EmailFilter.emlSheetHtml(stored, partSection: "2"))
+        let page = EmailHTMLWrapper.wrapHTML(sheet, previewFilename: "a.eml")
+        #expect(page.contains("FIRST") && !page.contains("SECOND"))
+    }
+
+    /// Written before the end mark, or by a sender: the count of its `<div>`s ends it, and in the page CSS hides it.
+    @Test("An attached email stored without an end mark is read as before")
+    func withoutEndMark() {
+        let old = "<div class=\"tm-eml-section\" data-filename=\"a\"><div>OLD</div></div>"
+        let new = EmlMarker.build(filename: "b.eml", partSection: "3", envelope: .init(), bodyHtml: "NEW")
+        #expect(EmailFilter.stripEmbeddedEmlSections("<p>OWN</p>\(old)<p>INVITE</p>") == "<p>OWN</p><p>INVITE</p>")
+        #expect(EmailHTMLWrapper.wrapHTML("<p>OWN</p>\(old)<p>INVITE</p>").contains("<p>OWN</p>\(old)<p>INVITE</p>"))
+        // An end mark that no attached email stands before hides nothing.
+        #expect(EmailFilter.stripEmbeddedEmlSections("<p>OWN</p><!--tm-eml-end--><p>MORE</p>\(new)<p>INVITE</p>")
+                == "<p>OWN</p><!--tm-eml-end--><p>MORE</p><p>INVITE</p>")
+    }
+
     @Test("extractBodyContent strips <style> even in fragments")
     func extractStripsStyle() {
         let out = EmlMarker.extractBodyContent(from: "<p>A</p><style>.z{}</style><p>B</p>")
