@@ -176,18 +176,9 @@ enum IMAPFetchMapping {
         info.references?.map { "\($0.localPart)@\($0.domain)" } ?? []
     }
 
-    /// `hasAttachments` computed from `MessageInfo.parts` — matches
-    /// `IMAPProvider.buildMessageHeaderInfo`'s inline predicate.
+    /// Whether the message has a file, for the paperclip.
     static func hasAttachments(from info: MessageInfo) -> Bool {
-        info.parts.contains { part in
-            let ct = part.contentType.lowercased()
-            let disposition = part.disposition?.lowercased()
-            let hasFilename = !(part.filename?.isEmpty ?? true)
-            let isExplicitAttachment = disposition == "attachment"
-            let hasFileNotInline = hasFilename && disposition != "inline" && !isRelatedPartNamedByContentID(part)
-            let isCalendar = ct.hasPrefix("text/calendar")
-            return (isExplicitAttachment || hasFileNotInline || isCalendar) && !isSignatureOfSignedBody(part)
-        }
+        !listedFiles(of: info.parts).isEmpty
     }
 
     /// Whether `part` is the signature of a `multipart/signed` body: its second
@@ -255,9 +246,7 @@ enum IMAPFetchMapping {
     /// to `AttachmentInfo` which adds `parentEmlSection` for tap-time
     /// fetching — a concern the renderer doesn't need).
     static func extractAttachments(info: MessageInfo, message: Message) -> [AttachmentRef] {
-        var out: [AttachmentRef] = info.parts.compactMap { part in
-            isListedAsFile(part) ? fileRef(part) : nil
-        }
+        var out: [AttachmentRef] = listedFiles(of: info.parts).map(fileRef)
 
         // Surface attachments nested INSIDE file-uploaded `.eml` parts.
         // Server-parsed `message/rfc822` parts already have their children
@@ -286,18 +275,58 @@ enum IMAPFetchMapping {
         return out
     }
 
-    /// Whether the message's attachment list carries `part` as a file:
-    /// `extractAttachments` and `IMAPProvider.buildFullMessageInfo` use this one rule.
-    static func isListedAsFile(_ part: MessagePart) -> Bool {
-        let ct = part.contentType.lowercased()
-        let disposition = part.disposition?.lowercased()
-        let hasFilename = part.filename != nil
-        let isExplicitAttachment = disposition == "attachment"
-        let hasFileNotInline = hasFilename && disposition != "inline" && !isRelatedPartNamedByContentID(part)
-        // text/calendar (ICS invites) are attachments even without explicit
-        // disposition or filename — Outlook often omits both.
-        let isCalendar = ct.hasPrefix("text/calendar")
-        return (isExplicitAttachment || hasFileNotInline || isCalendar) && !isSignatureOfSignedBody(part)
+    /// The parts the message's attachment list carries as files: `hasAttachments`, `extractAttachments` and
+    /// `IMAPProvider.buildFullMessageInfo` use this one rule. A named part is a file, also when its sender marked it as
+    /// inline (#2330), unless it is of a kind the email shows: a picture (`inlineImageParts` reports one it can't show),
+    /// an HTML text, or a plain text that `isShown`. Every read of a header asks this, so each part is looked at once.
+    static func listedFiles(of parts: [MessagePart]) -> [MessagePart] {
+        let carried = Set(parts.filter { $0.contentType.lowercased().hasPrefix("message/rfc822") }.map(\.section.components))
+        var pageBranches: [EnclosingMultipart: Set<Int>] = [:]
+        for page in parts where page.contentType.lowercased().hasPrefix("text/html") && page.disposition?.lowercased() != "attachment" {
+            for place in places(of: page, carried: carried).multiparts {
+                pageBranches[place.multipart, default: []].insert(place.branch)
+            }
+        }
+        return parts.filter { part in
+            let type = part.contentType.lowercased(), disposition = part.disposition?.lowercased()
+            func isShownInTheEmail() -> Bool {
+                type.hasPrefix("text/plain") ? isShown(places(of: part, carried: carried), pageBranches: pageBranches)
+                    : isImage(part) || type.hasPrefix("text/html")
+            }
+            let isNamedFile = part.filename != nil && !isRelatedPartNamedByContentID(part)
+                && !(disposition == "inline" && isShownInTheEmail())
+            // text/calendar (ICS invites) are attachments even without explicit
+            // disposition or filename — Outlook often omits both.
+            let isCalendar = type.hasPrefix("text/calendar")
+            return (disposition == "attachment" || isNamedFile || isCalendar) && !isSignatureOfSignedBody(part)
+        }
+    }
+
+    /// Where a part stands in its own message: the multiparts that hold it, each with the branch it is in, and whether
+    /// that message is an attached email (one of the `carried` sections).
+    private static func places(
+        of part: MessagePart, carried: Set<[Int]>
+    ) -> (isInAttachedEmail: Bool, multiparts: [(multipart: EnclosingMultipart, branch: Int)]) {
+        let components = part.section.components
+        let message = components.indices.last { carried.contains(Array(components[..<$0])) } ?? 0
+        return (message > 0, part.enclosingMultiparts.compactMap { multipart in
+            guard multipart.path.count >= message, let branch = part.branch(of: multipart) else { return nil }
+            return (multipart, branch)
+        })
+    }
+
+    /// Whether a plain text at `places`, marked as inline, is shown. Beside a page of its own message it isn't, unless it
+    /// is that page's other version. In an attached email without a page it isn't sure to be: the sheet shows one text.
+    private static func isShown(
+        _ places: (isInAttachedEmail: Bool, multiparts: [(multipart: EnclosingMultipart, branch: Int)]),
+        pageBranches: [EnclosingMultipart: Set<Int>]
+    ) -> Bool {
+        var isShown = !places.isInAttachedEmail
+        for place in places.multiparts where pageBranches[place.multipart]?.contains(where: { $0 != place.branch }) == true {
+            guard place.multipart.subtype == "alternative" else { return false }
+            isShown = true
+        }
+        return isShown
     }
 
     /// `part` as a file in the attachment list.
@@ -331,7 +360,7 @@ enum IMAPFetchMapping {
     /// - `downloaded`: the first `maxInlineImages` parts with a Content-ID whose
     ///   bytes decode, for `BodyRenderer.render` to show where the body references
     ///   them (and to list the images among them it does not show);
-    /// - `unshowable`: every other image part `isListedAsFile` does not list (no
+    /// - `unshowable`: every other image part `listedFiles` leaves out (no
     ///   Content-ID, past the cap, bytes that do not decode). The body can never
     ///   show one, so the caller lists it as a file.
     /// A signed body's signature is neither.
@@ -356,8 +385,9 @@ enum IMAPFetchMapping {
             downloaded.append((part, contentId, data))
         }
         let downloadedSections = Set(downloaded.map { $0.part.section.description })
+        let listedSections = Set(listedFiles(of: message.parts).map(\.section))
         let unshowable = message.parts.filter { part in
-            isImage(part) && !isListedAsFile(part) && !isSignatureOfSignedBody(part)
+            isImage(part) && !listedSections.contains(part.section) && !isSignatureOfSignedBody(part)
                 && !downloadedSections.contains(part.section.description)
         }
         return (downloaded, unshowable)

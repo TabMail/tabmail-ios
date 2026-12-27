@@ -4595,7 +4595,7 @@ actor IMAPProvider: EmailProvider, MessageExistenceProbe {
             )
         }
         let inline = IMAPFetchMapping.inlineImageParts(message: message, maxInlineImages: maxInlineImages)
-        let files = info.parts.filter(IMAPFetchMapping.isListedAsFile).map(file) + inline.unshowable.map(file)
+        let files = IMAPFetchMapping.listedFiles(of: info.parts).map(file) + inline.unshowable.map(file)
         let inlineImages = inline.downloaded.map { item in
             InlineImage(
                 contentId: item.contentId, contentType: item.part.contentType, data: item.data,
