@@ -26,6 +26,9 @@ struct AttachedEmailTextIsShownTests {
             bodyHtml: bodyHTML)
     }
 
+    /// As it was stored before the end of an attached email was marked.
+    nonisolated static func withoutEndMark(_ html: String) -> String { html.replacingOccurrences(of: "<!--tm-eml-end-->", with: "") }
+
     /// What the page shows: its visible text, the fold's label included.
     private func shown(
         _ html: String, sheet: Bool, filename: String = Self.filename, style: UIUserInterfaceStyle = .light,
@@ -213,6 +216,32 @@ struct AttachedEmailTextIsShownTests {
         #expect(text.contains("Older words."))
     }
 
+    /// Too many closing tags end the app's block as well, so the rest of the attached email stands behind it.
+    @Test("With several closing tags too many, the sheet shows all of its attached email and nothing of the other one", arguments: ["2", "3"])
+    func textAfterSeveralExtraClosingTags(_ section: String) async throws {
+        func attached(_ section: String) -> String {
+            EmlMarker.build(filename: Self.filename, partSection: section, envelope: .init(),
+                            bodyHtml: "<p>First words of \(section).</p></div></div></div><p>Last words of \(section).</p>")
+        }
+        let stored = "<p>Outer words.</p>" + attached("2") + attached("3")
+        let text = try await shown(try #require(EmailFilter.emlSheetHtml(stored, partSection: section)), sheet: true)
+        #expect(text.contains("First words of \(section).") && text.contains("Last words of \(section)."))
+        #expect(!text.contains("words of \(section == "2" ? "3" : "2")") && !text.contains("Outer words."))
+    }
+
+    /// Without the mark, what stands behind surplus closing tags can be the carrying email's, so it stays hidden.
+    @Test("What follows the last attached email never shows in its sheet", arguments: [true, false], ["", "</div></div></div>"])
+    func nothingOfTheCarryingEmail(_ hasEndMark: Bool, _ surplus: String) async throws {
+        let block = Self.attached("<p>Inner words.</p>" + surplus + "<p>Last inner words.</p>")
+        let stored = "<p>Outer words.</p>" + (hasEndMark ? block : Self.withoutEndMark(block))
+            + "<p>Later words.</p><div class=\"tm-ics-collapsible\">Invitation.</div>"
+        let text = try await shown(try #require(EmailFilter.emlSheetHtml(stored, partSection: "2")), sheet: true)
+        #expect(text.contains("Inner words."))
+        #expect(text.contains("Last inner words.") == (hasEndMark || surplus.isEmpty))
+        #expect(!text.contains("Outer words.") && !text.contains("Later words."))
+        #expect(!text.contains("Invitation.") && !text.contains("invite details"))
+    }
+
     /// The sender of the attached email writes the app's own class names into it.
     @Test("Class names a sender copies from the app don't hide the attached email's text", arguments: [
         "<p>Inner words here.</p><div class=\"tm-eml-headers\">On Mon, Bo wrote:</div><p>More words.</p>",
@@ -230,10 +259,10 @@ struct AttachedEmailTextIsShownTests {
 
     @Test("The carrying email shows its own text and no fold for the attached one", arguments: [
         "<p>Outer words.</p>", "Outer words.", "<html><body><div><p>Outer words.</p></div></body></html>",
-    ])
-    func carryingEmailShowsItsText(_ body: String) async throws {
+    ], [true, false])
+    func carryingEmailShowsItsText(_ body: String, _ hasEndMark: Bool) async throws {
         let inner = Self.attached("<p>Inner answer.</p><div>On Mon, Sam wrote:</div><blockquote>Older words.</blockquote>")
-        let text = try await shown(body + inner, sheet: false)
+        let text = try await shown(body + (hasEndMark ? inner : Self.withoutEndMark(inner)), sheet: false)
         #expect(text.trimmingCharacters(in: .whitespacesAndNewlines) == "Outer words.")
     }
 
@@ -246,10 +275,11 @@ struct AttachedEmailTextIsShownTests {
     @Test("The carrying email's own quote is folded whatever the attached one holds", arguments: [
         "<p>Outer words.</p><div>On Mon, Bo wrote:</div><blockquote>Older outer words.</blockquote>",
         "<p>Outer words.</p><p>&gt; Older outer words.</p><p>&gt; A second line.</p>",
-    ])
-    func carryingEmailsQuoteFolds(_ body: String) async throws {
+    ], [true, false])
+    func carryingEmailsQuoteFolds(_ body: String, _ hasEndMark: Bool) async throws {
         let lines = (1...12).map { "<p>Inner line \($0).</p>" }.joined()
-        let html = body + Self.attached("<blockquote>Inner quote.</blockquote>" + lines + "<blockquote>Last.</blockquote>")
+        let inner = Self.attached("<blockquote>Inner quote.</blockquote>" + lines + "<blockquote>Last.</blockquote>")
+        let html = body + (hasEndMark ? inner : Self.withoutEndMark(inner))
         let folded = try await shown(html, sheet: false)
         #expect(folded.contains("Outer words."))
         #expect(folded.contains("Show quoted text"))
@@ -260,11 +290,12 @@ struct AttachedEmailTextIsShownTests {
         #expect(!open.contains("Inner"))
     }
 
-    @Test("An answer between quoted lines stays shown whatever the attached email holds")
-    func answerBetweenQuotedLinesStays() async throws {
+    @Test("An answer between quoted lines stays shown whatever the attached email holds", arguments: [true, false])
+    func answerBetweenQuotedLinesStays(_ hasEndMark: Bool) async throws {
         let body = "<p>&gt; First question.</p><p>&gt; Its second line.</p><p>My answer.</p>"
             + "<p>&gt; Second question.</p><p>&gt; Its second line.</p>"
-        let text = try await shown(body + Self.attached("<blockquote>Inner quote.</blockquote>"), sheet: false)
+        let inner = Self.attached("<blockquote>Inner quote.</blockquote>")
+        let text = try await shown(body + (hasEndMark ? inner : Self.withoutEndMark(inner)), sheet: false)
         #expect(text.contains("My answer."))
         #expect(text.contains("First question."))
         #expect(!text.contains("Show quoted text"))

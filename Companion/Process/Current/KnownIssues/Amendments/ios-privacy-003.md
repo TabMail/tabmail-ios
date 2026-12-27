@@ -6,6 +6,10 @@ agent reading only the T8 row would ship it.
 
 ## What was closed
 
+**Since #2301 (2026-12-27):** attached emails with an end mark (`EmlMarker.endMark`) are cut out of the main view's page, so
+their images aren't in it at all; the rule below covers those stored without one. The preview sheet's page then holds the
+selected attached email alone and doesn't need the first of its three rules.
+
 `deferredImageLoadJS`'s `swap()` now withholds the real URL from images our own **view-mode** CSS
 has hidden, via `hiddenByViewMode`. Both manifestations of T8 are closed:
 

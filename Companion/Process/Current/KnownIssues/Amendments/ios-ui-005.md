@@ -34,6 +34,13 @@ the 2026-08-18 verification.
 - A sender can still forge a section for an attachment of the same email. Its text comes from the same email, though
   not always from the same writer: an earlier attached email can stand in for a later one.
 
+## 2026-12-27 census change (#2301): attached emails end at a mark
+
+- `EmlMarker.build` takes the mark (`EmlMarker.endMark`) out of the attached email's HTML, so an attached email can't end its
+  own block early. The carrying email's own HTML is stored as sent: an opening tag its sender copies from the app takes
+  the text behind it, up to the end of the next attached email, out of the open email and the quote. Only that sender's
+  own email is affected.
+
 ## 2026-08-15 current-main revalidation and narrowed candidate
 
 - Reproduced structurally at `origin/main` `98dde448b8587c9a47828a8aaaf64ff5e747cdc6` on the IMAP,

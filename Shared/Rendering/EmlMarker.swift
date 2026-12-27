@@ -26,11 +26,16 @@ import Foundation
 ///     <div class="tm-email-body">
 ///         ...the nested body HTML, with <html>/<head>/<style>/<meta> stripped
 ///     </div>
-/// </div>
+/// </div><!--tm-eml-end-->
 /// ```
 ///
 /// Pure — no provider types, no I/O. Safe to call from NSE.
 enum EmlMarker {
+
+    /// How a block starts and what stands right behind it. `EmailFilter.withoutMarkedEmlSections` cuts from the one to
+    /// the other without reading the attached email's tags, which can close more than they open (#2301).
+    static let start = "<div class=\"tm-eml-section\" "
+    static let endMark = "<!--tm-eml-end-->"
 
     /// Envelope fields pulled from the nested message's headers. Provider-agnostic
     /// so IMAP `MessageInfo`, Gmail part `headers`, and Exchange `itemAttachment.item`
@@ -85,13 +90,15 @@ enum EmlMarker {
         if !envelope.cc.isEmpty {
             attrs += " data-cc=\"\(escapeHtml(envelope.cc.joined(separator: ", ")))\""
         }
-        var html = "<div class=\"tm-eml-section\" \(attrs)>"
+        var html = start + attrs + ">"
         html += "<div class=\"tm-eml-headers\">"
         html += embeddedHeadersHtml(envelope: envelope, filename: filename)
         html += "</div>"
-        html += extractBodyContent(from: bodyHtml)
+        // Only the mark behind the block ends it. An empty comment takes the place of one the sender wrote, so that the
+        // text around it can't join into another.
+        html += extractBodyContent(from: bodyHtml).replacingOccurrences(of: endMark, with: "<!---->", options: .literal)
         html += "</div>"
-        return html
+        return html + endMark
     }
 
     /// Build the plain-text envelope block used when the top-level message is
