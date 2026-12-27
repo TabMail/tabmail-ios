@@ -30,7 +30,8 @@ Seen on:
   type-checked the whole file in about 5 s; a typed closure parameter (`{ (notification: Notification) in ... }`)
   still failed. Likely reason (not proven): `NotificationCenter` is an `NSObject`, so `publisher(for:)` also has
   the key-path observing overload, and an implicit member leaves both open to the whole chain. The chain's other
-  receivers use the same implicit form but add `.receive(on:)`, and they type-check. The split was kept: with the
+  receivers used the same implicit form with `.receive(on:)`, and they type-checked; since #2294 they are, all but `.aiQueueRebuilt`,
+  `.onSignal(.name)` (`Views/Shared/OnSignal.swift`), whose argument has one type. The split was kept: with the
   fix, the unsplit chain still type-checks, but the file then takes about 19 s against about 5 s split (a failing
   run took about 20 s), so the split is the headroom. The method extraction stays too (house rule below).
 - `DynamicIslandChat.body`, 2026-12-25: `.onChange(of: [store.a, String(store.b[.kb] ?? 0)])` took the chain to about

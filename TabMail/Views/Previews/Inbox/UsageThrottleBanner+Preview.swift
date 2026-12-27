@@ -50,10 +50,10 @@ private struct ThrottleBannerPreviewHost: View {
         }
         .environment(storeKit)
         .environment(\.hasTabMailSession, true)
-        .onReceive(NotificationCenter.default.publisher(for: .navigateToPlanPicker).receive(on: DispatchQueue.main)) { _ in
+        .onSignal(.navigateToPlanPicker) { _ in
             path = [.planPicker]
         }
-        .onReceive(NotificationCenter.default.publisher(for: .navigateToAIProvider).receive(on: DispatchQueue.main)) { _ in
+        .onSignal(.navigateToAIProvider) { _ in
             // Mirror the app's handler: flag the scroll-to-AI-Provider deep link
             // so TabMailSettingsView scrolls to that section on appear.
             UserDefaults.standard.set(true, forKey: TabMailSettingsView.pendingScrollAIProviderKey)

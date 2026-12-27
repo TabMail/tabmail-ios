@@ -503,9 +503,24 @@ struct ChatSwipeTests {
         #expect(move.contains("let moved = viewModel.moveChat(viewModel.chatRows, toFolderPath: path) if !moved.isEmpty {"))
         #expect(move.contains("dismissChat(moved: moved, destinationFolderId: MessageIdentity.folderId(accountId: opened.accountId, folderPath: path))"))
         let dismissal = try Self.body(of: "private func dismissChat(moved: Set<String>, destinationFolderId: String?) {", in: text)
-        #expect(dismissal.contains("if moved.contains(viewModel.messageId) { NotificationCenter.default.post( name: .messageDismissedFromDetail, object: viewModel.messageId"),
+        #expect(dismissal.contains("if moved.contains(viewModel.messageId) { MessageDetailView.hideRowBehind(viewModel.messageId, destinationFolderId: destinationFolderId) }"),
                 "the list behind hides the opened row only if it moved")
         #expect(dismissal.contains("dismiss()"))
+    }
+
+    @Test("The email screen hides its row in the list behind as it closes; a move names the folder the email went to")
+    func emailScreenDismissalWiring() throws {
+        let text = try Self.source("TabMail/Views/Message/MessageDetailView+Actions.swift")
+        #expect(text.contains("func dismissMessage(destinationFolderId: String?) { Self.hideRowBehind(viewModel.messageId, destinationFolderId: destinationFolderId) dismiss() }"))
+        let detail = try Self.source("TabMail/Views/Message/MessageDetailView.swift")
+        for (name, folder) in [("private func handleArchive(_ msg: MessageHeader) {", "nil"),
+                               ("private func handleDelete(_ msg: MessageHeader) {", "nil"),
+                               ("private func handleMove(_ msg: MessageHeader, toFolderPath: String) {",
+                                "MessageIdentity.folderId( accountId: msg.accountId, folderPath: toFolderPath)")] {
+            let body = try Self.body(of: name, in: detail)
+            #expect(body.replacingOccurrences(of: "( destinationFolderId", with: "(destinationFolderId")
+                .contains("dismissMessage(destinationFolderId: \(folder))"), "\(name)")
+        }
     }
 
     @Test("A bubble slides right for its read action and Move, and the read action moves the Unread line")
