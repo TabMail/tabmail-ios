@@ -51,10 +51,12 @@ struct InlineFileListedTests {
         case table, notesBesideAPage, notesInTheVersionWithPages, invitation, inSignedContent, attachedEmail, attachedEmailWithNotes
         // Shown in the text: not listed.
         case notesInAPlainEmail, notesBesideAnAttachedPage, notesBesideAnAttachedEmailWithAPage
-        case versionsWithNames, versionsInAnAttachedEmail, pictureInThePage
+        case versionsWithNames, versionsBesideAFile, versionsInAnAttachedEmail, versionsTwoEmailsDeep, pictureInThePage
 
         var part: Part {
             let pdf = file("APPLICATION/PDF", "plan.pdf"), words = text("PLAIN", "Own words."), page = text("HTML", "<p>Own words.</p>")
+            let versions = Part.multipart("alternative", [
+                file("TEXT/PLAIN", "body.txt", "Own words."), file("TEXT/HTML", "body.html", "<p>Own words.</p>")])
             return switch self {
             case .betweenTwoTexts: .multipart("mixed", [words, pdf, text("PLAIN", "More words.")])
             case .amongOtherFiles:
@@ -93,13 +95,11 @@ struct InlineFileListedTests {
             case .notesBesideAnAttachedEmailWithAPage:
                 .multipart("mixed", [
                     words, file("TEXT/PLAIN", "notes.txt", "Words of the notes."), .email("Inner", .multipart("mixed", [page]))])
-            case .versionsWithNames:
-                .multipart("alternative", [
-                    file("TEXT/PLAIN", "body.txt", "Own words."), file("TEXT/HTML", "body.html", "<p>Own words.</p>")])
-            case .versionsInAnAttachedEmail:
-                .multipart("mixed", [
-                    words, .email("Inner", .multipart("alternative", [
-                        file("TEXT/PLAIN", "body.txt", "Inner words."), file("TEXT/HTML", "body.html", "<p>Inner words.</p>")]))])
+            case .versionsWithNames: versions
+            case .versionsBesideAFile: .multipart("mixed", [versions, pdf])
+            case .versionsInAnAttachedEmail: .multipart("mixed", [words, .email("Inner", versions)])
+            case .versionsTwoEmailsDeep:
+                .multipart("mixed", [words, .email("Inner", .multipart("mixed", [page, .email("Deeper", versions)]))])
             case .pictureInThePage:
                 .multipart("related", [
                     text("HTML", "<p>Own words.</p><img src=\"cid:one@example.com\">"),
@@ -110,7 +110,7 @@ struct InlineFileListedTests {
         /// The files a mail server account lists.
         var files: [String] {
             switch self {
-            case .betweenTwoTexts, .wholeEmail, .besideAPage, .withAnIdNothingNames, .inSignedContent: ["plan.pdf"]
+            case .betweenTwoTexts, .wholeEmail, .besideAPage, .withAnIdNothingNames, .inSignedContent, .versionsBesideAFile: ["plan.pdf"]
             case .amongOtherFiles: ["first.pdf", "plan.pdf", "last.pdf", "photo.png"]
             case .pictureOfAnUnknownType: ["photo.png"]
             case .winmail: ["winmail.dat"]
@@ -122,6 +122,7 @@ struct InlineFileListedTests {
             case .attachedEmailWithNotes: ["Inner.eml", "plan.pdf", "notes.txt"]
             case .notesBesideAnAttachedPage: ["report.html"]
             case .notesBesideAnAttachedEmailWithAPage, .versionsInAnAttachedEmail: ["Inner.eml"]
+            case .versionsTwoEmailsDeep: ["Inner.eml", "Deeper.eml"]
             case .notesInAPlainEmail, .versionsWithNames, .pictureInThePage: []
             }
         }
@@ -132,7 +133,9 @@ struct InlineFileListedTests {
         var filesOnGmail: [String] { self == .amongOtherFiles ? ["first.pdf", "plan.pdf", "photo.png", "last.pdf"] : files }
 
         /// Gmail lists whatever has a name, also what the text shows. A name it gives an attached email is its own.
-        var isListedAlikeOnGmail: Bool { !files.isEmpty && !hasAttachedEmail && self != .notesBesideAnAttachedPage }
+        var isListedAlikeOnGmail: Bool {
+            !files.isEmpty && !hasAttachedEmail && self != .notesBesideAnAttachedPage && self != .versionsBesideAFile
+        }
     }
 
     // MARK: - As a mail server answers it
@@ -243,7 +246,7 @@ struct InlineFileListedTests {
         #expect(reads.nse.body.attachments.map(\.filename) == email.files, "notification")
         #expect(reads.app.header.hasAttachments == !email.files.isEmpty, "the paperclip")
         #expect(reads.nse.metadata.hasAttachments == !email.files.isEmpty, "the notification's paperclip")
-        for file in reads.app.attachments where file.filename != "Inner.eml" {
+        for file in reads.app.attachments where !file.filename.hasSuffix(".eml") {
             #expect(reads.appFiles[file.section] == contents[file.filename], "opens: \(file.filename)")
         }
 
@@ -323,7 +326,8 @@ struct InlineFileListedTests {
     /// Every read of a header asks for the paperclip, also of an email built to make that slow.
     @Test("An email of thousands of parts doesn't hold up the reading of headers", arguments: ManyParts.allCases)
     func thousandsOfParts(kind: ManyParts) {
-        let count = 10_000
+        // So many that a rule comparing every text with every page takes several times the limit.
+        let count = 40_000
         func part(_ path: [Int], _ type: String, name: String? = nil, in multipart: EnclosingMultipart) -> MessagePart {
             MessagePart(section: Section(path), contentType: type, disposition: name == nil ? nil : "inline", filename: name,
                         enclosingMultiparts: [multipart])

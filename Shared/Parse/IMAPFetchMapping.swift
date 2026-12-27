@@ -278,7 +278,7 @@ enum IMAPFetchMapping {
     /// The parts the message's attachment list carries as files: `hasAttachments`, `extractAttachments` and
     /// `IMAPProvider.buildFullMessageInfo` use this one rule. A named part is a file, also when its sender marked it as
     /// inline (#2330), unless it is of a kind the email shows: a picture (`inlineImageParts` reports one it can't show),
-    /// an HTML text, or a plain text that `isShown`. Every read of a header asks this, so each part is looked at once.
+    /// an HTML text, or a plain text that `isShown`. Every read of a header asks this, so no part is compared with every other.
     static func listedFiles(of parts: [MessagePart]) -> [MessagePart] {
         let carried = Set(parts.filter { $0.contentType.lowercased().hasPrefix("message/rfc822") }.map(\.section.components))
         var pageBranches: [EnclosingMultipart: Set<Int>] = [:]

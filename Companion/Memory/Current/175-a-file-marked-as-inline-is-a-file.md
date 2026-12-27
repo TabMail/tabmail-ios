@@ -4,12 +4,13 @@
 `IMAPFetchMapping` took `inline` for "the text shows it" and left the part out of the list, the
 paperclip and, through the stored list, a forward and the assistant's tools. #831 brought back the pictures only.
 
-- **The rule.** A named part is a file unless the email shows it. Shown are a picture marked inline
+- **The rule.** A named part is a file unless the email shows it. (The mail library names a media part without a
+  file name after its Content-ID; it counts as named.) Shown are a picture marked inline
   (`inlineImageParts` reports one the page can't show) and a text marked inline. A plain text beside an HTML page of the
   same message isn't shown (#2324), so it is listed; one that is the page's other version in a
   `multipart/alternative` is not. In an attached email without a page such a text is listed too: its sheet shows the first
   text only, and offers the listed files alone once there is one.
-- **Every read of a header asks this rule**, so it goes over the parts once, whatever the sender built (thousands of
+- **Every read of a header asks this rule**, so it goes over the parts a fixed number of times, whatever the sender built (thousands of
   texts and pages, or of attached emails).
 - **One rule** for the list and the paperclip, in the app and in the notification: `IMAPFetchMapping.listedFiles(of:)`.
 - **A picture sent as `application/octet-stream`** is listed also when the page shows it, as on Gmail: being there twice
