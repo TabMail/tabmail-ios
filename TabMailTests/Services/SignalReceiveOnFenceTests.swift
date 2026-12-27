@@ -33,7 +33,7 @@ struct SignalReceiveOnFenceTests {
     /// Every listener on `onSignal`, by file and signal: one that is dropped or hears another signal
     /// would leave a tap without an answer.
     private static let heard: [String] = [
-        "TabMail/Views/AIConsentView.swift: .contactPillComposeTapped",
+        "TabMail/Views/Chat/ChatNewEmailCover.swift: .contactPillComposeTapped",
         "TabMail/Views/Chat/ChatThreadView.swift: .contactPillComposeTapped",
         "TabMail/Views/Chat/ChatThreadView.swift: .emailPillTapped",
         "TabMail/Views/Chat/ChatThreadView.swift: .openMessageWithChat",

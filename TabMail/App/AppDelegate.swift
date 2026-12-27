@@ -38,14 +38,19 @@ enum PendingDeepLinkStore {
     }
 }
 
-/// A `mailto:` link opened while a launch page covers the inbox (`AIRecipientsView`): the inbox opens
-/// it when it appears (`InboxView`).
+/// A `mailto:` link from outside the app, until one screen takes it: the mail screen on top as the
+/// link is announced (`ChatNewEmailCover.request`), otherwise the mail root, over whatever screen is shown
+/// (`ChatNewEmailReturnHost`). In memory only; a later link replaces one that still waits.
 enum PendingMailtoStore {
     private static let pending = Mutex<MailtoRequest?>(nil)
 
-    static func store(_ request: MailtoRequest) {
+    /// Keeps the link and announces it, with no `userInfo`: whoever takes it takes it from here.
+    static func open(_ request: MailtoRequest) {
         pending.withLock { $0 = request }
+        NotificationCenter.default.post(name: .contactPillComposeTapped, object: nil)
     }
+
+    static var isWaiting: Bool { pending.withLock { $0 != nil } }
 
     static func consume() -> MailtoRequest? {
         pending.withLock { value in

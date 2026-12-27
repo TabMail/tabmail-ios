@@ -298,7 +298,7 @@ struct MessageDetailView: View {
                 // compose, a draft or a preview is up anywhere (`composeOrPreviewIsUp`).
                 guard viewModel.isViewVisible, !isAnyCoverPresented, listPresentationBesideDetail?.isUp != true,
                       !ChatNewEmailCover.composeOrPreviewIsUp else { return }
-                guard let request = MailtoRequest.from(userInfo: notification.userInfo) else { return }
+                guard let request = ChatNewEmailCover.request(from: notification) else { return }
                 withAnimation(.spring(response: 0.45, dampingFraction: 0.82)) {
                     chatExpanded = false
                 }

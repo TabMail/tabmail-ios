@@ -1610,8 +1610,8 @@ distinct addresses.
 the opt-out and the answer; asked again while unanswered with AI still on; either answer settles it, and No Thanks turns
 AI off; a person who said no is asked only after AI is turned on; a first answer covers it, the demo's off switch
 doesn't, and clearing the choice clears it. Hosted: the AI screen's line, the page's lines in order, and each button's
-answer. A `mailto:` link opened while the page is up is kept, and `ChatNewEmailRequestTests` opens it once as the list
-appears. Where the page stands among the launch screens is a source check on `RootView`.
+answer. A `mailto:` link opened while the page is up is kept, and the mail root opens it once as it appears
+(`ChatNewEmailRequestTests`). Where the page stands among the launch screens is a source check on `RootView`.
 `OriginalCcInAIRequestsTests` and `ComposeEditRecipientRolesRequestTests` check that prepared replies and the
 assistant's forward tell the original email's Cc only once the text is answered, and that the other requests always do.
 

@@ -230,13 +230,17 @@ struct TrialFeedbackAutoOpen: ViewModifier {
     /// Whether the key window already presents something (a sheet or a
     /// full-screen cover from anywhere in the app).
     @MainActor
-    static func keyWindowIsPresenting() -> Bool {
+    static func keyWindowIsPresenting() -> Bool { keyWindowPresented() != nil }
+
+    /// What the key window's root presents, nil for nothing.
+    @MainActor
+    static func keyWindowPresented() -> UIViewController? {
         UIApplication.shared.connectedScenes
             .compactMap { $0 as? UIWindowScene }
             .flatMap(\.windows)
             .first(where: \.isKeyWindow)?
             .rootViewController?
-            .presentedViewController != nil
+            .presentedViewController
     }
 }
 

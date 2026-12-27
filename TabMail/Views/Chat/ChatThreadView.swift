@@ -511,7 +511,7 @@ struct ChatThreadView: View {
         .onSignal(.contactPillComposeTapped) { notification in
             guard isOnScreen, !isAnyPresentation, listPresentationBesideDetail?.isUp != true,
                   !ChatNewEmailCover.composeOrPreviewIsUp else { return }
-            guard let request = MailtoRequest.from(userInfo: notification.userInfo) else { return }
+            guard let request = ChatNewEmailCover.request(from: notification) else { return }
             withAnimation(Self.pillSpring) { chatExpanded = false }
             newEmailCover = .make(
                 request: request, opensInChat: ChatViewConfig.opensInChat, signedIn: hasTabMailSession,

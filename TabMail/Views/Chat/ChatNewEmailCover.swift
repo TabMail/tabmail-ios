@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import SwiftUI
+import TipKit
 
 /// A new email a screen presents as a full-screen cover: asked for by the email screen's compose
 /// button, a contact pill or a `mailto:` link (in an email or from outside the app). Where it opens
@@ -48,6 +49,32 @@ struct ChatNewEmailCover: Identifiable {
     static var composeOrPreviewIsUp: Bool {
         AgentToolRouter.shared.isComposeUp || PreviewFreezeGate.shared.isFrozen
     }
+
+    /// The request a `.contactPillComposeTapped` asks for, for the screen that opens it. A tap in the
+    /// app carries its own. A link from outside is announced without one and taken from
+    /// `PendingMailtoStore`, so one screen gets it, and none while it must wait.
+    @MainActor
+    static func request(from notification: Notification) -> MailtoRequest? {
+        if let userInfo = notification.userInfo { return MailtoRequest.from(userInfo: userInfo) }
+        return linkMustWait ? nil : PendingMailtoStore.consume()
+    }
+
+    /// Whether a link from outside waits: while a sheet, cover, alert, tip, compose or preview is up
+    /// the new email's cover would be refused, and the tutorial's mail is made up.
+    @MainActor
+    static var linkMustWait: Bool {
+        linkMustNotShowYet || TrialFeedbackAutoOpen.keyWindowIsPresenting()
+    }
+
+    @MainActor
+    private static var linkMustNotShowYet: Bool { composeOrPreviewIsUp || TutorialCoordinator.shared.isRunning }
+
+    /// Closes the tip a link waits for: nobody would know that touching the tip away opens it.
+    @MainActor
+    static func closeTipOverLink() {
+        guard !linkMustNotShowYet, let tip = TrialFeedbackAutoOpen.keyWindowPresented() as? TipUIPopoverViewController else { return }
+        tip.dismiss(animated: true)
+    }
 }
 
 /// New emails whose screen closed any way but Back with the save refused (another email opened, a
@@ -68,22 +95,37 @@ final class ChatNewEmailReturns {
 }
 
 /// Presents `ChatNewEmailReturns` at the mail root, which outlives the screens under it, one at a
-/// time and only once no other sheet, cover or alert is up.
+/// time and only once no other sheet, cover or alert is up. So too a `mailto:` link from outside that
+/// no mail screen took (`PendingMailtoStore`): over the screen the user is on, which stays as it is.
 struct ChatNewEmailReturnHost: ViewModifier {
     var isSomethingPresented: @MainActor () -> Bool = TrialFeedbackAutoOpen.keyWindowIsPresenting
     @State private var returns = ChatNewEmailReturns()
+    @State private var linksAnnounced = 0
+    @Environment(\.hasTabMailSession) private var hasTabMailSession
 
     func body(content: Content) -> some View {
         content
             .fullScreenCover(item: $returns.cover) { ChatNewEmailCoverView(cover: $0) }
-            .task(id: returns.waiting.count) { await presentWaiting() }
+            // The mail screens hear the same signal, before or after this. The task runs after all of
+            // them, and once as the root appears, for a link that started the app.
+            .onSignal(.contactPillComposeTapped) { if $0.userInfo == nil { linksAnnounced += 1 } }
+            .task(id: [returns.waiting.count, linksAnnounced]) { await presentWaiting() }
             .environment(\.chatNewEmailReturns, returns)
     }
 
     private func presentWaiting() async {
-        while let next = returns.waiting.first, !Task.isCancelled {
-            guard returns.cover == nil, !isSomethingPresented() else {
+        while !Task.isCancelled, !returns.waiting.isEmpty || PendingMailtoStore.isWaiting {
+            guard returns.cover == nil,
+                  returns.waiting.isEmpty ? !ChatNewEmailCover.linkMustWait : !isSomethingPresented() else {
+                if returns.waiting.isEmpty { ChatNewEmailCover.closeTipOverLink() }
                 try? await Task.sleep(for: .milliseconds(ChatViewConfig.refusedEmailReturnCheckMilliseconds))
+                continue
+            }
+            guard let next = returns.waiting.first else {
+                guard let request = PendingMailtoStore.consume() else { return }
+                returns.cover = .make(
+                    request: request, opensInChat: ChatViewConfig.opensInChat, signedIn: hasTabMailSession,
+                    chatAccount: Account.primary(), composeAccount: Account.primary())
                 continue
             }
             returns.waiting.removeFirst()

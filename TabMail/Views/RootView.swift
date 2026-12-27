@@ -399,9 +399,9 @@ struct RootView: View {
             // pending re-suppresses tips on a fresh install or after
             // a sign-out that reset the gates.
             // Tips stay hidden while the demo runs (owner V5, 2026-10-20):
-            // every tip shows once (`MaxDisplayCount(1)`) and TipKit state
-            // outlives the demo, so a tip seen on sample mail would never
-            // appear on the user's own mail.
+            // a tip shows once (`MaxDisplayCount(1)`, on all but the two
+            // label tips) and TipKit state outlives the demo, so a tip seen
+            // on sample mail would never appear on the user's own mail.
             OnboardingTipGate.onboardingComplete = allOnboardingGatesPassed && !demoStore.isActive
         }
         .task(id: demoStore.isActive) {

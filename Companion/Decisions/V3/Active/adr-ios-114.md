@@ -2965,14 +2965,35 @@ by `ChatSwipeTests.bubbleSwipeWiring` and `ChatReplyFieldTests.recipientsWiring`
        inside the attached email included. Popovers and sheets a screen's own parts show are not
        counted (the AI summaries notice and its report sheet, menus, alerts, a chat's email card),
        nor are the sheets and covers the navigation's root presents (templates, sign-in, the trial
-       feedback sheet, the tutorial's sheets and replay cover): a request from outside the app
-       while one is up is taken by the screen under it, and UIKit may refuse its cover; that
-       screen then takes no other request until it is left. The same holds for an email an email
-       pill pushes beneath a chat's email card, whose screen and the chat may then both take one
-       (ios#1259, P4). An agent's compose released as a cover closes goes only to the screen
+       feedback sheet, the tutorial's sheets and replay cover). No tap in the app reaches a screen
+       under one of these; a link from outside the app waits for it to close (next item). A request
+       taken twice beneath a chat's email card could not be reproduced (ios#1259). An agent's compose released as a cover closes goes only to the screen
        whose chat asked for it, once that screen is shown and uncovered (ADR-IOS-053 amendment 2;
        before it, ADR-IOS-030's one global slot gave it to whichever screen observed it first,
        ios#1172).
+     - *A link from outside opens over any screen (amendment 2026-12-26, #2287).* Only the inbox, an
+       open chat and an open email take a request, so a `mailto:` link opened from another app did
+       nothing over Mailboxes, the account and settings pages, Reminders, Calendar or Contacts, and
+       nothing while a sheet was up. Such a link is now kept in `PendingMailtoStore` (memory only; a
+       later one replaces it) and announced without its content. The mail screen on top takes it out
+       inside the announcement, as it takes a tap (`ChatNewEmailCover.request`). If it is still there,
+       the mail root presents the new email over the screen the user is on, which stays as it is
+       (`ChatNewEmailReturnHost`, the presenter of an email that came back, #1227). Whoever takes it
+       takes it out, so one new email opens. A new email started from the inbox in the chat view is a
+       page, not a cover: the link's email opens over it, the first keeps its words, people, sender and
+       files, and each has a draft of its own. While a sheet, cover, alert, compose or preview is up
+       (also a picker, menu or question of that first email), or the tutorial runs, nobody takes it
+       (`linkMustWait`), and the root looks again every
+       `ChatViewConfig.refusedEmailReturnCheckMilliseconds`. A tip counts as something up, but the
+       root closes it (`closeTipOverLink`): nobody would know that a link waits for it. The root also
+       looks once as it appears, for a link that started the app or came while a sign-in or launch page
+       was up. A tap on an address or a link inside the app keeps the rule above: nothing is queued for
+       later. There is one root: the app has one window (`UIApplicationSupportsMultipleScenes` is
+       false), and `RootView` shows one mail root at a time. Known limit, from reading the code, not
+       tried: a change of that root is animated (the demo closes, a sign-out that keeps the mail
+       accounts, a sign-in from there), so a link that arrives in that moment could be taken by the
+       screen that leaves, and its new email lost; tapping the link again works. Rejected: going to the inbox first, which would leave a settings
+       page with something half typed.
      - *The agent's compose waits for it.* The new email's chat cover keeps ADR-IOS-030's
        presentation count while it is up, as `DraftComposePresenter` does for a draft's chat, so an
        agent's compose finished meanwhile is queued and comes up once the cover closes, instead of

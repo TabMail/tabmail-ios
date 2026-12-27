@@ -168,20 +168,17 @@ struct AIRecipientsPageTests {
         #expect(answers == [aiEnabled])
     }
 
-    @Test("a mail address tapped while the page is up is kept for the inbox")
+    @Test("a mail link opened while the page is up is kept for the mail root")
     func mailAddressIsKept() async throws {
         _ = PendingMailtoStore.consume()
         let request = MailtoRequest(to: ["Maria Lee <maria@example.com>"], subject: "Lunch")
-        var kept: MailtoRequest?
-        try await hosted(AIRecipientsView(onComplete: { _ in }), until: "No Thanks") { _ in
-            NotificationCenter.default.post(name: .contactPillComposeTapped, object: nil, userInfo: request.toUserInfo())
-            for _ in 0..<200 where kept == nil {
-                try await Task.sleep(for: .milliseconds(10))
-                kept = PendingMailtoStore.consume()
+        try await TestHostRoot.setAside {
+            try await hosted(AIRecipientsView(onComplete: { _ in }), until: "No Thanks") { _ in
+                PendingMailtoStore.open(request)
             }
+            #expect(PendingMailtoStore.consume() == request)
+            #expect(PendingMailtoStore.consume() == nil, "opened once")
         }
-        #expect(kept == request)
-        #expect(PendingMailtoStore.consume() == nil, "opened once")
     }
 
     // MARK: - Where it is shown
