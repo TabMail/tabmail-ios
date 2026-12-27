@@ -1128,7 +1128,8 @@ struct ComposeSuggestionPersistTests {
         for used in ["replyToHeaderId: original?.id,", "replyToProviderMessageId: original?.messageId,",
                      "replyToUidValidity: original?.observedUidValidity,", "body: capBody, replyTo: original,",
                      "draftReplyToId: draftOriginal?.id,", "draftReplyToProviderMessageId: draftOriginal?.messageId,",
-                     "draftReplyToUidValidity: draftOriginal?.observedUidValidity,"] {
+                     "draftReplyToUidValidity: draftOriginal?.observedUidValidity,",
+                     "attachments: attachments, replyTo: draftOriginal,"] {
             #expect(source.components(separatedBy: used).count == 2, "\(used)")
         }
         #expect(source.components(separatedBy: "let original = draftOriginal\n").count == 3, "the save and the send")

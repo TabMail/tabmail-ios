@@ -65,6 +65,14 @@ final class ComposeGenerationCursor: @unchecked Sendable {
         }
         return result
     }
+
+    /// Deletes the row this generation wrote while its compose stays open: the next save finds no row,
+    /// and without this it would be refused as another compose's.
+    func deleteOwnRow(_ delete: @Sendable (_ epoch: String) async throws -> Bool) async throws {
+        await gate.acquire()
+        defer { gate.release() }
+        if try await delete(newEpoch) { expectedPredecessorBox.withLock { $0 = nil } }
+    }
 }
 
 /// ⚑ NO REFERENCE — INVENTED minimum arbitration between an inline-agent edit

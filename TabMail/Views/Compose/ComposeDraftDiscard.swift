@@ -21,7 +21,8 @@ enum ComposeDraftDiscard {
 
     /// `draftId` and `epoch` name this compose's generation; `readState` is how
     /// its draft loaded. `isSavingDraft` and `isSending` are read when the user
-    /// taps, before any suspension.
+    /// taps, before any suspension. `putBack` undoes what leaving the app saved into a draft that stays
+    /// (`ComposeLeaveSave.takeBack`), or says why it could not.
     static func run(
         _ scope: ComposeDraftGuards.DiscardScope,
         draftId: String,
@@ -29,7 +30,8 @@ enum ComposeDraftDiscard {
         readState: ComposeDraftGuards.ReadState,
         isSavingDraft: Bool,
         isSending: Bool,
-        agentSendFence: ComposeAgentSendFence
+        agentSendFence: ComposeAgentSendFence,
+        putBack: () async -> String? = { nil }
     ) async -> Outcome {
         // See `saveDraftAndDismiss`: never let Discard overtake another durable
         // disposition or a running agent edit.
@@ -84,7 +86,7 @@ enum ComposeDraftDiscard {
         switch ComposeDraftGuards.discardDisposition(scope: scope, serverDraftId: draftRecord.serverDraftId) {
         case .keepDraft:
             // #254: the draft stays as last saved; only this session's edits go.
-            break
+            if let refusal = await putBack() { return .refused(refusal) }
         case .deleteServerDraft:
             guard let identity = await typedDeleteIdentity(for: draftRecord) else {
                 return .refused("The server draft could not be safely identified, so it was not discarded.")

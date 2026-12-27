@@ -141,7 +141,10 @@ struct ComposeLoadingAttachmentsTests {
     }
 
     @MainActor @Observable
-    fileprivate final class Stage { var isOpen = true }
+    fileprivate final class Stage {
+        var isOpen = true
+        var phase = ScenePhase.active
+    }
 
     /// The card over a plain screen, so its closing can be seen.
     private struct Host: View {
@@ -149,7 +152,7 @@ struct ComposeLoadingAttachmentsTests {
         let card: ComposeView
 
         var body: some View {
-            Color.clear.fullScreenCover(isPresented: $stage.isOpen) { card }
+            Color.clear.fullScreenCover(isPresented: $stage.isOpen) { card.environment(\.scenePhase, stage.phase) }
         }
     }
 
@@ -175,6 +178,18 @@ struct ComposeLoadingAttachmentsTests {
             view.map { HostedAccessibility.labels(in: $0).contains { $0.contains("photo_1") } } ?? false
         }
         func draft() async throws -> Draft? { try await pool.read { try Draft.fetchOne($0, key: ComposeLoadingAttachmentsTests.draftId) } }
+        /// Types at the end of the email's text, once compose has recorded what it opened with.
+        func type(_ words: String) async throws {
+            try await Task.sleep(for: .milliseconds(1000))
+            func find(_ view: UIView) -> UITextView? {
+                (view as? UITextView).flatMap { $0.isEditable ? $0 : nil } ?? view.subviews.lazy.compactMap(find).first
+            }
+            let field = try #require(view.flatMap(find), "control: compose's text field")
+            field.becomeFirstResponder()
+            field.selectedTextRange = field.textRange(from: field.endOfDocument, to: field.endOfDocument)
+            field.insertText(words)
+            try await Task.sleep(for: .milliseconds(300))
+        }
     }
 
     nonisolated private static let draftId = "compose-loading-attachments"
@@ -303,6 +318,110 @@ struct ComposeLoadingAttachmentsTests {
             try await Task.sleep(for: .milliseconds(1000))
             let saved = try await card.draft()
             #expect(card.stage.isOpen && saved == nil, "nothing is saved and the card stays")
+        }
+    }
+
+    @Test("Leaving the app while a photo loads saves the words at once and the photo once it has landed; Close still asks")
+    func leavingSavesTheWordsThenThePhoto() async throws {
+        try await withCard { card in
+            try await card.type(" Bye.")
+            card.stage.phase = .background
+            try await Self.waitUntil { try await card.draft() != nil }
+            let words = try #require(try await card.draft(), "the words are saved before the photo is there")
+            #expect(words.body == "Here they are. Bye." && words.attachmentsDirName == nil)
+
+            card.photo.finish(Data([7]))
+            try await Self.waitUntil { try await card.draft()?.attachmentsDirName != nil }
+            let dir = try #require(try await card.draft()?.attachmentsDirName, "the photo joins the draft")
+            #expect(try DraftAttachmentStorage.loadAttachments(dirName: dir).count == 1)
+
+            card.stage.phase = .active
+            let view = try #require(card.view)
+            let close = try #require(HostedAccessibility.elements(under: view).first { $0.accessibilityLabel == "Close" })
+            #expect(close.accessibilityActivate())
+            try await Self.waitUntil { card.alert?.title == "Save Draft?" }
+            try Self.press("Discard", on: try #require(card.alert, "Close still asks"))
+            try await Self.waitUntil { !card.stage.isOpen }
+            let left = try await card.draft()
+            #expect(!card.stage.isOpen && left == nil, "Discard removes what leaving saved")
+        }
+    }
+
+    /// Save gives up after a few seconds and asks, which nobody sees at home, and iOS may end the app then.
+    @Test("Leaving the app while Save waits for a photo saves the words at once, whether or not the photo lands",
+          arguments: [true, false])
+    func leavingDuringSave(lands: Bool) async throws {
+        try await withCard { card in
+            try await card.type(" Bye.")
+            try await tapSave(card)
+            @MainActor func isSaving() throws -> Bool {
+                HostedAccessibility.labels(in: try #require(card.view)).contains("Saving draft...")
+            }
+            try await Self.waitUntil { try isSaving() }
+            #expect(try isSaving(), "control: Save is under way")
+            card.stage.phase = .background
+            try await Task.sleep(for: .milliseconds(1000))
+            let early = try await card.draft()
+            #expect(early?.body == "Here they are. Bye." && early?.attachmentsDirName == nil, "the words are in Drafts")
+            #expect(card.stage.isOpen)
+            let queued = try await card.pool.read { try PendingOperation.fetchAll($0).map(\.type) }
+            #expect(queued == [.saveDraft], "and were iOS to end the app now, the next launch uploads them")
+            if lands {
+                card.stage.phase = .active
+                card.photo.finish(Data([7]))
+                try await Self.waitUntil { !card.stage.isOpen }
+                let saved = try #require(try await card.draft(), "Save saved it")
+                #expect(saved.body == "Here they are. Bye." && saved.attachmentsDirName != nil)
+                let count = try await card.pool.read { try Draft.fetchCount($0) }
+                #expect(count == 1, "one draft, not two")
+            } else {
+                try await Self.waitUntil { card.alert?.title == "A photo is still loading" }
+                let asked = try #require(card.alert, "Save asks")
+                let kept = try await card.draft()
+                #expect(kept?.body == "Here they are. Bye.", "and the words are still there")
+                card.stage.phase = .active
+                try Self.press("Stay", on: asked)
+                try await Self.waitUntil { card.alert == nil }
+                card.photo.finish(nil)
+            }
+        }
+    }
+
+    @Test("Leaving the app while Save asks about the photo saves the words; the answer then saves the same draft")
+    func leavingAtTheQuestion() async throws {
+        try await withCard { card in
+            try await card.type(" Bye.")
+            let asked = try await askToSave(card)
+            card.stage.phase = .background
+            try await Self.waitUntil { try await card.draft() != nil }
+            let kept = try #require(try await card.draft(), "the words are in Drafts while the question is open")
+            #expect(kept.body == "Here they are. Bye." && kept.attachmentsDirName == nil && card.alert === asked)
+            card.stage.phase = .active
+            try Self.press("Save without it", on: asked)
+            try await Self.waitUntil { !card.stage.isOpen }
+            #expect(!card.stage.isOpen, "the card closes")
+            let saved = try await card.pool.read { try Draft.fetchAll($0) }
+            #expect(saved.map(\.body) == ["Here they are. Bye."], "one draft, not two")
+        }
+    }
+
+    @Test("A photo that lands after Discard brings back nothing of what leaving saved")
+    func landingAfterDiscard() async throws {
+        try await withCard { card in
+            try await card.type(" Bye.")
+            card.stage.phase = .background
+            try await Self.waitUntil { try await card.draft() != nil }
+            #expect(try await card.draft() != nil, "control: leaving saved the words")
+            card.stage.phase = .active
+            let view = try #require(card.view)
+            let close = try #require(HostedAccessibility.elements(under: view).first { $0.accessibilityLabel == "Close" })
+            #expect(close.accessibilityActivate())
+            try await Self.waitUntil { card.alert?.title == "Save Draft?" }
+            try Self.press("Discard", on: try #require(card.alert, "Close asks"))
+            try await Self.waitUntil { !card.stage.isOpen }
+            card.photo.finish(Data([7]))
+            try await Task.sleep(for: .milliseconds(1000))
+            #expect(try await card.draft() == nil && !card.stage.isOpen)
         }
     }
 

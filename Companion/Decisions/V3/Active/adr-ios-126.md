@@ -56,6 +56,15 @@ save on the phone has to stay immediate, so that the edit survives an app that e
      write, and then the copy stays, as it does when the read fails. A draft is taken off because its server copy has gone only while it is `"pushed"`,
      never during an upload.
    - Not covered, as before: a copy whose answer never arrives (`IOS-DRAFT-015`) or names no address (`IOS-DRAFT-011`).
+8. **What leaving the app saves waits the same way (2026-12-26, #2290).** `ComposeLeaveSave` holds the upload before it
+   reads the row, saves, and queues the upload: it goes out on Save or the last close, or at the next launch when iOS
+   ended the app. So no other device shows a half-written email. A save whose upload could not be queued is queued by
+   the next leave. The row stays under the account it was saved under, whatever From says: moving it (decision 6)
+   removes the first server's copy, which waits for Save or Send.
+   When Discard takes such a save back, the server must not get the earlier words again: another device may have written
+   newer ones since. So `DraftStore.putBackAsync` puts back the row's `"pushed"` (or `"unconfirmed"`) and its time in
+   the same write as the words, and the queued upload then ends without a request. Only a row the server already had in
+   full, and that still records the same copy and Message-ID there; any other goes up again as `"dirty"`.
 
 **Consequences:**
 - Other devices show an AI edit after Save or close, not during the edit.

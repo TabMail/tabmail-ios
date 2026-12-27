@@ -265,7 +265,7 @@ struct ComposeAttachmentCarryTests {
             "case .saveFailed(let reason): problem = .init(.saving, \"Failed to save draft: \\(reason)\") return",
             "case .storageFull: problem = .init(.saving, ComposeDraftGuards.storageFullMessage) return",
             "case .superseded: problem = .init(.saving, \"Failed to save draft: \\(DraftStore.DraftEpochAdmissionError.staleOrReserved.localizedDescription)\") return",
-            "onAdmissionFailure: { problem = .init(.saving, $0) })",
+            "onAdmissionFailure: { leaveSave.savedInVain(over: rowBefore, savedAt: now) problem = .init(.saving, $0) })",
         ]
         for failure in failures {
             #expect(flat.contains(failure), "compose's Save keeps this failure's message and stop: \(failure)")

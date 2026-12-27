@@ -70,3 +70,9 @@ same draft edited in two apps between two of this device's saves; the owner judg
 hypothetical. Recoverability is unchanged: the overwritten version was a draft of the same
 message, never a wrong-message mutation or a dropped intention of this device. Items 3 and 4
 (#229, #230) are moot, as is item 2 (the v92 column it names was never released and is gone).
+
+## Amendment, 2026-12-27 (#2290): the same rule for what leaving the app saves
+
+Leaving the app saves an unfinished email, a save the user did not ask for (ADR-IOS-126 decision 8). Its upload waits
+while the email is open. When iOS ends the app first, it goes up at the next launch and, as above, replaces what another
+app saved in that draft meanwhile.

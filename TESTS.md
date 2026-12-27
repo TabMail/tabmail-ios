@@ -808,6 +808,17 @@ removed too. It also covers a renumbered IMAP folder, there and back, an account
 the real queue against two `FakeIMAPServer`s. Close counting a pick in From as a change is pinned in
 `UndoSendReturnsToDraftsTests` (compose) and `ChatNewDraftSaveTests` (the chat's new email).
 
+## An unfinished email is kept when the user leaves the app
+
+`ComposeLeavingTheAppTests` (ios#2290) shows compose on screen and leaves the app: what Close would ask to save is in
+Drafts without a message, an unchanged email leaves no draft, a second leave updates the same draft, and Close still
+asks. `ComposeLeaveSaveTests` covers the save itself: Discard deletes a draft that never reached the server and gives one
+that did its earlier words and files back, also after a Save or Send that could not be queued, an AI edit saved meanwhile
+stays, a failed save or restore loses nothing, Save, Send, Close and Discard wait for a running save, and against a `FakeIMAPServer` nothing is uploaded or removed while the email is open.
+`ComposeLeaveSaveServerTests` writes the draft on another device meanwhile, on Gmail, Outlook and IMAP: after Discard, or
+once changed back, the phone uploads nothing and the next sync shows the newer words in one draft.
+`ComposeLoadingAttachmentsTests` covers files that are still loading, also while Save waits for them or asks about them.
+
 ## Draft placeholders and the Drafts sync window
 
 `DraftPlaceholderStaleWindowTests` saves a draft through `AccountManager.queueDraftSave`, lands that
