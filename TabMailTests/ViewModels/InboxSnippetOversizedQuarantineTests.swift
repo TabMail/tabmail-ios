@@ -93,6 +93,14 @@ struct InboxSnippetOversizedQuarantineTests {
         return (flagged.id, clean.id, folder, restore)
     }
 
+    /// It refuses a listing: an inbox still open from an earlier suite, or the app's own behind the tests, lists every
+    /// account it finds, and an empty answer takes this suite's emails away.
+    private static func makeProvider() async -> MockEmailProvider {
+        let provider = MockEmailProvider()
+        await provider.setFetchMessagesThrows(URLError(.notConnectedToInternet))
+        return provider
+    }
+
     @Test("A quarantined row is blacklisted before the network tier, and an identical unflagged row is not")
     @MainActor
     func quarantinedRowNeverReachesTheNetworkTier() async throws {
@@ -105,7 +113,7 @@ struct InboxSnippetOversizedQuarantineTests {
         // blacklist-only assertion while spending exactly the connection the gate exists
         // to save. `callLog` records every `fetchMessage`, so absence there is the
         // property this suite's own header claims. (Found by audit.)
-        let provider = MockEmailProvider()
+        let provider = await Self.makeProvider()
         var blacklisted: Set<String> = []
         await TestProviderRegistry.withRegisteredProvider(accountId: "acc1", provider: provider) {
             let vm = InboxViewModel(folders: [folder])
@@ -137,7 +145,7 @@ struct InboxSnippetOversizedQuarantineTests {
         let (_, cleanId, folder, restore) = try makeSwappedDB(cleanSnippet: EmailFilter.noTextSnippet)
         defer { restore() }
 
-        let provider = MockEmailProvider()
+        let provider = await Self.makeProvider()
         await TestProviderRegistry.withRegisteredProvider(accountId: "acc1", provider: provider) {
             let vm = InboxViewModel(folders: [folder])
             _ = await vm.runSnippetBatchForTesting([cleanId])
@@ -167,7 +175,7 @@ struct InboxSnippetOversizedQuarantineTests {
         #expect(text.unicodeScalars.count > 6_000)
         try await SearchIndex.shared.updateBody(contentKey: key, body: text)
 
-        let provider = MockEmailProvider()
+        let provider = await Self.makeProvider()
         await TestProviderRegistry.withRegisteredProvider(accountId: "acc1", provider: provider) {
             let vm = InboxViewModel(folders: [folder])
             _ = await vm.runSnippetBatchForTesting([cleanId])
@@ -217,7 +225,7 @@ struct InboxSnippetOversizedQuarantineTests {
         let (_, cleanId, folder, restore) = try makeSwappedDB()
         defer { restore() }
 
-        let provider = MockEmailProvider()
+        let provider = await Self.makeProvider()
         await provider.setFetchMessageThrows(StubSnippetPayloadTooLargeError())
 
         await TestProviderRegistry.withRegisteredProvider(accountId: "acc1", provider: provider) {
@@ -248,7 +256,7 @@ struct InboxSnippetOversizedQuarantineTests {
         let (_, cleanId, folder, restore) = try makeSwappedDB()
         defer { restore() }
 
-        let provider = MockEmailProvider()
+        let provider = await Self.makeProvider()
         await provider.setFetchMessageThrows(ProviderError.messageNotFound)
 
         await TestProviderRegistry.withRegisteredProvider(accountId: "acc1", provider: provider) {

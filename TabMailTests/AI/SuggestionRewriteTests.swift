@@ -615,6 +615,8 @@ struct SuggestionRewriteRouteTests {
         var shown: ReplyResult?
         var subject: String
         var applied: [ReplyResult] = []
+        /// How many updates are shown and stored.
+        var finished = 0
         let header: MessageHeader
         let envelope: ChatReplyCompose
         let db: DatabaseQueue
@@ -627,6 +629,7 @@ struct SuggestionRewriteRouteTests {
         }
         func apply(_ newSubject: String?, _ body: String?, _ to: RecipientDelta?, _ cc: RecipientDelta?,
                    _ bcc: RecipientDelta?, _ text: String?, _ command: String?, _ stored: PrivacyEncodedText?) async {
+            defer { finished += 1 }
             let previous = shown
             let edit = ComposeView.suggestionEdit(
                 body: body, textMessage: text, changeCommand: command,
@@ -706,13 +709,15 @@ struct SuggestionRewriteRouteTests {
         // The replay's result is held until the restore has been checked.
         let replayed = Self.result(body: "Dear Sam,\n\nYes, I will attend.\n\nAlex", text: "Yes, I will attend.", command: "suggest a date")
         let (release, held) = AsyncStream<Void>.makeStream()
+        let finishedBefore = card.finished
         let request = Task { @MainActor in
             await DynamicIslandChat.restoreDraft(anchor, through: card.apply)
             for await _ in release { break }
             return await acceptedEdit("again", result: replayed, anchor: anchor, card: card)
         }
         let deadline = Date().addingTimeInterval(2)
-        while card.shown != restored, Date() < deadline { await Task.yield() }
+        // The card shows the restored value before it is stored, so this waits for both.
+        while card.finished == finishedBefore, Date() < deadline { await Task.yield() }
         #expect(card.shown == restored, "the card shows the restored suggestion whole")
         #expect(try await row(fixture.db, header.id).suggestion == restored, "the header holds the restored value whole")
         #expect(try await cachedSuggestion(fixture.db, header) == restored, "the cache holds the restored value whole")

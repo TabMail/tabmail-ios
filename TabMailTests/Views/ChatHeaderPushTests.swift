@@ -399,7 +399,7 @@ struct ChatHeaderPushTests {
         let earlyPeople = Self.replyToPeople(window)
         #expect(earlyPeople.isEmpty, "and lists nobody yet: \(earlyPeople)")
         if wait == .cancelled {
-            let cancel = try #require(HostedAccessibility.elements(under: early.view).first { $0.accessibilityLabel == "Cancel" }, "the spinner has Cancel")
+            let cancel = try #require(HostedAccessibility.element(labelled: "Cancel", in: early.view), "the spinner has Cancel")
             #expect(cancel.accessibilityActivate(), "control: Cancel takes a tap")
             let closed = await Self.waitUntil { Self.topPresented(window) == nil }
             try #require(closed, "Cancel closes it")
