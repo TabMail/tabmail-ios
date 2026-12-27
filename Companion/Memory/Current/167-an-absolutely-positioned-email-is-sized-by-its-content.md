@@ -73,12 +73,15 @@ built and then deleted when the probe showed the measure never changes on toggle
 turns red before opened text could be cut off. A sender rule that hides the closed content
 (`display: none`) removes its boxes, so opening it then grows the block with no wakeup: ios#1691 (accepted, `IOS-UI-009`).
 
-**The monitor keeps its same-height dedup.** `report()` still drops a measurement equal to the last
-height it posted (`h !== lastH`), as before this fix, so the everyday height path (every email with
-in-flow content) is unchanged. Deleting it was tried: it fixes a stale height after a width re-fit
-of fixed-size content (same CSS height, new point height) and an A -> B -> A sequence where another
-producer moved the card, but neither is the blank card, and the deletion changes the path for every
-email. Both are ios#1690 (accepted, `IOS-UI-009`).
+**The monitor keeps its dedup, by height and layout width (2026-12-27, ios#2321).** `report()` drops a
+measurement whose height and layout width both equal the last ones it posted. Until then it compared the
+height alone, but the card's height is the page's height at the scale of its layout width. A turned email
+of a fixed size measured the same CSS height, posted nothing and kept the card height from before the
+turn, which cut its end off on the email screen. In the attached email's sheet the page posted its new
+height with the old width first, and the same height with the right width was then dropped. Deleting the
+dedup was tried in ios#1680: it also fixes an A -> B -> A sequence where another producer moved the card
+at the same width, but it changes the path for every email. That sequence stays ios#1690 (accepted,
+`IOS-UI-009`). An opening whose card widens after the first post can now post twice, with the same card.
 
 **Rejected: `position: relative` on the wrapper's `body`.** It makes the body the containing block, so
 the blocks count in `body.scrollHeight` with no script change, but it moves every absolutely
@@ -101,8 +104,8 @@ rule it hides. The scan changes nothing for any email whose body has a height.
   body's size observer. It is traced from source, not seen in real mail: ios#1688 (P5).
 - Opening a sender `<details>` whose closed content the sender hides with `display: none`:
   ios#1691 (accepted, `IOS-UI-009`).
-- A stale height after a width re-fit of fixed-size content, or after A -> B -> A: ios#1690 (accepted, `IOS-UI-009`;
-  the monitor's dedup, kept on purpose, see above).
+- A stale height after A -> B -> A at one width: ios#1690 (accepted, `IOS-UI-009`; the monitor's dedup, kept on
+  purpose, see above).
 - A height that arrives during a pinch-zoom is dropped by the native side and not replayed when the
   gesture ends. This affects every email, not only these: ios#1687 (P4).
 

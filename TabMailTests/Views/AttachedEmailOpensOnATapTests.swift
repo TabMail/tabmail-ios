@@ -834,7 +834,7 @@ struct AttachedEmailOpensOnATapTests {
     }
 
     /// Stores an email with `html` and `files` and shows a screen of it.
-    private func withScreen<T: Sendable>(
+    func withScreen<T: Sendable>(
         html: String?, files: [AttachmentInfo], id: String, kind: AccountProvider, provider: any EmailProvider,
         showing screen: @MainActor (MessageHeader, Account) -> AnyView,
         _ body: @MainActor (UIWindow, UIViewController) async throws -> T
