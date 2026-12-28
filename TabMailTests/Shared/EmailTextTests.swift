@@ -51,6 +51,14 @@ struct EmailTextTests {
         #expect(html == "<p>inner page</p>")
     }
 
+    @Test("A draft opens with its last version that has something to see, or else with the last one that has a text")
+    func lastToShow() {
+        #expect(EmailText.lastToShow([.words, .page, nil]) == 1)
+        #expect(EmailText.lastToShow([.page, .words, .nothing]) == 1)
+        #expect(EmailText.lastToShow([.nothing, .nothing, nil]) == 1)
+        #expect(EmailText.lastToShow([nil, nil]) == nil)
+    }
+
     /// `parts` below an email with a page or without, on a mail server account.
     private func html(_ parts: [MessagePart]) -> String? {
         var info = MessageInfo(sequenceNumber: SequenceNumber(1), subject: "Outer")

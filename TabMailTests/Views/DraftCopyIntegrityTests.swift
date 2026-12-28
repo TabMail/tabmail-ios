@@ -542,8 +542,44 @@ struct DraftCopyIntegrityTests {
                     .leaf(mimeType: "text/plain", contentType: "text/plain; charset=utf-8", text: "Bottom")],
             body: "Top\nBottom"),
         GroupingCase(
-            name: "an empty last alternative is the body", mimeType: "multipart/alternative",
+            name: "an empty HTML version doesn't stand for the words beside it", mimeType: "multipart/alternative",
+            parts: [.leaf(mimeType: "text/plain", contentType: "text/plain", text: "Words"),
+                    .leaf(mimeType: "text/html", contentType: "text/html", text: "")],
+            body: "Words"),
+        GroupingCase(
+            name: "a page with nothing to see doesn't stand for the words beside it", mimeType: "multipart/alternative",
+            parts: [.leaf(mimeType: "text/plain", contentType: "text/plain; charset=utf-8", text: "Words"),
+                    .multipart(mimeType: "multipart/related", parts: [
+                        .leaf(mimeType: "text/html", contentType: "text/html; charset=utf-8", text: "<html><body><div><br></div></body></html>")])],
+            body: "Words"),
+        GroupingCase(
+            name: "a blank last text doesn't stand for the page before it", mimeType: "multipart/alternative",
+            parts: [.leaf(mimeType: "text/html", contentType: "text/html", text: "<b>Words</b>"),
+                    .leaf(mimeType: "text/plain", contentType: "text/plain", text: " \r\n")],
+            body: "Words"),
+        GroupingCase(
+            name: "a page that shows only a picture is the last version", mimeType: "multipart/alternative",
             parts: [.leaf(mimeType: "text/plain", contentType: "text/plain", text: "obsolete"),
+                    .leaf(mimeType: "text/html", contentType: "text/html", text: "<img src=\"https://example.com/a.png\">")],
+            body: ""),
+        GroupingCase(
+            name: "a version with several pages is read when one of them shows something", mimeType: "multipart/alternative",
+            parts: [.leaf(mimeType: "text/plain", contentType: "text/plain", text: "Plain version"),
+                    .multipart(mimeType: "multipart/mixed", parts: [
+                        .leaf(mimeType: "text/html", contentType: "text/html", text: ""),
+                        .leaf(mimeType: "text/html", contentType: "text/html", text: "<b>Words</b>"),
+                        .leaf(mimeType: "text/html", contentType: "text/html", text: "")])],
+            body: "Words"),
+        GroupingCase(
+            name: "an alternative that is the version read opens with its own words", mimeType: "multipart/alternative",
+            parts: [.multipart(mimeType: "multipart/alternative", parts: [
+                        .leaf(mimeType: "text/plain", contentType: "text/plain", text: "Words"),
+                        .leaf(mimeType: "text/html", contentType: "text/html", text: "")]),
+                    .leaf(mimeType: "text/html", contentType: "text/html", text: "")],
+            body: "Words"),
+        GroupingCase(
+            name: "a draft with nothing in any version is empty", mimeType: "multipart/alternative",
+            parts: [.leaf(mimeType: "text/plain", contentType: "text/plain", text: ""),
                     .leaf(mimeType: "text/html", contentType: "text/html", text: "")],
             body: ""),
         GroupingCase(
@@ -1247,7 +1283,18 @@ struct DraftCopyIntegrityTests {
         let attachedMessagePart = "(\"MESSAGE\" \"RFC822\" NIL NIL NIL \"7BIT\" \(Data(attachedMessage.utf8).count) "
             + "(NIL \"inner\" NIL NIL NIL NIL NIL NIL NIL NIL) \(text("PLAIN", "file")) 1)"
         let filePart = "(\"APPLICATION\" \"OCTET-STREAM\" NIL NIL NIL \"7BIT\" 4)"
+        let emptyPage = "<html><body><div><br></div></body></html>", picture = "<img src='https://example.com/a.png'>"
         return [
+            IMAPGroupingCase(
+                name: "a version with several pages is read when one of them shows something",
+                bodystructure: "(\(text("PLAIN", "Plain version"))(\(text("HTML", ""))\(text("HTML", "<b>Words</b>"))\(text("HTML", "")) \"MIXED\") \"ALTERNATIVE\")",
+                contentType: "multipart/alternative; boundary=b",
+                parts: ["1": "Plain version", "2.1": "", "2.2": "<b>Words</b>", "2.3": ""], body: "Words"),
+            IMAPGroupingCase(
+                name: "an alternative that is the version read opens with its own words",
+                bodystructure: "((\(text("PLAIN", "Words"))\(text("HTML", "")) \"ALTERNATIVE\")\(text("HTML", "")) \"ALTERNATIVE\")",
+                contentType: "multipart/alternative; boundary=b",
+                parts: ["1.1": "Words", "1.2": "", "2": ""], body: "Words"),
             IMAPGroupingCase(
                 name: "two plain-text alternatives read once",
                 bodystructure: "(\(text("PLAIN", "Hello there"))\(text("PLAIN", "Hello \r\nthere", flowed: true)) \"ALTERNATIVE\")",
@@ -1276,10 +1323,30 @@ struct DraftCopyIntegrityTests {
                 contentType: "multipart/mixed; boundary=b",
                 parts: ["1.1": "Top", "1.2": "<b>Top</b>", "2": "Bottom"], body: "Top\nBottom"),
             IMAPGroupingCase(
-                name: "an empty last alternative is the body",
-                bodystructure: "(\(text("PLAIN", "obsolete"))\(text("HTML", "")) \"ALTERNATIVE\")",
+                name: "an empty HTML version doesn't stand for the words beside it",
+                bodystructure: "(\(text("PLAIN", "Words"))\(text("HTML", "")) \"ALTERNATIVE\")",
                 contentType: "multipart/alternative; boundary=b",
-                parts: ["1": "obsolete", "2": ""], body: ""),
+                parts: ["1": "Words", "2": ""], body: "Words"),
+            IMAPGroupingCase(
+                name: "a page with nothing to see doesn't stand for the words beside it",
+                bodystructure: "(\(text("PLAIN", "Words"))(\(text("HTML", emptyPage)) \"RELATED\") \"ALTERNATIVE\")",
+                contentType: "multipart/alternative; boundary=b",
+                parts: ["1": "Words", "2.1": emptyPage], body: "Words"),
+            IMAPGroupingCase(
+                name: "a blank last text doesn't stand for the page before it",
+                bodystructure: "(\(text("HTML", "<b>Words</b>"))\(text("PLAIN", " \r\n")) \"ALTERNATIVE\")",
+                contentType: "multipart/alternative; boundary=b",
+                parts: ["1": "<b>Words</b>", "2": " \r\n"], body: "Words"),
+            IMAPGroupingCase(
+                name: "a page that shows only a picture is the last version",
+                bodystructure: "(\(text("PLAIN", "obsolete"))\(text("HTML", picture)) \"ALTERNATIVE\")",
+                contentType: "multipart/alternative; boundary=b",
+                parts: ["1": "obsolete", "2": picture], body: ""),
+            IMAPGroupingCase(
+                name: "a draft with nothing in any version is empty",
+                bodystructure: "(\(text("PLAIN", ""))\(text("HTML", "")) \"ALTERNATIVE\")",
+                contentType: "multipart/alternative; boundary=b",
+                parts: ["1": "", "2": ""], body: ""),
             IMAPGroupingCase(
                 name: "a trailing attached message does not displace the body",
                 bodystructure: "(\(text("PLAIN", "selected"))\(attachedMessagePart) \"ALTERNATIVE\")",
@@ -1379,6 +1446,88 @@ struct DraftCopyIntegrityTests {
         await #expect(throws: IMAPProvider.IMAPDraftCopyIncomplete.self) {
             _ = try await self.imapCopyWithFilesInUnreadAlternative(
                 image: Data([4, 5, 6]), file: Data("FILE".utf8), unreadTextShortBy: 0, imageShortBy: 2)
+        }
+    }
+
+    @Test("An IMAP draft with an empty HTML version is incomplete when the words beside it arrive short or not at all",
+          arguments: [12, 0])
+    func imapWordsBesideAnEmptyPageArriveShort(arrived: Int) async throws {
+        let words = Data("Words of the draft".utf8), page = Data("<p><br></p>".utf8)
+        await #expect(throws: IMAPProvider.IMAPDraftCopyIncomplete.self) {
+            _ = try await self.imapCopy(
+                bodystructure: "((\"TEXT\" \"PLAIN\" (\"CHARSET\" \"UTF-8\") NIL NIL \"7BIT\" \(words.count) 1)"
+                    + "(\"TEXT\" \"HTML\" (\"CHARSET\" \"UTF-8\") NIL NIL \"7BIT\" \(page.count) 1) \"ALTERNATIVE\")",
+                contentType: "multipart/alternative; boundary=b", body: words + page,
+                partBodies: ["1": Data(words.prefix(arrived)), "2": page])
+        }
+    }
+
+    @Test("An IMAP draft with an empty HTML version is incomplete when the character set of the words beside it is unknown")
+    func imapWordsBesideAnEmptyPageCannotBeDecoded() async throws {
+        let wire = Self.base64Part(Self.gbk)
+        await #expect(throws: IMAPProvider.IMAPDraftCopyIncomplete.self) {
+            _ = try await self.imapCopy(
+                bodystructure: "((\"TEXT\" \"PLAIN\" (\"CHARSET\" \"x-unknown-label\") NIL NIL \"BASE64\" \(wire.count) 1)"
+                    + "(\"TEXT\" \"HTML\" (\"CHARSET\" \"UTF-8\") NIL NIL \"7BIT\" 0 0) \"ALTERNATIVE\")",
+                contentType: "multipart/alternative; boundary=b", body: wire, partBodies: ["1": wire, "2": Data()])
+        }
+    }
+
+    /// The Gmail draft `r1` with a plain and an HTML version.
+    private func registerGmailVersions(
+        _ http: FakeHTTP.Scenario, plain: [String: Any], page: [String: Any], plainType: String = "text/plain"
+    ) throws {
+        http.register(path: "/drafts/r1", method: "GET", response: .json(raw: #"{"message":{"id":"m-old"}}"#))
+        let payload: [String: Any] = [
+            "id": "m-old", "internalDate": String(Int(Date().timeIntervalSince1970 * 1000)), "labelIds": ["DRAFT"],
+            "payload": ["mimeType": "multipart/alternative", "headers": [["name": "Subject", "value": "draft"]],
+                        "parts": [["mimeType": "text/plain", "headers": [["name": "Content-Type", "value": plainType]], "body": plain],
+                                  ["mimeType": "text/html", "body": page]]] as [String: Any]]
+        http.register(path: "/messages/m-old", method: "GET", response: .json(
+            raw: String(decoding: try JSONSerialization.data(withJSONObject: payload), as: UTF8.self)))
+    }
+
+    @Test("A Gmail draft with an empty HTML version is incomplete when the words beside it are cut short or unreadable",
+          arguments: [["size": 18, "data": base64URL(Data("Words".utf8))], ["size": 5, "data": "%%%"], ["size": 18]] as [[String: any Sendable]])
+    func gmailWordsBesideAnEmptyPageAreMissing(plain: [String: any Sendable]) async throws {
+        let http = FakeHTTP.Scenario()
+        defer { http.close() }
+        try registerGmailVersions(http, plain: plain, page: ["size": 0])
+        let provider = GmailProvider(userEmail: "owner@example.com", accessToken: { _ in "token" }, session: http.session)
+        await #expect(throws: GmailDraftCopyIncomplete.self) {
+            _ = try await provider.fetchDraftCopy(identity: .gmail(resourceId: "r1"))
+        }
+    }
+
+    @Test("A Gmail draft with an empty HTML version is incomplete when the character set of the words beside it is unknown")
+    func gmailWordsBesideAnEmptyPageCannotBeDecoded() async throws {
+        let http = FakeHTTP.Scenario()
+        defer { http.close() }
+        try registerGmailVersions(
+            http, plain: ["size": Self.gbk.count, "data": Self.base64URL(Self.gbk)], page: ["size": 0],
+            plainType: "text/plain; charset=x-unknown-label")
+        let provider = GmailProvider(userEmail: "owner@example.com", accessToken: { _ in "token" }, session: http.session)
+        await #expect(throws: GmailDraftCopyIncomplete.self) {
+            _ = try await provider.fetchDraftCopy(identity: .gmail(resourceId: "r1"))
+        }
+    }
+
+    @Test("A Gmail draft's version that is stored apart is loaded once and only when it is the one read")
+    func gmailVersionStoredApart() async throws {
+        for (large, body) in [("page", "HTML version"), ("plain", "Plain version")] {
+            let http = FakeHTTP.Scenario()
+            defer { http.close() }
+            try registerGmailVersions(
+                http, plain: large == "plain" ? ["size": 13, "attachmentId": "plain"] : ["size": 8, "attachmentId": "unread"],
+                page: large == "page" ? ["size": 19, "attachmentId": "page"] : ["size": 0])
+            let bytes = Self.base64URL(Data((large == "page" ? "<p>HTML version</p>" : "Plain version").utf8))
+            http.register(path: "/messages/m-old/attachments/\(large)", method: "GET", response: .json(raw: "{\"size\":13,\"data\":\"\(bytes)\"}"))
+            let provider = GmailProvider(userEmail: "owner@example.com", accessToken: { _ in "token" }, session: http.session)
+            let copy = try #require(try await provider.fetchDraftCopy(identity: .gmail(resourceId: "r1")))
+            #expect((copy.htmlBody ?? copy.textBody)?.contains(body) == true)
+            let loaded = http.recordedCalls().filter { $0.url.contains("/attachments/") }
+            #expect(loaded.count == 1)
+            #expect(loaded.allSatisfy { $0.url.hasSuffix("/attachments/\(large)") })
         }
     }
 

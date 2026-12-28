@@ -838,6 +838,11 @@ final class FakeIMAPServer: @unchecked Sendable {
         stateLock.unlock()
     }
 
+    /// The stored messages, as bytes.
+    func rawMessages(in mailbox: String) -> [String] {
+        withState { state in (state.messagesByMailbox[mailbox] ?? []).map { String(decoding: $0.raw, as: UTF8.self) } }
+    }
+
     func messageIDs(in mailbox: String) -> [String] {
         withState { state in
             (state.messagesByMailbox[mailbox] ?? []).map(\.messageID)

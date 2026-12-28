@@ -554,6 +554,20 @@ not a draft rule. For each enclosing `multipart/alternative` the read takes the 
 holding body text; a body part in any other branch is not read. The pieces go through the shared
 `DraftBodyPiece.body`.
 
+### A version with nothing to see never stands for the words beside it (#2350, 2026-12-28)
+
+"The last child that holds body text" also took a last version that was empty, so a draft whose
+HTML version is empty opened without the words of its plain one, and a save then replaced the
+server's copy with the empty text. Both readers now ask `EmailText.lastToShow`: the last version
+that has something to see (memory 174's rule for received emails, `HTMLText.showsNothing`), and only
+when none has, the last one with a text part, as before; a draft empty in every version still opens
+empty. This also covers a blank last plain text after a page. A version that isn't in Gmail's answer,
+or can't be decoded, counts as shown: the read then loads it or refuses the draft, so an unread
+version is never taken for an empty one (known limits: a page that Gmail stores apart and that turns
+out empty is still the one read; a mail server's draft that was opened here before keeps its empty
+row, since such a row isn't read again, `ExternalDraftAdoption.reloadsBeforeOpen`). The tests of #272 expected the empty last version; neither
+they nor this ADR gave a reason.
+
 ### A Gmail reply replaced by a standalone message (#278, 2026-10-24)
 
 `repliesElsewhere` compared parents only when the server copy names one, and TabMail's own uploads

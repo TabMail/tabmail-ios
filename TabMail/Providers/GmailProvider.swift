@@ -1031,7 +1031,7 @@ actor GmailProvider: EmailProvider {
     /// - the body is the draft's own text/plain and text/html parts in order, as
     ///   one body (`DraftBodyPiece.body`), joined when split around an inline part;
     ///   a `multipart/alternative` gives the pieces of one representation only, its
-    ///   last that has any (RFC 2046 section 5.1.4), though its images and files are
+    ///   last with something to see (RFC 2046 section 5.1.4), though its images and files are
     ///   still read (#272); an attached
     ///   message (`message/rfc822`) is an attachment and is never opened, so its
     ///   text never joins the body (the render's `tm-eml-section` marker);
@@ -1079,23 +1079,20 @@ actor GmailProvider: EmailProvider {
             if case .bodyText = role {
                 guard inBody else { continue }
                 let bytes = try await draftPartBytes(part, messageId: id)
-                // Decoded in the part's declared charset as the IMAP draft read
-                // decodes it (`draftTextContent`); text it cannot decode throws,
-                // never reads as an empty draft or as a guessed charset.
-                let declared = part.headers?.first { $0.name.lowercased() == "content-type" }?.value ?? mimeType
-                guard let text = MessagePart(sectionString: "1", contentType: declared, data: bytes).draftTextContent else {
+                // Text that cannot be decoded throws, never reads as an empty draft or as a guessed charset.
+                guard let text = Self.draftText(part, bytes: bytes) else {
                     throw GmailDraftCopyIncomplete(mimeType: mimeType)
                 }
                 // A body split around an inline part (text, image, text) is one
                 // body: its pieces are joined in order.
                 pieces.append(mimeType == "text/plain"
-                    ? .text(EmailFilter.decodeFormatFlowed(text, contentType: declared))
+                    ? .text(EmailFilter.decodeFormatFlowed(text, contentType: Self.draftContentType(part)))
                     : .html(text))
                 continue
             }
             if case .container(let children) = role {
                 let read = mimeType == "multipart/alternative"
-                    ? children.lastIndex { Self.draftPartHasBodyText($0) }
+                    ? EmailText.lastToShow(children.map(Self.draftBodyContent))
                     : nil
                 for (index, child) in children.enumerated().reversed() {
                     stack.append((child, inBody && (read == nil || index == read)))
@@ -1158,18 +1155,31 @@ actor GmailProvider: EmailProvider {
         return .otherLeaf
     }
 
-    /// Whether `part` holds a body part `readDraftMessage` reads, outside any file.
-    /// Iterative, like the read.
-    private static func draftPartHasBodyText(_ part: GmailPart) -> Bool {
-        var stack = [part]
+    /// What the body parts `readDraftMessage` reads in `part`, outside any file, have to show; nil when it has none.
+    /// Iterative, like the read. A text whose bytes are stored apart isn't loaded for this: it counts as shown, and so
+    /// does one that can't be read, so that the read refuses it.
+    private static func draftBodyContent(_ part: GmailPart) -> EmailText.Content? {
+        var stack = [part], most: EmailText.Content?
         while let next = stack.popLast() {
             switch draftPartRole(next) {
-            case .bodyText: return true
+            case .bodyText:
+                let text = (try? draftBytesInAnswer(next)).flatMap { draftText(next, bytes: $0) }
+                let content = text.map { EmailText(isPage: next.mimeType?.lowercased() == "text/html", text: $0, versions: []).content }
+                most = max(most ?? .nothing, content ?? .words)
             case .container(let children): stack.append(contentsOf: children)
             case .file, .inlineImage, .otherLeaf: continue
             }
         }
-        return false
+        return most
+    }
+
+    /// Decoded in the part's declared charset as the IMAP draft read decodes it (`draftTextContent`).
+    private static func draftText(_ part: GmailPart, bytes: Data) -> String? {
+        MessagePart(sectionString: "1", contentType: draftContentType(part), data: bytes).draftTextContent
+    }
+
+    private static func draftContentType(_ part: GmailPart) -> String {
+        part.headers?.first { $0.name.lowercased() == "content-type" }?.value ?? (part.mimeType ?? "").lowercased()
     }
 
     /// A draft part's bytes, whole: inline in the part, else through the attachments
@@ -1178,21 +1188,28 @@ actor GmailProvider: EmailProvider {
     /// `body.size` counts the decoded bytes; fewer, by either route, never arrived
     /// whole.
     private func draftPartBytes(_ part: GmailPart, messageId: String) async throws -> Data {
-        let bytes: Data
+        if let bytes = try Self.draftBytesInAnswer(part) { return bytes }
+        guard let attachmentId = part.body?.attachmentId else { throw GmailDraftCopyIncomplete(mimeType: part.mimeType ?? "") }
+        return try Self.whole(try await fetchAttachment(messageId: messageId, attachmentId: attachmentId), of: part)
+    }
+
+    /// `draftPartBytes` of a part whose bytes came with the message; nil when they are stored apart.
+    private static func draftBytesInAnswer(_ part: GmailPart) throws -> Data? {
         if let inline = part.body?.data, !inline.isEmpty {
-            guard let decoded = decodeBase64URLToData(inline) else {
+            guard let decoded = GmailParse.decodeBase64URLToData(inline) else {
                 throw GmailDraftCopyIncomplete(mimeType: part.mimeType ?? "")
             }
-            bytes = decoded
-        } else if let attachmentId = part.body?.attachmentId {
-            bytes = try await fetchAttachment(messageId: messageId, attachmentId: attachmentId)
-        } else {
-            // A file part with children and neither (an attached message Gmail lists
-            // as its parts, which may report size 0) cannot be carried as one file:
-            // refused like an Outlook item attachment (#241), never read as empty.
-            guard (part.parts ?? []).isEmpty else { throw DraftCopyUnsupportedAttachment() }
-            bytes = Data()
+            return try whole(decoded, of: part)
         }
+        guard part.body?.attachmentId == nil else { return nil }
+        // A file part with children and neither (an attached message Gmail lists
+        // as its parts, which may report size 0) cannot be carried as one file:
+        // refused like an Outlook item attachment (#241), never read as empty.
+        guard (part.parts ?? []).isEmpty else { throw DraftCopyUnsupportedAttachment() }
+        return try whole(Data(), of: part)
+    }
+
+    private static func whole(_ bytes: Data, of part: GmailPart) throws -> Data {
         guard part.body?.size.map({ bytes.count >= $0 }) ?? true else {
             throw GmailDraftCopyIncomplete(mimeType: part.mimeType ?? "")
         }

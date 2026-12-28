@@ -3071,4 +3071,169 @@ struct DraftOpenReloadTests {
                     "opening a missing draft must not recreate it")
         }
     }
+
+    // MARK: - A draft of another program with an empty HTML version (#2350)
+
+    enum VersionsServer: String, CaseIterable, Sendable { case gmail, imap }
+
+    /// The words stand in the plain version; the HTML version has nothing to see. The server is made up; everything between
+    /// is the app's own: the open from the Drafts list, compose, Close, Save, the queue and the provider's upload.
+    @Test("A draft whose HTML version is empty opens with its words, and a save keeps them on the server", arguments: VersionsServer.allCases)
+    func draftWithAnEmptyPageKeepsItsWords(kind: VersionsServer) async throws {
+        let words = "Words of the other program.", page = "<html><body><div><br></div></body></html>"
+        let http = FakeHTTP.Scenario()
+        defer { http.close() }
+        let stored = StoredRaw()
+        var server: FakeIMAPServer?, imap: IMAPProvider?
+        defer { server?.stop() }
+        try await withInstalledPool { pool in
+            let header: MessageHeader, provider: any EmailProvider
+            switch kind {
+            case .gmail:
+                header = try await pool.write { try insertGmailHeader($0, owners: 0) }
+                http.register(path: "/drafts", method: "GET", response: .json(raw: #"{"drafts":[{"id":"r1","message":{"id":"m-5"}}]}"#))
+                http.register(path: "/drafts/r1", method: "GET", response: .json(raw: #"{"id":"r1","message":{"id":"m-5"}}"#))
+                func part(_ type: String, _ text: String) -> [String: Any] {
+                    ["mimeType": type, "filename": "", "headers": [["name": "Content-Type", "value": "\(type); charset=utf-8"]],
+                     "body": ["size": text.utf8.count, "data": Self.base64URL(Data(text.utf8))]]
+                }
+                let message: [String: Any] = [
+                    "id": "m-5", "internalDate": String(Int(Date().timeIntervalSince1970 * 1000)), "labelIds": ["DRAFT"],
+                    "payload": ["mimeType": "multipart/alternative", "headers": [["name": "Subject", "value": "Plan"], ["name": "To", "value": "alice@example.com"]],
+                                "parts": [part("text/plain", words), part("text/html", page)]] as [String: Any]]
+                http.register(path: "/messages/m-5", method: "GET", response: .json(
+                    raw: String(decoding: try JSONSerialization.data(withJSONObject: message), as: UTF8.self)))
+                http.register(path: "/drafts/r1", method: "PUT") { request in
+                    guard let body = request.body, let json = try? JSONSerialization.jsonObject(with: body) as? [String: Any],
+                          var raw = (json["message"] as? [String: Any])?["raw"] as? String else { return .status(400) }
+                    raw = raw.replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
+                    while raw.count % 4 != 0 { raw += "=" }
+                    stored.raw.withLock { $0 = Data(base64Encoded: raw) }
+                    return .json(raw: #"{"id":"r1","message":{"id":"m2"}}"#)
+                }
+                provider = GmailProvider(userEmail: "owner@example.com", accessToken: { _ in "token" }, session: http.session)
+            case .imap:
+                header = try await pool.write { db in
+                    var account = Account(emailAddress: "owner@example.com", displayName: "Test", provider: .imap)
+                    account.id = Self.accountId
+                    try account.insert(db)
+                    var folder = Folder(name: "Drafts", path: "Drafts", role: .drafts, accountId: Self.accountId)
+                    folder.lastKnownUidValidity = 9
+                    try folder.insert(db)
+                    var header = MessageHeader(
+                        messageId: "3", subject: "Plan", from: "Owner", fromAddress: "owner@example.com", to: "alice@example.com",
+                        date: Date(), snippet: "", folderId: folder.id, accountId: Self.accountId, folderPath: "Drafts", isInInbox: false)
+                    header.observedUidValidity = 9
+                    header.rfc822MessageId = "d3@example.com"
+                    try header.insert(db)
+                    return header
+                }
+                let top = "From: owner@example.com\r\nTo: alice@example.com\r\nSubject: Plan\r\nMessage-ID: <d3@example.com>\r\n"
+                    + "MIME-Version: 1.0\r\nContent-Type: multipart/alternative; boundary=\"b\"\r\n\r\n"
+                let whole = top + "--b\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n\(words)\r\n--b\r\nContent-Type: text/html; charset=utf-8\r\n\r\n\(page)\r\n--b--\r\n"
+                let made = FakeIMAPServer(mailboxes: ["INBOX": [], "Drafts": [FakeIMAPServer.makeMultipartMessage(
+                    uid: 3, subject: "Plan", from: "owner@example.com", to: "alice@example.com",
+                    date: "Mon, 05 Oct 2020 12:00:00 +0000", internalDate: "05-Oct-2020 12:00:00 +0000", messageID: "<d3@example.com>",
+                    rawHeader: top, fullMessage: Data(whole.utf8),
+                    bodystructure: "((\"TEXT\" \"PLAIN\" (\"CHARSET\" \"UTF-8\") NIL NIL \"7BIT\" \(words.utf8.count) 1)"
+                        + "(\"TEXT\" \"HTML\" (\"CHARSET\" \"UTF-8\") NIL NIL \"7BIT\" \(page.utf8.count) 1) \"ALTERNATIVE\")",
+                    partBodies: ["1": Data(words.utf8), "2": Data(page.utf8)])]])
+                made.setUidValidity(9, for: "Drafts")
+                try made.start()
+                server = made
+                let connected = IMAPProvider(host: "127.0.0.1", port: made.port, username: made.username, password: made.password,
+                                             smtpHost: "127.0.0.1", smtpPort: 587, useTLS: false)
+                try await connected.connect()
+                imap = connected
+                provider = connected
+            }
+            func held() -> String {
+                switch kind {
+                case .gmail: stored.raw.withLock { $0 }.map { String(decoding: $0, as: UTF8.self) } ?? "(nothing saved)"
+                case .imap: (server?.rawMessages(in: "Drafts") ?? []).joined(separator: "\n=====\n")
+                }
+            }
+            var opened = "(never opened)"
+            try await withRegisteredProvider(provider) {
+                try await HostedAccessibility.withAutomation {
+                    try await withWindow(DraftComposePresenter(source: .header(header)), pool: pool) { window in
+                        @MainActor func editor() -> UITextView? { textViews(window).first { $0.isEditable } }
+                        @MainActor func ask() -> UIAlertController? {
+                            var top = window.rootViewController
+                            while let next = top?.presentedViewController { top = next }
+                            return top as? UIAlertController
+                        }
+                        try await wait { editor() != nil }
+                        try await Task.sleep(for: .seconds(1))
+                        let field = try #require(editor(), "the draft opened")
+                        opened = field.text
+                        field.becomeFirstResponder()
+                        field.selectedRange = NSRange(location: (field.text as NSString).length, length: 0)
+                        field.insertText(" Typed")
+                        try await Task.sleep(for: .milliseconds(500))
+                        try #require(HostedAccessibility.activate(labelled: "Close", in: window), "Close was tapped")
+                        try await wait { ask() != nil }
+                        let alert = try #require(ask(), "Close asks")
+                        #expect(alert.title == "Save Draft?")
+                        try SameAccountSignInTests.press("Save", on: alert)
+                        for _ in 0..<400 {
+                            await AccountManager.shared.drainPendingQueue()
+                            try await Task.sleep(for: .milliseconds(25))
+                            let status = try await pool.read { try Draft.fetchOne($0)?.serverPushStatus }
+                            let isQuiet = await AccountManager.shared.pendingQueueIsQuiescentForTesting()
+                            if status == "pushed", held().contains("Typed"), isQuiet { break }
+                        }
+                    }
+                }
+            }
+            try? await imap?.disconnect()
+            let now = held()
+            #expect(now.contains("Typed"), "control: the save reached the server: \(now)")
+            #expect(opened.contains(words), "opened with: [\(opened)]")
+            #expect(now.contains(words), "the server holds: \(now)")
+        }
+    }
+    @Test("Words that arrive cut short beside an empty HTML version show the notice, and Try Again opens the draft")
+    func wordsCutShortBesideAnEmptyPage() async throws {
+        let words = "Words of the other program."
+        let isWhole = Mutex(false)
+        let http = FakeHTTP.Scenario()
+        defer { http.close() }
+        try await withInstalledPool { pool in
+            let header = try await pool.write { try insertGmailHeader($0, owners: 0) }
+            http.register(path: "/drafts", method: "GET", response: .json(raw: #"{"drafts":[{"id":"r1","message":{"id":"m-5"}}]}"#))
+            http.register(path: "/drafts/r1", method: "GET", response: .json(raw: #"{"id":"r1","message":{"id":"m-5"}}"#))
+            http.register(path: "/messages/m-5", method: "GET") { _ in
+                let sent = isWhole.withLock { $0 } ? words : String(words.prefix(5))
+                let message: [String: Any] = [
+                    "id": "m-5", "internalDate": String(Int(Date().timeIntervalSince1970 * 1000)), "labelIds": ["DRAFT"],
+                    "payload": ["mimeType": "multipart/alternative", "headers": [["name": "Subject", "value": "Plan"]],
+                                "parts": [["mimeType": "text/plain", "body": ["size": words.utf8.count, "data": Self.base64URL(Data(sent.utf8))]],
+                                          ["mimeType": "text/html", "body": ["size": 0]]]] as [String: Any]]
+                guard let data = try? JSONSerialization.data(withJSONObject: message) else { return .status(400) }
+                return .json(raw: String(decoding: data, as: UTF8.self))
+            }
+            let provider = GmailProvider(userEmail: "owner@example.com", accessToken: { _ in "token" }, session: http.session)
+            try await withRegisteredProvider(provider) {
+                try await HostedAccessibility.withAutomation {
+                    try await withWindow(DraftComposePresenter(source: .header(header)), pool: pool) { window in
+                        @MainActor func editor() -> UITextView? { textViews(window).first { $0.isEditable } }
+                        @MainActor func shows(_ text: String) -> Bool {
+                            HostedAccessibility.spokenElements(under: window).contains { $0.accessibilityLabel == text }
+                        }
+                        try await wait { shows("Couldn't open this draft") }
+                        #expect(shows("Couldn't open this draft"))
+                        #expect(editor() == nil, "no empty compose")
+                        let stored = try await pool.read { try Draft.fetchCount($0) }
+                        #expect(stored == 0)
+                        isWhole.withLock { $0 = true }
+                        try #require(HostedAccessibility.activate(labelled: "Try Again", in: window), "Try Again was tapped")
+                        try await wait { editor() != nil }
+                        #expect(editor()?.text.contains(words) == true)
+                        #expect(http.recordedCalls().allSatisfy { $0.method == "GET" }, "opening must not change the server")
+                    }
+                }
+            }
+        }
+    }
 }

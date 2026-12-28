@@ -6881,7 +6881,7 @@ actor IMAPProvider: EmailProvider, MessageExistenceProbe {
     /// - the body is the draft's own text/plain and text/html parts in order, as one
     ///   body (`DraftBodyPiece.body`), joined when split around an inline part; a
     ///   `multipart/alternative` gives the pieces of one representation only, its
-    ///   last child that has any (RFC 2046 section 5.1.4, SwiftMail's
+    ///   last child with something to see (RFC 2046 section 5.1.4, SwiftMail's
     ///   `enclosingMultiparts`), though its images and files are still read (#272);
     ///   nothing inside an attached message (`message/rfc822`) joins it;
     /// - every image with a Content-ID outside an attached message is an inline
@@ -6913,14 +6913,23 @@ actor IMAPProvider: EmailProvider, MessageExistenceProbe {
                 && part.filename == nil && part.disposition?.lowercased() != "attachment"
                 && !insideAttachedMessage(part) && !fileSections.contains(part.section.description)
         }
-        // The alternative read of each `multipart/alternative`: its last child
-        // holding body text.
-        var readAlternative: [EnclosingMultipart: Int] = [:]
+        // What the body text in each child of a `multipart/alternative` has to show. A part that didn't arrive or can't
+        // be decoded counts as shown, so that the read below refuses it.
+        var alternatives: [EnclosingMultipart: [Int: EmailText.Content]] = [:]
         for part in message.parts where isBodyText(part) {
-            for multipart in part.enclosingMultiparts where multipart.subtype == "alternative" {
+            let around = part.enclosingMultiparts.filter { $0.subtype == "alternative" }
+            guard !around.isEmpty else { continue }
+            let text = Self.draftPartArrived(part) ? part.draftTextContent : nil
+            let content = text.map { EmailText(isPage: part.contentType.lowercased().hasPrefix("text/html"), text: $0, versions: []).content } ?? .words
+            for multipart in around {
                 guard let branch = part.branch(of: multipart) else { continue }
-                readAlternative[multipart] = max(readAlternative[multipart] ?? branch, branch)
+                alternatives[multipart, default: [:]][branch] = max(alternatives[multipart]?[branch] ?? .nothing, content)
             }
+        }
+        // The child read of each: the last with something to see (`EmailText.lastToShow`).
+        let readAlternative = alternatives.mapValues { children in
+            let branches = children.keys.sorted()
+            return EmailText.lastToShow(branches.map { children[$0] }).map { branches[$0] }
         }
         var pieces: [DraftBodyPiece] = []
         var inlineImages: [InlineImage] = []
@@ -6930,7 +6939,7 @@ actor IMAPProvider: EmailProvider, MessageExistenceProbe {
             if isBodyText(part) {
                 // Another version of the body, in an alternative not read.
                 let isRead = part.enclosingMultiparts.allSatisfy { multipart in
-                    multipart.subtype != "alternative" || part.branch(of: multipart) == readAlternative[multipart]
+                    multipart.subtype != "alternative" || part.branch(of: multipart) == readAlternative[multipart] ?? nil
                 }
                 guard isRead else { continue }
                 guard Self.draftPartArrived(part), let text = part.draftTextContent else {

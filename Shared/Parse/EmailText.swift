@@ -7,7 +7,10 @@ import Foundation
 /// One text of an email, as a mail server or Gmail reader hands it over: a page (`text/html`) or a plain one.
 struct EmailText: Sendable {
     /// What a text has to show.
-    enum Content: Int, Sendable { case nothing, words, page }
+    enum Content: Int, Comparable, Sendable {
+        case nothing, words, page
+        static func < (one: Content, other: Content) -> Bool { one.rawValue < other.rawValue }
+    }
 
     let isPage: Bool
     let text: String
@@ -68,11 +71,18 @@ struct EmailText: Sendable {
     static func shownBranches(of texts: [EmailText]) -> [[Int]: Int] {
         var best: [[Int]: (branch: Int, content: Content)] = [:]
         for text in texts {
-            for version in text.versions where text.content.rawValue > best[version.alternative]?.content.rawValue ?? 0 {
+            for version in text.versions where text.content > best[version.alternative]?.content ?? .nothing {
                 best[version.alternative] = (version.branch, text.content)
             }
         }
         return best.mapValues(\.branch)
+    }
+
+    /// The version a draft opens with, of an alternative whose versions have `contents` to show (nil: no text): the last
+    /// one, the richest (RFC 2046, 5.1.4), that has something to see. A save replaces the draft on the server, so a
+    /// version with nothing in it must not stand for the words beside it. When none has anything, the last one.
+    static func lastToShow(_ contents: [Content?]) -> Int? {
+        contents.lastIndex { ($0 ?? .nothing) != .nothing } ?? contents.lastIndex { $0 != nil }
     }
 
     private static func shownVersions(of texts: [EmailText]) -> [EmailText] {
