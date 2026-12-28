@@ -17,7 +17,8 @@ import UIKit
 /// 4. iOS intercepts the calendar MIME type and shows the native "Add to Calendar" dialog
 ///
 /// Dismissal is handled externally: re-tapping the ICS attachment tears down and re-presents,
-/// and navigating away from the message calls `dismiss()`.
+/// navigating away from the message calls `dismiss()`, leaving the app does the same unless something is
+/// open over the page, and an agent's compose card that waits closes it (`makeWay`).
 /// Mail-attachment callers must consult `allowsAddToCalendar(_:)` first; this type deliberately
 /// keeps the OS presentation mechanism separate from that user-facing policy decision.
 enum ICSCalendarImporter {
@@ -69,7 +70,7 @@ enum ICSCalendarImporter {
         func start(icsData: Data, completion: @escaping @Sendable (UInt16?) -> Void) {
             do {
                 let params = NWParameters.tcp
-                let port: NWEndpoint.Port = 18942
+                let port = ICSCalendarImporter.port
 
                 // Bind to LOOPBACK ONLY — do not relax this to an all-interfaces bind.
                 //
@@ -226,6 +227,8 @@ enum ICSCalendarImporter {
 
     // MARK: - State
 
+    /// Tests take any free port: all simulators on a Mac share its ports.
+    nonisolated(unsafe) static var port: NWEndpoint.Port = 18942
     private nonisolated(unsafe) static var activeServer: Server?
     /// Strong reference — `weak` causes premature deallocation after teardown,
     /// making subsequent taps fail because topViewController() returns a zombie.
@@ -234,6 +237,18 @@ enum ICSCalendarImporter {
 
     /// Whether an ICS import Safari sheet is currently presented.
     static var isActive: Bool { activeSafari != nil }
+
+    /// What a compose card that could open now has to wait for: `presented`, or what stands over it when it
+    /// is the import page. The page alone is closed: iOS does not say when its question is done, and the
+    /// page stays, unseen, after it. It is known by its delegate, one object that every import page has and
+    /// that never goes, so a page the importer no longer holds makes way too. The Safari page iOS shows for
+    /// a sign-in does not.
+    @MainActor static func makeWay(_ presented: UIViewController) -> UIViewController {
+        guard let page = presented as? SFSafariViewController, page.delegate === SafariDelegate.shared else { return presented }
+        if let over = presented.presentedViewController { return makeWay(over) }
+        presented.dismiss(animated: false)
+        return presented
+    }
 
     // MARK: - Diagnostics
 
@@ -473,7 +488,7 @@ enum ICSCalendarImporter {
 
     // MARK: - Scene Observer
 
-    /// Dismiss the import sheet when the scene enters background.
+    /// Dismiss the import sheet when the scene enters background, unless something is open over it.
     private static func startSceneObserver() {
         sceneObserver = NotificationCenter.default.addObserver(
             forName: UIScene.didEnterBackgroundNotification,
@@ -481,7 +496,10 @@ enum ICSCalendarImporter {
             queue: .main
         ) { _ in
             BackgroundSyncLogger.logDebug("[ICSImport] Scene entered background, cleaning up")
-            Task { @MainActor in teardown() }
+            Task { @MainActor in
+                // What the user has open over the page stays open, and so does the page under it.
+                if activeSafari?.presentedViewController == nil { teardown() }
+            }
         }
     }
 

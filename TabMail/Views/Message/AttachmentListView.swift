@@ -830,22 +830,19 @@ enum AttachmentPreviewStager {
 /// sync while the preview is up.
 @MainActor
 enum AttachmentQuickLook {
-    /// `QLPreviewController.dataSource`/`.delegate` are `weak`, so the controller
-    /// and its data source must be retained for the lifetime of the
-    /// presentation (mirrors `ICSCalendarImporter.activeSafari`). Only one
-    /// QuickLook can be on screen at a time (it's full-screen modal), so a
-    /// single static slot is sufficient.
-    private static var activeController: QLPreviewController?
-    private static var activeSource: PreviewSource?
+    /// Only one QuickLook can be on screen at a time (it's full-screen modal), so a single static
+    /// slot is sufficient. UIKit alone keeps the controller: one it refuses to present goes, and
+    /// the source it alone keeps frees the slot (`PreviewSource.deinit`), so neither a later
+    /// preview nor a waiting compose card (`isShowing`) is held by a preview that never came.
+    private static var activeId: UUID?
+    /// The association by which a controller keeps its source (`dataSource` is weak).
+    private static var sourceKey: UInt8 = 0
     private static var presentationReserved = false
-
-    /// A preview is on screen. Shown through UIKit, it makes SwiftUI report the screen under it as gone.
-    static var isShowing: Bool { activeController != nil }
 
     /// Claims the single presentation slot before network or filesystem work.
     /// Main-actor isolation makes the check-and-set atomic across scenes.
     static func reservePresentation() -> Bool {
-        guard activeController == nil, !presentationReserved else {
+        guard activeId == nil, !presentationReserved else {
             return false
         }
         presentationReserved = true
@@ -855,7 +852,7 @@ enum AttachmentQuickLook {
     /// Releases a reservation whose download/staging path failed. It never
     /// releases the reservation represented by an active controller.
     static func cancelReservedPresentation() {
-        guard activeController == nil else { return }
+        guard activeId == nil else { return }
         presentationReserved = false
     }
 
@@ -873,10 +870,10 @@ enum AttachmentQuickLook {
 
     /// Completes a slot reserved before download/staging. Every leg releases the
     /// reservation: a refusal clears it outright, and a success transfers it to
-    /// `activeController`, which `handleDismiss` clears.
+    /// `activeId`, which `handleDismiss` clears.
     @discardableResult
     static func presentReserved(url: URL) -> Bool {
-        guard presentationReserved, activeController == nil else {
+        guard presentationReserved, activeId == nil else {
             presentationReserved = false
             return false
         }
@@ -891,8 +888,8 @@ enum AttachmentQuickLook {
         let controller = QLPreviewController()
         controller.dataSource = source
         controller.delegate = DismissDelegate.shared
-        activeController = controller
-        activeSource = source
+        objc_setAssociatedObject(controller, &sourceKey, source, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+        activeId = source.id
         presentationReserved = false
         PreviewFreezeGate.shared.begin()
         if DebugModeManager.isLoggingEnabled() {
@@ -905,14 +902,19 @@ enum AttachmentQuickLook {
         return true
     }
 
-    /// Release the freeze gate + retained refs once the preview dismisses.
+    /// A preview was handed to UIKit and has not ended. UIKit begins to present it only a moment later,
+    /// and until then no controller names it (`PresentedOverScreen`). Its end offers the waiting cards again.
+    /// Shown through UIKit, it makes SwiftUI report the screen under it as gone.
+    static var isShowing: Bool { activeId != nil }
+
+    /// Release the freeze gate + the slot once the preview dismisses, or went without ever coming up.
     /// Idempotent — guarded so a stray call can't unbalance the gate.
     fileprivate static func handleDismiss() {
-        guard activeController != nil else { return }
+        guard activeId != nil else { return }
         presentationReserved = false
-        activeController = nil
-        activeSource = nil
+        activeId = nil
         PreviewFreezeGate.shared.end()
+        NextFrameOffer.request()
         if DebugModeManager.isLoggingEnabled() {
             BackgroundSyncLogger.logDebug("[Attachment] QuickLook dismissed — freeze released")
         }
@@ -936,7 +938,12 @@ enum AttachmentQuickLook {
     /// itself as `previewItemURL`), so no wrapper object is needed.
     private final class PreviewSource: NSObject, QLPreviewControllerDataSource {
         let url: URL
+        nonisolated let id = UUID()
         init(url: URL) { self.url = url }
+        deinit {
+            let id = id
+            Task { @MainActor in if AttachmentQuickLook.activeId == id { AttachmentQuickLook.handleDismiss() } }
+        }
         func numberOfPreviewItems(in controller: QLPreviewController) -> Int { 1 }
         func previewController(_ controller: QLPreviewController, previewItemAt index: Int) -> QLPreviewItem {
             url as NSURL

@@ -84,8 +84,9 @@ final class AgentToolRouter {
     static let shared = AgentToolRouter()
 
     /// Bumped whenever a queued compose request may have become takeable: a request
-    /// was queued, the last compose window closed, or a taken card was refused because
-    /// it has no account to open from (`opening`). The only observable compose
+    /// was queued, the last compose window closed, a taken card was refused because
+    /// it has no account to open from (`opening`), or what was presented over a screen has gone
+    /// (`offerQueuedCompose`). The only observable compose
     /// state: every host pill watches it and asks `takeCompose(for:)` for its own
     /// requests, so no view ever takes another screen's request (ADR-IOS-053 Phase 2,
     /// replacing the global `pendingCompose` slot that the first observer took).
@@ -212,7 +213,10 @@ final class AgentToolRouter {
     /// dangling. Then ends every request whose account was removed
     /// (`endComposeRequestsOfRemovedAccounts`), so none is handed out between the fence and
     /// its scheduled drain.
-    func takeCompose(for host: ComposeHost) -> ComposeRequest? {
+    ///
+    /// `screenIsClear` is asked last, only when a request would be handed out: while anything is
+    /// presented over the host's screen (`PresentedOverScreen`) the request stays in its place.
+    func takeCompose(for host: ComposeHost, screenIsClear: () -> Bool = { true }) -> ComposeRequest? {
         let heldByOwnPresenters = Set(host.presenters).reduce(0) { $0 + (presenterHolds[$1] ?? 0) }
         guard !awaitingAppear, presentationCount - heldByOwnPresenters == 0 else {
             if !composeQueue.isEmpty {
@@ -228,8 +232,18 @@ final class AgentToolRouter {
             }
             return nil
         }
+        guard screenIsClear() else {
+            BackgroundSyncLogger.logDebug("[AgentCompose] take waits: something is over the screen, screen=\(host.screen) queued=\(composeQueue.count)")
+            return nil
+        }
         awaitingAppear = true
         return composeQueue.remove(at: index)
+    }
+
+    /// Offers the waiting requests again: what was presented over a screen has gone, or the screen
+    /// has come into its window (`PresentedOverScreen`). Nothing waiting: nothing to offer.
+    func offerQueuedCompose() {
+        if !composeQueue.isEmpty { composeOffer += 1 }
     }
 
     /// A request its screen just took, with the account its card opens from

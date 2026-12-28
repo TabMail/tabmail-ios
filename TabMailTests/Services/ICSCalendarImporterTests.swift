@@ -170,7 +170,7 @@ struct ICSCalendarImporterAddPolicyTests {
     }
 }
 
-@Suite("ICSCalendarImporter State")
+@Suite("ICSCalendarImporter State", .processGlobalState)
 struct ICSCalendarImporterStateTests {
 
     @Test("isActive is false initially")
@@ -451,7 +451,7 @@ struct ICSCalendarImporterFingerprintTests {
     }
 }
 
-@Suite("ICSCalendarImporter Teardown Cleanup")
+@Suite("ICSCalendarImporter Teardown Cleanup", .processGlobalState)
 struct ICSCalendarImporterTeardownTests {
 
     @Test("dismiss cleans up server and safari references")
@@ -486,7 +486,7 @@ struct ICSCalendarImporterTeardownTests {
     }
 }
 
-@Suite("ICSCalendarImporter Input Validation")
+@Suite("ICSCalendarImporter Input Validation", .processGlobalState)
 struct ICSCalendarImporterInputTests {
 
     @Test("presentCalendarImport(icsText:) with newlines only does not crash")

@@ -106,6 +106,8 @@ struct DynamicIslandChat: View {
     /// The presenters of a chat the pill is inside (a new email's chat cover, a draft's presenter):
     /// their compose holds do not hold this pill's own requests (`AgentToolRouter.ComposeHost.presenters`).
     @Environment(\.composeHoldPresenters) private var composeHoldPresenters
+    /// What is presented over the pill's screen, asked as a card would be taken.
+    @State private var presentedOver = PresentedOverScreen()
     @Environment(\.hasTabMailSession) var hasTabMailSession
     /// Reply field: a Send's email is being written, its words up as the user's bubble in the chat.
     @State var fieldSending = false
@@ -248,7 +250,7 @@ struct DynamicIslandChat: View {
             BackgroundSyncLogger.logDebug("[AgentCompose] pill takes nothing: shown=\(composeHostShown.map { "\($0)" } ?? "unset") appeared=\(composeHostAppeared) covered=\(composeHostCovered) screen=\(composeScreen.map { "\($0)" } ?? "none")")
         }
         guard let host, let onAgentCompose,
-              let request = AgentToolRouter.shared.takeCompose(for: host) else { return }
+              let request = AgentToolRouter.shared.takeCompose(for: host, screenIsClear: presentedOver.isClear) else { return }
         onAgentCompose(request)
     }
     /// What the chat shows: about an email, the whole thread's chat (`ThreadChatReader`).
@@ -842,6 +844,8 @@ struct DynamicIslandChat: View {
         // Another screen's request is never taken here, whichever screens are mounted.
         // `initial`: a screen mounted with a request already waiting (the inbox entered again
         // from the sidebar, whose on-screen value starts true) takes it without a later change.
+        // A card stays in the queue while anything is presented over the screen, whoever presented it.
+        .background(PresentedOverScreenAnchor(presentedOver: presentedOver))
         .onChange(of: composeTakeWatch, initial: true) { _, watch in takeAgentCompose(for: watch.host) }
         // The field's unsent words (ADR-IOS-117): the chat's kept words come back as the pill
         // shows it; `ChatFieldWords.apply` keeps every change until it is sent.

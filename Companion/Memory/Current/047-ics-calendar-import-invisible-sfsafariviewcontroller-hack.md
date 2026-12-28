@@ -1,3 +1,6 @@
+<!-- COMPANION-CURRENT-NOTE-BEGIN -->
+**2026-12-27 (#1189), measured on iOS 27.2:** the page fills the screen for iOS while its question is up and afterwards; touches pass through once the question is done, and nothing tells the app that it is. A sheet or cover SwiftUI presents replaces the page; what UIKit presents from the top controller (a file's preview, a share sheet, a menu) stands over it. The page's own `dismiss` closes only what is over it, if there is something. A page that stays, held by the importer or not, makes way for a compose card (`makeWay`, ADR-IOS-030). When the app goes to the background with something open over the page, both stay.
+<!-- COMPANION-CURRENT-NOTE-END -->
 
 ### ICS Calendar Import — Invisible SFSafariViewController Hack
 - **Problem**: iOS only shows the native "Add to Calendar" dialog (with attendees, RSVP, calendar picker) when Safari navigates to a `text/calendar` MIME type. Third-party apps can't trigger this natively.
