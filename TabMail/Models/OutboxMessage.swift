@@ -40,6 +40,26 @@ struct OutboxTries: Equatable, Sendable {
     }
 }
 
+/// Why an email that only has to wait (`OutboxStatus.waits`) isn't sent yet.
+struct OutboxWait: Equatable, Sendable {
+    let accountId: String
+    let since: Date
+    /// When it is tried again; nil when it waits for a sign-in to its account.
+    let until: Date?
+    let reason: String?
+
+    /// Once its time is over, the reason alone: it goes out in the next round, which may wait for the network.
+    /// `account`: the address of the account it is sent from.
+    func line(account: String?, now: Date) -> String {
+        guard let until else { return "Waiting until you sign in to \(account ?? "this account") again." }
+        let reason = reason ?? ""
+        guard until > now else { return reason }
+        let sameDay = Calendar.current.isDate(until, inSameDayAs: now)
+        let time = until.formatted(date: sameDay ? .omitted : .abbreviated, time: .shortened)
+        return "\(reason) TabMail will try again after \(time)."
+    }
+}
+
 struct OutboxMessage: Codable, FetchableRecord, PersistableRecord, Identifiable, Sendable {
     static let databaseTableName = "outboxMessage"
 
@@ -219,6 +239,12 @@ struct OutboxMessage: Codable, FetchableRecord, PersistableRecord, Identifiable,
     /// were already closed; this closes the Swift-side branch too.
     var outboxStatus: OutboxStatus {
         OutboxStatus(rawValue: status) ?? .failed
+    }
+
+    /// Why it isn't sent yet, while it only has to wait.
+    var wait: OutboxWait? {
+        outboxStatus == .waits
+            ? OutboxWait(accountId: accountId, since: createdAt, until: holdUntil, reason: errorMessage) : nil
     }
 
     // MARK: - Init

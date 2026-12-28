@@ -1426,4 +1426,94 @@ struct ChatSendingBubbleTests {
         #expect(drafts == 0, "and its draft, which would come back in Drafts")
         #expect(!hasMark() && count("Not sent") == 0 && count("You said: summarizing") == 0, "nothing of it is left on screen")
     }
+
+    // MARK: - 7. A send that has to wait
+
+    @Test("The line that says why a reply waits grows above the field: a chat at its end stays at its end, also after a scroll by hand",
+          arguments: [false, true])
+    func waitingLineKeepsTheChatAtItsEnd(scrolledByHand: Bool) async throws {
+        #expect(HostedAccessibility.isAvailable, "control: the test can read the hosted chat")
+        try await HostedAccessibility.withAutomation { try await waitingLineBody(scrolledByHand: scrolledByHand) }
+    }
+
+    private func waitingLineBody(scrolledByHand: Bool) async throws {
+        let saved = ChatSummaryQueueTests.SavedChatViewState()
+        let (pool, directory, previous) = try FolderEpochTestFixture.makeAppDB()
+        defer {
+            saved.restore()
+            InstalledTestDatabaseLifetime.finish(previous: previous, pool: pool, directory: directory)
+        }
+        saved.setChatView(on: true)
+        let fixture = try await Self.makeFixture(pool)
+        // More replies than the screen holds. The hold keeps the drain off them; without its epoch a reply offers no Undo.
+        var ids: [String] = []
+        for index in 0..<8 {
+            ids.append(try await Self.queueReply(fixture, draftId: "draft-waits-\(index)", holdsForUndo: true).id)
+        }
+        let hold = Date().addingTimeInterval(3600)
+        try await pool.write { try $0.execute(sql: "UPDATE outboxMessage SET instanceEpoch = NULL, holdUntil = ?", arguments: [hold]) }
+        let last = try #require(ids.last)
+
+        let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(x: 0, y: 0, width: 393, height: 600)
+        let controller = UIHostingController(rootView: NavigationStack { ChatThreadView(messageId: fixture.parent.id) }
+            .environment(NavigationStore()))
+        window.rootViewController = controller
+        window.makeKeyAndVisible()
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+        }
+        func scrollViews(_ view: UIView) -> [UIScrollView] {
+            ((view as? UIScrollView).map { $0 is UITextView ? [] : [$0] } ?? []) + view.subviews.flatMap(scrollViews)
+        }
+        var chat: UIScrollView? { scrollViews(controller.view).max { $0.contentSize.height < $1.contentSize.height } }
+        /// How much of the chat is below the visible part.
+        func below() -> CGFloat {
+            guard let chat else { return .infinity }
+            return chat.contentSize.height + chat.adjustedContentInset.bottom - (chat.contentOffset.y + chat.bounds.height)
+        }
+        func frame(_ words: String) -> CGRect? {
+            HostedAccessibility.elements(under: controller.view).last { $0.accessibilityLabel?.contains(words) == true }?.accessibilityFrame
+        }
+        func count(_ words: String) -> Int { HostedAccessibility.labels(in: controller.view).filter { $0.contains(words) }.count }
+        func waitFor(_ done: () -> Bool) async throws {
+            for _ in 0..<80 where !done() { try await Task.sleep(for: .milliseconds(100)) }
+        }
+        func scrolls() -> Bool { (chat?.contentSize.height ?? 0) > (chat?.bounds.height ?? .infinity) }
+        try await waitFor { scrolls() && abs(below()) < 1 }
+        try await ThreadChatTests.settle()
+        #expect(scrolls() && abs(below()) < 1, "control: a chat longer than the screen, at its end: \(below())")
+        if scrolledByHand { NotificationCenter.default.post(name: .chatScrollPhaseForTesting, object: ScrollPhase.interacting) }
+        try await ThreadChatTests.settle()
+        let before = try #require(chat).contentSize.height
+
+        let reason = "Your mail server asked to try again later. It said: \"" + String(repeating: "The mailbox is over its limit. ", count: 8) + "\"."
+        func set(_ status: OutboxStatus, _ reason: String?) async throws {
+            try await pool.write { db in
+                try db.execute(sql: "UPDATE outboxMessage SET status = ?, errorMessage = ? WHERE id = ?",
+                               arguments: [status.rawValue, reason, last])
+            }
+        }
+        try await set(.waits, reason)
+        try await waitFor { count("asked to try again later") == 1 && abs(below()) < 1 }
+        try await ThreadChatTests.settle()
+        let grown = try #require(chat).contentSize.height
+        #expect(count("asked to try again later") == 1, "the chat says why")
+        #expect(grown > before + 40, "control: the line takes several lines: \(before) -> \(grown)")
+        #expect(abs(below()) < 1, "the chat is still at its end: \(below()) below")
+        let line = try #require(frame("asked to try again later"), "the line is on screen")
+        let field = try #require(HostedAccessibility.elements(under: controller.view)
+            .first { HostedAccessibility.identifier(of: $0) == ChatThreadView.replyPillId }?.accessibilityFrame, "the field")
+        #expect(line.maxY <= field.minY, "the whole line is above the field: \(line) \(field)")
+        #expect(line.minX >= 0 && line.maxX <= window.frame.width, "and inside the screen: \(line)")
+
+        // It is tried again: the line goes back to one word.
+        try await set(.queued, nil)
+        try await waitFor { count("asked to try again later") == 0 && abs(below()) < 1 }
+        try await ThreadChatTests.settle()
+        #expect(count("asked to try again later") == 0 && count("Sending") == ids.count, "Sending again")
+        #expect(abs(below()) < 1, "and still at its end: \(below()) below")
+    }
 }
