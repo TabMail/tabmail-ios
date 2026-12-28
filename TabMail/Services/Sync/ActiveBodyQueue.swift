@@ -192,6 +192,10 @@ actor ActiveBodyQueue {
     /// connection teardown per attempt. `private(set)` so tests can assert membership.
     private(set) var oversizedDeferredThisSession: Set<String> = []
 
+    /// Emails with a part that was missing each time, also when isolated: out of the queue until the app returns
+    /// (`cancelAllInFlight`, where the connections are renewed). Never durable.
+    private(set) var setAsideUntilReturn: Set<String> = []
+
     // .normal-tier (ADR-IOS-056): higher than deep backfill (.background) but
     // below the merge/user-action/badge tier (.priority) — this queue drains
     // NEWLY-synced inbox mail during the boot/push herd, which is sync-level
@@ -334,6 +338,7 @@ actor ActiveBodyQueue {
     @discardableResult
     func admit(_ item: Item) -> Bool {
         guard !oversizedDeferredThisSession.contains(item.headerId) else { return false }
+        guard !setAsideUntilReturn.contains(item.headerId) else { return false }
         guard !retryExhaustedThisDrain.contains(item.headerId) else { return false }
         return storage.enqueue(item)
     }
@@ -377,6 +382,9 @@ actor ActiveBodyQueue {
         resetGeneration &+= 1
         let before = oversizedDeferredThisSession.count + isolationPending.count
         oversizedDeferredThisSession = oversizedDeferredThisSession.filter {
+            !MessageIdentity.headerIdBelongsToFolder($0, accountId: accountId, folderPath: folderPath)
+        }
+        setAsideUntilReturn = setAsideUntilReturn.filter {
             !MessageIdentity.headerIdBelongsToFolder($0, accountId: accountId, folderPath: folderPath)
         }
         isolationPending = isolationPending.filter {
@@ -571,6 +579,7 @@ actor ActiveBodyQueue {
         connectivityWatchTask?.cancel()
         connectivityWatchTask = nil
         retryExhaustedThisDrain.removeAll()
+        setAsideUntilReturn.removeAll()
         if itemCount > 0 || taskCount > 0 {
             BackgroundSyncLogger.logDebug("[ActiveBody] Cancelled \(taskCount) batch tasks, \(itemCount) in-flight items")
         }
@@ -827,7 +836,8 @@ actor ActiveBodyQueue {
                         // messages for the process lifetime.
                         self.handlePayloadTooLarge(
                             items: items, folderPath: key.folderPath,
-                            capturedGeneration: capturedResetGeneration
+                            capturedGeneration: capturedResetGeneration,
+                            missing: (error as? ProviderStructureUnreadable)?.missing
                         )
                     } else {
                         // Connection-level error — retry all items
@@ -889,7 +899,7 @@ actor ActiveBodyQueue {
             && storage.retryCount(for: item) >= SyncConfig.maxQueueRetries
         _ = storage.batchItemCompleted(item, shouldRetry: shouldRetry, maxRetries: SyncConfig.maxQueueRetries)
         if exhausted {
-            isolationPending.remove(item.headerId)
+            // `isolationPending` keeps it: it is still isolated when it comes back.
             retryExhaustedThisDrain.insert(item.headerId)
         }
     }
@@ -920,7 +930,11 @@ actor ActiveBodyQueue {
     ///    genuinely oversized single then defers here, ordinary siblings fetch
     ///    normally. Failure-local, so a sibling success can never undo the isolation
     ///    (the removed folderMaxBatch halving could — any success reset it).
-    func handlePayloadTooLarge(items: [Item], folderPath: String, capturedGeneration: Int? = nil) {
+    ///
+    /// `missing`: a single item gets no durable flag, so a tap always asks the server. `.aPart` is asked for again when
+    /// the app returns. `.everyPart` may be over in a minute, so a new email isn't set aside: it leaves this drain only,
+    /// and the next `repopulateFromDatabase` (a return to the app, a push, a background run) reads it again.
+    func handlePayloadTooLarge(items: [Item], folderPath: String, capturedGeneration: Int? = nil, missing: ProviderStructureUnreadable.Missing? = nil) {
         // Generation guard: a UIDVALIDITY reset landed during this batch's fetch
         // window (`clearOversizedDeferred` bumped `resetGeneration` and already
         // cleared the sets). The items in hand are OLD-epoch; re-adding their
@@ -942,13 +956,19 @@ actor ActiveBodyQueue {
             if DebugModeManager.isLoggingEnabled() {
                 BackgroundSyncLogger.logDebug("[ActiveBody] Single item too large in \(folderPath) — deferring \(item.headerId.prefix(30)) in-memory (bodyComplete=0, NOT marked empty)")
             }
-            oversizedDeferredThisSession.insert(item.headerId)
+            if missing == .everyPart {
+                isolationPending.insert(item.headerId)
+                retryExhaustedThisDrain.insert(item.headerId)
+                storage.removeFromQueue(item)
+                return
+            }
+            if missing == nil { oversizedDeferredThisSession.insert(item.headerId) } else { setAsideUntilReturn.insert(item.headerId) }
             isolationPending.remove(item.headerId)   // resolved as the oversized one
             storage.removeFromQueue(item)
             // Durable half of the same disposition. Dispatched, never awaited — see
             // `markOversizedDurably`; the critical section above must stay
             // synchronous.
-            markOversizedDurably(item.headerId)
+            if missing == nil { markOversizedDurably(item.headerId) }
         } else {
             // One (or a few) of these is oversized, but the batch error doesn't say
             // which. Isolate each so a later dispatch tests it ALONE — reaching the
