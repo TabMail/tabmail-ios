@@ -900,6 +900,12 @@ struct ComposeSuggestionPersistTests {
         #expect(warning.contains("content: Self.autoSaveWarning(exit),"))
         let send = try functionBody("private func sendComposeEdit(", before: "private func finishAutoSave(", in: source)
         #expect(send.contains("text: Self.autoSaveWarning(autoSaveExit))"))
+        #expect(send.contains("autoSaveAttempted: autoSaveAttempted, autoSaveExit: autoSaveExit"), "the save's own outcome decides")
+        #expect(send.contains("""
+                                case .none:
+                                    break
+                                }
+            """), "an edit that was left out announces nothing")
         // Its definition and the one choice: no place shows the general words by itself.
         #expect(source.components(separatedBy: "autoSaveDidNotLandWarning").count - 1 == 2)
     }

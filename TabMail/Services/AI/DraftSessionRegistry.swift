@@ -30,7 +30,7 @@ import Synchronization
 /// stores with `DraftStoreServerGone`, the two producers, `ComposeView` and `ChatNewThreadView`, a new
 /// email's chat in the chat view, `ChatNewEmailCover`, which gives that chat's mark back when the email
 /// does not come back, `ComposeDraftKey`, which asks before a saved draft is opened again, and three that
-/// only use the upload wait below, `DynamicIslandChatButton`, `ComposeLeaveSave` and `AccountOperationSchedulingPolicy`). Use the snapshot as a cheap
+/// use the upload wait below, `DynamicIslandChatButton`, `ComposeLeaveSave` and `AccountOperationSchedulingPolicy`). Use the snapshot as a cheap
 /// first filter if you like, but re-ask `isActive(_:)` / `activeComposeSessionIds()`
 /// INSIDE the write block — both are nonisolated synchronous `Mutex` reads precisely
 /// so that is legal.
@@ -46,8 +46,9 @@ import Synchronization
 /// uses a SAVEPOINT because its caller's transaction also carries the user's
 /// brand-new chat turn, which must survive.
 ///
-/// REFCOUNTED: one id can be registered more than once, for example a repeated
-/// `.onAppear` of one compose. The per-email reply and forward keys
+/// REFCOUNTED: one id can be registered more than once, for example by a reply
+/// opened again while the one taken away still saves its words. One compose
+/// holds one mark (`ComposeLeaveSave.isMarkedOpen`). The per-email reply and forward keys
 /// (`reply:{accountId}:{stableId}` / `forward:…`) are shared by every compose of
 /// that email, but the app presents one compose at a time, and a compose whose
 /// per-email row an Outbox row holds takes a key of its own
@@ -96,6 +97,8 @@ final class DraftSessionRegistry: Sendable {
         /// screen. `&+` because wrapping after 2^64 registrations is still a
         /// CHANGE, which is all the check tests for.
         var registrations: UInt64 = 0
+        /// `registrations` as each draft was last opened, kept when it closes.
+        var lastOpened: [String: UInt64] = [:]
         /// The open drafts whose queued upload waits (ADR-IOS-126): an AI edit, or the unfinished email
         /// when the user leaves the app, is saved, and its upload queued, at once, but the queue sends
         /// it only when the user saves or closes. In memory only: the queued upload is on disk, so an app that ends meanwhile uploads it at
@@ -110,7 +113,13 @@ final class DraftSessionRegistry: Sendable {
         active.withLock {
             $0.counts[draftId, default: 0] += 1
             $0.registrations &+= 1
+            $0.lastOpened[draftId] = $0.registrations
         }
+    }
+
+    /// Whether a compose opened this draft since `generation` (`registrationGeneration`), closed again or not.
+    func wasOpened(_ draftId: String, since generation: UInt64) -> Bool {
+        active.withLock { ($0.lastOpened[draftId] ?? 0) > generation }
     }
 
     /// A compose closed. Decrements the refcount; drops the id at zero. A spurious

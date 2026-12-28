@@ -1080,72 +1080,24 @@ struct ComposeDraftGuardTests {
 
     // MARK: R16-3 — the pill's claim must match the SAVE OUTCOME
 
-    /// 🚨 THE INVARIANT (the system property, `MIS-015`): **no exit that leaves no
-    /// durable draft may be reported as one that does** — i.e. the global
-    /// "Draft updated — tap to review" signal is reachable only from an exit after
-    /// which a durable draft actually exists.
-    ///
-    /// The defect: `DynamicIslandChatButton` published that pending response 41 lines
-    /// BEFORE the `await autoSaveDraft(…)` it announces, so a failed first save still
-    /// offered the Inbox a success pill. Tapping it reached
-    /// `DraftComposePresenter`'s `case .notFound: Color.clear.onAppear { dismiss() }`
-    /// — a success signal that opens NOTHING, for generated content that was never
-    /// committed and that no sync can recreate. `finishAutoSave`'s warning could not
-    /// cover it: that is a chat `.warning`, invisible once the compose sheet is gone,
-    /// which is precisely the situation the pill exists for.
-    ///
-    /// ⚠️ A DIFFERENT QUESTION FROM `autoSaveExitWarnsUser`, and the two disagree on
-    /// exactly the CAS exits — which is why this is a second roster and not a reuse.
-    /// That one asks *"must a warning appear in this transcript?"*; this asks
-    /// *"may a global, cross-view signal claim a reviewable draft exists?"*.
-    ///
-    /// Asserted as a SET over `allCases`, so an exit added to the roster and left
-    /// unclassified breaks this test instead of silently joining the claiming side.
-    @Test("Only a lost generation CAS leaves a durable draft the pill may claim")
-    func onlyALostGenerationLeavesADurableDraft() {
-        let claimable = Set(ComposeDraftGuards.AutoSaveExit.allCases
-            .filter { ComposeDraftGuards.autoSaveExitLeftDurableDraft($0) })
-        #expect(claimable == [
-            .updateLostGeneration,
-            .firstSaveLostGeneration,
-        ], "a NEWER generation durably won the write, so a reviewable draft does exist and that generation publishes its own signal — these are the only two exits after which 'Draft updated — tap to review' is true")
-        #expect(claimable.count == 2)
-    }
-
-    /// TWO-SIDED ANCHOR — the side that must go RED when the fix is inverted, and the
-    /// reason the roster above cannot be satisfied by returning `true` everywhere.
-    ///
-    /// The `false` set is every exit that ends with NO row written by anyone: a thrown
-    /// predecessor read, a thrown save on either branch, an unresolvable owning
-    /// account, and a refused durable admission. `.composeUnavailable` is `false` for
-    /// a different reason — the turn's own state went away mid-flight, so this turn
-    /// has no evidence either way and must not assert one (never-drop clause 2: an
-    /// absence of evidence is not a positive result).
-    ///
-    /// The exhaustiveness assertion at the end is what makes the pair a partition:
-    /// every one of the ten cases is classified exactly once, so an eleventh cannot be
-    /// added without landing in one of the two asserted sets.
-    @Test("Every auto-save exit that wrote nothing must not be claimed as a saved draft")
-    func exitsThatWroteNothingAreNotClaimedAsSaved() {
-        let notClaimable = Set(ComposeDraftGuards.AutoSaveExit.allCases
-            .filter { !ComposeDraftGuards.autoSaveExitLeftDurableDraft($0) })
-        #expect(notClaimable == [
-            .composeUnavailable,
-            .predecessorReadFailed,
-            .updateSaveFailed,
-            .noAccountForFirstSave,
-            .firstSaveFailed,
-            .attachmentCarryIncomplete,
-            .durableAdmissionRefused,
-            .noDraftsFolder,
-        ], "after each of these the user's generated text is NOT in the Drafts route, so a global 'tap to review' pill would open nothing — the exact dead signal R16-3 removed")
-        #expect(notClaimable.count == 8)
-        // The roster is a PARTITION of the enum: ten cases, classified once each.
-        #expect(notClaimable.count + ComposeDraftGuards.AutoSaveExit.allCases
-            .filter({ ComposeDraftGuards.autoSaveExitLeftDurableDraft($0) }).count
-            == ComposeDraftGuards.AutoSaveExit.allCases.count)
-        #expect(ComposeDraftGuards.AutoSaveExit.allCases.count == 10,
-                "non-vacuity: the original eight-exit class, the attachment carry refusal and the missing Drafts folder are all classified")
+    /// "Draft updated — tap to review" is seen outside compose, and a tap on it opens the draft. So it may appear
+    /// only when this edit's own save was applied (a nil exit): after a failed save it would open nothing, and after
+    /// a newer save won it would open a draft without the edit. That newer save may be the user's own, made in the
+    /// same draft opened again while the edit still ran (#2326).
+    @Test("Only the edit's own save is announced as an updated draft")
+    func onlyTheEditsOwnSaveIsAnnounced() {
+        func exits(giving signal: ComposeDraftGuards.ComposeEditSignal) -> Set<ComposeDraftGuards.AutoSaveExit> {
+            Set(ComposeDraftGuards.AutoSaveExit.allCases.filter {
+                ComposeDraftGuards.composeEditGlobalSignal(autoSaveAttempted: true, autoSaveExit: $0) == signal
+            })
+        }
+        #expect(ComposeDraftGuards.composeEditGlobalSignal(autoSaveAttempted: true, autoSaveExit: nil) == .durableDraftAvailable)
+        #expect(exits(giving: .durableDraftAvailable).isEmpty)
+        #expect(exits(giving: .none) == [.updateLostGeneration, .firstSaveLostGeneration], "nothing failed: the draft holds newer words")
+        #expect(exits(giving: .autoSaveDidNotLand) == [
+            .composeUnavailable, .predecessorReadFailed, .updateSaveFailed, .noAccountForFirstSave, .firstSaveFailed,
+            .attachmentCarryIncomplete, .durableAdmissionRefused, .noDraftsFolder,
+        ])
     }
 
     // MARK: R17-5 — "no save was attempted" is not "the save landed"
@@ -1187,32 +1139,6 @@ struct ComposeDraftGuardTests {
                 autoSaveAttempted: false, autoSaveExit: exit) == ComposeDraftGuards.ComposeEditSignal.none,
                     "no save was attempted, so \(exit.rawValue) cannot license any claim")
         }
-    }
-
-    /// TWO-SIDED ANCHOR (`feedback_non_vacuity_must_be_two_sided`) — the side that
-    /// goes RED if the fix is over-applied into "never claim anything". A turn that
-    /// DID attempt the save and landed it must still publish the success text, and
-    /// one that attempted and provably failed must still publish the warning;
-    /// otherwise the R16-3 signal is silently deleted rather than made truthful.
-    @Test("An attempted compose-edit save still reports its real outcome")
-    func attemptedSaveStillReportsItsOutcome() {
-        #expect(ComposeDraftGuards.composeEditGlobalSignal(
-            autoSaveAttempted: true, autoSaveExit: nil) == .durableDraftAvailable,
-                "a nil exit is `autoSaveDraft`'s success path — the durable row landed")
-        for exit in ComposeDraftGuards.AutoSaveExit.allCases {
-            let expected: ComposeDraftGuards.ComposeEditSignal =
-                ComposeDraftGuards.autoSaveExitLeftDurableDraft(exit)
-                ? .durableDraftAvailable : .autoSaveDidNotLand
-            #expect(ComposeDraftGuards.composeEditGlobalSignal(
-                autoSaveAttempted: true, autoSaveExit: exit) == expected,
-                    "an ATTEMPTED save defers to the existing roster, unchanged, for \(exit.rawValue)")
-        }
-        // Non-vacuity: the loop above exercised BOTH signals, so it cannot pass by
-        // the roster having collapsed to one side.
-        let signals = Set(ComposeDraftGuards.AutoSaveExit.allCases.map {
-            ComposeDraftGuards.composeEditGlobalSignal(autoSaveAttempted: true, autoSaveExit: $0)
-        })
-        #expect(signals == [.durableDraftAvailable, .autoSaveDidNotLand])
     }
 
     /// ORDER, not just outcome — the sibling `dismissRunsAfterTheDeleteLands` applied

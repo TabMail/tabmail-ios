@@ -144,15 +144,16 @@ struct ComposeLoadingAttachmentsTests {
     fileprivate final class Stage {
         var isOpen = true
         var phase = ScenePhase.active
+        var card: ComposeView
+        init(card: ComposeView) { self.card = card }
     }
 
     /// The card over a plain screen, so its closing can be seen.
     private struct Host: View {
         @Bindable var stage: Stage
-        let card: ComposeView
 
         var body: some View {
-            Color.clear.fullScreenCover(isPresented: $stage.isOpen) { card.environment(\.scenePhase, stage.phase) }
+            Color.clear.fullScreenCover(isPresented: $stage.isOpen) { stage.card.environment(\.scenePhase, stage.phase) }
         }
     }
 
@@ -160,6 +161,7 @@ struct ComposeLoadingAttachmentsTests {
     private struct Card {
         let controller: UIViewController
         let stage: Stage
+        let account: Account
         let pool: DatabasePool
         let photos: [HeldPhoto]
         var photo: HeldPhoto { photos[0] }
@@ -220,15 +222,14 @@ struct ComposeLoadingAttachmentsTests {
             let store = NavigationStore()
             store.accounts = [account]
             let photos = (0..<count).map { _ in HeldPhoto() }
-            let stage = Stage()
-            let card = ComposeView(
+            let stage = Stage(card: ComposeView(
                 account: account, prefillTo: ["kim@example.com"], prefillSubject: "Photos", prefillBody: "Here they are.",
-                attachmentPick: .photos(photos.map(\.provider)), prefillDraftId: Self.draftId)
+                attachmentPick: .photos(photos.map(\.provider)), prefillDraftId: Self.draftId))
             let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
             let window = UIWindow(windowScene: scene)
             window.frame = CGRect(x: 0, y: 0, width: 393, height: 852)
             let controller = UIHostingController(
-                rootView: Host(stage: stage, card: card).environment(store).environment(\.hasTabMailSession, true))
+                rootView: Host(stage: stage).environment(store).environment(\.hasTabMailSession, true))
             window.rootViewController = controller
             window.makeKeyAndVisible()
             @MainActor func takeDown() async {
@@ -242,7 +243,7 @@ struct ComposeLoadingAttachmentsTests {
                 for dir in dirs { DraftAttachmentStorage.deleteAttachments(dirName: dir) }
                 InstalledTestDatabaseLifetime.finish(previous: previous, pool: pool, directory: directory)
             }
-            let opened = Card(controller: controller, stage: stage, pool: pool, photos: photos)
+            let opened = Card(controller: controller, stage: stage, account: account, pool: pool, photos: photos)
             do {
                 try await Self.waitUntil { opened.photo.isAsked && opened.element(ComposePreparingAttachments.id) != nil }
                 #expect(opened.photo.isAsked, "control: the card asked for the photo")
@@ -344,6 +345,149 @@ struct ComposeLoadingAttachmentsTests {
             try await Self.waitUntil { !card.stage.isOpen }
             let left = try await card.draft()
             #expect(!card.stage.isOpen && left == nil, "Discard removes what leaving saved")
+        }
+    }
+
+    @Test("Compose taken away while a photo loads saves the words at once and the photo once it has landed")
+    func takenAwaySavesTheWordsThenThePhoto() async throws {
+        try await withCard { card in
+            try await card.type(" Bye.")
+            card.stage.isOpen = false
+            try await Self.waitUntil { try await card.draft() != nil }
+            let words = try #require(try await card.draft(), "the words are saved before the photo is there")
+            #expect(words.body == "Here they are. Bye." && words.attachmentsDirName == nil)
+            try await Self.waitUntil { card.view == nil }
+            #expect(card.view == nil, "control: compose is gone")
+
+            card.photo.finish(Data([7]))
+            try await Self.waitUntil { try await card.draft()?.attachmentsDirName != nil }
+            let dir = try #require(try await card.draft()?.attachmentsDirName, "the photo joins the draft")
+            #expect(try DraftAttachmentStorage.loadAttachments(dirName: dir).count == 1)
+        }
+    }
+
+    /// Compose goes while its photo loads, `leftFirst` after the app was left and opened again, as from a notification
+    /// tapped outside the app. Then its draft is opened again.
+    private func openAgain(_ card: Card, leftFirst: Bool) async throws {
+        try await card.type(" Bye.")
+        if leftFirst {
+            card.stage.phase = .background
+            try await Self.waitUntil { try await card.draft() != nil }
+            card.stage.phase = .active
+            try await Task.sleep(for: .milliseconds(300))
+        }
+        card.stage.isOpen = false
+        try await Self.waitUntil { try await card.draft() != nil && card.view == nil }
+        #expect(try await card.draft()?.body == "Here they are. Bye.", "control: the words are saved")
+        try #require(card.view == nil, "control: compose is gone")
+        card.stage.card = ComposeView(account: card.account, prefillDraftId: Self.draftId)
+        card.stage.isOpen = true
+        try await Self.waitUntil { card.view != nil }
+    }
+
+    /// The files saved with drafts; none before the first one, on a new phone.
+    private static func fileFolders() throws -> Set<String> {
+        let path = DraftAttachmentStorage.baseDir.path
+        return FileManager.default.fileExists(atPath: path) ? Set(try FileManager.default.contentsOfDirectory(atPath: path)) : []
+    }
+
+    /// The photo may take minutes, and the user may have opened the draft again and written on by then.
+    @Test("Compose taken away while a photo loads, its draft opened again and saved: the photo landing or failing then leaves the newer words",
+          arguments: [true, false], [true, false])
+    func lateFileLeavesNewerWords(lands: Bool, leftFirst: Bool) async throws {
+        try await withCard { card in
+            try await openAgain(card, leftFirst: leftFirst)
+            try await card.type(" See you.")
+            try await tapSave(card)
+            try await Self.waitUntil { !card.stage.isOpen }
+            #expect(try await card.draft()?.body == "Here they are. Bye. See you.", "control: the newer words are saved")
+            let folders = try Self.fileFolders()
+
+            card.photo.finish(lands ? Data([7]) : nil)
+            try await Task.sleep(for: .milliseconds(1500))
+            let draft = try #require(try await card.draft())
+            #expect(draft.body == "Here they are. Bye. See you.")
+            #expect(draft.attachmentsDirName == nil, "the photo was never in that email")
+            #expect(try Self.fileFolders() == folders, "and its bytes don't stay behind")
+            let count = try await card.pool.read { try Draft.fetchCount($0) }
+            #expect(count == 1)
+        }
+    }
+
+    fileprivate enum End: CaseIterable { case save, discard, takenAway }
+
+    /// Nothing was typed yet, so nothing is saved when compose goes. The email is then written in a compose opened anew,
+    /// which found no draft: the photo of the first one must neither lock it out nor bring back what it ended.
+    @Test("Compose taken away with nothing saved while a photo loads, and opened again: the photo landing changes nothing there",
+          arguments: End.allCases, [true, false])
+    fileprivate func lateFileAfterNothingWasSaved(end: End, landsFirst: Bool) async throws {
+        try await withCard { card in
+            card.stage.isOpen = false
+            try await Self.waitUntil { card.view == nil }
+            try #require(card.view == nil, "control: compose is gone")
+            try await Task.sleep(for: .milliseconds(500))
+            #expect(try await card.draft() == nil, "control: nothing was saved")
+            card.stage.card = ComposeView(
+                account: card.account, prefillTo: ["kim@example.com"], prefillSubject: "Photos",
+                prefillBody: "Here they are.", prefillDraftId: Self.draftId)
+            card.stage.isOpen = true
+            try await Self.waitUntil { card.view != nil }
+            try await Task.sleep(for: .milliseconds(1000))
+            let folders = try Self.fileFolders()
+            if landsFirst {
+                card.photo.finish(Data([7]))
+                try await Task.sleep(for: .milliseconds(1000))
+            }
+
+            try await card.type(" Bye.")
+            switch end {
+            case .save:
+                try await tapSave(card)
+            case .discard:
+                let view = try #require(card.view)
+                let close = try #require(HostedAccessibility.elements(under: view).first { $0.accessibilityLabel == "Close" })
+                #expect(close.accessibilityActivate())
+                try await Self.waitUntil { card.alert?.title == "Save Draft?" }
+                try Self.press("Discard", on: try #require(card.alert, "Close asks"))
+            case .takenAway:
+                card.stage.isOpen = false
+            }
+            try await Self.waitUntil { card.view == nil }
+            #expect(card.view == nil, "it ends as the user chose")
+            if end != .discard { try await Self.waitUntil { try await card.draft()?.body == "Here they are. Bye." } }
+            if !landsFirst {
+                card.photo.finish(Data([7]))
+                try await Task.sleep(for: .milliseconds(1500))
+            }
+
+            let drafts = try await card.pool.read { try Draft.fetchAll($0) }
+            #expect(drafts.map(\.body) == (end == .discard ? [] : ["Here they are. Bye."]))
+            #expect(drafts.allSatisfy { $0.attachmentsDirName == nil }, "the photo was never in that email")
+            #expect(try Self.fileFolders() == folders, "and its bytes don't stay behind")
+        }
+    }
+
+    /// The open compose doesn't show the photo, so it must not be in the draft unseen.
+    @Test("Compose taken away while a photo loads, its draft opened again and nothing written: the photo stays out")
+    func lateFileStaysOutOfADraftOpenedAgain() async throws {
+        try await withCard { card in
+            try await openAgain(card, leftFirst: false)
+            try await Task.sleep(for: .milliseconds(1000))
+            let folders = try Self.fileFolders()
+            card.photo.finish(Data([7]))
+            try await Task.sleep(for: .milliseconds(1500))
+
+            let view = try #require(card.view)
+            let close = try #require(HostedAccessibility.elements(under: view).first { $0.accessibilityLabel == "Close" })
+            #expect(close.accessibilityActivate())
+            try await Self.waitUntil { !card.stage.isOpen }
+            #expect(!card.stage.isOpen, "nothing was changed here, so Close doesn't ask")
+            let draft = try #require(try await card.draft())
+            #expect(draft.body == "Here they are. Bye.")
+            #expect(draft.attachmentsDirName == nil)
+            #expect(try Self.fileFolders() == folders, "and its bytes don't stay behind")
+            let count = try await card.pool.read { try Draft.fetchCount($0) }
+            #expect(count == 1)
         }
     }
 

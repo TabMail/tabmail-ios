@@ -101,6 +101,9 @@ The full records are split into [`Companion/Process/Current/KnownIssues/`](Compa
 
 ## Post-freeze amendments
 
+> **Current tracker census (2026-12-27, #2326): unchanged at 6 `open` records.** Amends `IOS-DRAFT-028`: the same limits
+> hold when a tapped notification takes an open compose away, and a save that fails then is not reported.
+
 > **Current tracker census (2026-12-27, #2301): unchanged at 6 `open` records.** Adds one `accepted` record,
 > `IOS-BODY-010`: an email stored before its attached emails had an end mark can still show their text in a quote.
 
@@ -471,7 +474,7 @@ above, whose bytes cannot change. For example `IOS-OUTBOX-007` still reads `acce
 | [IOS-DRAFT-025](Companion/Process/Current/KnownIssues/Amendments/ios-draft-025.md) | `resolved` | ✅ **RESOLVED (2026-10-25, GitHub [#326](https://github.com/TabMail/tabmail-ios/issues/326))** — a saved draft's cover opens at once and holds the agent compose queue while the draft is read. *Was:* 📋 **ACCEPTED LIMITATION (2026-10-24, owner, #309, GitHub [#311](https://github.com/TabMail/tabmail-ios/issues/311))** — a saved draft now opens after its server read, and no ADR-IOS-030 hold is taken during that read; an agent-made compose presented in that window takes the screen and the draft does not open, so the user taps it again. Nothing is lost. |
 | [IOS-DRAFT-026](Companion/Process/Current/KnownIssues/Amendments/ios-draft-026.md) | `accepted` | 📋 **ACCEPTED LIMITATION (2026-11-08, owner, #422)** — an Outlook send with files goes through a draft that any failure tries once to delete; a refused cleanup, a lost create answer or an app kill leaves that attempt's draft in Drafts, one per affected attempt, not replaced by a later successful send. Recoverable by one ordinary delete; no mechanism, since finding it by Message-ID could delete the user's own draft. |
 | [IOS-DRAFT-027](Companion/Process/Current/KnownIssues/Amendments/ios-draft-027.md) | `accepted` | 📋 **ACCEPTED LIMITATION (2026-12-26, #1569)** — Reply or Forward finds the draft saved before TabMail moved its email; it starts empty when the email was moved in another mail app, when the server didn't prove where a move put it, or when a just-sent email's placeholder was replaced by the server's copy. The draft stays in Drafts and opens there. |
-| [IOS-DRAFT-028](Companion/Process/Current/KnownIssues/Amendments/ios-draft-028.md) | `accepted` | 📋 **ACCEPTED LIMITATION (2026-12-26, #2290)** — leaving the app saves an unfinished email; if iOS then ends the app while a photo or a forwarded attachment still loads, the draft lacks that file, and a chat's new email with the written card open leaves two drafts |
+| [IOS-DRAFT-028](Companion/Process/Current/KnownIssues/Amendments/ios-draft-028.md) | `accepted` | 📋 **ACCEPTED LIMITATION (2026-12-26, #2290)** — leaving the app saves an unfinished email; if iOS then ends the app while a photo or a forwarded attachment still loads, the draft lacks that file, and a chat's new email with the written card open leaves two drafts; since #2326 also when a tapped notification takes compose away |
 | [IOS-DRAFT-029](Companion/Process/Current/KnownIssues/Amendments/ios-draft-029.md) | `accepted` | 📋 **ACCEPTED LIMITATION (2026-12-26, #2298)** — a photo fails while Save asks about it; after "Save without it" the message "Attachments Not Added" may close by itself before it is read; the draft is saved without the photo, as chosen (seen only with a test's presses). When the message stays and the photo was the only change, Close then saves nothing. Nothing the user typed is lost. |
 
 ### GRAPH (3)

@@ -41,6 +41,7 @@ final class ComposeAdmissionGate: @unchecked Sendable {
 final class ComposeGenerationCursor: @unchecked Sendable {
     let newEpoch: String
     private let expectedPredecessorBox: Mutex<String?>
+    private let goneSinceBox = Mutex<UInt64?>(nil)
     private let gate = ComposeAdmissionGate()
 
     init(newEpoch: String, initialExpectedPredecessor: String?) {
@@ -50,6 +51,13 @@ final class ComposeGenerationCursor: @unchecked Sendable {
 
     var currentExpectedPredecessorForTesting: String? {
         expectedPredecessorBox.withLock { $0 }
+    }
+
+    /// The count of opened drafts (`registrationGeneration`) as compose was taken away; nil while it is on screen. It may still
+    /// save, when a file lands or an AI edit ends, but only until the email is opened again (`DraftStore.admitSave`).
+    var goneSince: UInt64? {
+        get { goneSinceBox.withLock { $0 } }
+        set { goneSinceBox.withLock { $0 = newValue } }
     }
 
     @discardableResult

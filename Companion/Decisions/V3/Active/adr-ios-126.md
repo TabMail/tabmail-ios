@@ -61,6 +61,10 @@ save on the phone has to stay immediate, so that the edit survives an app that e
    ended the app. So no other device shows a half-written email. A save whose upload could not be queued is queued by
    the next leave. The row stays under the account it was saved under, whatever From says: moving it (decision 6)
    removes the first server's copy, which waits for Save or Send.
+   Compose taken away before the user decided (#2326) saves the same way and then counts as closed: the upload goes out
+   once the words are in, and once more when a late file joins them. Compose holds one mark in `DraftSessionRegistry`
+   and keeps it under an attachment's preview, so nothing is uploaded there. A mark never given back delays the upload
+   to the app's next start.
    When Discard takes such a save back, the server must not get the earlier words again: another device may have written
    newer ones since. So `DraftStore.putBackAsync` puts back the row's `"pushed"` (or `"unconfirmed"`) and its time in
    the same write as the words, and the queued upload then ends without a request. Only a row the server already had in

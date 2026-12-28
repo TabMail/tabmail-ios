@@ -2806,10 +2806,21 @@ struct DraftOpenReloadTests {
                         #expect((stayed.presentedViewController as? UIAlertController)?.title == "Save Draft?")
                     }
                     try await Task.sleep(for: .milliseconds(Self.settleMilliseconds))
+                    let after = try await storedRow(pool, draft.id)
+                    #expect(after != nil && after == before, "Close wrote nothing")
                 }
-                let after = try await storedRow(pool, draft.id)
-                #expect(after != nil && after == before)
-                let names = try DraftAttachmentStorage.loadAttachments(dirName: draft.attachmentsDirName).map(\.filename)
+                if !returnedToDrafts {
+                    // The screen went with Close's question unanswered, so the email is saved to Drafts (#2326).
+                    for _ in 0..<100 where try await storedRow(pool, draft.id) == before {
+                        try await Task.sleep(for: .milliseconds(50))
+                    }
+                    let saved = try await storedRow(pool, draft.id)
+                    #expect(saved != nil && saved != before, "the unanswered email is saved")
+                    try await Task.sleep(for: .milliseconds(Self.settleMilliseconds))
+                }
+                let row = try #require(try await pool.read { try Draft.fetchOne($0, key: draft.id) })
+                defer { if let dir = row.attachmentsDirName { DraftAttachmentStorage.deleteAttachments(dirName: dir) } }
+                let names = try DraftAttachmentStorage.loadAttachments(dirName: row.attachmentsDirName).map(\.filename)
                 #expect(names == ["first.txt", "later.txt"])
             }
         }

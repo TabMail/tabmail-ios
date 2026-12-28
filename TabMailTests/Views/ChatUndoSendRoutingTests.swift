@@ -126,10 +126,10 @@ struct ChatUndoSendRoutingTests {
     }
 
     /// Hosts `root` in a window as the app does, with the accounts in the navigation store.
-    private static func host(_ root: some View, fixture: Fixture) throws -> Hosted {
+    private static func host(_ root: some View, fixture: Fixture, otherAccounts: [Account] = []) throws -> Hosted {
         let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let navigationStore = NavigationStore()
-        navigationStore.accounts = [fixture.account]
+        navigationStore.accounts = [fixture.account] + otherAccounts
         let window = UIWindow(windowScene: scene)
         window.frame = CGRect(x: 0, y: 0, width: 393, height: 852)
         let controller = UIHostingController(rootView: root.environment(navigationStore))
@@ -287,7 +287,11 @@ struct ChatUndoSendRoutingTests {
         service.dismiss()
         while service.reopenSnapshot != nil { service.finishReopen() }
         try await HostedAccessibility.withAutomation { @MainActor in
-            try await body(try await Self.makeFixture(pool, id: accountId), saved)
+            // The host's own RootView presents every undone email as well (`UndoReopenPresenter`).
+            try await TestHostRoot.setAside {
+                defer { while service.reopenSnapshot != nil { service.finishReopen() } }
+                try await body(try await Self.makeFixture(pool, id: accountId), saved)
+            }
         }
     }
 
@@ -925,6 +929,261 @@ struct ChatUndoSendRoutingTests {
             #expect(atTap == .pending(fill: 0), "its bubble starts filling at the tap: \(atTap)")
             let secondsLeft = bubble.bubbleUndoSecondsLeft(at: again.createdAt, owner: owner)
             #expect(secondsLeft != nil, "its bubble offers the Undo from the tap")
+        }
+    }
+
+    /// The second compose opens as the first closes, in the same presentation: without an identity of its own it
+    /// got the first one's state, so it showed the first email's words and counted as closed already.
+    @Test("Two emails undone before either compose opens: the second compose shows its own words, and taken away it keeps what was typed",
+          arguments: [false, true])
+    func eachUndoneEmailHasItsOwnCompose(overANewEmailsChat: Bool) async throws {
+        #expect(HostedAccessibility.isAvailable, "control: the test can tap the hosted compose")
+        try await withSendEnvironment { fixture, saved in
+            saved.setChatView(on: true)
+            let service = PendingSendService.shared
+            let emailWords = "Here is the plan.", replyWords = Self.readySuggestion.body
+            let email = try await Self.send(Self.newEmail(fixture), fixture: fixture)
+            try await Self.holdOpen(email, fixture)
+            let reply = try await Self.send(Self.readyAIReply(fixture), fixture: fixture)
+            try await Self.holdOpen(reply, fixture)
+            for row in [email, reply] {
+                let draftId = try #require(row.draftId), epoch = try #require(row.instanceEpoch)
+                service.undoAndReopen(PendingSendService.Pending(
+                    id: row.id, draftId: draftId, instanceEpoch: epoch, toSummary: "",
+                    presentedAt: Date(), holdUntil: Date().addingTimeInterval(3600)))
+            }
+            #expect(service.reopenQueue.map(\.id) == [email.id, reply.id], "control: both composes wait")
+
+            let chat = UUID()
+            let hosted = try Self.host(
+                overANewEmailsChat
+                    ? AnyView(Color.clear.undoOutcomesPresented(by: chat)) : AnyView(Color.clear.modifier(UndoReopenPresenter())),
+                fixture: fixture)
+            defer { hosted.close() }
+            @MainActor func field(_ words: String) -> UITextView? {
+                guard let view = hosted.controller.presentedViewController?.view else { return nil }
+                return Self.firstView(UITextView.self, in: view) { $0.isEditable && $0.text.contains(words) }
+            }
+            for _ in 0..<100 where field(emailWords) == nil { try await Task.sleep(for: .milliseconds(100)) }
+            #expect(field(emailWords) != nil, "control: the first compose shows the first email")
+            // Close is tapped again while the compose still loads: until then it does nothing.
+            for _ in 0..<20 where service.reopenSnapshot?.id == email.id {
+                if let view = hosted.controller.presentedViewController?.view {
+                    _ = HostedAccessibility.activate(labelled: "Close", in: view)
+                }
+                try await Task.sleep(for: .milliseconds(500))
+            }
+            #expect(service.reopenSnapshot?.id == reply.id, "control: the first compose is closed, the second opens")
+            for _ in 0..<50 where field(replyWords) == nil { try await Task.sleep(for: .milliseconds(100)) }
+            #expect(field(emailWords) == nil, "the second compose shows the first email's words")
+            let second = try #require(field(replyWords), "the second compose shows its own words")
+
+            // Words typed before compose has recorded what it opened with count as its opening words.
+            try await Task.sleep(for: .milliseconds(1000))
+            second.selectedRange = NSRange(location: (second.text as NSString).length, length: 0)
+            second.insertText(" See you then.")
+            try await Task.sleep(for: .milliseconds(300))
+            service.finishReopen()
+            func body(_ row: OutboxMessage) async throws -> String? {
+                try await fixture.pool.read { try Draft.fetchOne($0, key: row.draftId)?.body }
+            }
+            for _ in 0..<50 where try await body(reply)?.contains("See you then.") != true {
+                try await Task.sleep(for: .milliseconds(100))
+            }
+            let replyBody = try await body(reply), emailBody = try await body(email)
+            #expect(replyBody?.contains(replyWords) == true && replyBody?.contains("See you then.") == true)
+            #expect(emailBody?.contains(emailWords) == true && emailBody?.contains("See you then.") == false)
+            // The draft's place in the list and its upload follow the words.
+            try await Task.sleep(for: .milliseconds(500))
+        }
+    }
+
+    /// An undone email with its own words, person, file, From account and, when `answers`, quoted email.
+    private struct UndoneEmail {
+        let name: String
+        let account: Account
+        let answers: Bool
+        let row: OutboxMessage
+
+        var words: String { "Words of \(name)." }
+        /// What only this email's compose shows, its From account apart.
+        var ownMarks: [String] {
+            [words, "\(name)@example.com", "\(name).txt"] + (answers ? ["asker-\(name)@example.com wrote:"] : [])
+        }
+    }
+
+    /// Sends `name` as a compose does, from a saved draft of its own.
+    private static func sendEmail(_ name: String, from account: Account, answers: Bool, _ fixture: Fixture) async throws -> UndoneEmail {
+        let asked = answers ? "asker-\(name)" : nil
+        var draftId = "draft-\(name)", original: MessageHeader?
+        if let asked {
+            var email = MessageHeader(
+                messageId: asked, subject: "Question", from: "\(asked)@example.com", fromAddress: "\(asked)@example.com",
+                to: account.emailAddress, date: Date().addingTimeInterval(-600), snippet: "Question",
+                folderId: MessageIdentity.folderId(accountId: account.id, folderPath: "INBOX"),
+                accountId: account.id, folderPath: "INBOX", isInInbox: true)
+            email.rfc822MessageId = "\(asked)@example.com"
+            email.headerComplete = true
+            email.bodyComplete = true
+            draftId = Draft.draftKey(replyTo: ComposeDraftKey.parentKey(of: email), isForward: false, newId: nil)
+            original = email
+        }
+        let dir = DraftAttachmentStorage.newStagingDirName()
+        try DraftAttachmentStorage.saveAttachments(
+            [DraftAttachment(filename: "\(name).txt", mimeType: "text/plain", data: Data([1, 2, 3]))], dirName: dir)
+        let now = Date().timeIntervalSince1970
+        var draft = Draft(
+            id: draftId, accountId: account.id, toJSON: Draft.encodeStringArray(["\(name)@example.com"]),
+            ccJSON: Draft.encodeStringArray([]), bccJSON: Draft.encodeStringArray([]), subject: "Subject \(name)",
+            body: "Words of \(name).", replyToId: original?.id, isForward: false, editHistoryJSON: nil,
+            createdAt: now, updatedAt: now, attachmentsDirName: dir)
+        draft.instanceEpoch = "epoch-\(name)"
+        draft.replyToProviderMessageId = original?.messageId
+        let saved = draft, parent = original
+        try await fixture.pool.write { db in
+            if let parent {
+                try parent.insert(db)
+                try MessageBody(contentKey: ContentKey(rawValue: parent.id), htmlContent: "<p>Which day?</p>").insert(db)
+            }
+            try saved.insert(db)
+        }
+        let queued = try await AccountManager.persistQueuedSend(
+            draft: DraftMessage(to: ["\(name)@example.com"], subject: "Subject \(name)", body: "Words of \(name).",
+                                inReplyTo: original?.rfc822MessageId, references: []),
+            accountId: account.id, replyToHeaderId: original?.id, isForward: false, serverDraftId: nil,
+            draftId: draftId, instanceEpoch: "epoch-\(name)")
+        let found = try await fixture.pool.read { try OutboxMessage.fetchOne($0, key: queued.outboxId) }
+        let row = try #require(found)
+        try await holdOpen(row, fixture)
+        return UndoneEmail(name: name, account: account, answers: answers, row: row)
+    }
+
+    /// Undoes `emails` one after the other, before any compose opens.
+    private static func undo(_ emails: [UndoneEmail]) throws {
+        for email in emails {
+            PendingSendService.shared.undoAndReopen(PendingSendService.Pending(
+                id: email.row.id, draftId: try #require(email.row.draftId), instanceEpoch: try #require(email.row.instanceEpoch),
+                toSummary: "", presentedAt: Date(), holdUntil: Date().addingTimeInterval(3600)))
+        }
+        #expect(PendingSendService.shared.reopenQueue.map(\.id) == emails.map(\.row.id), "control: every compose waits, in order")
+    }
+
+    /// The compose RootView's presenter shows, as a user reads and uses it.
+    @MainActor private struct ReopenedCompose {
+        let hosted: Hosted
+
+        var view: UIView? { hosted.controller.presentedViewController?.view }
+        var alert: UIAlertController? { ChatUndoSendRoutingTests.topPresented(hosted.controller) as? UIAlertController }
+        var body: UITextView? {
+            view.flatMap { ChatUndoSendRoutingTests.firstView(UITextView.self, in: $0) { $0.isEditable } }
+        }
+        /// Everything it reads out, and the words in its body.
+        var shown: String {
+            guard let view else { return "" }
+            return (HostedAccessibility.labels(in: view) + [body?.text ?? ""]).joined(separator: "\n")
+        }
+
+        func waitFor(_ email: UndoneEmail) async throws {
+            for _ in 0..<80 where !email.ownMarks.allSatisfy(shown.contains) { try await Task.sleep(for: .milliseconds(100)) }
+            // Words typed before compose has recorded what it opened with count as its opening words.
+            try await Task.sleep(for: .milliseconds(1000))
+        }
+
+        func type(_ words: String) throws {
+            let field = try #require(body, "control: compose's body")
+            field.selectedRange = NSRange(location: (field.text as NSString).length, length: 0)
+            field.insertText(words)
+        }
+
+        /// Taps Close until it asks, or until `email`'s compose is gone.
+        func close(_ email: UndoneEmail) async throws {
+            for _ in 0..<20 where alert == nil && PendingSendService.shared.reopenSnapshot?.id == email.row.id {
+                if let view { _ = HostedAccessibility.activate(labelled: "Close", in: view) }
+                try await Task.sleep(for: .milliseconds(500))
+            }
+        }
+
+        func close(_ email: UndoneEmail, answering title: String) async throws {
+            try await close(email)
+            try await ChatUndoSendRoutingTests.press(title, on: try #require(alert, "Close asks"), beforeTap: {}, afterTap: {})
+        }
+    }
+
+    enum ReopenEnd: CaseIterable, CustomTestStringConvertible {
+        case send, save, discard, closeUnchanged
+        var testDescription: String { "\(self)" }
+    }
+
+    /// Everything a save of `email`'s draft changes: its row, and the entries and queued uploads of all drafts.
+    private static func kept(_ email: UndoneEmail, _ fixture: Fixture) async throws -> [String] {
+        try await fixture.pool.read { db in
+            let row = try Draft.fetchOne(db, key: email.row.draftId)
+            let entries = try MessageHeader.filter(Column("folderPath") == "Drafts").fetchCount(db)
+            return [
+                row.map { "\($0.body) \($0.updatedAt) \($0.attachmentsDirName ?? "-") \($0.instanceEpoch ?? "-")" } ?? "no draft",
+                "\(entries) entries", "\(try PendingOperation.fetchCount(db)) operations"]
+        }
+    }
+
+    /// The next compose opens as the one before closes, in the same presentation (`UndoReopenPresenter`).
+    @Test("Three emails undone at once: each compose shows its own words, people, file, quote and From account, however the first one ends, and nothing of the first is saved again",
+          arguments: ReopenEnd.allCases)
+    func threeUndoneEmailsStayApart(_ end: ReopenEnd) async throws {
+        #expect(HostedAccessibility.isAvailable, "control: the test can tap the hosted compose")
+        try await withSendEnvironment { fixture, _ in
+            let service = PendingSendService.shared
+            let other = try FolderEpochTestFixture.makeAccount(id: "acc-undo-other", provider: .gmail, pool: fixture.pool)
+            for (path, role) in [("INBOX", FolderRole.inbox), ("Sent", .sent), ("Drafts", .drafts)] {
+                try FolderEpochTestFixture.insertFolder(accountId: other.id, path: path, role: role, pool: fixture.pool)
+            }
+            let emails = [
+                try await Self.sendEmail("first", from: fixture.account, answers: true, fixture),
+                try await Self.sendEmail("second", from: other, answers: true, fixture),
+                try await Self.sendEmail("third", from: fixture.account, answers: false, fixture)]
+            try Self.undo(emails)
+            let hosted = try Self.host(Color.clear.modifier(UndoReopenPresenter()), fixture: fixture, otherAccounts: [other])
+            defer { hosted.close() }
+            let compose = ReopenedCompose(hosted: hosted)
+
+            @MainActor func expectOnlyItsOwn(_ email: UndoneEmail) async throws {
+                try await compose.waitFor(email)
+                let shown = compose.shown
+                for mark in email.ownMarks + [email.account.emailAddress] {
+                    #expect(shown.contains(mark), "the \(email.name) compose shows \(mark)")
+                }
+                for rest in emails where rest.name != email.name {
+                    let strange = rest.ownMarks + (rest.account.id == email.account.id ? [] : [rest.account.emailAddress])
+                    for mark in strange { #expect(!shown.contains(mark), "the \(email.name) compose shows \(mark)") }
+                }
+            }
+
+            try await expectOnlyItsOwn(emails[0])
+            if end != .closeUnchanged { try compose.type(" More.") }
+            switch end {
+            case .send:
+                let again = try await Self.tapSend(in: hosted.controller, presented: true, fixture: fixture)
+                #expect(again.draftId == emails[0].row.draftId && again.to == emails[0].row.to, "control: the first is sent again")
+            case .save: try await compose.close(emails[0], answering: "Save")
+            case .discard: try await compose.close(emails[0], answering: "Discard")
+            case .closeUnchanged: try await compose.close(emails[0])
+            }
+            for _ in 0..<100 where service.reopenSnapshot?.id == emails[0].row.id { try await Task.sleep(for: .milliseconds(20)) }
+            #expect(service.reopenSnapshot?.id == emails[1].row.id, "control: the first is over, the second opens")
+            let before = try await Self.kept(emails[0], fixture)
+            try await expectOnlyItsOwn(emails[1])
+            let after = try await Self.kept(emails[0], fixture)
+            #expect(after == before, "nothing of the first is saved once it is over")
+
+            try await compose.close(emails[1])
+            #expect(service.reopenSnapshot?.id == emails[2].row.id, "control: the second is over, the third opens")
+            try await expectOnlyItsOwn(emails[2])
+
+            let left = try await fixture.pool.read { try Draft.fetchAll($0) }
+            #expect(left.count == (end == .discard ? 2 : 3), "one draft for each email that was not discarded")
+            for email in emails.dropFirst() {
+                #expect(left.first { $0.id == email.row.draftId }?.body == email.words, "the \(email.name) draft is as it was")
+            }
+            for dir in Set(left.compactMap(\.attachmentsDirName)) { DraftAttachmentStorage.deleteAttachments(dirName: dir) }
         }
     }
 
