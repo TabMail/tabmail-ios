@@ -1,3 +1,6 @@
+<!-- COMPANION-CURRENT-NOTE-BEGIN -->
+> **Amendment (2026-12-27, #1189):** the static slot no longer keeps the controller. UIKit keeps it while it is presented, and the controller keeps its source (an associated object; `dataSource` is weak). A preview UIKit refuses therefore goes away and its source frees the slot, so the next preview opens. Still one preview at a time. `AttachmentQuickLook.isShowing` tells a waiting compose card that a preview is on its way or open (ADR-IOS-030, amendment of the same day).
+<!-- COMPANION-CURRENT-NOTE-END -->
 
 ## ADR-IOS-045: Attachment QuickLook Is Presented Imperatively (Detached From the SwiftUI Tree)
 

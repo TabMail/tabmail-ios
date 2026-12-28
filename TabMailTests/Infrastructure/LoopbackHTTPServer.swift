@@ -10,7 +10,7 @@ import Network
 final class LoopbackHTTPServer: @unchecked Sendable {
     private let listener: NWListener
     private let queue = DispatchQueue(label: "loopback-http")
-    /// Set before `start`; read on `queue` only afterwards.
+    /// Set before `start`; read on `queue` only afterwards, and changed by `answer(with:)`.
     var response = ""
     /// Read and written on `queue` only.
     private var requests: [(method: String, target: String, body: Data)] = []
@@ -83,6 +83,9 @@ final class LoopbackHTTPServer: @unchecked Sendable {
         guard body.count >= length else { return nil }
         return (method, target, Data(body.prefix(length)))
     }
+
+    /// Every request from now on gets `response`.
+    func answer(with response: String) { queue.sync { self.response = response } }
 
     var requestCount: Int { queue.sync { requests.count } }
 

@@ -437,6 +437,48 @@ struct AgentToolRouterComposeQueueTests {
         #expect(router.composeQueueDepth == 1)
     }
 
+    /// Whether something is presented over the screen is asked of UIKit (`PresentedOverScreen`), so
+    /// only when the answer decides: a request this screen asked for could open now.
+    @Test("A screen with something over it takes nothing and changes nothing, and is asked only when it could take")
+    func waitsWhileSomethingIsOverTheScreen() {
+        let router = AgentToolRouter()
+        var asked = 0
+        func take(clear: Bool, for host: AgentToolRouter.ComposeHost = Self.inboxHost) -> AgentToolRouter.ComposeRequest? {
+            router.takeCompose(for: host, screenIsClear: { asked += 1; return clear })
+        }
+        #expect(take(clear: true) == nil, "nothing is queued")
+        let first = makeRequest("First")
+        let second = makeRequest("Second")
+        router.enqueueCompose(first)
+        router.enqueueCompose(second)
+        #expect(take(clear: true, for: Self.chatHost) == nil, "another screen's requests")
+        #expect(asked == 0, "nothing to take: the screen is not asked")
+
+        #expect(take(clear: false) == nil)
+        #expect(asked == 1)
+        #expect(router.composeQueueDepth == 2, "both stay in the queue")
+        #expect(!router.composeAwaitingAppear, "no card is on its way, so nothing else is held")
+
+        let opened = take(clear: true)
+        #expect(opened?.id == first.id, "the oldest keeps its place")
+        router.composePresentationDidBegin()
+        let askedBefore = asked
+        #expect(take(clear: true) == nil, "a compose is up")
+        #expect(asked == askedBefore, "and decides without asking")
+    }
+
+    @Test("Offering the queue again moves the offer only while a request waits")
+    func offersAgainOnlyWhileARequestWaits() {
+        let router = AgentToolRouter()
+        let idle = router.composeOffer
+        router.offerQueuedCompose()
+        #expect(router.composeOffer == idle, "nothing waits: no screen is woken")
+        router.enqueueCompose(makeRequest("Held"))
+        let queued = router.composeOffer
+        router.offerQueuedCompose()
+        #expect(router.composeOffer != queued, "every screen's pill looks again")
+    }
+
     @Test("The queue is taken in FIFO order as each compose closes")
     func drainsFIFOOnDismiss() {
         let router = AgentToolRouter()
