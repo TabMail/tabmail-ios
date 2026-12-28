@@ -81,6 +81,8 @@ struct HeaderRekeyReceiver: ViewModifier {
     @Binding var dismissedMessages: Set<String>
     @Binding var swipeFadingMessages: Set<String>
     @Binding var selectedMessageId: String?
+    /// A page the selected email opened covers it (`MailNavigationView.pagesOverEmail`).
+    let emailCovered: Bool
 
     func body(content: Content) -> some View {
         // Every production publisher posts this notification from MainActor.
@@ -105,7 +107,11 @@ struct HeaderRekeyReceiver: ViewModifier {
             selectedMessageId: &selected)
         dismissedMessages = dismissed
         swipeFadingMessages = fading
-        selectedMessageId = selected
+        // SwiftUI empties the email column's stack when the selection changes, a new id for the same
+        // email included, and would close what the user opened over it (#2341). So a covered email's
+        // selection keeps the id it was opened with; its screen follows the move itself
+        // (`OpenedMessage`), as a pushed email's does.
+        if !emailCovered { selectedMessageId = selected }
     }
 
     /// Pure transition seam for the authority split between optimistic action
@@ -216,7 +222,8 @@ struct InboxView: View {
     /// spring animation here), silently revoking the open. See the
     /// `pushedMessageId` doc comment on `MailNavigationView` for full
     /// rationale + on-device evidence. Bound through from `MailNavigationView`
-    /// via `MailContentColumn` → `InboxColumnResolver`.
+    /// via `MailContentColumn` → `InboxColumnResolver`. This view never opens an email through it
+    /// (`MailNavigationView` hears the pill's tap): it writes only nil, with an email it opens itself.
     @Binding var pushedMessageId: String?
     /// An email this inbox opens shows beside it, not over it: the split view is expanded (regular
     /// width, such as a Plus or Pro Max iPhone in landscape). `MailNavigationView` sets it from
@@ -224,6 +231,8 @@ struct InboxView: View {
     let emailsOpenBeside: Bool
     /// The account page a warning's link opens is pushed on this navigation.
     let accountPushed: Bool
+    /// A page the selected email opened covers that email.
+    let emailCovered: Bool
     @Environment(NavigationStore.self) private var navigationStore
     @Environment(\.hasTabMailSession) private var hasTabMailSession
     /// Hides the trial-ended row's Feedback button once an answer was sent.
@@ -278,7 +287,8 @@ struct InboxView: View {
     }
 
     init(title: String, folders: [Folder], selection: MailboxSelection, selectedMessageId: Binding<String?>, pushedMessageId: Binding<String?>,
-         replyStartId: Binding<String?> = .constant(nil), emailsOpenBeside: Bool = false, accountPushed: Bool = false) {
+         replyStartId: Binding<String?> = .constant(nil), emailsOpenBeside: Bool = false, accountPushed: Bool = false,
+         emailCovered: Bool = false) {
         self.title = title
         self.folders = folders
         self.selection = selection
@@ -287,6 +297,7 @@ struct InboxView: View {
         self._replyStartId = replyStartId
         self.emailsOpenBeside = emailsOpenBeside
         self.accountPushed = accountPushed
+        self.emailCovered = emailCovered
         // StateObject(wrappedValue:) is @autoclosure @escaping — the holder
         // (and its inner InboxViewModel) is constructed EXACTLY ONCE per
         // InboxView lifetime, even if the parent re-renders many times.
@@ -405,13 +416,22 @@ struct InboxView: View {
                 } else if let newId = newValue, newId != selectedMessageId, ChatViewConfig.opensInChat {
                     // The chat slides in once it is read (ios#1757): the row keeps its selected
                     // look meanwhile, and a later tap drops this one.
-                    ChatOpenPreparation.shared.open(newId) { selectedMessageId = newId }
+                    ChatOpenPreparation.shared.open(newId) { showEmail(newId) }
+                } else if let newId = newValue {
+                    showEmail(newId)
                 } else {
-                    if newValue == nil { ChatOpenPreparation.shared.cancel() }
-                    selectedMessageId = newValue
+                    ChatOpenPreparation.shared.cancel()
+                    selectedMessageId = nil
                 }
             }
         )
+    }
+
+    /// Opens an email of this list, or shows it again: nothing stays pushed over it, also when it is
+    /// the selection already and a linked email covers it.
+    private func showEmail(_ id: String) {
+        pushedMessageId = nil
+        selectedMessageId = id
     }
 
     /// The row shows as selected: its email is open, or its chat is being read to open
@@ -820,17 +840,10 @@ struct InboxView: View {
         .dismissKeyboardOnTap()
         .onSignal(.emailPillTapped) { notification in
             guard let realId = notification.userInfo?["realId"] as? String else { return }
-            // Collapse chat and navigate to the email
+            // Only collapse the chat: MailNavigationView's handler, mounted on every screen, opens it.
             withAnimation(.spring(response: 0.45, dampingFraction: 0.82)) {
                 chatExpanded = false
             }
-            // #309: a saved draft is opened by MailNavigationView's handler, which
-            // is mounted on every screen; nothing is pushed.
-            if DraftOpenPreparation.draftsHeader(messageId: realId) != nil { return }
-            // `pushedMessageId`, NOT `selectedMessageId` — see doc comment on
-            // `pushedMessageId` above (List(selection:) reconciliation revokes
-            // foreign selection values during this concurrent collapse animation).
-            pushedMessageId = realId
             BackgroundSyncLogger.logDebug("[DynamicIslandChat] Email pill Open Email: navigating to \(realId.prefix(30))")
         }
         .modifier(CollapseChatOnNavigateModifier(chatExpanded: $chatExpanded))
@@ -1025,7 +1038,8 @@ struct InboxView: View {
         .modifier(HeaderRekeyReceiver(
             dismissedMessages: $dismissedMessages,
             swipeFadingMessages: $swipeFadingMessages,
-            selectedMessageId: $selectedMessageId))
+            selectedMessageId: $selectedMessageId,
+            emailCovered: emailCovered))
         .modifier(MoveRefusalReceiver(
             dismissedMessages: $dismissedMessages,
             swipeFadingMessages: $swipeFadingMessages))
@@ -1204,9 +1218,11 @@ struct InboxView: View {
                 // If already viewing this message, just reload + open chat.
                 // If different, navigate first (view creation triggers .task { loadBody() }).
                 if selectedMessageId != messageId {
-                    selectedMessageId = messageId
+                    showEmail(messageId)
                     // Wait for new MessageDetailView to mount
                     try? await Task.sleep(for: .milliseconds(400))
+                } else {
+                    showEmail(messageId)
                 }
                 // Tell MessageDetailView to reload body and expand chat
                 NotificationCenter.default.post(
@@ -1771,12 +1787,13 @@ struct InboxView: View {
                 guard selectedMessageId != id else {
                     // Its chat is already open: it asks again (`ChatReplyStart`), nothing to read.
                     ChatOpenPreparation.shared.cancel()
+                    showEmail(id)
                     replyStartId = id
                     break
                 }
                 ChatOpenPreparation.shared.open(id) {
                     replyStartId = id
-                    selectedMessageId = id
+                    showEmail(id)
                 }
                 break
             }

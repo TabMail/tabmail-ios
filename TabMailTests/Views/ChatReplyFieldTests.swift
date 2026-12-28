@@ -2067,8 +2067,8 @@ struct ChatReplyFieldTests {
         // outside its columns, and reaches the inbox through the content column.
         let navigation = try Self.source("TabMail/Views/MailNavigationView.swift")
         #expect(Self.count("@Environment(\\.horizontalSizeClass) private var sizeClass", in: navigation) == 1, "the split view's horizontal width")
-        #expect(Self.count("emailsOpenBeside: sizeClass == .regular, accountPushed: pushedShowsAccount)", in: navigation) == 1, "the expanded split view opens an email beside the inbox, and the account page's push reaches it")
-        #expect(Self.count("emailsOpenBeside: emailsOpenBeside, accountPushed: accountPushed)", in: navigation) == 2, "through the content column to the inbox")
+        #expect(Self.count("emailsOpenBeside: sizeClass == .regular, accountPushed: pushedShowsAccount, emailCovered: !pagesOverEmail.isEmpty)", in: navigation) == 1, "the expanded split view opens an email beside the inbox, and the account page's push reaches it")
+        #expect(Self.count("emailsOpenBeside: emailsOpenBeside, accountPushed: accountPushed, emailCovered: emailCovered)", in: navigation) == 2, "through the content column to the inbox")
         #expect(Self.count("showSearch || labelMenuMessage != nil || showLabelFilterPicker || moveMessageId != nil || moveThreadGroup != nil || replyMessage != nil || draftOpen != nil || agentCompose != nil || newEmailCover != nil || viewModel.showCompose || showUndoAlert }", in: inbox) == 1,
                 "every sheet, cover and alert of the inbox holds a compose card")
         #expect(Self.count("newEmailCover != nil || replyMessage != nil || replyAllMessage != nil || forwardMessage != nil || agentCompose != nil || moveMessage != nil || labelMenuMessage != nil }", in: detail) == 1,
@@ -2082,6 +2082,7 @@ struct ChatReplyFieldTests {
         let chatScreen = try Self.source("TabMail/Views/Chat/ChatThreadView.swift")
         #expect(Self.count(".environment(\\.chatNavigationSlot, navigationSlot(.detail))", in: navigation) == 1, "the detail column's slot")
         #expect(Self.count(".environment(\\.chatNavigationSlot, navigationSlot(.pushed))", in: navigation) == 1, "an email pill's push's slot")
+        #expect(Self.count(".environment(\\.chatNavigationSlot, navigationSlot(.overEmail(page)))", in: navigation) == 1, "the slot of an email opened over the selected one")
         #expect(Self.count(".environment(\\.chatNavigationSlot, navigationSlot?.opening(openedMessage.ids(for: messageId)))", in: navigation) == 1,
                 "narrowed to the open the content shows")
         for (name, text) in [("chat", chatScreen), ("email screen", detail)] {

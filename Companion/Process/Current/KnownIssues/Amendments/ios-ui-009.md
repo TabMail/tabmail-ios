@@ -7,7 +7,7 @@
 ## Status
 
 📋 **ACCEPTED LIMITATION (2026-12-22, #1330, #1310, #1284, #1591, #1592; 2026-12-25, #2209, #1044, #818, #1282,
-#1298; 2026-12-26, #887, #971, #1141, #1204, #1205, #1346, #1530, #1690, #1691, #954, #1105, #1170, #1430, #1435; 2026-12-27, a window resized in steps).** Twenty rare glitches that only show something wrong, and five that show nothing at all, not fixed (the
+#1298; 2026-12-26, #887, #971, #1141, #1204, #1205, #1346, #1530, #1690, #1691, #954, #1105, #1170, #1430, #1435; 2026-12-27, a window resized in steps, #2341).** Twenty-one rare glitches that only show something wrong, and five that show nothing at all, not fixed (the
 standing rule for harmless display glitches). None of them writes, moves, sends, deletes or marks an email.
 
 ## Subsystem and search terms
@@ -21,9 +21,10 @@ draft placeholder's conversation, `AccountManager.writeDraftsEntry`; `retireStor
 `ChatThreadView.scrollTarget`; `followSends`; "Unable to refresh mail", `finishSyncRun`; `ChatHeldGhost.ends`;
 `monitorHeightJS`, `lastH`; `lastMeasuredWidth`, `fitViewportJS`, `toFix`; sender `<details>`, `toggle`; LOGOUT; `folderWaiters`, `folderCapacityWaiters`; Settings reset,
 `BackfillBodyQueue`; `sweepStaleActionTags`; `purgeBodyAssetsForFolder`, `pruneOrphanFiles`;
-#887; #971; #1141; #1204; #1205; #1346; #1530; #1690; #1691; #954; #1105; #1170; #1430; #1435
+#887; #971; #1141; #1204; #1205; #1346; #1530; #1690; #1691; #954; #1105; #1170; #1430; #1435; #2341;
+list highlight in landscape, `HeaderRekeyReceiver.emailCovered`, `InboxView.showsSelected`
 
-## The twenty cases
+## The twenty-one cases
 
 - **"Checking" in the sync line (#1330).** A sync start writes "Checking" before it is known whether
   it will run, and a poll clears the phase of every account at its end. So the line can say
@@ -92,6 +93,10 @@ draft placeholder's conversation, `AccountManager.writeDraftsEntry`; `retireStor
   there and back, the card was 532 points high instead of 537: the fit ran while the page was still laid
   out at the old width and took the fixed width off a box that was wider than the new card. All text was
   there. Opening the email again corrects both.
+- **The open email's row without its highlight (#2341).** On a large iPhone in landscape the list stands
+  beside the open email. If a sync gives that email a new id while a page it opened covers it, the
+  selection keeps the old id, because a changed selection would close the page. After Back the email shows,
+  but its row has no highlight until it, or another row, is tapped. A tap or a swipe on the row acts on the email.
 - **A sender's details section below the card (#1691).** In an email laid out only with fixed positions,
   text the sender hid until a section is opened can open below the card's edge. Traced in the code, not
   seen in real mail.

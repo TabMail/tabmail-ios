@@ -138,7 +138,7 @@ struct InboxReplyTagTests {
         }
         let calls = inbox.components(separatedBy: "executeTaggedAction(").count - 1
         #expect(calls == surfaces.count + 1, "three surfaces and the function itself, no other caller: \(calls)")
-        #expect(inbox.contains("ChatOpenPreparation.shared.open(id) { replyStartId = id selectedMessageId = id } break }"),
+        #expect(inbox.contains("ChatOpenPreparation.shared.open(id) { replyStartId = id showEmail(id) } break }"),
                 "the chat view's Reply opens the chat once it is read and asks it to start the reply, the request written first and only by the open that wins (ios#1757)")
     }
 
@@ -147,11 +147,11 @@ struct InboxReplyTagTests {
         let navigation = try Self.source("TabMail/Views/MailNavigationView.swift")
         // The list side: the request's binding reaches the app's one inbox (its default is for
         // previews and tests only, so a dropped argument would still compile).
-        #expect(navigation.contains("MailContentColumn(selection: selection, selectedMessageId: $selectedMessageId, pushedMessageId: $pushedMessageId, replyStartId: $replyStartId, emailsOpenBeside: sizeClass == .regular, accountPushed: pushedShowsAccount)"),
+        #expect(navigation.contains("MailContentColumn(selection: selection, selectedMessageId: $selectedMessageId, pushedMessageId: inboxPush, replyStartId: $replyStartId, emailsOpenBeside: sizeClass == .regular, accountPushed: pushedShowsAccount, emailCovered: !pagesOverEmail.isEmpty)"),
                 "the navigation hands the request's binding to the content column")
-        #expect(navigation.contains("InboxColumnResolver(selection: selection, selectedMessageId: $selectedMessageId, pushedMessageId: $pushedMessageId, replyStartId: $replyStartId, emailsOpenBeside: emailsOpenBeside, accountPushed: accountPushed)"),
+        #expect(navigation.contains("InboxColumnResolver(selection: selection, selectedMessageId: $selectedMessageId, pushedMessageId: $pushedMessageId, replyStartId: $replyStartId, emailsOpenBeside: emailsOpenBeside, accountPushed: accountPushed, emailCovered: emailCovered)"),
                 "the content column hands it to the inbox resolver")
-        #expect(navigation.contains("InboxView(title: title, folders: matchingFolders, selection: selection, selectedMessageId: $selectedMessageId, pushedMessageId: $pushedMessageId, replyStartId: $replyStartId, emailsOpenBeside: emailsOpenBeside, accountPushed: accountPushed)"),
+        #expect(navigation.contains("InboxView(title: title, folders: matchingFolders, selection: selection, selectedMessageId: $selectedMessageId, pushedMessageId: $pushedMessageId, replyStartId: $replyStartId, emailsOpenBeside: emailsOpenBeside, accountPushed: accountPushed, emailCovered: emailCovered)"),
                 "the resolver hands it to the inbox")
         #expect(navigation.components(separatedBy: "InboxView(").count - 1 == 1, "the navigation's only inbox")
         #expect(navigation.contains("startsReply: messageId == replyStartId, replyStartEnded: { if replyStartId == messageId { replyStartId = nil } })"),
@@ -160,6 +160,10 @@ struct InboxReplyTagTests {
                 "any other selection ends the request, going back (nil) included")
         // The chat's disappear does not end the request (ADR-IOS-054: the collapsed split view sends
         // one to a chat it then builds again), so a screen pushed over the chat ends it here.
+        // Its depth tells two pages of one email apart, so only the top one shows (`ChatNavigationSlot`).
+        #expect(navigation.contains("pagesOverEmail.append(PageOverEmail(content: content, depth: pagesOverEmail.count))"))
+        #expect(navigation.contains("// A page opened over the chat ends the Reply tag's request, as the pushes below do. replyStartId = nil }"),
+                "a page opened over the chat ends the request")
         #expect(navigation.contains(".onChange(of: pushedMessageId) { _, pushed in if pushed != nil { replyStartId = nil } }"),
                 "an email pill's email pushed over the chat ends the request")
         #expect(navigation.contains(".onChange(of: pushedShowsAccount) { _, shown in if shown { replyStartId = nil } }"),

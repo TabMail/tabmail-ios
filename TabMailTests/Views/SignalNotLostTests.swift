@@ -420,12 +420,13 @@ struct SignalNotLostTests {
         }
     }
 
-    private func shown<Root: View>(_ root: ([Folder]) -> Root, body: @MainActor (Screen) async throws -> Void) async throws {
+    /// `sideBySide`: as on a large iPhone in landscape, the list beside the email.
+    func shown<Root: View>(sideBySide: Bool = false, _ root: ([Folder]) -> Root, body: @MainActor (Screen) async throws -> Void) async throws {
         #expect(HostedAccessibility.isAvailable, "control: accessibility automation is available")
-        try await HostedAccessibility.withAutomation { try await mounted(root, body: body) }
+        try await HostedAccessibility.withAutomation { try await mounted(sideBySide: sideBySide, root, body: body) }
     }
 
-    private func mounted<Root: View>(_ root: ([Folder]) -> Root, body: @MainActor (Screen) async throws -> Void) async throws {
+    private func mounted<Root: View>(sideBySide: Bool, _ root: ([Folder]) -> Root, body: @MainActor (Screen) async throws -> Void) async throws {
         let saved = ChatSummaryQueueTests.SavedChatViewState()
         let (pool, directory, previous) = try ThreadChatTests.install()
         defer {
@@ -463,7 +464,8 @@ struct SignalNotLostTests {
             let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
             let shown = UIWindow(windowScene: scene)
             window = shown
-            shown.frame = CGRect(x: 0, y: 0, width: 393, height: 852)
+            shown.frame = CGRect(x: 0, y: 0, width: sideBySide ? 956 : 393, height: sideBySide ? 440 : 852)
+            if sideBySide { shown.traitOverrides.horizontalSizeClass = .regular }
             shown.rootViewController = UIHostingController(rootView: Clocked(clock: clock, content: root(inbox))
                 .environment(store)
                 .environment(\.hasTabMailSession, true))

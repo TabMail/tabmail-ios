@@ -179,6 +179,21 @@ struct OpenedMessageTests {
         #expect(opened.identity(for: Self.moved) == Self.placeholder, "the followed selection too")
     }
 
+    @Test("A selection that followed one move and keeps its id across the next still names the open")
+    func heldSelectionKeepsItsOpen() throws {
+        var opened = OpenedMessage()
+        let then = MailPointerMoves([.row(HeaderRekeyRecord(
+            oldHeaderId: Self.copy, newHeaderId: Self.moved, newProviderMessageId: "77"))])
+
+        // The selection follows the first move; a page then covers the email, and it keeps that id.
+        opened.follow(try Self.replaced(), input: Self.placeholder)
+        opened.follow(then, input: Self.copy)
+
+        #expect(opened.identity(for: Self.copy) == Self.placeholder, "the detail is not rebuilt")
+        #expect(opened.currentId(for: Self.copy) == Self.moved, "it shows the row that exists")
+        #expect(opened.ids(for: Self.copy) == [Self.placeholder, Self.copy, Self.moved])
+    }
+
     @Test("Opening another email forgets the move; reopening the first id reads that id")
     func anotherOpenForgetsTheMove() throws {
         var opened = OpenedMessage()
@@ -212,13 +227,15 @@ struct OpenedMessageTests {
         var selected: String?
         var pushed: String?
         var showsAccount = false
+        var pages: [PageOverEmail] = []
 
         func slot(_ kind: ChatNavigationSlot.Kind) -> ChatNavigationSlot {
             ChatNavigationSlot(
                 kind: kind,
                 selectedMessageId: Binding(get: { self.selected }, set: { self.selected = $0 }),
                 pushedMessageId: Binding(get: { self.pushed }, set: { self.pushed = $0 }),
-                pushedShowsAccount: Binding(get: { self.showsAccount }, set: { self.showsAccount = $0 }))
+                pushedShowsAccount: Binding(get: { self.showsAccount }, set: { self.showsAccount = $0 }),
+                pagesOverEmail: Binding(get: { self.pages }, set: { self.pages = $0 }))
         }
     }
 
@@ -253,6 +270,22 @@ struct OpenedMessageTests {
         navigation.showsAccount = false
         navigation.pushed = nil
         #expect(followed.shows && !pushed.shows, "back: the selection shows again, the pushed email is gone")
+
+        // An email opened over the selected one covers it, and only the top page of the stack shows,
+        // also when the same email was opened twice.
+        let first = PageOverEmail(content: .email("a:INBOX:3"), depth: 0)
+        let again = PageOverEmail(content: .email("a:INBOX:3"), depth: 1)
+        navigation.pages = [first]
+        let over = navigation.slot(.overEmail(first)).opening(OpenedMessage().ids(for: "a:INBOX:3"))
+        #expect(over.shows && !followed.shows, "the linked email shows, the one under it does not")
+        navigation.pages = [first, again]
+        #expect(!over.shows, "the page under the top one does not show, though it is the same email")
+        #expect(navigation.slot(.overEmail(again)).opening(OpenedMessage().ids(for: "a:INBOX:3")).shows)
+        navigation.pages = [first, PageOverEmail(content: .account, depth: 1)]
+        #expect(!over.shows && !followed.shows, "the account page covers both")
+        navigation.pages = []
+        #expect(!over.shows && followed.shows, "back on the selected email")
+
         navigation.selected = "a:INBOX:4"
         #expect(!followed.shows, "another email's open replaced it: its screen does not show, though the slot is filled")
         #expect(navigation.slot(.detail).opening(OpenedMessage().ids(for: "a:INBOX:4")).shows, "the new open's screen shows")

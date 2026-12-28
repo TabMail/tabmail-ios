@@ -1812,8 +1812,8 @@ same AI result, kept as long as the email itself is shown.
    again for the same open (ADR-IOS-054, amendment 2026-12-05); ending the request there left the
    chat built again with none. The chat's disappear now only marks it off screen (so it never fires there) (superseded 2026-12-06, ios#1780: the chat is on screen as the navigation's slot says, `ChatNavigationSlot`, ADR-IOS-054), and the
    inbox tag's request ends when the open ends it: any selection change, going back included
-   (`keptAfterSelecting`), or a screen pushed over the chat (`pushedMessageId`,
-   `pushedShowsAccount` clear `replyStartId`); the chat drops a pending request when `startsReply`
+   (`keptAfterSelecting`), or a screen pushed over the chat (`pagesOverEmail`,
+   `pushedMessageId` and `pushedShowsAccount` clear `replyStartId`); the chat drops a pending request when `startsReply`
    turns false. The email card's Reply tag asks from a chat already on screen and has no open
    behind it, so leaving the chat still ends that request.
 

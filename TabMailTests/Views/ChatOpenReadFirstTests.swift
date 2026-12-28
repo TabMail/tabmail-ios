@@ -697,7 +697,7 @@ struct ChatOpenReadFirstTests {
         let inbox = try Self.source("TabMail/Views/Inbox/InboxView.swift")
         #expect(inbox.contains("} else if let newId = newValue, newId != selectedMessageId, ChatViewConfig.opensInChat {"),
                 "a row's tap in the chat view takes the read path")
-        #expect(inbox.contains("ChatOpenPreparation.shared.open(newId) { selectedMessageId = newId } } else { if newValue == nil { ChatOpenPreparation.shared.cancel() } selectedMessageId = newValue }"),
+        #expect(inbox.contains("ChatOpenPreparation.shared.open(newId) { showEmail(newId) } } else if let newId = newValue { showEmail(newId) } else { ChatOpenPreparation.shared.cancel() selectedMessageId = nil }"),
                 "the row's tap selects only once the read ends, and a cleared selection drops a pending open")
         #expect(inbox.contains("selectedMessageId == id || ChatOpenPreparation.shared.pendingId == id"),
                 "a row whose chat is being read shows as selected")
@@ -705,7 +705,7 @@ struct ChatOpenReadFirstTests {
         #expect(selectedLooks == 2, "the row and its background both take the selected look: \(selectedLooks)")
         #expect(inbox.contains("ChatOpenPreparation.shared.cancel() let detailPushed: Bool = selectedMessageId != nil || pushedMessageId != nil"),
                 "the list going away drops a pending open")
-        #expect(inbox.contains("ChatOpenPreparation.shared.cancel() replyStartId = id break }"),
+        #expect(inbox.contains("ChatOpenPreparation.shared.cancel() showEmail(id) replyStartId = id break }"),
                 "the Reply tag on the open email drops a pending open of another row")
         let cancels = inbox.components(separatedBy: "ChatOpenPreparation.shared.cancel()").count - 1
         #expect(cancels == 3, "the three drops and no other: \(cancels)")

@@ -318,15 +318,15 @@ struct ChatNewEmailRequestTests {
         #expect(Self.count("listPresentationWriter?.isUp =", in: inbox) == 1,
                 "and only as that changes: a screen pushed over the list hides the list, not its Search")
         let navigation = try Self.source("TabMail/Views/MailNavigationView.swift")
-        #expect(Self.count("emailsOpenBeside: sizeClass == .regular, accountPushed: pushedShowsAccount) .environment(\\.listPresentationWriter, listPresentation)", in: navigation) == 1,
+        #expect(Self.count("emailsOpenBeside: sizeClass == .regular, accountPushed: pushedShowsAccount, emailCovered: !pagesOverEmail.isEmpty) .environment(\\.listPresentationWriter, listPresentation)", in: navigation) == 1,
                 "the list column writes the state")
         // Every screen that opens in the detail column reads it: the selected email and an email
         // pill's email. Nothing in the list column does, so an email opened in Search still takes one.
         #expect(Self.count("MessageDetailContainer(selectedMessageId: selectedMessageId, notificationOpenedId: notificationOpenedId, notificationRfc822MessageId: notificationRfc822MessageId, replyStartId: $replyStartId) .environment(\\.listPresentationBesideDetail, listPresentation)", in: navigation) == 1,
                 "the selected email in the detail column reads it")
-        #expect(Self.count("PushedMessageDestination(messageId: id) .environment(\\.listPresentationBesideDetail, listPresentation)", in: navigation) == 1,
-                "an email pill's email, which opens in the detail column on iPad, reads it")
-        #expect(Self.count("\\.listPresentationBesideDetail", in: navigation) == 2, "and nothing else in the navigation")
+        #expect(Self.count("PushedMessageDestination(messageId: id) .environment(\\.listPresentationBesideDetail, listPresentation)", in: navigation) == 2,
+                "an email pill's email reads it, opened over the selected email or with none selected")
+        #expect(Self.count("\\.listPresentationBesideDetail", in: navigation) == 3, "and nothing else in the navigation")
         #expect(Self.count("\\.listPresentationWriter", in: navigation) == 1)
         // A plain property would be a new, empty state each time the navigation is rebuilt, while
         // the list, which reports only changes, still has its Search up: the detail column beside
