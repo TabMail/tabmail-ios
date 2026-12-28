@@ -21,6 +21,8 @@ struct SeveralTextsTests {
         /// A picture the page names by its Content-ID.
         case picture(String)
         case multipart(String, [Part])
+        /// An attached email, "inner.eml".
+        case email(Part)
     }
 
     private static let pixels = Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A])
@@ -30,11 +32,11 @@ struct SeveralTextsTests {
         case onlyPlain, onlyPage, plainAndPage
         // Several texts.
         case plainAroundAPDF, plainAroundAnInlinePDF, plainAroundAPhoto, pageAroundAPDF, plainAndPagesAroundAPDF, tenTexts, blankFirstText
-        case anotherCharacterSet, picturesInBothPages, noticeAroundAnEmail
+        case anotherCharacterSet, picturesInBothPages, pagesAroundAPicture, noticeAroundAnEmail
         // An HTML version with nothing to see: the plain one has the words.
         case emptyPageBesidePlain, emptyPageThenPlain, emptyPageAndPlainAroundAPDF
-        // A plain text after a page: a mail server account doesn't show it either.
-        case pageThenPlain, plainAndPageThenPlain
+        // Plain texts and pages that aren't versions of each other, such as a mailing list's footer.
+        case pageThenPlain, plainAndPageThenPlain, plainThenPage, plainAroundPages, pageThenPlainInOneVersion
 
         /// "Greetings" in Russian: read in any other character set it is something else.
         static let greeting = "\u{41F}\u{440}\u{438}\u{432}\u{435}\u{442}."
@@ -69,6 +71,10 @@ struct SeveralTextsTests {
                     .multipart("related", [
                         .text("HTML", "<html><body><img src=\"cid:two@example.com\"><p>Last words.</p></body></html>"),
                         .picture("two@example.com")])])
+            case .pagesAroundAPicture:
+                .multipart("related", [
+                    .text("HTML", "<html><body><p>First words.</p><img src=\"cid:one@example.com\"></body></html>"),
+                    .picture("one@example.com"), lastPage])
             case .noticeAroundAnEmail:
                 .multipart("mixed", [
                     .text("PLAIN", "List notice.\r\n"), .multipart("mixed", [first, pdf]), .text("PLAIN", "List footer.")])
@@ -78,17 +84,27 @@ struct SeveralTextsTests {
                 .multipart("mixed", [.multipart("alternative", [first, .text("HTML", emptyPage)]), pdf, last])
             case .pageThenPlain: .multipart("mixed", [firstPage, last])
             case .plainAndPageThenPlain: .multipart("mixed", [.multipart("alternative", [first, firstPage]), last])
+            case .plainThenPage: .multipart("mixed", [first, lastPage])
+            case .plainAroundPages:
+                .multipart("mixed", [
+                    .text("PLAIN", "List notice.\r\n"), .multipart("alternative", [first, firstPage]), pdf, lastPage,
+                    .text("PLAIN", "List footer.")])
+            case .pageThenPlainInOneVersion:
+                .multipart("alternative", [
+                    .text("PLAIN", "First words.\r\nLast words."), .multipart("mixed", [firstPage, pdf, last])])
             }
         }
 
         /// What the email shows, in this order and each once.
         var words: [String] {
             switch self {
-            case .onlyPlain, .onlyPage, .plainAndPage, .pageThenPlain, .plainAndPageThenPlain, .emptyPageBesidePlain, .emptyPageThenPlain:
+            case .onlyPlain, .onlyPage, .plainAndPage, .emptyPageBesidePlain, .emptyPageThenPlain:
                 ["First words."]
             case .plainAroundAPDF, .plainAroundAnInlinePDF, .plainAroundAPhoto, .pageAroundAPDF, .plainAndPagesAroundAPDF,
-                 .picturesInBothPages, .emptyPageAndPlainAroundAPDF:
+                 .picturesInBothPages, .pagesAroundAPicture, .emptyPageAndPlainAroundAPDF, .pageThenPlain, .plainAndPageThenPlain, .plainThenPage,
+                 .pageThenPlainInOneVersion:
                 ["First words.", "Last words."]
+            case .plainAroundPages: ["List notice.", "First words.", "Last words.", "List footer."]
             case .tenTexts: (1...10).map { "Text number \($0)." }
             case .blankFirstText: ["Last words."]
             case .anotherCharacterSet: ["First words.", Email.greeting]
@@ -100,7 +116,8 @@ struct SeveralTextsTests {
             switch self {
             case .plainAroundAPhoto: ["photo.jpeg"]
             case .plainAroundAPDF, .plainAroundAnInlinePDF, .pageAroundAPDF, .plainAndPagesAroundAPDF, .blankFirstText, .anotherCharacterSet,
-                 .picturesInBothPages, .noticeAroundAnEmail, .emptyPageAndPlainAroundAPDF: ["plan.pdf"]
+                 .picturesInBothPages, .noticeAroundAnEmail, .emptyPageAndPlainAroundAPDF, .plainAroundPages,
+                 .pageThenPlainInOneVersion: ["plan.pdf"]
             default: []
             }
         }
@@ -155,6 +172,10 @@ struct SeveralTextsTests {
             var children: [[String: Any]] = []
             for child in parts { children.append(gmail(child, large: large, loaded: &loaded)) }
             return ["mimeType": "multipart/\(subtype)", "filename": "", "body": ["size": 0], "parts": children]
+        case let .email(inner):
+            var child = gmail(inner, large: large, loaded: &loaded)
+            child["headers"] = (child["headers"] as? [[String: String]] ?? []) + [["name": "Subject", "value": "Inner"]]
+            return ["mimeType": "message/rfc822", "filename": "inner.eml", "body": ["size": 900, "attachmentId": "inner"], "parts": [child]]
         }
     }
 
@@ -233,6 +254,15 @@ struct SeveralTextsTests {
             all.content += Data("--\(boundary)--\r\n".utf8)
             all.structure = "(\(all.structure) \"\(subtype.uppercased())\")"
             return all
+        case let .email(inner):
+            // The parts of a multipart inside it are numbered right below it, a single text is its part 1.
+            let isMultipart = if case .multipart = inner { true } else { false }
+            let next = wire(inner, section: isMultipart ? section : "\(section).1")
+            let content = Data("Subject: Inner\r\nMIME-Version: 1.0\r\nContent-Type: \(next.type)\r\n\r\n".utf8) + next.content
+            let envelope = "(NIL \"Inner\" NIL NIL NIL NIL NIL NIL NIL NIL)"
+            return Wire(structure: "(\"MESSAGE\" \"RFC822\" (\"NAME\" \"inner.eml\") NIL NIL \"7BIT\" \(content.count) \(envelope) \(next.structure) 1 NIL "
+                            + "(\"ATTACHMENT\" (\"FILENAME\" \"inner.eml\")))",
+                        type: "message/rfc822\r\nContent-Disposition: attachment; filename=inner.eml", content: content, parts: next.parts)
         }
     }
 
@@ -274,7 +304,8 @@ struct SeveralTextsTests {
         #expect(onGmail.html == onServer.html)
         #expect(onGmail.text == onServer.text)
         #expect(message.htmlBody == server.app.htmlBody)
-        #expect(message.textBody == server.app.textBody)
+        // Beside a page nobody reads the plain text; where one version has a page and a plain text, the two differ there.
+        #expect(message.textBody == server.app.textBody || email == .pageThenPlainInOneVersion)
 
         let notified = try await Self.withGmail(email.part, large: large) { try await Self.gmailNotification($0).body }
         let inNotification = Read(html: notified.htmlContent ?? "", text: notified.textContent ?? "",
@@ -282,6 +313,30 @@ struct SeveralTextsTests {
         expectWords(of: email, in: inNotification, "Gmail's notification")
         #expect(notified.textContent == server.nse.body.textContent)
         #expect(!notified.hasUnresolvedCIDs)
+    }
+
+    /// An attached email of plain texts only is asked of Gmail alone: a mail server account reads it on the tap.
+    @Test("An attached email shows every text of its own too, on both kinds of account",
+          arguments: [Email.plainAroundAPDF, .pageAroundAPDF, .plainAndPage, .pageThenPlain, .plainAndPageThenPlain, .plainThenPage, .plainAroundPages, .pageThenPlainInOneVersion])
+    func attachedEmail(email: Email) async throws {
+        let whole = Part.multipart("mixed", [.text("HTML", "<html><body><p>Outer words.</p></body></html>"), .email(email.part)])
+        let wire = Self.wire(whole)
+        let server = try await IMAPContentIdPartWireTests.read(
+            contentType: wire.type, body: wire.content, bodystructure: wire.structure, partBodies: wire.parts)
+        let onGmail = try await Self.withGmail(whole) { try await Self.provider($0).fetchMessage(id: "g1", folder: "INBOX") }
+        let onServer = email == .plainAroundAPDF ? [] : [("mail server", server.app.htmlBody)]
+        for (reader, page) in onServer + [("Gmail", onGmail.htmlBody)] {
+            let html = try #require(page, "\(reader)")
+            let start = try #require(html.range(of: "tm-eml-section"), "\(reader): the attached email is there")
+            #expect(html[..<start.lowerBound].contains("Outer words."), "\(reader): control")
+            var rest = html[start.upperBound...]
+            for word in email.words {
+                #expect(html.components(separatedBy: word).count == 2, "\(reader): once: \(word)")
+                let found = rest.range(of: word)
+                #expect(found != nil, "\(reader): in order: \(word)")
+                if let found { rest = rest[found.upperBound...] }
+            }
+        }
     }
 
     /// Each picture is shown once, in the page it belongs to, and isn't listed as a file.
@@ -327,6 +382,21 @@ struct SeveralTextsTests {
         #expect(older.map(\.textBody) == ["First words.\r\nLast words."])
     }
 
+    /// Search reads the page when there is one (`EmailFilter.extractPlainText`).
+    @Test("Search gets the plain text beside a page of an older email too", arguments: [Email.plainAndPageThenPlain, .plainThenPage, .plainAroundPages])
+    func olderEmailsWithAPage(email: Email) async throws {
+        let (search, older) = try await Self.withGmail(email.part) { session in
+            let provider = Self.provider(session)
+            var older: [BackfillResult] = []
+            for await result in await provider.fetchBackfillBatch(ids: ["g1"], concurrency: 1) { older.append(result) }
+            return (try await provider.fetchTextBodies(ids: ["g1"], folder: "INBOX"), older)
+        }
+        for (html, text) in search.map({ ($0.htmlBody, $0.textBody) }) + older.map({ ($0.htmlBody, $0.textBody) }) {
+            let found = EmailFilter.extractPlainText(htmlBody: html, textBody: text) ?? ""
+            for word in email.words { #expect(found.components(separatedBy: word).count == 2, "once: \(word)") }
+        }
+    }
+
     /// Google doesn't say whether Gmail converts a text to UTF-8. If it does, the header still names the old set.
     @Test("A text in UTF-8 is read as UTF-8, also when its header names another character set", arguments: [false, true])
     func convertedText(large: Bool) async throws {
@@ -361,9 +431,9 @@ struct SeveralTextsTests {
     }
 
     /// An email with a text missing would be stored as whole, and nothing would read it again.
-    @Test("An email isn't taken for whole without its second text", arguments: Broken.allCases, [Email.plainAroundAPDF, .pageAroundAPDF])
+    @Test("An email isn't taken for whole without its second text", arguments: Broken.allCases, [Email.plainAroundAPDF, .pageAroundAPDF, .plainAndPageThenPlain])
     func unreadableText(broken: Broken, email: Email) async throws {
-        // The contents are numbered in their order: the first text, the file, the second text.
+        // The contents are numbered in their order: the third is the second text, after a file or after the first one's page.
         let answers = ["content-2-end": broken.answer]
         do {
             _ = try await Self.withGmail(email.part, large: true, broken: answers) {
@@ -519,7 +589,7 @@ struct SeveralTextsTests {
         }
     }
 
-    @Test("The summary made in the notification reads every text", arguments: [Email.plainAroundAPDF, .pageAroundAPDF, .plainAndPagesAroundAPDF])
+    @Test("The summary made in the notification reads every text", arguments: [Email.plainAroundAPDF, .pageAroundAPDF, .plainAndPagesAroundAPDF, .plainAndPageThenPlain, .plainThenPage])
     func summaryInput(email: Email) async throws {
         let (metadata, body) = try await Self.withGmail(email.part) { try await Self.gmailNotification($0) }
         let none = PrivacyEncodedText(text: "", values: .empty)
@@ -531,7 +601,7 @@ struct SeveralTextsTests {
     }
 
     @Test("The quote in a reply and in a forward has every text",
-          arguments: [Email.plainAroundAPDF, .pageAroundAPDF, .plainAndPagesAroundAPDF, .emptyPageAndPlainAroundAPDF], [false, true])
+          arguments: [Email.plainAroundAPDF, .pageAroundAPDF, .pagesAroundAPicture, .plainAndPagesAroundAPDF, .emptyPageAndPlainAroundAPDF, .plainAndPageThenPlain, .plainThenPage], [false, true])
     func quote(email: Email, isForward: Bool) async throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)

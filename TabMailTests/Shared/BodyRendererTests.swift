@@ -176,7 +176,7 @@ struct BodyRendererTests {
     private static let invitationBelow = "<div class=\"tm-ics-collapsible\" style=\"margin-top:12px;\"><p>INVITE</p></div>"
 
     @Test("An email with only plain text shows its own words above the invitation",
-          arguments: [nil, "", " \r\n", "<html><body><div><br></div></body></html>"])
+          arguments: [nil, "", " \r\n"])
     func plainTextAboveTheInvitation(blankHTML: String?) async {
         let words = "Own words, 5 < 6 & more.\nSecond line."
         let rendered = await withInvitation(html: blankHTML, text: words)

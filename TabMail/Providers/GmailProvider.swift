@@ -2160,19 +2160,15 @@ actor GmailProvider: EmailProvider {
         let load: @Sendable (String) async throws -> Data = {
             try await self.fetchTextPart(messageId: msg.id, attachmentId: $0)
         }
-        var html = try await email.ownText("text/html", load: load) ?? ""
-        let text = try await email.ownText("text/plain", load: load) ?? ""
+        let texts = try await email.texts(load: load)
         let attachedHtml = try await attachedEmails(in: payload.parts ?? [], messageId: msg.id, mimeType: "text/html")
         let attachedText = try await attachedEmails(in: payload.parts ?? [], messageId: msg.id, mimeType: "text/plain")
-        // An HTML part with nothing to see counts as none, as in `BodyRenderer.render`.
-        if !attachedHtml.isEmpty, EmailFilter.isEmptyPage(html, beside: text) {
-            html = EmailFilter.plainTextToPagePart(text)
-        }
         func joined(_ own: String, _ attached: String) -> String? {
             let all = own + attached
             return all.isEmpty ? nil : all
         }
-        return (joined(html, attachedHtml), joined(text, attachedText))
+        return (joined(EmailText.page(of: texts, orWords: !attachedHtml.isEmpty) ?? "", attachedHtml),
+                joined(EmailText.plain(of: texts) ?? "", attachedText))
     }
 
     /// The emails the parts carry, as they stand after the email's own text (`GmailTextPart`).
@@ -2256,49 +2252,20 @@ actor GmailProvider: EmailProvider {
         return tail
     }
 
-    /// Find the first body matching `mimeType` inside a subtree that isn't blank. Used only for the
-    /// contents of a `message/rfc822` part — never exposed to the outer top-level
-    /// extraction, so no marker embedding here. An email carried further inside isn't searched (`attachedText`).
-    private func extractFirstBody(
-        parts: [GmailPart], messageId: String, mimeType: String, hasUnnamedText: Bool
-    ) async throws -> String? {
-        for part in parts {
-            let pmt = (part.mimeType ?? "").lowercased()
-            let textPart = GmailTextPart(part)
-            if pmt == mimeType, !textPart.isTextFile(hasUnnamedText: hasUnnamedText) {
-                let text = try await textPart.text { try await self.fetchTextPart(messageId: messageId, attachmentId: $0) }
-                if !text.allSatisfy(\.isWhitespace) { return text }
-            }
-            if !GmailParse.isMessagePart(pmt), let nested = part.parts,
-               let result = try await extractFirstBody(
-                parts: nested, messageId: messageId, mimeType: mimeType, hasUnnamedText: hasUnnamedText) {
-                return result
-            }
-        }
-        return nil
-    }
-
-    /// What an attached email with these parts shows: its own text, a page with nothing to see falling back to the plain one. Without any,
+    /// What an attached email with these parts shows: its own texts, plain ones as a page when it has no other. Without any,
     /// the first email it carries that has some, below that one's own header rows.
     private func attachedText(in parts: [GmailPart], messageId: String, mimeType: String) async throws -> String? {
-        let hasUnnamedText = parts.contains { GmailTextPart($0).hasUnnamedText }
-        func own(_ type: String) async throws -> String? {
-            try await extractFirstBody(parts: parts, messageId: messageId, mimeType: type, hasUnnamedText: hasUnnamedText)
-        }
-        if mimeType == "text/html" {
-            let page = try await own("text/html")
-            if let page, !HTMLText.showsNothing(page) { return page }
-            if let text = try await own("text/plain") { return EmailFilter.plainTextToPagePart(text) }
-            if let page { return page }
-        } else if let text = try await own(mimeType) {
-            return text
-        }
+        let email = GmailTextPart(GmailPart(mimeType: "multipart/mixed", filename: nil, headers: nil, body: nil, parts: parts))
+        let isPage = mimeType == "text/html"
+        let texts = try await email.texts(isPage ? .shown : .plain) { try await self.fetchTextPart(messageId: messageId, attachmentId: $0) }
+        let own = isPage ? EmailText.attachedPage(of: texts, orWords: true) : EmailText.plain(of: texts)
+        if let own, !own.allSatisfy(\.isWhitespace) { return own }
         for carried in Self.carriedEmails(in: parts) {
             let inner = carried.parts ?? []
             guard let text = try await attachedText(in: inner, messageId: messageId, mimeType: mimeType) else { continue }
             let envelope = Self.envelopeFromHeaders(inner.first?.headers ?? [])
             let filename = Self.attachedEmail(carried).filename
-            return mimeType == "text/html"
+            return isPage
                 ? EmlMarker.nestedEmailHtml(envelope: envelope, filename: filename, bodyHtml: EmlMarker.extractBodyContent(from: text))
                 : EmlMarker.embeddedHeadersPlainText(envelope: envelope, filename: filename) + text
         }

@@ -352,7 +352,7 @@ struct IMAPFetchMappingTests {
         #expect(text.contains("world"))
     }
 
-    /// Canon: HTML is the source of truth even when text/plain is present.
+    /// Canon: HTML is the source of truth even when text/plain is present as its other version.
     /// Matches `EmailFilter.extractPlainText` — the main-app body pipeline
     /// always derives plain text from HTML when HTML exists, to avoid two
     /// parts diverging in ways that confuse search and summaries.
@@ -362,7 +362,11 @@ struct IMAPFetchMappingTests {
         // of MessageBody was produced from HTML, not by taking text/plain.
         let html = "<p>Hello <b>world</b></p>"
         let plain = "SOMETHING COMPLETELY DIFFERENT FROM HTML"
-        let msg = makeMessage(parts: [htmlPart(html), textPart(plain)])
+        let versions = [EnclosingMultipart(path: [], subtype: "alternative")]
+        let msg = makeMessage(parts: [
+            MessagePart(sectionString: "1", contentType: "text/plain; charset=utf-8", data: Data(plain.utf8), enclosingMultiparts: versions),
+            MessagePart(sectionString: "2", contentType: "text/html; charset=utf-8", data: Data(html.utf8), enclosingMultiparts: versions),
+        ])
 
         let rendered = await IMAPFetchMapping.renderBody(info: makeInfo(), message: msg)
 

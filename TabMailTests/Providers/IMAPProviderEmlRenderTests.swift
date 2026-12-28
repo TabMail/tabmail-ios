@@ -18,21 +18,26 @@ struct EmlRenderTests {
         return Message(header: header, parts: parts)
     }
 
-    private func makeTextPlainPart(section: String, text: String) -> MessagePart {
+    private func makeTextPlainPart(section: String, text: String, in multiparts: [EnclosingMultipart] = []) -> MessagePart {
         MessagePart(
             sectionString: section,
             contentType: "text/plain; charset=utf-8",
-            data: text.data(using: .utf8)
+            data: text.data(using: .utf8),
+            enclosingMultiparts: multiparts
         )
     }
 
-    private func makeTextHtmlPart(section: String, html: String) -> MessagePart {
+    private func makeTextHtmlPart(section: String, html: String, in multiparts: [EnclosingMultipart] = []) -> MessagePart {
         MessagePart(
             sectionString: section,
             contentType: "text/html; charset=utf-8",
-            data: html.data(using: .utf8)
+            data: html.data(using: .utf8),
+            enclosingMultiparts: multiparts
         )
     }
+
+    /// Parts 1.1 and 1.2 are two versions of one text.
+    private static let versions = [EnclosingMultipart(path: [], subtype: "mixed"), EnclosingMultipart(path: [1], subtype: "alternative")]
 
     private func makeRfc822Part(section: String, filename: String?, subject: String? = nil) -> MessagePart {
         let embeddedInfo = MessageInfo(
@@ -177,7 +182,8 @@ struct EmlRenderTests {
 
     @Test("A main body with HTML beside an .eml file keeps to its HTML, and an .eml file alone has nothing in front", arguments: [true, false])
     func otherMainBodiesWithEmlFile(hasWords: Bool) throws {
-        let own = hasWords ? [makeTextPlainPart(section: "1.1", text: "Plain version"), makeTextHtmlPart(section: "1.2", html: "<p>HTML version</p>")] : []
+        let own = hasWords ? [makeTextPlainPart(section: "1.1", text: "Plain version", in: Self.versions),
+                              makeTextHtmlPart(section: "1.2", html: "<p>HTML version</p>", in: Self.versions)] : []
         let message = makeMessage(parts: own + [makeEmlFilePart(section: "2", words: "Inner words.")])
         let html = try #require(IMAPFetchMapping.renderBodyWithEmbeddedHeaders(message: message, type: "text/html"))
         #expect(html.hasPrefix((hasWords ? "<p>HTML version</p>" : "") + "<div class=\"tm-eml-section\""))
@@ -717,8 +723,8 @@ struct EmlRenderTests {
     func topLevelHtmlExists() throws {
         // Main has HTML — no need to prepend text/plain
         let parts = [
-            makeTextPlainPart(section: "1.1", text: "Plain version"),
-            makeTextHtmlPart(section: "1.2", html: "<p>HTML version</p>"),
+            makeTextPlainPart(section: "1.1", text: "Plain version", in: Self.versions),
+            makeTextHtmlPart(section: "1.2", html: "<p>HTML version</p>", in: Self.versions),
             makeRfc822Part(section: "2", filename: "attached.eml"),
             makeTextHtmlPart(section: "2.1", html: "<p>Attachment HTML</p>"),
         ]

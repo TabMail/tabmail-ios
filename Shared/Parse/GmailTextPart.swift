@@ -9,8 +9,7 @@ import SwiftMail
 /// (`GmailProvider`) and the notification's (`GmailAPI`), take the text from here, so they can't differ.
 ///
 /// An email can have several texts: Apple Mail ends one at every file or picture put between the words and starts the
-/// next after it. All of them are the email's text, in their order, joined as on a mail server account
-/// (`IMAPFetchMapping`).
+/// next after it. All of them are the email's text, in their order, as on a mail server account (`EmailText`).
 struct GmailTextPart: Sendable {
     /// In lower case.
     let mimeType: String
@@ -52,16 +51,27 @@ struct GmailTextPart: Sendable {
             parts: (json["parts"] as? [[String: Any]] ?? []).map(GmailTextPart.init))
     }
 
-    /// The email's own text of `type` ("text/html" or "text/plain"), or nil when it has none. `load` gets the content
-    /// of a large part by its attachment id. A part that can't be read throws: an email is never taken for whole
-    /// without one of its texts.
-    func ownText(_ type: String, load: @Sendable (String) async throws -> Data) async throws -> String? {
-        let own = ownTexts(of: type, hasUnnamedText: hasUnnamedText)
-        guard !own.isEmpty else { return nil }
-        var all = ""
-        for part in own { all += try await part.text(load: load) }
-        return all
+    /// `shown` leaves out a plain text whose page is shown instead, `plain` every page.
+    enum Wanted { case all, shown, plain }
+
+    /// The email's own texts, pages and plain ones, in their order. `load` gets the content of a large part by its
+    /// attachment id. A part that can't be read throws: an email is never taken for whole without one of its texts.
+    /// A text that isn't `wanted` is left out and not read.
+    func texts(_ wanted: Wanted = .all, load: @Sendable (String) async throws -> Data) async throws -> [EmailText] {
+        let own = ownTexts(hasUnnamedText: hasUnnamedText, place: [], versions: [])
+        var read = [EmailText?](repeating: nil, count: own.count)
+        for (index, page) in own.enumerated() where page.part.isPage && wanted != .plain {
+            read[index] = EmailText(isPage: true, text: try await page.part.text(load: load), versions: page.versions)
+        }
+        let shown = EmailText.shownBranches(of: read.compactMap { $0 })
+        for (index, plain) in own.enumerated() where !plain.part.isPage {
+            if wanted == .shown, EmailText.isCovered(plain.versions, by: shown) { continue }
+            read[index] = EmailText(isPage: false, text: try await plain.part.text(load: load), versions: plain.versions)
+        }
+        return read.compactMap { $0 }
     }
+
+    private var isPage: Bool { mimeType == "text/html" }
 
     /// Whether this is a file the email carries, and so not its text (`GmailParse.isTextFile`).
     func isTextFile(hasUnnamedText: Bool) -> Bool {
@@ -75,17 +85,18 @@ struct GmailTextPart: Sendable {
         return parts.contains { !GmailParse.isMessagePart($0.mimeType) && $0.hasUnnamedText }
     }
 
-    /// The parts that make up the email's own text of `type`, in their order.
-    private func ownTexts(of type: String, hasUnnamedText: Bool) -> [GmailTextPart] {
-        if mimeType == type, !isTextFile(hasUnnamedText: hasUnnamedText) { return [self] }
-        let texts = parts
-            .filter { !GmailParse.isMessagePart($0.mimeType) && !(type == "text/html" && $0.isUploadedEmail) }
-            .map { $0.ownTexts(of: type, hasUnnamedText: hasUnnamedText) }
-        // The branches of an alternative are versions of one text: only one is shown.
-        if mimeType == "multipart/alternative", let version = texts.first(where: { $0.contains(where: \.hasContent) }) {
-            return version
+    /// The parts that make up the email's own text, in their order, each with the versions it belongs to (`EmailText`).
+    private func ownTexts(
+        hasUnnamedText: Bool, place: [Int], versions: [EmailText.Version]
+    ) -> [(part: GmailTextPart, versions: [EmailText.Version])] {
+        if isPage || mimeType == "text/plain", !isTextFile(hasUnnamedText: hasUnnamedText) {
+            return isPage && isUploadedEmail ? [] : [(self, versions)]
         }
-        return texts.flatMap { $0 }
+        return parts.enumerated().flatMap { index, part in
+            GmailParse.isMessagePart(part.mimeType) ? [] : part.ownTexts(
+                hasUnnamedText: hasUnnamedText, place: place + [index],
+                versions: mimeType == "multipart/alternative" ? versions + [.init(alternative: place, branch: index)] : versions)
+        }
     }
 
     /// The app shows an uploaded `.eml` as an attached email, whatever its type.
@@ -99,7 +110,7 @@ struct GmailTextPart: Sendable {
         idToLoad != nil || data.flatMap(GmailParse.decodeBase64URL).map { !$0.allSatisfy(\.isWhitespace) } ?? false
     }
 
-    /// The text of this one part, as `ownText` reads it.
+    /// The text of this one part.
     func text(load: @Sendable (String) async throws -> Data) async throws -> String {
         let bytes: Data?
         if let data {
