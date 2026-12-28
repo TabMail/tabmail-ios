@@ -409,7 +409,8 @@ struct MessageHeader: Codable, Equatable, FetchableRecord, PersistableRecord, Id
     /// unopenable message.
     var isBodyQuarantined: Bool { bodyMetadataOversized && !bodyComplete }
 
-    /// How many times a body fetch returned empty (no text, no attachments).
+    /// How many times a body fetch returned empty (no text, no attachments) or without the email's own text
+    /// (`FullMessageInfo.textMissing`).
     /// Used to guard against false empties from partial IMAP responses.
     /// bodyEmptyConfirmed is only set when emptyFetchCount >= 3.
     var emptyFetchCount: Int = 0

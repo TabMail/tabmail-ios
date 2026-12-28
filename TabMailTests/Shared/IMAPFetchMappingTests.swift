@@ -244,6 +244,32 @@ struct IMAPFetchMappingTests {
         #expect(!IMAPFetchMapping.hasDroppedTopLevelHTMLSection(info: eml, fetchedSections: ["1", "2"]))
     }
 
+    // MARK: - isMissingOwnPlainText
+
+    private func isMissingText(_ parts: [MessagePart]) -> Bool {
+        IMAPFetchMapping.isMissingOwnPlainText(message: Message(header: makeInfo(), parts: parts))
+    }
+
+    @Test("A plain text that did not arrive is missing, also beside a file, another text or an attached page or email")
+    func ownPlainTextMissing() {
+        let text = MessagePart(sectionString: "1", contentType: "text/plain; charset=utf-8")
+        #expect(isMissingText([text]))
+        #expect(isMissingText([text, MessagePart(sectionString: "2", contentType: "application/pdf", disposition: "attachment", data: Data("a".utf8))]))
+        #expect(isMissingText([MessagePart(sectionString: "1", contentType: "text/plain", data: Data("a".utf8)), MessagePart(sectionString: "2", contentType: "text/plain")]))
+        #expect(isMissingText([text, MessagePart(sectionString: "2", contentType: "text/html", disposition: "attachment", data: Data("a".utf8))]))
+        #expect(isMissingText([text, MessagePart(sectionString: "2", contentType: "message/rfc822"), MessagePart(sectionString: "2.1", contentType: "text/html")]))
+    }
+
+    @Test("A plain text that arrived empty, one beside a page, and an attached file or email are not missing")
+    func ownPlainTextNotMissing() {
+        let text = MessagePart(sectionString: "1", contentType: "text/plain", data: Data("a".utf8))
+        #expect(!isMissingText([MessagePart(sectionString: "1", contentType: "text/plain", data: Data())]))
+        #expect(!isMissingText([MessagePart(sectionString: "1", contentType: "text/plain"), MessagePart(sectionString: "2", contentType: "text/html", data: Data("a".utf8))]))
+        #expect(!isMissingText([text, MessagePart(sectionString: "2", contentType: "text/plain", disposition: "attachment")]))
+        #expect(!isMissingText([text, MessagePart(sectionString: "2", contentType: "message/rfc822"), MessagePart(sectionString: "2.1", contentType: "text/plain")]))
+        #expect(!isMissingText([MessagePart(sectionString: "1", contentType: "application/pdf")]))
+    }
+
     // MARK: - messageIdString
 
     /// Sync's IMAPProvider uses UID as the canonical messageId. The NSE MUST

@@ -338,6 +338,8 @@ enum BodyFetchProcessor {
         /// check spread across producers can be forgotten by the next producer added.
         /// Optional because RFC 5322 makes `Message-ID` a SHOULD, not a MUST.
         let fetchedRfc822MessageId: String?
+        /// See `FullMessageInfo.textMissing`. `process` has the email read again, at most twice.
+        var textMissing = false
     }
 
     /// Fetch + render a single message. Provider gates concurrency.
@@ -551,8 +553,17 @@ enum BodyFetchProcessor {
             return (.retry, nil)
         }
 
+        let hasFiles = fetchResult.hasAttachments && !fetchResult.hasUnresolvedICS
+        let isEmpty = (fetchResult.plainText ?? "").isEmpty && !hasFiles
+        // How often this email came empty or without its text before.
+        let currentCount = isEmpty || fetchResult.textMissing ? (try? await dbPool.read { db in
+            try Int.fetchOne(db, sql: "SELECT emptyFetchCount FROM messageHeader WHERE id = ?", arguments: [item.headerId])
+        }) ?? 0 : 0
+        // A text that did not arrive is read again before anything is stored. The third read is stored as it came.
+        let readAgain = fetchResult.textMissing && currentCount < 2
+
         // Branch on content — only write MessageBody when we have actual content.
-        if let plainText = fetchResult.plainText, !plainText.isEmpty {
+        if !readAgain, let plainText = fetchResult.plainText, !plainText.isEmpty {
             // Has text content — write body and return data for FTS batching.
             do {
                 try await dbPool.write { db in
@@ -583,7 +594,7 @@ enum BodyFetchProcessor {
             )
             return (.success, processed)
 
-        } else if fetchResult.hasAttachments && !fetchResult.hasUnresolvedICS {
+        } else if !readAgain && hasFiles {
             // No text but has attachments — write body (attachment metadata) and route
             // through flushBatch so FTS gets a placeholder entry and bodyComplete is
             // only set after FTS membership is confirmed (writtenToFts gate).
@@ -625,11 +636,12 @@ enum BodyFetchProcessor {
             return (.success, processed)
 
         } else {
-            // No usable text/HTML body. Two cases land here:
+            // No usable text/HTML body. Three cases land here:
             //  (a) a genuinely empty message (no text, no attachments), or
             //  (b) a calendar invite whose ICS bytes we couldn't resolve this attempt
-            //      (`hasUnresolvedICS`) — see the guard on the branch above.
-            // BOTH are treated as retryable: guard against false empties (partial IMAP
+            //      (`hasUnresolvedICS`) — see the guard on the branch above, or
+            //  (c) an email whose own text did not arrive (`readAgain`), on its first two reads.
+            // ALL are treated as retryable: guard against false empties (partial IMAP
             // response, BGTask cancellation, transient ICS attachment-fetch failure) by
             // incrementing emptyFetchCount and only confirming empty after 2+ misses.
             // bodyComplete stays 0 so the background queue re-enqueues for retry. We
@@ -637,10 +649,6 @@ enum BodyFetchProcessor {
             if fetchResult.hasUnresolvedICS && DebugModeManager.isLoggingEnabled() {
                 BackgroundSyncLogger.logDebug("[BodyFetch] Unresolved ICS for \(item.headerId.prefix(30)) — retrying, will not cache empty body")
             }
-            let currentCount = (try? await dbPool.read { db in
-                try Int.fetchOne(db, sql: "SELECT emptyFetchCount FROM messageHeader WHERE id = ?", arguments: [item.headerId])
-            }) ?? 0
-
             if currentCount >= 2 {
                 // Third+ empty fetch — confirmed empty. Write empty body for UI and set flags.
                 do {
@@ -996,7 +1004,8 @@ enum BodyFetchProcessor {
             plainText: plainText,
             hasAttachments: renderedBody.attachmentsJSON != nil,
             hasUnresolvedICS: hasUnresolvedICS,
-            fetchedRfc822MessageId: fullMessage.header.rfc822MessageId
+            fetchedRfc822MessageId: fullMessage.header.rfc822MessageId,
+            textMissing: fullMessage.textMissing
         ))
     }
 

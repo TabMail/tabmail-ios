@@ -484,6 +484,14 @@ enum IMAPFetchMapping {
         return topLevelHTMLSections(info: info).contains { !fetchedSections.contains($0) }
     }
 
+    /// True for an email without a page when one of its own plain texts did not arrive: a read of many parts whose
+    /// connection is lost in the middle hands back the parts that did. A text that arrived empty is there (its `data` is
+    /// not nil), and a file marked as an attachment or an attached email is no text of its own.
+    static func isMissingOwnPlainText(message: Message) -> Bool {
+        ownBodies(of: "text/html", in: message).isEmpty
+            && ownBodies(of: "text/plain", in: message).contains { $0.data == nil }
+    }
+
     /// Render a fetched `(info, message)` pair into our canonical
     /// `RenderedBody` via the shared `BodyRenderer` — the SAME pipeline
     /// `BodyFetchProcessor.renderBody` runs for main-app IMAP body

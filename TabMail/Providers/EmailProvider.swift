@@ -287,6 +287,8 @@ struct FullMessageInfo: Sendable {
     /// When a draft copy (`fetchDraftCopy`) was last saved on the server, for a provider whose
     /// header date is not that time (Outlook edits a draft in place). nil: the header's date.
     var draftSavedAt: Date? = nil
+    /// A plain text of the email's own did not arrive with this read (`IMAPFetchMapping.isMissingOwnPlainText`).
+    var textMissing = false
 
     init(header: MessageHeaderInfo, htmlBody: String?, textBody: String?, attachments: [AttachmentInfo] = [], inlineImages: [InlineImage] = [], icsData: Data? = nil, attachmentData: [String: Data]? = nil) {
         self.header = header
