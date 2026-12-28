@@ -17,6 +17,8 @@ import WebKit
 @MainActor
 struct AttachedEmailOpensOnATapTests {
     nonisolated private static let outer = "OUTER-TEXT"
+    /// Plain text that mentions a picture, as many mail programs write it.
+    nonisolated private static let plainOuter = "\(outer) [cid:photo@example.com]"
     nonisolated private static let inner = "INNER-TEXT"
     /// The text of an email that the attached one carries.
     nonisolated private static let deeper = "DEEPER-TEXT"
@@ -155,19 +157,19 @@ struct AttachedEmailOpensOnATapTests {
     }
 
     private func withIMAP<T: Sendable>(
-        part: String, header: String, body: String, bodies: [String: Data],
+        ownIsPlain: Bool = false, part: String, header: String, body: String, bodies: [String: Data],
         _ check: @MainActor (String?, [AttachmentInfo], IMAPProvider) async throws -> T
     ) async throws -> T {
-        let top = "<p>\(Self.outer)</p>"
+        let (type, top) = ownIsPlain ? ("plain", Self.plainOuter) : ("html", "<p>\(Self.outer)</p>")
         let head = "From: Outer <outer@example.com>\r\nTo: Ana <ana@example.com>\r\nSubject: Outer\r\n"
             + "Date: Thu, 02 Oct 2025 01:50:00 +0000\r\nMessage-ID: <outer@example.com>\r\n"
             + "Content-Type: multipart/mixed; boundary=\"b\"\r\n\r\n"
-        let whole = head + "--b\r\nContent-Type: text/html; charset=utf-8\r\n\r\n\(top)\r\n--b\r\n\(header)\r\n\r\n\(body)\r\n--b--\r\n"
+        let whole = head + "--b\r\nContent-Type: text/\(type); charset=utf-8\r\n\r\n\(top)\r\n--b\r\n\(header)\r\n\r\n\(body)\r\n--b--\r\n"
         let message = FakeIMAPServer.makeMultipartMessage(
             uid: 5, subject: "Outer", from: "Outer <outer@example.com>", to: "Ana <ana@example.com>",
             date: "Thu, 02 Oct 2025 01:50:00 +0000", internalDate: "02-Oct-2025 01:50:00 +0000",
             messageID: "<outer@example.com>", rawHeader: head, fullMessage: Data(whole.utf8),
-            bodystructure: "((\"TEXT\" \"HTML\" (\"CHARSET\" \"UTF-8\") NIL NIL \"7BIT\" \(top.utf8.count) 1)\(part) \"MIXED\")",
+            bodystructure: "((\"TEXT\" \"\(type.uppercased())\" (\"CHARSET\" \"UTF-8\") NIL NIL \"7BIT\" \(top.utf8.count) 1)\(part) \"MIXED\")",
             partBodies: bodies.merging(["1": Data(top.utf8)]) { given, _ in given })
         let server = FakeIMAPServer(messages: [message])
         try server.start()
@@ -211,7 +213,14 @@ struct AttachedEmailOpensOnATapTests {
         try await expectTextInItsSheetAlone(tags: tags, screen: screen, isFile: true)
     }
 
-    private func expectTextInItsSheetAlone(tags: Tags, screen: Screen, isFile: Bool) async throws {
+    /// ios#2324. Forwarded as an attachment, or added as a file.
+    @Test("An email with only plain text shows its own text beside an attached email, whose text shows in its sheet alone",
+          arguments: Screen.allCases, [false, true])
+    func plainEmailShowsItsOwnText(screen: Screen, isFile: Bool) async throws {
+        try await expectTextInItsSheetAlone(tags: .even, screen: screen, isFile: isFile, ownIsPlain: true)
+    }
+
+    private func expectTextInItsSheetAlone(tags: Tags, screen: Screen, isFile: Bool, ownIsPlain: Bool = false) async throws {
         let html = tags.html
         let raw = "From: Sam <sam@example.com>\r\nSubject: Inner\r\nDate: Wed, 01 Oct 2025 12:00:00 +0000\r\n"
             + "Content-Type: text/html; charset=utf-8\r\n\r\n\(html)"
@@ -231,7 +240,7 @@ struct AttachedEmailOpensOnATapTests {
             header = "Content-Type: message/rfc822; name=\"inner.eml\""
             bodies = ["2": Data(raw.utf8), "2.1": Data(html.utf8)]
         }
-        try await withIMAP(part: part, header: header, body: body, bodies: bodies) { stored, files, provider in
+        try await withIMAP(ownIsPlain: ownIsPlain, part: part, header: header, body: body, bodies: bodies) { stored, files, provider in
             #expect(stored?.contains("\(Self.inner)-B") == true, "control: the attached email's text is stored with the email")
             if screen == .sheet {
                 let opened = try await tap("inner.eml", html: stored, files: files, id: "5", kind: .imap, provider: provider)
@@ -255,13 +264,16 @@ struct AttachedEmailOpensOnATapTests {
                 _ = await CanaryKit.waitUntil(15) { Self.webView(in: window) != nil }
                 let web = try #require(Self.webView(in: window), "the email's text is on screen")
                 _ = await CanaryKit.waitForInitialLoad(web)
+                let own = ownIsPlain ? Self.plainOuter : Self.outer
                 var shown = ""
-                for _ in 0..<50 where !shown.contains(Self.outer) {
+                for _ in 0..<50 where !shown.contains(own) {
                     shown = await CanaryKit.eval(web, "document.body.innerText")
                     try? await Task.sleep(for: .milliseconds(100))
                 }
-                #expect(shown.contains(Self.outer), "control: the email's own text shows: \(shown)")
+                #expect(shown.contains(own), "the email's own text shows: \(shown)")
                 #expect(!shown.contains(Self.inner), "on screen: \(shown)")
+                let selected = await CanaryKit.eval(web, "getSelection().selectAllChildren(document.body); getSelection().toString()")
+                #expect(selected.contains(own), "selected to copy: \(selected)")
                 guard screen != .open else { return }
                 let isEnabled = { HostedAccessibility.elements(under: window).contains {
                     HostedAccessibility.identifier(of: $0) == ComposeView.sendButtonId && !$0.accessibilityTraits.contains(.notEnabled)
@@ -274,7 +286,7 @@ struct AttachedEmailOpensOnATapTests {
                     try? await Task.sleep(for: .milliseconds(50))
                 }
                 let out = try #require(sent, "Send queued the email")
-                #expect(out.body.contains(Self.outer), "control: it quotes the email's own text: \(out.body)")
+                #expect(EmailFilter.htmlToPlainText(out.body).contains(own), "it quotes the email's own text: \(out.body)")
                 #expect(!out.body.contains(Self.inner), "to \(out.toJSON): \(out.body)")
             }
         }

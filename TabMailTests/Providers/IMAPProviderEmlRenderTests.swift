@@ -155,6 +155,79 @@ struct EmlRenderTests {
         #expect(textResult.contains("Embedded text."))
     }
 
+    /// An `.eml` that was added as a file is a part of another type (ios#2324).
+    private func makeEmlFilePart(section: String, words: String, contentType: String = "application/octet-stream", disposition: String? = "attachment") -> MessagePart {
+        let raw = "From: Sam <sam@example.com>\r\nSubject: Inner\r\nContent-Type: text/html; charset=utf-8\r\n\r\n<p>\(words)</p>"
+        return MessagePart(sectionString: section, contentType: contentType, disposition: disposition,
+                           filename: "inner.eml", data: Data(raw.utf8))
+    }
+
+    @Test("Text-only main body beside an .eml file stands once, in front of the file's email")
+    func textOnlyMainWithEmlFile() throws {
+        let words = "Own words, 5 < 6 & more.\nSecond line."
+        let message = makeMessage(parts: [makeTextPlainPart(section: "1", text: words), makeEmlFilePart(section: "2", words: "Inner words.")])
+        let html = try #require(IMAPFetchMapping.renderBodyWithEmbeddedHeaders(message: message, type: "text/html"))
+        #expect(html.hasPrefix(EmailFilter.plainTextToHTML(words) + "<div class=\"tm-eml-section\""))
+        #expect(EmailFilter.stripEmbeddedEmlSections(html) == EmailFilter.plainTextToHTML(words))
+        #expect(occurrences(of: "Inner words.", in: html) == 1)
+        // What search reads.
+        let text = try #require(EmailFilter.extractPlainText(htmlBody: html, textBody: nil))
+        #expect(text.contains("Own words, 5 < 6 & more.") && text.contains("Inner words."))
+    }
+
+    @Test("A main body with HTML beside an .eml file keeps to its HTML, and an .eml file alone has nothing in front", arguments: [true, false])
+    func otherMainBodiesWithEmlFile(hasWords: Bool) throws {
+        let own = hasWords ? [makeTextPlainPart(section: "1.1", text: "Plain version"), makeTextHtmlPart(section: "1.2", html: "<p>HTML version</p>")] : []
+        let message = makeMessage(parts: own + [makeEmlFilePart(section: "2", words: "Inner words.")])
+        let html = try #require(IMAPFetchMapping.renderBodyWithEmbeddedHeaders(message: message, type: "text/html"))
+        #expect(html.hasPrefix((hasWords ? "<p>HTML version</p>" : "") + "<div class=\"tm-eml-section\""))
+        #expect(!html.contains("Plain version"))
+    }
+
+    @Test("Plain words beside an empty HTML version and an .eml file are shown")
+    func emptyHTMLVersionWithEmlFile() throws {
+        let message = makeMessage(parts: [
+            makeTextPlainPart(section: "1.1", text: "Own words"), makeTextHtmlPart(section: "1.2", html: ""),
+            makeEmlFilePart(section: "2", words: "Inner words.")])
+        let html = try #require(IMAPFetchMapping.renderBodyWithEmbeddedHeaders(message: message, type: "text/html"))
+        #expect(EmailFilter.htmlToPlainText(EmailFilter.stripEmbeddedEmlSections(html)) == "Own words")
+    }
+
+    @Test("An .eml file sent as plain text is a listed file, never the email's own words", arguments: [nil, "inline"])
+    func emlFileSentAsPlainText(disposition: String?) throws {
+        let words = "Own words, see https://example.com/?q=cid:5.", footer = "Footer after the file."
+        let message = makeMessage(parts: [
+            makeTextPlainPart(section: "1", text: words),
+            makeEmlFilePart(section: "2", words: "Inner words.", contentType: "text/plain; charset=utf-8", disposition: disposition),
+            makeTextPlainPart(section: "3", text: footer)])
+        let html = try #require(IMAPFetchMapping.renderBodyWithEmbeddedHeaders(message: message, type: "text/html"))
+        let own = EmailFilter.stripEmbeddedEmlSections(html)
+        #expect(EmailFilter.htmlToPlainText(own) == EmailFilter.htmlToPlainText(EmailFilter.plainTextToHTML(words) + EmailFilter.plainTextToHTML(footer)))
+        #expect(!own.contains("<!--"), "nothing splits the web address")
+        #expect(occurrences(of: "Inner words.", in: html) == 1)
+        #expect(IMAPFetchMapping.listedFiles(of: message.parts).map(\.filename) == ["inner.eml"])
+    }
+
+    @Test("A main body with HTML that shows a picture stays as sent, without an .eml file and beside one", arguments: [false, true])
+    func pictureInHTMLStaysAsSent(hasEmlFile: Bool) throws {
+        let own = "<p>Logo: <img src=\"cid:logo@example.com\"> [cid:logo@example.com]</p>"
+        let message = makeMessage(parts: [makeTextHtmlPart(section: "1", html: own)] + (hasEmlFile ? [makeEmlFilePart(section: "2", words: "Inner words.")] : []))
+        let html = try #require(IMAPFetchMapping.renderBodyWithEmbeddedHeaders(message: message, type: "text/html"))
+        #expect(html.contains("Inner words.") == hasEmlFile, "control")
+        #expect(EmailFilter.stripEmbeddedEmlSections(html) == own)
+    }
+
+    @Test("Plain text that mentions a picture, without an attached email, is stored as before", arguments: [false, true])
+    func plainTextMentioningAPictureAlone(hasEmptyHTML: Bool) async throws {
+        let words = "See [cid:photo@example.com]."
+        let message = makeMessage(parts: hasEmptyHTML
+            ? [makeTextPlainPart(section: "1", text: words), makeTextHtmlPart(section: "2", html: "")]
+            : [makeTextPlainPart(section: "1", text: words)])
+        let rendered = await IMAPFetchMapping.renderBody(info: message.header, message: message)
+        #expect(rendered.htmlContent == EmailFilter.plainTextToHTML(words))
+        #expect(rendered.textContent == words)
+    }
+
     @Test("No main body — only .eml HTML renders without extra prefix")
     func noMainBodyOnlyEmlHtml() throws {
         // Only the embedded .eml has content (main message is empty forwarding wrapper)

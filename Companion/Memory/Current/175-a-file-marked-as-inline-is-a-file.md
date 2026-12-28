@@ -9,7 +9,9 @@ paperclip and, through the stored list, a forward and the assistant's tools. #83
   (`inlineImageParts` reports one the page can't show) and a text marked inline. A plain text beside an HTML page of the
   same message isn't shown (#2324), so it is listed; one that is the page's other version in a
   `multipart/alternative` is not. In an attached email without a page such a text is listed too: its sheet shows the first
-  text only, and offers the listed files alone once there is one.
+  text only, and offers the listed files alone once there is one. An `.eml` file sent as `text/plain` is always listed: it
+  is the attached email, never the words of the email it came with (#2324). Inside an attached email it can still be
+  taken for that email's text.
 - **Every read of a header asks this rule**, so it goes over the parts a fixed number of times, whatever the sender built (thousands of
   texts and pages, or of attached emails).
 - **One rule** for the list and the paperclip, in the app and in the notification: `IMAPFetchMapping.listedFiles(of:)`.
