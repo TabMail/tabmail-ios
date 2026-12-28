@@ -61,7 +61,7 @@ enum BodyRenderer {
     ///   - ingredients: parsed inputs from any provider.
     ///   - attachmentFetcher: optional — when present, CIDs resolve to data URIs.
     ///   - icsRenderer: optional — when present AND ICS text is available, produces
-    ///                  inline invite HTML appended to or replacing the body.
+    ///                  inline invite HTML below the email's own words, or alone without any.
     ///   - inlineImageWriter: optional — when present, each inline image goes through
     ///                  the writer (typically `BodyAssetStore`) and the HTML uses
     ///                  whatever URL the writer returns. Falls back to data URI on nil.
@@ -74,6 +74,9 @@ enum BodyRenderer {
         var resolvedHtml = ingredients.rawHTML
         var rawIcsText: String?
         var hasUnresolvedICS = false
+        // The plain text that stands above an invitation. It joins the page after step 2: a picture that
+        // plain text only mentions is not shown by it.
+        var textAboveInvitation: String?
 
         // 1. ICS calendar invite handling.
         //    Use pre-fetched icsData if available (IMAP single/batch path), otherwise
@@ -99,10 +102,16 @@ enum BodyRenderer {
             if let icsData = icsDataResolved, let icsText = String(data: icsData, encoding: .utf8), !icsText.isEmpty {
                 rawIcsText = icsText
                 if let icsRenderer, let inviteHtml = icsRenderer(icsText) {
-                    let hasExistingBody = (ingredients.rawHTML?.isEmpty == false) || (ingredients.rawText?.isEmpty == false)
-                    if hasExistingBody {
-                        resolvedHtml = (resolvedHtml ?? "") +
-                            "<div class=\"tm-ics-collapsible\" style=\"margin-top:12px;\">" + inviteHtml + "</div>"
+                    // Without an HTML part the email's own words are its plain text: they stand above the
+                    // invitation, which would otherwise be the whole page (step 4 shows the text only when
+                    // there is no HTML).
+                    let isBlank = { (text: String?) in text?.allSatisfy(\.isWhitespace) ?? true }
+                    let below = "<div class=\"tm-ics-collapsible\" style=\"margin-top:12px;\">" + inviteHtml + "</div>"
+                    if let html = ingredients.rawHTML, !isBlank(html) {
+                        resolvedHtml = html + below
+                    } else if !isBlank(ingredients.rawText) {
+                        resolvedHtml = below
+                        textAboveInvitation = ingredients.rawText
                     } else {
                         resolvedHtml = inviteHtml
                     }
@@ -170,7 +179,11 @@ enum BodyRenderer {
         let hasUnresolvedCIDs = effectiveHtml.map { containsCIDReference($0) } ?? false
 
         // 3. Plain text extraction — HTML wins when present (shared parser).
-        let textContent = EmailFilter.extractPlainText(htmlBody: effectiveHtml, textBody: ingredients.rawText)
+        var textContent = EmailFilter.extractPlainText(htmlBody: effectiveHtml, textBody: ingredients.rawText)
+        if let textAboveInvitation {
+            textContent = [EmailFilter.extractPlainText(htmlBody: nil, textBody: textAboveInvitation), textContent]
+                .compactMap { $0 }.joined(separator: "\n\n")
+        }
 
         // 4. Final DISPLAY html — BodyRenderer is the SINGLE body-conversion authority.
         //    When the message has an HTML part, use it. Otherwise convert the
@@ -191,7 +204,7 @@ enum BodyRenderer {
         //    is plain text and is escaped exactly once (correct, and safe).
         let displayHtml: String?
         if let html = effectiveHtml {
-            displayHtml = html
+            displayHtml = (textAboveInvitation.map(EmailFilter.plainTextToHTML) ?? "") + html
         } else if let text = ingredients.rawText, !text.isEmpty {
             displayHtml = EmailFilter.plainTextToHTML(text)
         } else {

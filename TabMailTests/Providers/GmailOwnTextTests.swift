@@ -75,7 +75,9 @@ struct GmailOwnTextTests {
         case .app:
             let provider = GmailProvider(userEmail: "test@example.com", accessToken: { _ in "token" }, session: http.session)
             let message = try await provider.fetchMessage(id: "g1", folder: "INBOX")
-            let rendered = await BodyFetchProcessor.renderBody(headerId: "own-text-\(UUID().uuidString)", fullMessage: message)
+            let rendered = await BodyFetchProcessor.renderBody(headerId: "own-text-\(UUID().uuidString)", fullMessage: message) { section, _ in
+                try await provider.fetchAttachment(messageId: "g1", attachmentId: section)
+            }
             (html, text, files) = (rendered.body.htmlContent, rendered.plainText, rendered.body.attachments.map(\.filename))
         case .notification:
             let authed = AuthedHTTP(auth: AccountAuthSource(accountId: "acc1") { _ in "token" }, retry: .gmail,
@@ -227,6 +229,24 @@ struct GmailOwnTextTests {
             large: ["eml": "From: sam@example.com\r\nSubject: Inner\r\nContent-Type: text/html\r\n\r\n<p>Other words.</p>"])
         #expect(!read.shown.contains("Other words."))
         #expect(read.html.components(separatedBy: "Other words.").count == 2)
+    }
+
+    @Test("An email with an invitation shows its own words too", arguments: [false, true])
+    func invitation(withPage: Bool) async throws {
+        let plain = Self.text("text/plain", "Own words.")
+        let own = withPage
+            ? Self.container("multipart/alternative", [plain, Self.text("text/html", "<p>Own words.</p>")]) : plain
+        let ics = ["BEGIN:VCALENDAR", "METHOD:REQUEST", "BEGIN:VEVENT", "UID:walk@example.com", "SUMMARY:Walk",
+                   "DTSTART:20990101T100000Z", "DTEND:20990101T110000Z", "ORGANIZER;CN=Sam:mailto:sam@example.com",
+                   "END:VEVENT", "END:VCALENDAR"].joined(separator: "\r\n")
+        let file: Part = ["mimeType": "text/calendar", "filename": "invite.ics",
+                          "body": ["size": ics.utf8.count, "attachmentId": "ics"]]
+        let read = try await read([own, file], with: .app, large: ["ics": ics])
+        let words = try #require(read.shown.range(of: "Own words."))
+        let invitation = try #require(read.shown.range(of: "Walk"))
+        #expect(words.upperBound < invitation.lowerBound)
+        #expect(read.text.contains("Own words."))
+        #expect(read.files == ["invite.ics"])
     }
 
     @Test("A large text is loaded once, and never an attached email's as the email's own", arguments: Reader.allCases)
