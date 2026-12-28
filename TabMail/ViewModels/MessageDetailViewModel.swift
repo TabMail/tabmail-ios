@@ -2463,7 +2463,7 @@ final class MessageDetailViewModel {
             if let override = _fetchBodyOverride {
                 try await override(msg)
             } else {
-                try await fetchBodyWithRetry(for: msg)
+                try await manager.fetchBodyWithRetry(for: msg)
             }
         } catch is CancellationError {
             if DebugModeManager.isLoggingEnabled() { BackgroundSyncLogger.logDebug("[MoveTrace] loadBody — task cancelled during fetch, deferring to body poll") }
@@ -2662,7 +2662,7 @@ final class MessageDetailViewModel {
                     if let override = self._fetchBodyOverride {
                         try await override(fetchMsg)
                     } else {
-                        try await self.fetchBodyWithRetry(
+                        try await self.manager.fetchBodyWithRetry(
                             for: fetchMsg,
                             replaceExistingBody: true)
                     }
@@ -3531,7 +3531,7 @@ final class MessageDetailViewModel {
                 if let override = _fetchBodyOverride {
                     try await override(threadMsg)
                 } else {
-                    try await fetchBodyWithRetry(for: threadMsg)
+                    try await manager.fetchBodyWithRetry(for: threadMsg)
                 }
             } catch {
                 if DebugModeManager.isLoggingEnabled() { BackgroundSyncLogger.logDebug("[MessageDetail] Failed to load thread message body: \(error)") }
@@ -3539,34 +3539,6 @@ final class MessageDetailViewModel {
         }
         if let body = try? await dbPool.pool.read({ db in try MessageBody.fetchOne(db, key: threadMsg.id) }) {
             threadBodies[threadMsg.id] = body
-        }
-    }
-
-    /// Retry fetchBody up to 3 times on transient errors (messageNotFound, connection errors).
-    /// messageNotFound: IMAP actor may be mid-sync with a different mailbox selected.
-    /// Connection errors: fetchBody reconnects on failure internally, retry uses the fresh connection.
-    /// Delays: 200ms, 500ms — fast first retry since priority lock resolves most contention quickly.
-    /// The final attempt either succeeds or propagates its error: the filtered catch clauses match
-    /// only attempts one and two, so there is deliberately no post-loop guessed-row recovery.
-    private func fetchBodyWithRetry(
-        for msg: MessageHeader,
-        replaceExistingBody: Bool = false
-    ) async throws {
-        let maxAttempts = 3
-        let retryDelays = [200, 500] // ms — indexed by (attempt - 1)
-        for attempt in 1...maxAttempts {
-            do {
-                try await manager.fetchBody(
-                    for: msg,
-                    replaceExistingBody: replaceExistingBody)
-                return
-            } catch ProviderError.messageNotFound where attempt < maxAttempts {
-                if DebugModeManager.isLoggingEnabled() { BackgroundSyncLogger.logDebug("[MessageDetail] messageNotFound (attempt \(attempt)/\(maxAttempts)), retrying...") }
-                try await Task.sleep(for: .milliseconds(retryDelays[attempt - 1]))
-            } catch let error where attempt < maxAttempts && SyncEngine.isConnectionError(error) {
-                if DebugModeManager.isLoggingEnabled() { BackgroundSyncLogger.logDebug("[MessageDetail] connection error (attempt \(attempt)/\(maxAttempts)): \(error), retrying...") }
-                try await Task.sleep(for: .milliseconds(retryDelays[attempt - 1]))
-            }
         }
     }
 

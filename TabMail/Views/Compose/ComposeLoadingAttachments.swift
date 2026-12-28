@@ -10,6 +10,8 @@ enum ComposeLoadingAttachment: Equatable, Sendable {
     case photo
     /// A forwarded email's attachment, by its file name.
     case file(String)
+    /// The forwarded email itself, whose text and files aren't on the phone yet (#2334).
+    case original
 }
 
 /// What compose asks when an attachment takes long to load, or never lands (#2125): save the draft
@@ -25,11 +27,19 @@ struct ComposeLoadingQuestion: Equatable {
     let loading: [ComposeLoadingAttachment]
 
     private var names: [String] {
-        loading.compactMap { if case .file(let name) = $0 { AttachmentFilename.displayLabel(name) } else { nil } }
+        loading.compactMap { item in
+            switch item {
+            case .file(let name): AttachmentFilename.displayLabel(name)
+            // The title names it when nothing else loads.
+            case .original: isOne ? nil : "the original email"
+            case .photo: nil
+            }
+        }
     }
     private var isOne: Bool { loading.count == 1 }
 
     var title: String {
+        if loading.contains(.original) { return "The original email is still loading" }
         if names.isEmpty { return isOne ? "A photo is still loading" : "Photos are still loading" }
         return isOne ? "An attachment is still loading" : "Attachments are still loading"
     }
@@ -74,7 +84,8 @@ struct ComposeLoadingQuestion: Equatable {
 struct ComposeLoadingQuestionAlert: ViewModifier {
     @Binding var question: ComposeLoadingQuestion?
     let outstanding: Int
-    let leaveOut: (ComposeLoadingQuestion.Purpose) -> Void
+    /// With the question as it was asked: more may have landed since.
+    let leaveOut: (ComposeLoadingQuestion) -> Void
     let settled: () -> Void
     let closed: () -> Void
 
@@ -83,7 +94,7 @@ struct ComposeLoadingQuestionAlert: ViewModifier {
             question?.title ?? "", isPresented: Binding(get: { question != nil }, set: { if !$0 { question = nil } }),
             presenting: question
         ) { asked in
-            Button(asked.leaveOutLabel, role: .destructive) { leaveOut(asked.purpose) }
+            Button(asked.leaveOutLabel, role: .destructive) { leaveOut(asked) }
             Button(asked.stayLabel, role: .cancel) {}
         } message: { asked in
             Text(asked.message)

@@ -1307,6 +1307,10 @@ struct ComposeView: View {
     @State private var chatExpanded = false
     @State private var quotedAttribution: String?
     @State private var quotedHTML: String?
+    /// The original email can't be under this reply or forward (#2334): its text couldn't be loaded, it was left out, or it
+    /// can't be told from another email (IOS-DRAFT-009). Said on the screen only, never in the email, the draft or what
+    /// the assistant reads.
+    @State private var originalIsMissing = false
     @State private var selectedAccount: Account?
     /// The replied email's account is gone, so nothing is in From until the user picks: the From row
     /// shows even with one account left (#1622).
@@ -1856,6 +1860,13 @@ struct ComposeView: View {
                                 .padding(.horizontal, 12)
                                 .padding(.top, 4)
                                 .padding(.bottom, 20)
+                            } else if originalIsMissing {
+                                Text("The original email couldn't be included.")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                    .padding(.horizontal, 16)
+                                    .padding(.top, 20)
+                                    .padding(.bottom, 20)
                             }
 
                             // Signature below quote
@@ -3272,16 +3283,17 @@ struct ComposeView: View {
             let quoteIsForward = draft.isForward
             let quoteExpectedProviderMessageId = draft.replyToProviderMessageId
             let quoteExpectedUidValidity = draft.replyToUidValidity
+            let readQuote: @Sendable (Database) throws -> Draft.ReplyQuote? = { db in
+                try Draft.resolveReplyQuote(
+                    draftKey: quoteDraftKey, replyToId: quoteReplyToId,
+                    isForward: quoteIsForward,
+                    expectedProviderMessageId: quoteExpectedProviderMessageId,
+                    expectedUidValidity: quoteExpectedUidValidity,
+                    db: db)
+            }
             let quoteResult: Result<Draft.ReplyQuote?, Error>
             do {
-                quoteResult = .success(try await AppDatabase.dbPool.read { db in
-                    try Draft.resolveReplyQuote(
-                        draftKey: quoteDraftKey, replyToId: quoteReplyToId,
-                        isForward: quoteIsForward,
-                        expectedProviderMessageId: quoteExpectedProviderMessageId,
-                        expectedUidValidity: quoteExpectedUidValidity,
-                        db: db)
-                })
+                quoteResult = .success(try await AppDatabase.dbPool.read(readQuote))
             } catch {
                 quoteResult = .failure(error)
             }
@@ -3340,10 +3352,10 @@ struct ComposeView: View {
                 // superseded `else if !reply.snippet.isEmpty` snippet fallback is
                 // deliberately gone: a snippet is a cached preview of whatever row the
                 // PK named, so it re-opens the exact hole the guard just closed.
-                if let html = ComposeDraftGuards.outboundQuoteBody(
-                    confirmedBodyHTML: quote.bodyHTML, capturedSnippet: reply.snippet
-                ) {
-                    quotedHTML = EmailFilter.stripEmbeddedEmlSections(html)
+                showOriginal(quote)
+                // Its files were settled when the draft was written (IOS-COMPOSE-001): only the text is loaded.
+                if quote.body == nil {
+                    loadOriginal(reply, isForward: resolvedForward, carryingFiles: false, readQuote)
                 }
             } else if quote == nil, draft.isReplyOrForward, DebugModeManager.isLoggingEnabled() {
                 BackgroundSyncLogger.logDebug("[ComposeView] ⚠ T5.8: reply target for draftId=\(draftId) could not be identity-confirmed — quote OMITTED and SEND BLOCKED (authored body untouched; save/discard unaffected)")
@@ -3483,8 +3495,9 @@ struct ComposeView: View {
         // still being prepared. Prompting leaves the user an explicit choice:
         // Save waits at the attachment boundary, Discard drops the work, and
         // Cancel keeps the compose open without wedging Close on a slow provider.
-        let attachmentPreparationIsUnsettled = attachmentCarryGate.outstanding > 0
-            || attachmentCarryGate.hasUnacknowledgedFailure
+        // A saved draft never holds the original's text, so nothing is lost by closing while that loads (#2334).
+        let unsettled = attachmentCarryGate.loading.filter { draftReadState != .loaded || $0 != .original }
+        let attachmentPreparationIsUnsettled = !unsettled.isEmpty || attachmentCarryGate.hasUnacknowledgedFailure
         let offeredSuggestion = ComposeDraftGuards.SuggestionState(
             messageBody: messageBody,
             showingSuggestion: showingSuggestion,
@@ -3802,25 +3815,27 @@ struct ComposeView: View {
             // intent, so it supplies the expected address; a re-key or
             // purge-and-resync that has since put a different physical message at
             // that PK is then a positive mismatch and the body is DROPPED.
-            let quote: Draft.ReplyQuote? = try? dbPool.read { db in
+            let (quoteDraftKey, quoteIsForward) = (draftId, isForward)
+            let readQuote: @Sendable (Database) throws -> Draft.ReplyQuote? = { db in
                 try Draft.resolveReplyQuote(
-                    draftKey: draftId, replyToId: reply.id, isForward: isForward,
+                    draftKey: quoteDraftKey, replyToId: reply.id, isForward: quoteIsForward,
                     expectedProviderMessageId: reply.messageId,
                     expectedUidValidity: reply.observedUidValidity,
                     db: db)
             }
+            let quote: Draft.ReplyQuote? = try? dbPool.read(readQuote)
             // ONLY a positively identity-confirmed body may populate the OUTBOUND
             // quote. The superseded `else` branch rendered `reply.snippet` — a cached
             // preview of whatever row the PK named — which bypasses the guard, so it
             // is deliberately gone. No confirmed body ⇒ no quote (`quotedHTML` stays
-            // nil ⇒ `buildSendBody` emits the plain authored body).
-            if let html = ComposeDraftGuards.outboundQuoteBody(
-                confirmedBodyHTML: quote?.bodyHTML, capturedSnippet: reply.snippet
-            ) {
-                // Strip embedded .eml sections so reply/forward quotes only the
-                // primary body — nested attached emails should not leak into the
-                // quote (they're recipients' copies won't have our hide-CSS).
-                quotedHTML = EmailFilter.stripEmbeddedEmlSections(html)
+            // nil ⇒ `buildSendBody` emits the plain authored body), and the screen says so.
+            if let quote {
+                showOriginal(quote)
+                if quote.body == nil {
+                    loadOriginal(quote.header, isForward: isForward, carryingFiles: isForward, readQuote)
+                }
+            } else {
+                originalIsMissing = true
             }
 
             // Forward: carry original attachments over. Users expect Forward to include
@@ -3836,12 +3851,7 @@ struct ComposeView: View {
             // `quote`, never from the captured `reply` whose PK may now name an
             // impostor — attaching the old occupant's FILES to an outgoing forward is
             // the same leak as quoting its body, one step worse.
-            if isForward, let confirmed = quote, let atts = confirmed.body?.attachments, !atts.isEmpty {
-                let topLevel = atts.filter { $0.parentEmlSection == nil }
-                if !topLevel.isEmpty {
-                    carryForwardAttachments(from: confirmed.header, attachments: topLevel)
-                }
-            }
+            if isForward, let quote { carryFiles(of: quote) }
         } else {
             // New message — signature displayed separately
             currentSignature = resolvedAccount?.signature ?? ""
@@ -3983,6 +3993,59 @@ struct ComposeView: View {
         }
     }
 
+    /// Puts the original's text below the user's words. Embedded .eml sections are stripped so a reply or forward
+    /// quotes only the primary body: nested attached emails should not leak into the quote (the recipients' copies
+    /// won't have our hide-CSS).
+    private func showOriginal(_ quote: Draft.ReplyQuote) {
+        guard let html = ComposeDraftGuards.outboundQuoteBody(
+            confirmedBodyHTML: quote.bodyHTML, capturedSnippet: quote.header.snippet) else { return }
+        quotedHTML = EmailFilter.stripEmbeddedEmlSections(html)
+    }
+
+    /// Carries the original's files over, without those inside an attached `.eml`, which goes along whole.
+    private func carryFiles(of quote: Draft.ReplyQuote) {
+        let topLevel = (quote.body?.attachments ?? []).filter { $0.parentEmlSection == nil }
+        if !topLevel.isEmpty { carryForwardAttachments(from: quote.header, attachments: topLevel) }
+    }
+
+    /// The original's text isn't on the phone: it is loaded as opening that email loads it, while the user writes, and
+    /// put below their words (#2334). Afterwards `readQuote` is asked again, so an email that moved or was replaced
+    /// meanwhile is refused as it is when compose opens (IOS-DRAFT-009). When the text doesn't come, the screen says so.
+    ///
+    /// A forward's Send, Save and assistant wait for it as they wait for its files. Those are only known now, and are
+    /// counted in before the original is counted out: Send is never free in between.
+    private func loadOriginal(
+        _ original: MessageHeader, isForward: Bool, carryingFiles: Bool,
+        _ readQuote: @escaping @Sendable (Database) throws -> Draft.ReplyQuote?
+    ) {
+        let id = isForward ? attachmentCarryGate.begin([.original]).first : nil
+        Task { @MainActor in
+            do {
+                try await AccountManager.shared.fetchBodyWithRetry(for: original)
+            } catch {
+                if DebugModeManager.isLoggingEnabled() {
+                    BackgroundSyncLogger.logDebug("[ComposeView] Original's text not loaded: \(DebugModeManager.escapedForLogLine(String(describing: error)))")
+                }
+            }
+            let quote = try? await AppDatabase.dbPool.read(readQuote)
+            defer {
+                if let id {
+                    attachmentCarryGate.complete(id, succeeded: true)
+                    publishAttachmentPreparationFailuresIfSettled()
+                }
+            }
+            // Left out meanwhile (`leaveOutLoadingAttachments`): it no longer joins.
+            if let id, !attachmentCarryGate.isLoading(id) { return }
+            // A load that ended well has stored a body, also for an email without text.
+            guard let quote, quote.body != nil else {
+                originalIsMissing = true
+                return
+            }
+            showOriginal(quote)
+            if carryingFiles, !leaveSave.isDecided { carryFiles(of: quote) }
+        }
+    }
+
     /// The single capture boundary shared by send and explicit save. The agent
     /// autosave calls the same gate through `DynamicIslandChat` before reading its
     /// binding to this attachment array. A Save waits only so long, then asks and
@@ -4012,11 +4075,16 @@ struct ComposeView: View {
     }
 
     /// "Save without them" or "Remove them": what is still loading does not join the email. A Save
-    /// goes on; a Send only gets its button back.
-    private func leaveOutLoadingAttachments(_ purpose: ComposeLoadingQuestion.Purpose) {
+    /// goes on; a Send only gets its button back. An original the question named goes also when its text has landed since:
+    /// otherwise the email would keep the text and lose its files, which the question didn't name.
+    private func leaveOutLoadingAttachments(_ asked: ComposeLoadingQuestion) {
         loadingQuestion = nil
+        if asked.loading.contains(.original) {
+            quotedHTML = nil
+            originalIsMissing = true
+        }
         attachmentCarryGate.leaveOutLoading()
-        if purpose == .save { Task { await saveDraftAndDismiss() } }
+        if asked.purpose == .save { Task { await saveDraftAndDismiss() } }
     }
 
     /// Everything landed while the question was open: it closes and compose goes on as if it had

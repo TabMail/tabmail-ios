@@ -204,7 +204,9 @@ struct ComposeAttachmentCarryTests {
             before: "private func deleteClearedDraftAndDismiss() async {",
             in: composeSource())
         #expect(body.contains(
-            "let attachmentPreparationIsUnsettled = attachmentCarryGate.outstanding > 0"),
+            "let unsettled = attachmentCarryGate.loading.filter { draftReadState != .loaded || $0 != .original }")
+            && body.contains(
+                "let attachmentPreparationIsUnsettled = !unsettled.isEmpty || attachmentCarryGate.hasUnacknowledgedFailure"),
             "Close must account for selected attachment work before it becomes a realized chip")
         #expect(body.contains(
             "hasAttachments: !attachments.isEmpty || attachmentLoadFailed || attachmentPreparationIsUnsettled"),

@@ -74,6 +74,21 @@ struct ComposeLoadingAttachmentsTests {
         #expect(unsafe.message == "If you save now, your draft is saved without: \(AttachmentFilename.displayLabel("../notes.txt")).")
     }
 
+    @Test("A forwarded email that is still loading is what the question is about, alone or beside photos (#2334)")
+    func originalWords() {
+        func words(_ purpose: ComposeLoadingQuestion.Purpose, _ loading: [ComposeLoadingAttachment]) -> [String] {
+            let question = ComposeLoadingQuestion(purpose: purpose, loading: loading)
+            return [question.title, question.message, question.leaveOutLabel]
+        }
+        let title = "The original email is still loading"
+        #expect(words(.send, [.original]) == [title, "You can keep waiting, or remove it from this email.", "Remove it"])
+        #expect(words(.save, [.original]) == [title, "If you save now, your draft is saved without it.", "Save without it"])
+        #expect(words(.send, [.photo, .original])
+            == [title, "You can keep waiting, or remove these from this email: the original email and 1 photo.", "Remove them"])
+        #expect(words(.save, [.original, .photo, .photo])
+            == [title, "If you save now, your draft is saved without: the original email and 2 photos.", "Save without them"])
+    }
+
     // MARK: - The gate
 
     @Test("What is left out settles at once, holds nothing up, and is no longer loading when it lands")
