@@ -85,8 +85,8 @@ enum EmlParsing {
         return Parsed(envelope: envelope, bodyHtml: bodyHtml, nested: nested)
     }
 
-    /// The text the email shows: its first HTML text, or else its first plain one. Some mail programs write an empty text
-    /// part before the real one.
+    /// The text the email shows: its first HTML text, or else its first plain one, also when the HTML one has nothing to see
+    /// (`EmailFilter.isEmptyPage`). Some mail programs write an empty text part before the real one.
     private static func shownText(of message: Message) -> (part: MessagePart, text: String, isPage: Bool)? {
         func first(_ type: String) -> (part: MessagePart, text: String, isPage: Bool)? {
             for part in message.bodies where part.contentType.lowercased().hasPrefix(type) {
@@ -94,7 +94,9 @@ enum EmlParsing {
             }
             return nil
         }
-        return first("text/html") ?? first("text/plain")
+        let plain = first("text/plain")
+        let page = first("text/html").flatMap { EmailFilter.isEmptyPage($0.text, beside: plain?.text) ? nil : $0 }
+        return page ?? plain
     }
 
     /// The email's files. SwiftMail's list comes first and unchanged, because a file's place in this one is stored with

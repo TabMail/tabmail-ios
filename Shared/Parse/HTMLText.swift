@@ -118,6 +118,36 @@ enum HTMLText {
         "tr", "ul", "xmp",
     ]
 
+    /// The elements that show nothing but the words in them. Any other may show something.
+    private static let bareElements: Set<String> = [
+        "html", "head", "meta", "title", "style", "link", "base", "body", "div", "p", "span", "br", "wbr", "font", "b", "i", "u",
+        "em", "strong", "center", "table", "tbody", "tr", "td", "o:p",
+    ]
+    private static let longestBareName = 6
+    /// A picture or words that such an element can still bring in.
+    private static let references = "url\\(|background\\s*=|content\\s*:"
+
+    /// Whether the page has neither words nor anything else that could be seen. For most pages the first look at the
+    /// elements ends early, at a link or a picture. `plainText` hides what a `<head>` holds that is never closed, the
+    /// screen doesn't, so such a page counts as something.
+    static func showsNothing(_ html: String) -> Bool {
+        var html = html
+        return html.withUTF8(hasOnlyBareElements)
+            && plainText(html, keepingSpacing: false).allSatisfy(\.isWhitespace)
+            && html.range(of: references, options: [.regularExpression, .caseInsensitive]) == nil
+            && (html.range(of: "<head", options: .caseInsensitive) == nil || html.range(of: "</head", options: .caseInsensitive) != nil)
+    }
+
+    private static func hasOnlyBareElements(_ bytes: UnsafeBufferPointer<UInt8>) -> Bool {
+        for start in bytes.indices where bytes[start] == Byte.lessThan {
+            let name = bytes[(start + 1)...].prefix(longestBareName + 1)
+                .prefix { !Byte.isWhitespace($0) && $0 != Byte.slash && $0 != Byte.greaterThan }
+            guard let first = name.first, Byte.isLetter(first) else { continue }
+            if !bareElements.contains(String(decoding: name, as: UTF8.self).lowercased()) { return false }
+        }
+        return true
+    }
+
     static func plainText(_ html: String, keepingSpacing: Bool) -> String {
         var html = html
         return html.withUTF8 { bytes in

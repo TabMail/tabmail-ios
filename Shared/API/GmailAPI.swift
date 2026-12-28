@@ -234,8 +234,8 @@ enum GmailAPI {
             rawText = try await email.ownText("text/plain", load: load)
         } catch {
             // Beside HTML the plain text is secondary (`BodyRenderer` derives it from the HTML), so a miss is
-            // best-effort. Without HTML it is the email.
-            guard let rawHTML, !rawHTML.allSatisfy(\.isWhitespace) else { throw error }
+            // best-effort. Without HTML, or with one that has nothing to see, it is the email.
+            guard let rawHTML, !HTMLText.showsNothing(rawHTML) else { throw error }
             rawText = nil
         }
 

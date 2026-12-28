@@ -71,7 +71,9 @@ enum BodyRenderer {
         icsRenderer: ICSRenderer? = nil,
         inlineImageWriter: InlineImageWriter? = nil
     ) async -> RenderedBody {
-        var resolvedHtml = ingredients.rawHTML
+        // An HTML version with nothing to see beside a plain one with words counts as none, for all that follows.
+        let rawHTML = ingredients.rawHTML.flatMap { EmailFilter.isEmptyPage($0, beside: ingredients.rawText) ? nil : $0 }
+        var resolvedHtml = rawHTML
         var rawIcsText: String?
         var hasUnresolvedICS = false
         // The plain text that stands above an invitation. It joins the page after step 2: a picture that
@@ -108,7 +110,7 @@ enum BodyRenderer {
                     // there is no HTML).
                     let isBlank = { (text: String?) in text?.allSatisfy(\.isWhitespace) ?? true }
                     let below = "<div class=\"tm-ics-collapsible\" style=\"margin-top:12px;\">" + inviteHtml + "</div>"
-                    if let html = ingredients.rawHTML, !isBlank(html) {
+                    if let html = rawHTML, !isBlank(html) {
                         resolvedHtml = html + below
                     } else if !isBlank(ingredients.rawText) {
                         resolvedHtml = below
@@ -180,7 +182,7 @@ enum BodyRenderer {
         let hasUnresolvedCIDs = effectiveHtml.map { containsCIDReference($0) } ?? false
 
         // 3. Plain text extraction — HTML wins when present (shared parser).
-        var textContent = EmailFilter.extractPlainText(htmlBody: effectiveHtml, textBody: ingredients.rawText)
+        var textContent = EmailFilter.extractPlainText(htmlBody: effectiveHtml, textBody: effectiveHtml == nil ? ingredients.rawText : nil)
         if let textAboveInvitation {
             textContent = [EmailFilter.extractPlainText(htmlBody: nil, textBody: textAboveInvitation), textContent]
                 .compactMap { $0 }.joined(separator: "\n\n")

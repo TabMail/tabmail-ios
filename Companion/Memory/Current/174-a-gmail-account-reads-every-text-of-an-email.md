@@ -11,6 +11,13 @@ words and starts the next after it. Until #2323 both Gmail readers stopped at th
 - All parts of the type (HTML and plain each for itself), in their order, joined with nothing between them, as
   `IMAPFetchMapping` does. `BodyRenderer` then shows the HTML when there is any. So a plain text after an HTML page isn't
   shown, on every kind of account alike (#2324).
+- **An HTML version with nothing to see doesn't count** when the plain one has words (`EmailFilter.isEmptyPage`, #2324):
+  some programs send such a page, and the email opened empty. Asked where a page wins over a plain text: `BodyRenderer.render`,
+  `EmailFilter.extractPlainText` (search), and in the readers for an email beside attached ones and for an attached email's
+  own text. So mail server and Gmail accounts, the notification, search and the AI follow it; Outlook answers one body only, and
+  the draft readers still take the HTML version. It has nothing to see only without words and
+  with nothing but bare layout elements (`HTMLText.showsNothing`): a link, a picture, a line, any other element or a
+  reference to a picture counts as something, also when it turns out blank.
 - Of the branches of a `multipart/alternative` the first one with words, as before #2323. A mail server account joins two
   branches of the same type.
 - Never the text: an email it carries (`GmailParse.isMessagePart`, an uploaded `.eml` of type HTML) and a file

@@ -613,12 +613,14 @@ enum IMAPFetchMapping {
         let embedded = message.embeddedMessagesWithParts
         var topLevelContent = ownBodyContent(of: "text/html", in: message)
 
-        // Fallback: when an email is attached but there is no top-level HTML, promote the
-        // main message's text/plain to HTML so the primary body is visible.
-        if topLevelContent.isEmpty && !(embedded.isEmpty && emlFileParts.isEmpty) {
+        // Fallback: when an email is attached but there is no top-level HTML, or none with anything to see,
+        // promote the main message's text/plain to HTML so the primary body is visible.
+        if !(embedded.isEmpty && emlFileParts.isEmpty) {
             // An `.eml` file sent as plain text is the attached email, not the email's own words.
-            for textPart in ownBodies(of: "text/plain", in: message) where !EmlParsing.isEmlFilename(textPart.filename) {
-                if let content = textPart.textContent, !content.isEmpty {
+            let texts = ownBodies(of: "text/plain", in: message).filter { !EmlParsing.isEmlFilename($0.filename) }.compactMap(\.textContent)
+            if topLevelContent.isEmpty || EmailFilter.isEmptyPage(topLevelContent, beside: texts.joined()) {
+                topLevelContent = ""
+                for content in texts where !content.isEmpty {
                     topLevelContent += EmailFilter.plainTextToPagePart(content)
                     // Debug-gated per global rule 12. `#if DEBUG` rather than
                     // `DebugModeManager.isLoggingEnabled()` because `Shared/` also
@@ -729,6 +731,10 @@ enum IMAPFetchMapping {
         // `<body>` and last `</body>` (`extractBodyContent`), which would cut through the documents inside it.
         var html = ownBodies(of: "text/html", in: message).compactMap(\.textContent).filter { !$0.allSatisfy(\.isWhitespace) }
             .map(EmlMarker.extractBodyContent).joined()
+        if !html.isEmpty {
+            let text = ownBodyContent(of: "text/plain", in: message)
+            if EmailFilter.isEmptyPage(html, beside: text) { html = EmailFilter.plainTextToPagePart(text) }
+        }
         for carried in message.embeddedMessagesWithParts {
             let nested = htmlWithEmbeddedHeaders(carried.message)
             guard !nested.isEmpty else { continue }
