@@ -199,6 +199,36 @@ struct InlineImageShownOrListedTests {
         #expect(sections.count == Set(sections).count, "nothing is listed twice")
     }
 
+    /// `[cid:…]` stands in the plain text many mail programs make from a page with pictures.
+    @Test("IMAP: an image the plain text only mentions is listed, beside an invitation too, and the words stay as written",
+          arguments: [false, true], [true, false])
+    func imapPlainTextMentionsItsImage(withInvitation: Bool, imageIsThere: Bool) async throws {
+        let words = "See [cid:photo@example.com] and <img src=\"cid:photo@example.com\">"
+        let ics = ["BEGIN:VCALENDAR", "METHOD:REQUEST", "BEGIN:VEVENT", "UID:walk@example.com", "SUMMARY:Walk",
+                   "DTSTART:20990101T100000Z", "DTEND:20990101T110000Z", "END:VEVENT", "END:VCALENDAR"].joined(separator: "\r\n")
+        var info = MessageInfo(sequenceNumber: SequenceNumber(1), subject: "Inline images")
+        info.parts = [
+            MessagePart(sectionString: "1", contentType: "text/plain; charset=utf-8", data: Data(words.utf8)),
+        ]
+        if imageIsThere {
+            info.parts.append(MessagePart(sectionString: "2", contentType: "image/jpeg", disposition: "inline",
+                                          filename: "photo.jpg", contentId: "<photo@example.com>", data: Self.png))
+        }
+        if withInvitation {
+            info.parts.append(MessagePart(sectionString: "3", contentType: "text/calendar; method=REQUEST",
+                                          filename: "invite.ics", data: Data(ics.utf8)))
+        }
+        let rendered = await IMAPFetchMapping.renderBody(
+            info: info, message: Message(header: info, parts: info.parts))
+        #expect(rendered.attachments.map(\.filename).filter { $0 == "photo.jpg" }.count == (imageIsThere ? 1 : 0))
+        let html = try #require(rendered.htmlContent)
+        #expect(html.contains("Walk") == withInvitation)
+        #expect(html.contains("See [cid:photo@example.com]"))
+        #expect(!html.contains("data:image") && !html.contains("tabmail-asset"))
+        #expect(rendered.textContent?.contains(words) == true)
+        #expect(!rendered.hasUnresolvedCIDs)
+    }
+
     @Test("IMAP, main app: an image the body does not show is listed")
     func imapMainApp() async throws {
         let (info, message, images, html) = Self.imapMessage()

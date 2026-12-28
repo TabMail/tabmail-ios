@@ -163,6 +163,58 @@ struct BodyRendererTests {
         #expect(r.icsText == ics)
     }
 
+    /// An email with an invitation whose page is `INVITE`, whatever the calendar file holds; `readable` false: it has none.
+    private func withInvitation(html: String?, text: String?, readable: Bool = true) async -> RenderedBody {
+        let ics = Data("BEGIN:VCALENDAR\nEND:VCALENDAR".utf8)
+        let ingredients = RawBodyIngredients(
+            rawHTML: html, rawText: text,
+            attachments: [AttachmentRef(filename: "invite.ics", contentType: "text/calendar", section: "2", size: ics.count, encoding: nil)],
+            inlineImages: [], icsData: ics)
+        return await BodyRenderer.render(ingredients: ingredients, icsRenderer: { _ in readable ? "<p>INVITE</p>" : nil })
+    }
+
+    private static let invitationBelow = "<div class=\"tm-ics-collapsible\" style=\"margin-top:12px;\"><p>INVITE</p></div>"
+
+    @Test("An email with only plain text shows its own words above the invitation", arguments: [nil, "", " \r\n"])
+    func plainTextAboveTheInvitation(blankHTML: String?) async {
+        let words = "Own words, 5 < 6 & more.\nSecond line."
+        let rendered = await withInvitation(html: blankHTML, text: words)
+        #expect(rendered.htmlContent == EmailFilter.plainTextToHTML(words) + Self.invitationBelow)
+        // What search and the summary read.
+        #expect(rendered.textContent == words + "\n\nINVITE")
+    }
+
+    @Test("A page sent as plain text is read without its tags beside an invitation too")
+    func pageSentAsPlainTextWithAnInvitation() async throws {
+        let rendered = await withInvitation(html: nil, text: "<html><body><p>Own words.</p></body></html>")
+        let text = try #require(rendered.textContent)
+        #expect(text.contains("Own words."))
+        #expect(text.contains("INVITE"))
+        #expect(!text.contains("<"))
+    }
+
+    @Test("An email with an HTML version shows that one above the invitation", arguments: [nil, "Plain words."])
+    func pageAboveTheInvitation(text: String?) async {
+        let rendered = await withInvitation(html: "<p>Own words.</p>", text: text)
+        #expect(rendered.htmlContent == "<p>Own words.</p>" + Self.invitationBelow)
+        #expect(rendered.textContent?.contains("Own words.") == true)
+        #expect(rendered.textContent?.contains("INVITE") == true)
+    }
+
+    @Test("Plain text beside an invitation that can't be read is shown and searched once")
+    func plainTextWithAnUnreadableInvitation() async {
+        let words = "Own words, 5 < 6 & more."
+        let rendered = await withInvitation(html: nil, text: words, readable: false)
+        #expect(rendered.htmlContent == EmailFilter.plainTextToHTML(words))
+        #expect(rendered.textContent == words)
+    }
+
+    @Test("An invitation without any words stands alone", arguments: [nil, "", " \r\n"], [nil, "", " \r\n"])
+    func invitationAlone(html: String?, text: String?) async {
+        let rendered = await withInvitation(html: html, text: text)
+        #expect(rendered.htmlContent == "<p>INVITE</p>")
+    }
+
     @Test("plaintext containing code/tags is ESCAPED, never stored raw (no FP corruption)")
     func plaintextWithCodeIsEscaped() async {
         // The false-positive class the heuristic approach would corrupt: ordinary
