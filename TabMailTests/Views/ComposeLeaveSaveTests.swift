@@ -557,7 +557,7 @@ struct ComposeLeaveSaveTests {
             // As compose's Discard: it waits, then takes the save back.
             let discarding = Task {
                 await open.saver.settled()
-                open.saver.isDiscarded = true
+                open.saver.isDecided = true
                 return await discard(open)
             }
             try await Task.sleep(for: .milliseconds(300))
@@ -621,7 +621,7 @@ struct ComposeLeaveSaveTests {
 
             if discarded {
                 #expect(await discard(open) == .dismiss)
-                open.saver.isDiscarded = true
+                open.saver.isDecided = true
             }
             files.value = [Self.addedFile]
             gate.complete(loading[0], succeeded: true)
@@ -631,6 +631,233 @@ struct ComposeLeaveSaveTests {
             } else {
                 #expect(try await open.files().map(\.data) == [Self.addedFile.data])
             }
+        }
+    }
+
+    @Test("Taken away while a file loads: the words are saved and the draft released at once, the file joins them later, and never a newer save",
+          arguments: [true, false])
+    func takenAwayWithALateFile(savedAgainMeanwhile: Bool) async throws {
+        try await withOpen(.none) { open in
+            let gate = ComposeAttachmentCarryGate()
+            let loading = gate.begin(1)
+            let files = Box([DraftAttachment]())
+            let released = Box(false)
+            open.saver.close(open.draftId, cursor: open.cursor, files: gate, wish: { email(open, files: files.value) }, saved: { released.value = true })
+            await ComposeLeaveSave.closed(open.draftId)
+            #expect(released.value && gate.outstanding == 1, "the file holds up nothing")
+            #expect(try await open.row()?.body == Self.typedWords)
+            #expect(try await open.files().isEmpty)
+
+            if savedAgainMeanwhile {
+                try await saveNewerWords(open)
+            } else {
+                // The user answers the email the notification opened.
+                DraftSessionRegistry.shared.register("another-email")
+                DraftSessionRegistry.shared.unregister("another-email")
+            }
+            files.value = [Self.addedFile]
+            gate.complete(loading[0], succeeded: true)
+            try await Task.sleep(for: .milliseconds(1000))
+            #expect(try await open.row()?.body == (savedAgainMeanwhile ? "Newer words" : Self.typedWords))
+            #expect(try await open.files().map(\.data) == (savedAgainMeanwhile ? [] : [Self.addedFile.data]))
+        }
+    }
+
+    @Test("Changed back to how it was and taken away while a file loads: the file still joins the draft",
+          arguments: [true, false])
+    func changedBackWithALateFile(onServer: Bool) async throws {
+        try await withOpen(onServer ? .onServer : .local) { open in
+            await leave(open, email(open))
+            #expect(try await open.row()?.body == Self.typedWords, "control: leaving saved the words")
+            let gate = ComposeAttachmentCarryGate()
+            let loading = gate.begin(1)
+            let files = Box([DraftAttachment]())
+            open.saver.close(
+                open.draftId, cursor: open.cursor, files: gate,
+                wish: {
+                    files.value.isEmpty ? .takeBack : email(open, body: Self.earlierWords, files: [Self.earlierFile] + files.value)
+                }, saved: {})
+            await ComposeLeaveSave.closed(open.draftId)
+            #expect(try await open.row()?.body == Self.earlierWords, "control: the draft is as it was")
+            files.value = [Self.addedFile]
+            gate.complete(loading[0], succeeded: true)
+            let deadline = Date().addingTimeInterval(10)
+            while try await open.files().count < 2, Date() < deadline { try await Task.sleep(for: .milliseconds(20)) }
+            #expect(try await open.files().map(\.data) == [Self.earlierFile.data, Self.addedFile.data])
+        }
+    }
+
+    /// The email answered again: a compose of its own, which goes on in the generation of the draft it found, saves.
+    private func saveNewerWords(_ open: Open) async throws {
+        DraftSessionRegistry.shared.register(open.draftId)
+        defer { DraftSessionRegistry.shared.unregister(open.draftId) }
+        let later = ComposeGenerationCursor(newEpoch: Self.generation, initialExpectedPredecessor: Self.generation)
+        var draft = try #require(try await open.row())
+        draft.body = "Newer words"
+        draft.updatedAt = Date().timeIntervalSince1970
+        let newer = draft
+        let result = try await later.admit { epoch, predecessor in
+            try await DraftStore.shared.saveAsync(newer, epoch: epoch, expectedPredecessor: predecessor)
+        }
+        #expect(result == .applied, "control: the newer words are saved")
+    }
+
+    @Test("Saved, changed back and taken away while a file loads: the file makes a draft, unless the email was opened again",
+          arguments: [true, false])
+    func newDraftChangedBackWithALateFile(openedAgain: Bool) async throws {
+        try await withOpen(.none) { open in
+            await leave(open, email(open))
+            #expect(try await open.row()?.body == Self.typedWords, "control: leaving saved the words")
+            let gate = ComposeAttachmentCarryGate()
+            let loading = gate.begin(1)
+            let files = Box([DraftAttachment]())
+            open.saver.close(
+                open.draftId, cursor: open.cursor, files: gate,
+                wish: { files.value.isEmpty ? .takeBack : email(open, files: files.value) }, saved: {})
+            await ComposeLeaveSave.closed(open.draftId)
+            #expect(try await open.row()?.body == nil, "control: that draft is gone again")
+            if openedAgain { DraftSessionRegistry.shared.register(open.draftId) }
+            defer { if openedAgain { DraftSessionRegistry.shared.unregister(open.draftId) } }
+            files.value = [Self.addedFile]
+            gate.complete(loading[0], succeeded: true)
+            let deadline = Date().addingTimeInterval(openedAgain ? 1 : 10)
+            while try await open.files().isEmpty, Date() < deadline { try await Task.sleep(for: .milliseconds(20)) }
+            let expected = openedAgain ? [] : [Self.addedFile.data]
+            #expect(try await open.files().map(\.data) == expected)
+            if openedAgain { try await saveAnew(open) }
+        }
+    }
+
+    /// The email answered again where no draft was: a compose with a generation of its own saves.
+    private func saveAnew(_ open: Open) async throws {
+        let later = ComposeGenerationCursor(newEpoch: "opened-again", initialExpectedPredecessor: nil)
+        let now = Date().timeIntervalSince1970
+        let draft = Draft(
+            id: open.draftId, accountId: Self.accountId, toJSON: Draft.encodeStringArray(["kim@example.com"]),
+            ccJSON: Draft.encodeStringArray([]), bccJSON: Draft.encodeStringArray([]), subject: "Picnic",
+            body: "Newer words", replyToId: nil, isForward: false, editHistoryJSON: nil, createdAt: now, updatedAt: now)
+        let result = try await later.admit { epoch, predecessor in
+            try await DraftStore.shared.saveAsync(draft, epoch: epoch, expectedPredecessor: predecessor)
+        }
+        #expect(result == .applied)
+        #expect(try await open.row()?.body == "Newer words")
+    }
+
+    /// The chat of the compose that `open` stands for, collapsed.
+    private func chat(_ open: Open) -> DynamicIslandChat {
+        let context = ComposeEditContext(
+            recipients: ["kim@example.com"], toRecipients: ["kim@example.com"], ccRecipients: [], bccRecipients: [],
+            toDisplayNames: [:], ccDisplayNames: [:], bccDisplayNames: [:],
+            senderName: "Me", senderEmail: "\(Self.accountId)@example.com", mode: "edit_new",
+            compositionPrompt: "", kbText: "", relatedDate: "", relatedSubject: "",
+            relatedFrom: "", relatedTo: "", relatedCc: "", bodyText: "")
+        return DynamicIslandChat(
+            composeContext: context, draftId: open.draftId, composeGenerationCursor: open.cursor,
+            composeRecipients: { (["kim@example.com"], [], []) },
+            composeMutationAllowed: true, isExpanded: .constant(false))
+    }
+
+    @Test("Taken away with nothing saved while an AI edit runs, and opened again: the edit is left out, silently, and the new words are saved",
+          arguments: [true, false])
+    func lateEditAfterNothingWasSaved(savedMeanwhile: Bool) async throws {
+        try await withOpen(.none) { open in
+            open.saver.close(
+                open.draftId, cursor: open.cursor, files: ComposeAttachmentCarryGate(), wish: { .takeBack }, saved: {})
+            await ComposeLeaveSave.closed(open.draftId)
+            #expect(try await open.row()?.body == nil, "control: nothing was saved")
+            DraftSessionRegistry.shared.register(open.draftId)
+            defer { DraftSessionRegistry.shared.unregister(open.draftId) }
+            if savedMeanwhile { try await saveAnew(open) }
+
+            let exit = await chat(open).autoSaveDraft(draftKey: open.draftId, subject: "Picnic", body: "Edited words")
+            #expect(exit == (savedMeanwhile ? .updateLostGeneration : .firstSaveLostGeneration))
+            #expect(ComposeDraftGuards.composeEditGlobalSignal(autoSaveAttempted: true, autoSaveExit: exit)
+                == ComposeDraftGuards.ComposeEditSignal.none, "nothing is wrong with the draft, so nothing is said")
+            if !savedMeanwhile { try await saveAnew(open) }
+            #expect(try await open.row()?.body == "Newer words")
+        }
+    }
+
+    @Test("Taken away while a Save or Send runs that then fails: its words are saved, but never over those of the email opened again",
+          arguments: [true, false])
+    func takenAwayWithASaveInVain(savedAgainMeanwhile: Bool) async throws {
+        try await withOpen(.local) { open in
+            let files = ComposeAttachmentCarryGate()
+            // Compose saves nothing itself while its Save or Send runs, and is asked again once that has failed.
+            open.saver.close(open.draftId, cursor: open.cursor, files: files, wish: { .nothing }, saved: {})
+            await ComposeLeaveSave.closed(open.draftId)
+            #expect(try await open.row()?.body == Self.earlierWords, "control: nothing is saved yet")
+            if savedAgainMeanwhile { try await saveNewerWords(open) }
+
+            open.saver.close(open.draftId, cursor: open.cursor, files: files, wish: { email(open) }, saved: {})
+            await ComposeLeaveSave.closed(open.draftId)
+            try await Task.sleep(for: .milliseconds(300))
+            #expect(try await open.row()?.body == (savedAgainMeanwhile ? "Newer words" : Self.typedWords))
+        }
+    }
+
+    @Test("Taken away with its words saved, then a late change that would take them back: they stay in the draft")
+    func lateTakeBackLeavesTheWords() async throws {
+        try await withOpen(.local) { open in
+            let gate = ComposeAttachmentCarryGate()
+            let loading = gate.begin(1)
+            let isTakenBack = Box(false)
+            open.saver.close(
+                open.draftId, cursor: open.cursor, files: gate,
+                wish: { isTakenBack.value ? .takeBack : email(open) }, saved: {})
+            await ComposeLeaveSave.closed(open.draftId)
+            #expect(try await open.row()?.body == Self.typedWords, "control: the words are saved")
+            isTakenBack.value = true
+            gate.complete(loading[0], succeeded: false)
+            try await Task.sleep(for: .milliseconds(1000))
+            #expect(try await open.row()?.body == Self.typedWords)
+        }
+    }
+
+    @Test("Taken away while an AI edit runs, and the draft deleted meanwhile: the edit brings nothing back, and nothing is said")
+    func lateEditAfterTheDraftIsGone() async throws {
+        try await withOpen(.none) { open in
+            open.saver.close(
+                open.draftId, cursor: open.cursor, files: ComposeAttachmentCarryGate(), wish: { email(open) }, saved: {})
+            await ComposeLeaveSave.closed(open.draftId)
+            #expect(try await open.row()?.body == Self.typedWords, "control: the words are saved")
+            let deleted = try await DraftStore.shared.deleteAsync(id: open.draftId, expectedInstanceEpoch: Self.generation)
+            #expect(deleted, "control: the draft is gone")
+
+            let exit = await chat(open).autoSaveDraft(draftKey: open.draftId, subject: "Picnic", body: "Edited words")
+            #expect(exit == .firstSaveLostGeneration)
+            #expect(try await open.row()?.body == nil)
+        }
+    }
+
+    @Test("Taken away with nothing saved while an AI edit runs: the edit makes the draft")
+    func lateEditMakesTheDraft() async throws {
+        try await withOpen(.none) { open in
+            open.saver.close(
+                open.draftId, cursor: open.cursor, files: ComposeAttachmentCarryGate(), wish: { .takeBack }, saved: {})
+            await ComposeLeaveSave.closed(open.draftId)
+            let exit = await chat(open).autoSaveDraft(draftKey: open.draftId, subject: "Picnic", body: "Edited words")
+            #expect(exit == nil)
+            let row = try await open.row()
+            #expect(row?.body == "Edited words")
+        }
+    }
+
+    @Test("An AI edit that ends after its compose was taken away joins the draft, and never a newer save",
+          arguments: [true, false])
+    func takenAwayWithALateEdit(savedAgainMeanwhile: Bool) async throws {
+        try await withOpen(.none) { open in
+            open.saver.close(
+                open.draftId, cursor: open.cursor, files: ComposeAttachmentCarryGate(), wish: { email(open) }, saved: {})
+            await ComposeLeaveSave.closed(open.draftId)
+            #expect(try await open.row()?.body == Self.typedWords, "control: the words are saved")
+            if savedAgainMeanwhile { try await saveNewerWords(open) }
+
+            let refused = await chat(open).autoSaveDraft(draftKey: open.draftId, subject: "Picnic", body: "Edited words")
+            #expect((refused == nil) == !savedAgainMeanwhile)
+            #expect(ComposeDraftGuards.composeEditGlobalSignal(autoSaveAttempted: true, autoSaveExit: refused)
+                == (savedAgainMeanwhile ? ComposeDraftGuards.ComposeEditSignal.none : .durableDraftAvailable), "\"Draft updated\" only when the edit is in the draft")
+            #expect(try await open.row()?.body == (savedAgainMeanwhile ? "Newer words" : "Edited words"))
         }
     }
 
@@ -646,7 +873,7 @@ struct ComposeLeaveSaveTests {
             #expect(try await open.row()?.body == Self.typedWords, "control: leaving saved the words")
 
             // As compose does: nothing is saved from the moment Discard starts.
-            open.saver.isDiscarded = true
+            open.saver.isDecided = true
             #expect(await discard(open) == .dismiss)
             #expect(try await open.row()?.body == Self.earlierWords, "control: Discard put the draft back")
             files.value = [Self.addedFile]

@@ -10,7 +10,9 @@ struct UndoReopenCompose: View {
     let snapshot: PendingSendService.ReopenSnapshot
 
     var body: some View {
-        Self.composeView(for: snapshot)
+        // The next undone email's compose opens as this one closes, and SwiftUI would hand it this one's state: its
+        // words, and its mark that the user has decided (`ComposeLeaveSave.isDecided`).
+        Self.composeView(for: snapshot).id(snapshot.id)
     }
 
     static func composeView(for snapshot: PendingSendService.ReopenSnapshot) -> ComposeView {

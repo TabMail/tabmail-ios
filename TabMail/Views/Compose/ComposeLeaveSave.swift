@@ -12,6 +12,9 @@ import GRDB
 /// (ADR-IOS-126).
 ///
 /// The user has not decided yet, so Close still asks, and its Discard takes the save back (`takeBack`).
+///
+/// The same save runs when compose is taken away before the user decided, as a tapped notification does when it
+/// opens another email (`close`, #2326). Then its upload starts, as after any close.
 @MainActor
 final class ComposeLeaveSave {
     /// The email as compose holds it now.
@@ -62,8 +65,14 @@ final class ComposeLeaveSave {
 
     private var kept: Kept?
     private var inFlight: Task<Void, Never>?
-    /// The user is discarding the email, or has: nothing is saved any more, also not when a file arrives late.
-    var isDiscarded = false
+    /// Save, Send, Discard or Close has settled what happens to the email, or Discard is doing so: nothing is saved
+    /// any more, also not when a file arrives late.
+    var isDecided = false
+    /// Compose holds its one mark in `DraftSessionRegistry`. One never given back only delays the upload to the next
+    /// start of the app, where no mark is left.
+    var isMarkedOpen = false
+    /// The words being saved for composes that were taken away, by draft.
+    private static var closing: [String: Task<Void, Never>] = [:]
 
     /// What leaving does: Close's own decision, without the AI suggestion still on offer and without
     /// files still loading, neither of which is in the email yet.
@@ -85,7 +94,40 @@ final class ComposeLeaveSave {
     func leave(files: ComposeAttachmentCarryGate, wish: () -> Wish) async {
         await carryOut(wish)
         await files.waitUntilSettled()
-        await carryOut(wish)
+        await carryOut(wish, late: true)
+    }
+
+    /// Compose was taken away and the user had not decided: the words and the files that are in are saved, `saved`
+    /// runs, and then the rest is saved once it has arrived, unless the email was opened again (`DraftStore.admitSave`).
+    /// A file that never arrives holds up nothing.
+    func close(
+        _ draftId: String, cursor: ComposeGenerationCursor, files: ComposeAttachmentCarryGate,
+        wish: @escaping () -> Wish, saved: @escaping () -> Void
+    ) {
+        // Gone already when a Save or Send that still ran has ended in vain.
+        let wasGone = cursor.goneSince != nil
+        if !wasGone { cursor.goneSince = DraftSessionRegistry.shared.registrationGeneration() }
+        // Behind an earlier compose of the same draft: this one may have been taken away while it waited in `closed`.
+        let earlier = Self.closing[draftId]
+        let words = Task { @MainActor in
+            await earlier?.value
+            await carryOut(wish, late: wasGone)
+            saved()
+        }
+        Self.closing[draftId] = words
+        Task { @MainActor in
+            await words.value
+            if Self.closing[draftId] == words { Self.closing[draftId] = nil }
+            await files.waitUntilSettled()
+            await carryOut(wish, late: true)
+        }
+    }
+
+    /// Reply opens the same draft again: it reads the draft only once the words of the compose before it are in,
+    /// or it would start empty and its own Save would be refused as an older one. Nothing in that save waits for the
+    /// network, and one that fails ends too: then Reply starts empty.
+    static func closed(_ draftId: String) async {
+        await closing[draftId]?.value
     }
 
     /// Save, Send, Close and Discard wait for a save under way, so none decides over a half-written row.
@@ -100,15 +142,19 @@ final class ComposeLeaveSave {
         self.kept = Kept(email: kept.email, savedAt: savedAt, before: kept.before, content: nil, isQueued: kept.isQueued)
     }
 
-    private func carryOut(_ wish: () -> Wish) async {
+    /// `late`: this saves what came in after compose had gone. Only that gives way to a compose opened since: one
+    /// opened while the words are being saved waits for them (`closed`).
+    private func carryOut(_ wish: () -> Wish, late: Bool = false) async {
         await settled()
-        guard !isDiscarded else { return }
+        guard !isDecided else { return }
         // No suspension from here to `inFlight`, so no two saves overlap.
         let wish = wish()
         if case .nothing = wish { return }
         let task = Task { @MainActor in
             switch wish {
-            case .keep(let email): await keep(email)
+            case .keep(let email): await keep(email, goneSince: late ? email.cursor.goneSince : nil)
+            // Nothing that comes in late takes the words back that were saved as compose went.
+            case .takeBack where late && kept?.email.cursor.goneSince != nil: break
             case .takeBack: _ = await takeBack()
             case .nothing: break
             }
@@ -118,7 +164,7 @@ final class ComposeLeaveSave {
         await task.value
     }
 
-    private func keep(_ email: Email) async {
+    private func keep(_ email: Email, goneSince: UInt64?) async {
         // Before the row is read: an upload already queued sends the row as it is then.
         DraftSessionRegistry.shared.holdUploadWhileOpen(email.draftId)
         let row: Draft?
@@ -143,7 +189,8 @@ final class ComposeLeaveSave {
             fields: .init(
                 to: email.content.to, cc: email.content.cc, bcc: email.content.bcc, subject: email.content.subject,
                 body: email.content.body, replyTo: email.replyTo, isForward: email.isForward,
-                isReplyAll: email.isReplyAll)) else { return }
+                isReplyAll: email.isReplyAll),
+            goneSince: goneSince) else { return }
         kept = Kept(
             email: email, savedAt: email.takenAt, before: before, content: email.content,
             isQueued: await Self.queue(email.draftId, accountId: row?.accountId ?? email.accountId))
@@ -191,7 +238,7 @@ final class ComposeLeaveSave {
     /// One save of the draft, or of what it was before (`puttingBack`).
     private static func write(
         _ email: Email, accountId: String, attachments: [DraftAttachment], now: Double, fields: ComposeDraftSave.Fields,
-        puttingBack before: Draft? = nil
+        puttingBack before: Draft? = nil, goneSince: UInt64? = nil
     ) async -> Bool {
         let outcome = await ComposeDraftSave.run(
             draftId: email.draftId, accountId: accountId, attachments: attachments, now: now,
@@ -199,7 +246,8 @@ final class ComposeLeaveSave {
             admit: { draft in
                 try await email.cursor.admit { epoch, predecessor in
                     guard let before else {
-                        return try await DraftStore.shared.saveAsync(draft, epoch: epoch, expectedPredecessor: predecessor)
+                        return try await DraftStore.shared.saveAsync(
+                            draft, epoch: epoch, expectedPredecessor: predecessor, goneSince: goneSince)
                     }
                     return try await DraftStore.shared.putBackAsync(
                         draft, before: before, epoch: epoch, expectedPredecessor: predecessor)

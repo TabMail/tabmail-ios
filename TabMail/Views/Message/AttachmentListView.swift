@@ -839,6 +839,9 @@ enum AttachmentQuickLook {
     private static var activeSource: PreviewSource?
     private static var presentationReserved = false
 
+    /// A preview is on screen. Shown through UIKit, it makes SwiftUI report the screen under it as gone.
+    static var isShowing: Bool { activeController != nil }
+
     /// Claims the single presentation slot before network or filesystem work.
     /// Main-actor isolation makes the check-and-set atomic across scenes.
     static func reservePresentation() -> Bool {
@@ -914,6 +917,11 @@ enum AttachmentQuickLook {
             BackgroundSyncLogger.logDebug("[Attachment] QuickLook dismissed — freeze released")
         }
     }
+
+    #if DEBUG
+    /// Test-only: ends a preview that never came on screen, which UIKit therefore never reports as dismissed.
+    static func endForTesting() { handleDismiss() }
+    #endif
 
     private static func topViewController() -> UIViewController? {
         guard let scene = UIApplication.shared.connectedScenes

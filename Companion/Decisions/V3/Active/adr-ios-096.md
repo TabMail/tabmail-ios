@@ -33,6 +33,7 @@ draft vanished from every device. The user meant to drop the word, not the draft
    uploaded when the server already had it (ADR-IOS-126 decision 8). From the moment Discard starts, leaving the app
    saves nothing, or it would bring the discarded words back; a refused Discard ends that. An email changed back to how
    it was opened is taken back the same way, without a question, when the user leaves again or closes.
+   A compose that is taken away saves the same way (#2326, ADR-IOS-074 decision 12); a Discard already running wins.
 
 **Consequences:** deleting a server draft from compose takes the explicit cleared-draft Delete (or
 the mailbox's delete); Discard never destroys server content. Edits an agent autosave already wrote

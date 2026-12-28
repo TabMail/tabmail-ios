@@ -35,9 +35,9 @@ device or another), Apple reports the credential `.revoked` and asks the app to 
   meanwhile is absorbed (safe because `.revoked` persists).
 - **The action.** The ordinary `TabMailAuthService.signOut()`: release the push registration, end the server
   session, deactivate the local session. Mail accounts, the on-device AI cache and the Device Sync copy stay, as
-  with any TabMail sign-out. No new screen; an open compose closes with the signed-in navigation and its unsaved edits are lost (rare and
-  accepted: `ComposeView` saves only on Save, Send, agent autosave and, since #2290, when the user leaves the app; this
-  is the first sign-out that starts without a tap in the app). The same is accepted when TabMail Account's own check
+  with any TabMail sign-out. No new screen; an open compose closes with the signed-in navigation, and since #2326 what was
+  written is saved to Drafts then (`ComposeLeaveSave.close`; before that it was lost, which was accepted; this
+  is the first sign-out that starts without a tap in the app). The same holds when TabMail Account's own check
   finds the sign-in ended while a compose is open: the page was left before its answer, or Undo Send reopened the
   email over it.
 - **Timing.** Its triggers start it and return; launch, sync passes and IDLE never wait on it. Each return to the

@@ -6,6 +6,12 @@
 > the Gmail key from it. Two cases still get one placeholder at the next save, which the next Drafts
 > sync removes: a Gmail draft uploaded before v122 and not reopened since, and a locally edited draft
 > another app also changed (a dirty row is not reloaded; last save wins).
+>
+> **2026-12-27 (#2336):** when a second email is undone before the first one's compose is closed, its compose opens as
+> the first closes, in the same presentation. SwiftUI then gave it the first one's state: it never loaded its own draft,
+> and showed the first email. `UndoReopenCompose` now ties the compose's identity to the undone send (`.id(snapshot.id)`),
+> for RootView's presenter and a new email's chat alike. A new `item` alone does not give a cover new state (measured:
+> reopened within about half a second of closing, it is the old screen).
 <!-- COMPANION-CURRENT-NOTE-END -->
 
 

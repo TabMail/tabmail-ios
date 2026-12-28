@@ -76,15 +76,23 @@ actor DraftStore {
     ///
     /// `forSend`: the draft goes to the Outbox next, so it may move to an account without a Drafts folder. Every
     /// other save there throws `AccountManager.NoDraftsFolder` and, rolled back, changes nothing.
+    ///
+    /// `goneSince`: a compose taken away then saves what came in only now, a file or an AI edit. It writes nothing once
+    /// the email was opened again or its draft is gone. A draft's words change only in a compose that opened it, so
+    /// newer words, a Send and a Discard stay, and a compose that found no draft isn't refused its own save by this one.
     @discardableResult
     static func admitSave(
         _ draft: Draft,
         newEpoch: String,
         expectedPredecessor: String?,
         forSend: Bool = false,
+        goneSince: UInt64? = nil,
         db: Database
     ) throws -> SaveResult {
         let observed = try Draft.fetchOne(db, key: draft.id)
+        // Asked inside the write: a compose marks itself as open before it reads the row.
+        if let goneSince, DraftSessionRegistry.shared.wasOpened(draft.id, since: goneSince)
+            || (observed == nil && expectedPredecessor != nil) { return .notApplied }
         guard let observed else {
             guard expectedPredecessor == nil else {
                 throw DraftEpochAdmissionError.staleOrReserved
@@ -183,12 +191,13 @@ actor DraftStore {
         _ draft: Draft,
         epoch newEpoch: String,
         expectedPredecessor: String?,
-        forSend: Bool = false
+        forSend: Bool = false,
+        goneSince: UInt64? = nil
     ) async throws -> SaveResult {
         try await AppDatabase.dbPool.write {
             try Self.admitSave(
                 draft, newEpoch: newEpoch,
-                expectedPredecessor: expectedPredecessor, forSend: forSend, db: $0)
+                expectedPredecessor: expectedPredecessor, forSend: forSend, goneSince: goneSince, db: $0)
         }
     }
 

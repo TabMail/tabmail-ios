@@ -276,13 +276,13 @@ struct ComposeAttachmentCarryTests {
         #expect(flat.contains("await ComposeDraftGuards.runCheckedDurableSaveThenDismiss( save: { DraftSessionRegistry.shared.releaseUpload(draftId) return await AccountManager.shared.queueDraftSave( draftId: draftId, accountId: rowAccountId) }, dismiss: { onAgentOutcome?(.savedDraft) leave() }, onAdmissionFailure: {"),
                 "compose's Save pushes to the account its row is saved under (ios#1890), tells a chat whose card it is, then dismisses compose itself")
         let whole = try composeSource().split(whereSeparator: \.isWhitespace).joined(separator: " ")
-        #expect(whole.contains("private func leave() { dismiss() if closeOpensAccount {"), "and leaving is compose's own dismissal")
+        #expect(whole.contains("private func leave() { leaveSave.isDecided = true dismiss() if closeOpensAccount {"), "and leaving is compose's own dismissal")
         // Every way through Close leaves by `leave`. A send dismisses by itself: it must not open TabMail Account after a
         // tap on the chat's line that ended in Cancel.
         let view = try #require(whole.components(separatedBy: "struct ComposeView: View {").last?
             .components(separatedBy: "private struct DiscardUnsavedEditsAlert").first)
         #expect(view.components(separatedBy: " dismiss()").count - 1 == 2, "leave's and the send's")
-        #expect(view.contains("onAgentOutcome?(.sent) dismiss() }"), "the send's own")
+        #expect(view.contains("onAgentOutcome?(.sent) leaveSave.isDecided = true dismiss() }"), "the send's own")
     }
 
     @Test("Photos-picker work joins the same attachment completion boundary")

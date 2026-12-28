@@ -78,6 +78,52 @@ struct SignalNotLostTests {
         }
     }
 
+    @Test("A tapped notification opens its email at once over an open forward, whose words are then in Drafts")
+    func tapKeepsTheForward() async throws {
+        let used = UsedAppForTesting()
+        defer { used.restore() }
+        try await shown { _ in MailNavigationView() } body: { screen in
+            try FolderEpochTestFixture.insertFolder(
+                accountId: screen.email.accountId, path: "Drafts", role: .drafts, pool: screen.pool)
+            var header = ThreadChatTests.header(
+                "902", from: "Ben Example", rfc: "signal-2@example.com", thread: "other-thread", minutesAgo: 3)
+            header.headerComplete = true
+            header.bodyComplete = true
+            let other = header
+            try ThreadChatTests.insert(other, pool: screen.pool)
+            try await screen.wait { screen.showsRow }
+            NotificationCenter.default.post(name: .proactiveNotificationTapped, object: nil, userInfo: screen.tap)
+            try await screen.wait { screen.openChats == 1 && screen.button("Forward") != nil }
+            // Pressed until the button takes it: while the email slides in it doesn't yet.
+            var isPressed = false
+            try await screen.wait {
+                if !isPressed { isPressed = screen.button("Forward")?.accessibilityActivate() ?? false }
+                return isPressed
+            }
+            #expect(isPressed, "control: Forward is pressed: \(screen.labels)")
+            try await screen.wait { screen.composeField != nil }
+            // Words typed before compose has recorded what it opened with count as its opening words.
+            try await Task.sleep(for: .milliseconds(1000))
+            let field = try #require(screen.composeField, "control: the forward is open")
+            field.becomeFirstResponder()
+            field.insertText("Look at this")
+            try await Task.sleep(for: .milliseconds(300))
+            func drafts() async throws -> [Draft] { try await screen.pool.read { try Draft.fetchAll($0) } }
+            #expect(try await drafts().isEmpty, "control: nothing is saved while it is open")
+
+            NotificationCenter.default.post(
+                name: .proactiveNotificationTapped, object: nil,
+                userInfo: ["messageId": other.messageId, "accountId": other.accountId])
+            try await screen.wait { screen.composeField == nil && screen.shows("Ben Example") }
+            #expect(screen.composeField == nil && screen.shows("Ben Example"), "the tapped email is open: \(screen.labels)")
+            for _ in 0..<100 where try await drafts().isEmpty { try await Task.sleep(for: .milliseconds(100)) }
+            let saved = try await drafts()
+            #expect(saved.count == 1 && saved.first?.isForward == true, "one draft, the forward")
+            #expect(saved.first?.body.contains("Look at this") == true)
+            for dir in saved.compactMap(\.attachmentsDirName) { DraftAttachmentStorage.deleteAttachments(dirName: dir) }
+        }
+    }
+
     /// The app's root and the inbox both hear these signals, and which of them hears first is not
     /// fixed: an inbox opened anew listens after the root, the one the app starts on before it.
     @Test("An email or the assistant's chat opened by a tap or a pill opens once, whichever of the root and the inbox hears first",
@@ -322,6 +368,20 @@ struct SignalNotLostTests {
                 pending += controller.children
             }
             return found
+        }
+
+        func button(_ label: String) -> NSObject? {
+            HostedAccessibility.elements(under: view).first { $0.isAccessibilityElement && $0.accessibilityLabel == label }
+        }
+
+        /// The text field of the compose card over the app.
+        var composeField: UITextView? {
+            func find(_ view: UIView) -> UITextView? {
+                (view as? UITextView).flatMap { $0.isEditable ? $0 : nil } ?? view.subviews.lazy.compactMap(find).first
+            }
+            var top = window.rootViewController?.presentedViewController
+            while let next = top?.presentedViewController { top = next }
+            return top.flatMap { find($0.view) }
         }
 
         /// The scrolling list of the page on top: a chat built anew has another one.

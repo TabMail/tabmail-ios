@@ -78,6 +78,20 @@ existed in shipped v1.6.38; the broader ingress and disposition census closed th
    question once the user has left. Once Save writes, leaving saves nothing beside it.
    An app that ends in between leaves a draft without that file (IOS-DRAFT-028), so a forward saved this way can reopen
    without all its attachments, unlike one the agent's edit saved.
+12. **Compose taken away saves too (2026-12-27, #2326).** A tapped notification opens its email at once, which takes an
+   open reply or forward with the screen under it. Whenever compose goes before Save, Send, Discard or Close has settled
+   the email (`ComposeLeaveSave.isDecided`), `ComposeLeaveSave.close` saves it as leaving the app does: the words and the
+   files that are in at once, the rest once it has settled. A compose that is gone writes nothing any more, neither a
+   late file nor the result of an AI edit, once the email was opened again or its draft is gone. That is one rule, asked
+   inside the write (`DraftStore.admitSave`, `goneSince`): only an opened compose changes a draft's words, so it keeps
+   newer words, a Send and a Discard, and no row in the old compose's generation refuses the saves of the new one. A file
+   that joined a draft open again would also be in it unseen. A Save or Send still running then goes on; if it fails, the
+   email is saved after it, under the same rule. Reply opened again waits until the words are in (`ComposeLeaveSave.closed`): a wait for the
+   database only, which ends also when the save fails. An attachment's preview over compose, shown through UIKit, makes
+   SwiftUI report compose as gone as well. The words are saved then too, since covered and gone can't be told apart
+   reliably there, and compose, which comes back, keeps its mark as open, so no upload starts. Alerts, sheets, pickers
+   and the camera's cover don't do this (measured on iOS 27.2). Holding the tap until compose is closed, as a mail link does
+   (#2287), was turned down: the tap would seem to do nothing.
 
 **Rationale.** Completeness cannot be inferred from the current array length because the original
 expected set lives in asynchronous work, not in the draft row. One explicit completion authority

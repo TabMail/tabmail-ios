@@ -818,6 +818,14 @@ stays, a failed save or restore loses nothing, Save, Send, Close and Discard wai
 `ComposeLeaveSaveServerTests` writes the draft on another device meanwhile, on Gmail, Outlook and IMAP: after Discard, or
 once changed back, the phone uploads nothing and the next sync shows the newer words in one draft.
 `ComposeLoadingAttachmentsTests` covers files that are still loading, also while Save waits for them or asks about them.
+When compose is taken away (ios#2326), `SignalNotLostTests` taps a notification over an open forward in the real mail
+root: the tapped email opens and the forward is in Drafts. `ComposeLeavingTheAppTests` covers the rest: Close's question
+open, the camera's cover and an attachment's preview, the app left at the same time, a running Save, Send or Discard, nothing saved after the
+user's own decision, a missing account, and Reply opened again, also twice while the words are being saved and after a
+save that failed.
+`ChatUndoSendRoutingTests` undoes two and three sends before a compose opens (ios#2336), from two accounts: each compose
+shows its own words, person, file, quote and From account, whether the one before it ended by Send, Save, Discard or
+Close, and nothing of that one is saved again.
 
 ## Draft placeholders and the Drafts sync window
 

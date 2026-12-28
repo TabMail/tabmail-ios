@@ -11,7 +11,7 @@ import UniformTypeIdentifiers
 /// Completion boundary for every asynchronous attachment preparation path.
 /// Send, explicit Save and agent autosave all wait here before they snapshot the
 /// compose attachment list, so none of them can persist an in-flight prefix. Only
-/// the save made when the user leaves the app does, and it saves again once the
+/// the save made when the user leaves the app or compose is taken away does, and it saves again once the
 /// rest is in (`ComposeLeaveSave`, ADR-IOS-074 decision 11).
 @MainActor @Observable
 final class ComposeAttachmentCarryGate {
@@ -508,7 +508,7 @@ enum ComposeDraftGuards {
     /// Owner 2026-10-22 (#254): Discard on a draft that already exists on the
     /// server drops only this session's unsaved edits and leaves the draft as it
     /// was; deleting it stays an explicit action. Compose writes the row only on
-    /// Save, Send, agent autosave and when the user leaves the app; the last is
+    /// Save, Send, agent autosave, and when the user leaves the app or compose is taken away; what leaving saved is
     /// taken back first (`ComposeLeaveSave.takeBack`), so closing leaves exactly
     /// the last saved copy. A draft that never reached the server is deleted, as
     /// before.
@@ -949,51 +949,17 @@ enum ComposeDraftGuards {
         }
     }
 
-    /// Whether an `AutoSaveExit` leaves a DURABLE draft row that "tap to review" can
-    /// actually open (R16-3).
-    ///
-    /// 🚨 **A DIFFERENT QUESTION FROM `autoSaveExitWarnsUser`, and collapsing them
-    /// would be wrong in both directions.** That one asks *"must a warning appear in
-    /// this chat transcript?"*; this asks *"may a GLOBAL, cross-view signal claim a
-    /// reviewable draft exists?"*. The two disagree on the CAS exits below, which is
-    /// exactly why this is a second roster and not a reuse.
-    ///
-    /// The `false` set is the exits that end with no row written by anyone:
-    /// a thrown predecessor read, a thrown save (either branch), an unresolvable
-    /// account, and a refused durable admission. The `true` set is the two
-    /// generation-CAS losses — a NEWER generation won the write, so a durable row
-    /// exists and that generation publishes its own signal; warning here would be a
-    /// false alarm about a draft that is fine. `.composeUnavailable` is `false`: the
-    /// turn's own state went away mid-flight, so this turn has no evidence either
-    /// way and must not assert one (`CLAUDE.md` never-drop clause 2 — an absence of
-    /// evidence is not a positive result).
-    static func autoSaveExitLeftDurableDraft(_ exit: AutoSaveExit) -> Bool {
-        switch exit {
-        case .updateLostGeneration, .firstSaveLostGeneration:
-            return true
-        case .composeUnavailable,
-             .predecessorReadFailed,
-             .updateSaveFailed,
-             .noAccountForFirstSave,
-             .firstSaveFailed,
-             .attachmentCarryIncomplete,
-             .durableAdmissionRefused,
-             .noDraftsFolder:
-            return false
-        }
-    }
-
     /// What, if anything, a compose-edit turn may publish on the GLOBAL
     /// cross-view channel (`ActiveAgentTracker.setPendingResponse`).
     ///
     /// Three outcomes, because two is what caused R17-5.
     enum ComposeEditSignal: Equatable {
-        /// A durable draft exists that tapping the toast can open.
+        /// The edit is saved in a draft that tapping the toast can open.
         case durableDraftAvailable
         /// A save was attempted and provably left no durable row — warn.
         case autoSaveDidNotLand
-        /// No save was attempted, so this turn has NO EVIDENCE either way and
-        /// must assert neither.
+        /// Neither can be said: no save was attempted, or a newer save of the draft won (#2326). That one may be the
+        /// user's own, made while the edit still ran: the draft is fine, but the edit isn't in it.
         case none
     }
 
@@ -1019,9 +985,7 @@ enum ComposeDraftGuards {
     /// explicit user gesture. Explicit Save is now such a gesture, but it is a
     /// separate later disposition — persisting during the agent edit merely to
     /// make the toast true would be the inverse error. `.none` is the honest
-    /// answer, and it is the same
-    /// never-drop clause-2 reasoning `autoSaveExitLeftDurableDraft` applies to
-    /// `.composeUnavailable`: an absence of evidence is not a positive result.
+    /// answer: an absence of evidence is not a positive result (never-drop clause 2).
     ///
     /// A `nil` exit with `autoSaveAttempted == true` is the SUCCESS path —
     /// `autoSaveDraft` returns nil only when every guard passed and the durable
@@ -1031,8 +995,21 @@ enum ComposeDraftGuards {
         autoSaveExit: AutoSaveExit?
     ) -> ComposeEditSignal {
         guard autoSaveAttempted else { return .none }
-        guard let exit = autoSaveExit else { return .durableDraftAvailable }
-        return autoSaveExitLeftDurableDraft(exit) ? .durableDraftAvailable : .autoSaveDidNotLand
+        switch autoSaveExit {
+        case nil:
+            return .durableDraftAvailable
+        case .updateLostGeneration, .firstSaveLostGeneration:
+            return .none
+        case .composeUnavailable,
+             .predecessorReadFailed,
+             .updateSaveFailed,
+             .noAccountForFirstSave,
+             .firstSaveFailed,
+             .attachmentCarryIncomplete,
+             .durableAdmissionRefused,
+             .noDraftsFolder:
+            return .autoSaveDidNotLand
+        }
     }
 
     /// PORT — `v2final:ServerDraftOpen.mayBindPersistedDraft` (commits `a8eb813b5`,
@@ -2075,7 +2052,7 @@ struct ComposeView: View {
                             showAgentToast(reply)
                         }
                     )
-                    // The account page behind an open compose would sign out, which closes it and loses its words.
+                    // The account page behind an open compose would sign out, which closes it without asking.
                     .environment(\.accountLineTaps, $accountLineTaps)
                     .onChange(of: accountLineTaps) {
                         closeOpensAccount = true
@@ -2380,7 +2357,16 @@ struct ComposeView: View {
         // `ComposeDraftKey.resolve`). A
         // missed `.onDisappear` over-RETAINS, which is the safe direction, and
         // self-heals at launch when the registry starts empty.
-        DraftSessionRegistry.shared.unregister(draftId)
+        if leaveSave.isDecided {
+            endOpenMark()
+        } else {
+            // Taken away, not closed by the user: marked open until its words are saved (#2326). An attachment's
+            // preview over compose ends up here too: the words are saved then as well, because covered and gone
+            // can't be told apart reliably here. The mark stays under a preview, as compose comes back.
+            keepUndecided {
+                if lifecycleTracker.hasDisappeared, !AttachmentQuickLook.isShowing { endOpenMark() }
+            }
+        }
         // Normal teardown path: mark the tracker so its deinit
         // fallback is a no-op, then fire the outcome/hooks directly
         // (synchronous — faster than the deinit path).
@@ -2390,6 +2376,24 @@ struct ComposeView: View {
         // `.sent` already fired inside `send()` —
         // `ComposeOutcomeState.tryResolve` guards against re-entry.
         onAgentOutcome?(.cancelled)
+    }
+
+    private func endOpenMark() {
+        guard leaveSave.isMarkedOpen else { return }
+        leaveSave.isMarkedOpen = false
+        DraftSessionRegistry.shared.unregister(draftId)
+    }
+
+    /// Saves an email whose compose is gone and which the user has not decided about (`ComposeLeaveSave.close`).
+    private func keepUndecided(_ saved: @escaping () -> Void = {}) {
+        leaveSave.close(
+            draftId, cursor: admissionCursor, files: attachmentCarryGate, wish: { leaveWish }, saved: saved)
+    }
+
+    /// A Save or Send that ended without keeping the email, in a compose taken away meanwhile: nobody sees what it
+    /// said, so the email is saved as if it had been taken away now.
+    private func keepIfGone() {
+        if lifecycleTracker.hasDisappeared, !leaveSave.isDecided { keepUndecided() }
     }
 
     /// What closing the card does to its Recompute still waiting: it is cancelled, so it stores
@@ -2429,8 +2433,12 @@ struct ComposeView: View {
         // above. `draftId` is reassigned in one other place only, the key
         // move in `resolveDraftKeyBeforeLoad`, which registers the new id and
         // unregisters the old one in the same main-actor step, so the registry
-        // always names the id this compose binds.
-        DraftSessionRegistry.shared.register(draftId)
+        // always names the id this compose binds. A repeated appear finds the mark still there.
+        admissionCursor.goneSince = nil
+        if !leaveSave.isMarkedOpen {
+            leaveSave.isMarkedOpen = true
+            DraftSessionRegistry.shared.register(draftId)
+        }
         if DebugModeManager.isLoggingEnabled() {
             debugAppearedAt = ContinuousClock.now
             BackgroundSyncLogger.logDebug("[ComposeView] onAppear instance=\(instanceToken) draftId=\(draftId)")
@@ -3042,8 +3050,8 @@ struct ComposeView: View {
             // later appear of the same view reads again instead of keeping the error.
             return lifecycleTracker.hasDisappeared ? .closedBeforeResolution : .readFailed
         }
-        // `performDisappear` has already unregistered `draftId`; moving now would
-        // leave the new id registered for a compose that is gone.
+        // `performDisappear` gives back the mark of a compose that is gone; moving now
+        // would leave the new id registered.
         guard !lifecycleTracker.hasDisappeared else { return .closedBeforeResolution }
         if resolved != draftId {
             if DebugModeManager.isLoggingEnabled() {
@@ -3091,6 +3099,7 @@ struct ComposeView: View {
         }
 
         // Try loading persisted draft
+        await ComposeLeaveSave.closed(draftId)
         BackgroundSyncLogger.logDebug("[ComposeView] loadDraftOrPrepopulate: draftId=\(draftId) prefillDraftId=\(prefillDraftId ?? "nil")")
         let draftKey = draftId
         // #217 (ADR-IOS-091): every open of a saved draft, from any screen, first
@@ -3595,7 +3604,10 @@ struct ComposeView: View {
         // suspension, so an agent edit cannot overtake the persisted snapshot.
         acceptVisibleSuggestionIfOffered()
         withAnimation(.easeIn(duration: 0.15)) { isSavingDraft = true }
-        defer { isSavingDraft = false }
+        defer {
+            isSavingDraft = false
+            keepIfGone()
+        }
         // F3: commit any pending in-progress recipient so it is PERSISTED (not
         // dropped) by this save. Reached directly from the close prompt's "Save",
         // which does not go back through `closeCompose`.
@@ -3692,16 +3704,16 @@ struct ComposeView: View {
     private func discardDraftAndDismiss(_ scope: ComposeDraftGuards.DiscardScope) async {
         await leaveSave.settled()
         // From here on leaving saves nothing, or it would bring back what this takes away.
-        leaveSave.isDiscarded = true
+        leaveSave.isDecided = true
         switch await ComposeDraftDiscard.run(
             scope, draftId: draftId, epoch: admissionCursor.newEpoch,
             readState: draftReadState, isSavingDraft: isSavingDraft,
             isSending: isSending, agentSendFence: agentSendFence, putBack: leaveSave.takeBack) {
         case .ignored:
-            leaveSave.isDiscarded = false
+            leaveSave.isDecided = false
         case .refused(let message):
             problem = .init(.discarding, message)
-            leaveSave.isDiscarded = false
+            leaveSave.isDecided = false
         case .dismiss:
             // A chat whose card this is drops what it handed the card (`ChatNewThreadView`); the
             // `.cancelled` that `.onDisappear` reports next is then a no-op (`tryResolve`).
@@ -3712,6 +3724,7 @@ struct ComposeView: View {
 
     /// Closes the compose once Close or its question has settled what happens to the email. A send does not come here.
     private func leave() {
+        leaveSave.isDecided = true
         dismiss()
         if closeOpensAccount { NotificationCenter.default.post(name: .navigateToAccount, object: nil) }
     }
@@ -4245,6 +4258,7 @@ struct ComposeView: View {
             if !sendWasAdmitted {
                 isSending = false
                 agentSendFence.releaseExclusiveDisposition()
+                keepIfGone()
             }
         }
         // Defense-in-depth for every alternate send entry (including the empty-
@@ -4538,6 +4552,7 @@ struct ComposeView: View {
         // `ComposeOutcomeState.tryResolve` makes that a no-op.
         onAgentOutcome?(.sent)
 
+        leaveSave.isDecided = true
         dismiss()
     }
 

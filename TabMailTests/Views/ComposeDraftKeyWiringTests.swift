@@ -185,7 +185,9 @@ struct ComposeDraftKeyWiringTests {
         let lifecycleAppear = try Self.body(after: "private func performLifecycleAppear() {", in: text)
         #expect(lifecycleAppear.contains("lifecycleTracker.armFallback {"), "each appear clears the close report")
         let disappear = try Self.body(after: "private func performDisappear() {", in: text)
-        let release = try #require(disappear.range(of: "DraftSessionRegistry.shared.unregister(draftId)"))
+        let release = try #require(disappear.range(of: "endOpenMark()"))
+        let endOpenMark = try Self.body(after: "private func endOpenMark() {", in: text)
+        #expect(endOpenMark.contains("DraftSessionRegistry.shared.unregister(draftId)"))
         let mark = try #require(disappear.range(of: "lifecycleTracker.markDisappearedNormally()"))
         #expect(release.upperBound <= mark.lowerBound, "the current id is released, then the close is reported")
     }

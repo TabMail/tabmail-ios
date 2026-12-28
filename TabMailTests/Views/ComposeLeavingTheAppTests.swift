@@ -22,14 +22,20 @@ struct ComposeLeavingTheAppTests {
     fileprivate final class Stage {
         var isOpen = true
         var phase = ScenePhase.active
+        /// A full-screen cover over compose, as the camera is.
+        var isCovered = false
+        /// A new one for each opening, as the app's screens make it: one value shown twice keeps its objects.
+        var card: ComposeView
+        init(card: ComposeView) { self.card = card }
     }
 
     private struct Host: View {
         @Bindable var stage: Stage
-        let card: ComposeView
 
         var body: some View {
-            Color.clear.fullScreenCover(isPresented: $stage.isOpen) { card.environment(\.scenePhase, stage.phase) }
+            Color.clear.fullScreenCover(isPresented: $stage.isOpen) {
+                stage.card.environment(\.scenePhase, stage.phase).fullScreenCover(isPresented: $stage.isCovered) { Color.black }
+            }
         }
     }
 
@@ -50,6 +56,11 @@ struct ComposeLeavingTheAppTests {
                 (view as? UITextView).flatMap { $0.isEditable ? $0 : nil } ?? view.subviews.lazy.compactMap(find).first
             }
             return view.flatMap(find)
+        }
+
+        func account() async throws -> Account {
+            let stored = try await pool.read { try Account.fetchOne($0) }
+            return try #require(stored)
         }
 
         func drafts() async throws -> [Draft] { try await pool.read { try Draft.order(Column("createdAt")).fetchAll($0) } }
@@ -82,6 +93,16 @@ struct ComposeLeavingTheAppTests {
             let view = try #require(view)
             let close = try #require(HostedAccessibility.elements(under: view).first { $0.accessibilityLabel == "Close" })
             #expect(close.accessibilityActivate())
+        }
+
+        /// Opens another compose of the same email or draft. Waits until the one before has slid away: a cover opened
+        /// again earlier gets the old screen's state, its `isDecided` mark included. A person can't do that, since
+        /// touches land on the sliding screen until it is gone.
+        func open(_ card: ComposeView) async throws {
+            try await ComposeLeavingTheAppTests.waitUntil { view == nil }
+            try #require(view == nil, "control: the compose before is gone")
+            stage.card = card
+            stage.isOpen = true
         }
 
         /// Close, then `answer` to its question.
@@ -143,19 +164,21 @@ struct ComposeLeavingTheAppTests {
                 accountId: account.id, path: "Drafts", role: .drafts, pool: pool, lastKnownUidValidity: 7)
             let store = NavigationStore()
             store.accounts = [account]
-            let stage = Stage()
-            let compose = try await card(account, pool)
+            let stage = Stage(card: try await card(account, pool))
             let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
             let window = UIWindow(windowScene: scene)
             window.frame = CGRect(x: 0, y: 0, width: 393, height: 852)
             let controller = UIHostingController(
-                rootView: Host(stage: stage, card: compose).environment(store).environment(\.hasTabMailSession, true))
+                rootView: Host(stage: stage).environment(store).environment(\.hasTabMailSession, true))
             window.rootViewController = controller
             window.makeKeyAndVisible()
             @MainActor func takeDown() async {
                 controller.dismiss(animated: false)
                 stage.isOpen = false
                 try? await Task.sleep(for: .milliseconds(300))
+                // A preview left over, after a failed test say, would keep the next test's from opening.
+                try? await Self.waitUntil { !AttachmentQuickLook.isShowing }
+                AttachmentQuickLook.endForTesting()
                 window.isHidden = true
                 window.rootViewController = nil
                 let dirs = (try? await pool.read { try Draft.fetchAll($0).compactMap(\.attachmentsDirName) }) ?? []
@@ -381,7 +404,7 @@ struct ComposeLeavingTheAppTests {
                 #expect(saved.body.contains("changed") && saved.body.contains("again") && saved.serverPushStatus == "pushed")
 
                 // The user opens it again.
-                card.stage.isOpen = true
+                try await card.open(ComposeView(account: try await card.account(), prefillDraftId: id))
                 try await Self.waitUntil { card.field != nil }
                 try await Task.sleep(for: .milliseconds(1000))
                 try await card.type(" later")
@@ -715,6 +738,556 @@ struct ComposeLeavingTheAppTests {
             try card.close()
             try await Self.waitUntil { card.alert != nil }
             #expect(card.alert?.title == "Save Draft?", "control: the suggestion is on offer")
+        }
+    }
+
+    // MARK: - Compose taken away (#2326)
+
+    /// Takes compose away as a tapped notification does, and waits until its screen is gone.
+    private static func takeAway(_ card: Card) async throws {
+        card.stage.isOpen = false
+        try await waitUntil { card.view == nil }
+        try #require(card.view == nil, "control: compose is gone")
+    }
+
+    private static func uploads(_ card: Card) async throws -> [OperationType] {
+        try await card.pool.read { try PendingOperation.fetchAll($0).map(\.type) }
+    }
+
+    private static func reply(_ card: Card) async throws -> ComposeView {
+        let found = try await card.pool.read { try MessageHeader.filter(Column("messageId") == "901").fetchOne($0) }
+        let email: MessageHeader = try #require(found)
+        return ComposeView(replyTo: email, account: try await card.account())
+    }
+
+    /// An email to answer, in the app's own database.
+    private static func insertEmail(_ pool: DatabasePool) async throws -> MessageHeader {
+        try FolderEpochTestFixture.insertFolder(accountId: accountId, path: "INBOX", role: .inbox, pool: pool)
+        var header = MessageHeader(
+            messageId: "901", subject: "Picnic", from: "Sam", fromAddress: "sam@example.com", to: "me@example.com",
+            date: Date().addingTimeInterval(-600), snippet: "", folderId: "\(accountId):INBOX", accountId: accountId,
+            folderPath: "INBOX", isInInbox: true)
+        header.rfc822MessageId = "taken-away@example.com"
+        let row = header
+        try await pool.write { try row.insert($0) }
+        return row
+    }
+
+    @Test("Taken away before the user decided, the email is in Drafts and its upload no longer waits")
+    func takenAwayIsKept() async throws {
+        try await withCard({ account, _ in ComposeView(account: account) }) { card in
+            try await card.type("Saturday works")
+            try await Self.takeAway(card)
+            try await Self.waitUntil { try await !Self.uploads(card).isEmpty }
+            let draft = try #require(try await card.drafts().first, "the words are in Drafts")
+            #expect(try await card.drafts().map(\.body) == ["Saturday works"])
+            #expect(try await Self.uploads(card) == [.saveDraft])
+            let listed = try await card.pool.read { db in
+                try MessageHeader.filter(Column("folderPath") == "Drafts").fetchCount(db)
+            }
+            #expect(listed == 1, "it is in the Drafts list")
+            try await Self.waitUntil { !DraftSessionRegistry.shared.isActive(draft.id) }
+            #expect(!DraftSessionRegistry.shared.isActive(draft.id) && !DraftSessionRegistry.shared.isUploadHeld(draft.id))
+        }
+    }
+
+    @Test("Taken away while Close is asking, the email is kept: nobody answered")
+    func takenAwayUnderTheQuestion() async throws {
+        try await withCard({ account, _ in ComposeView(account: account) }) { card in
+            try await card.type("Saturday works")
+            try card.close()
+            try await Self.waitUntil { card.alert?.title == "Save Draft?" }
+            try await Task.sleep(for: .milliseconds(500))
+            #expect(card.alert?.title == "Save Draft?", "control: Close asks")
+            #expect(try await card.drafts().isEmpty, "a question over compose saves nothing")
+            card.stage.isOpen = false
+            try await Self.waitUntil { try await !card.drafts().isEmpty }
+            #expect(try await card.drafts().map(\.body) == ["Saturday works"])
+        }
+    }
+
+    @Test("A camera over compose is no closing: nothing is saved and the draft stays open")
+    func coveredIsNotTakenAway() async throws {
+        try await withCard({ account, _ in ComposeView(account: account) }) { card in
+            try await card.type("Saturday works")
+            let compose = try #require(card.controller.presentedViewController)
+            card.stage.isCovered = true
+            try await Self.waitUntil { compose.presentedViewController != nil }
+            try await Task.sleep(for: .milliseconds(1000))
+            #expect(compose.presentedViewController != nil, "control: compose is covered")
+            let whileCovered = try await card.drafts()
+            card.stage.isCovered = false
+            try await Self.waitUntil { compose.presentedViewController == nil }
+            try await Task.sleep(for: .milliseconds(500))
+            #expect(whileCovered.isEmpty)
+            #expect(card.field?.text == "Saturday works", "compose stays as it was")
+            try await card.close("Discard")
+            #expect(try await card.drafts().isEmpty)
+        }
+    }
+
+    /// Opens the app's own attachment preview over compose, as when its download ends after Reply was tapped, and
+    /// waits until SwiftUI has reported compose as gone.
+    private static func openPreview(_ card: Card) async throws -> UIViewController {
+        let file = URL.temporaryDirectory.appending(path: "preview-\(UUID().uuidString).txt")
+        try Data("A file".utf8).write(to: file)
+        let compose = try #require(card.controller.presentedViewController)
+        #expect(AttachmentQuickLook.present(url: file), "control: the preview opens")
+        // UIKit puts the preview over compose only once compose's own sheet has come to rest.
+        try await waitUntil { compose.presentedViewController != nil }
+        let preview = try #require(compose.presentedViewController, "control: the preview is over compose")
+        // Measured: up to four seconds for the first preview, under one for the next.
+        try await waitUntil { preview.viewIfLoaded?.window != nil && !preview.isBeingPresented }
+        try await Task.sleep(for: .milliseconds(1500))
+        return preview
+    }
+
+    private static func closePreview(_ preview: UIViewController) async throws {
+        preview.dismiss(animated: true)
+        try await waitUntil { !AttachmentQuickLook.isShowing }
+        #expect(!AttachmentQuickLook.isShowing, "control: the preview is closed")
+        try await Task.sleep(for: .milliseconds(500))
+    }
+
+    private static func typeAtTheEnd(_ words: String, _ card: Card) async throws {
+        let field = try #require(card.field)
+        field.becomeFirstResponder()
+        field.selectedTextRange = field.textRange(from: field.endOfDocument, to: field.endOfDocument)
+        field.insertText(words)
+        try await Task.sleep(for: .milliseconds(300))
+    }
+
+    /// This email's copies on the server, beside the other draft there.
+    private static func copies(_ server: FakeIMAPServer) -> [String] {
+        server.messages(in: "Drafts").map { String(decoding: $0.raw, as: UTF8.self) }.filter { !$0.contains("An earlier draft") }
+    }
+
+    @Test("Under an attachment's preview the words are saved and wait with their upload; back in compose more words go into the same draft, and Save, Send, Discard or a tapped notification ends with one draft or none",
+          arguments: ["Save", "Send", "Discard", "taken away", "taken away with the preview"])
+    func coveredByAPreview(ending: String) async throws {
+        try await withCard({ account, _ in
+            ComposeView(
+                account: account, prefillTo: ["kim@example.com"], prefillSubject: "Picnic", prefillAttachments: [Self.earlierFile])
+        }) { card in
+            /// The person and the file compose shows.
+            @MainActor func showsPersonAndFile() throws -> Bool {
+                let view = try #require(card.view)
+                return ThreadChatTests.shows("kim@example.com", in: view) && ThreadChatTests.shows(Self.earlierFile.filename, in: view)
+            }
+            try await Self.withServer { server in
+                try await card.type("Saturday works")
+                let isShown = try showsPersonAndFile()
+                #expect(isShown, "control: the person and the file are on screen")
+                let preview = try await Self.openPreview(card)
+                try await Self.waitUntil { try await !card.drafts().isEmpty }
+                let kept = try #require(try await card.drafts().first, "the words are in Drafts")
+                #expect(kept.body == "Saturday works")
+                await AccountManager.shared.drainPendingQueue()
+                try await Task.sleep(for: .milliseconds(500))
+                #expect(DraftSessionRegistry.shared.openCount(kept.id) == 1, "compose is still open")
+                #expect(Self.copies(server).isEmpty, "so nothing is uploaded yet")
+
+                var words = "Saturday works"
+                if ending == "taken away with the preview" {
+                    card.stage.isOpen = false
+                    try await Self.waitUntil { card.view == nil }
+                } else {
+                    try await Self.closePreview(preview)
+                    let isUntouched = try showsPersonAndFile()
+                    #expect(card.field?.text == words && isUntouched, "compose is as it was")
+                    #expect(DraftSessionRegistry.shared.openCount(kept.id) == 1)
+                    try await Self.typeAtTheEnd(" for me", card)
+                    words += " for me"
+                    switch ending {
+                    case "taken away": try await Self.takeAway(card)
+                    case "Send":
+                        let view = try #require(card.view)
+                        let send = try #require(HostedAccessibility.element(labelled: "Send", in: view))
+                        #expect(send.accessibilityActivate())
+                        try await Self.waitUntil { !card.stage.isOpen }
+                    default: try await card.close(ending)
+                    }
+                }
+                try await Self.waitUntil { !DraftSessionRegistry.shared.isActive(kept.id) }
+                #expect(!DraftSessionRegistry.shared.isActive(kept.id), "the mark goes with compose")
+                await ComposeLeaveSaveServerTests.settle()
+                let drafts = try await card.drafts()
+                if ending == "Discard" {
+                    #expect(drafts.isEmpty && Self.copies(server).isEmpty)
+                } else if ending == "Send" {
+                    #expect(try await card.pool.read { try OutboxMessage.fetchCount($0) } == 1)
+                    #expect(Self.copies(server).isEmpty, "no draft beside the outgoing email")
+                } else {
+                    #expect(drafts.map(\.id) == [kept.id] && drafts.map(\.body) == [words], "the same draft, with the newest words")
+                    let copies = Self.copies(server)
+                    #expect(copies.count == 1 && copies.allSatisfy { $0.contains(words) })
+                }
+            }
+        }
+    }
+
+    @Test("A preview noted as showing while compose is gone for good: the draft is on the phone, and it goes up once no mark is left, as after the app's next start")
+    func previewNotedWrongly() async throws {
+        try await withCard({ account, _ in ComposeView(account: account) }) { card in
+            try await Self.withServer { server in
+                try await card.type("Saturday works")
+                let (writer, release) = await Self.holdWriter(card.pool)
+                try await Self.takeAway(card)
+                let file = URL.temporaryDirectory.appending(path: "preview-\(UUID().uuidString).txt")
+                try Data("A file".utf8).write(to: file)
+                #expect(AttachmentQuickLook.present(url: file), "control: a preview is noted before the words are saved")
+                release.signal()
+                try await writer.value
+                try await Self.waitUntil { try await !Self.uploads(card).isEmpty }
+                await AccountManager.shared.drainPendingQueue()
+                try await Task.sleep(for: .milliseconds(500))
+                let draft = try #require(try await card.drafts().first)
+                #expect(draft.body == "Saturday works")
+                #expect(DraftSessionRegistry.shared.openCount(draft.id) == 1 && Self.copies(server).isEmpty, "control: the mark was left")
+
+                let preview = try #require(card.controller.presentedViewController)
+                try await Self.closePreview(preview)
+                // The marks are in memory only, so the app's next start has none.
+                DraftSessionRegistry.shared.unregister(draft.id)
+                await ComposeLeaveSaveServerTests.settle()
+                let copies = Self.copies(server)
+                #expect(copies.count == 1 && copies.allSatisfy { $0.contains("Saturday works") })
+            }
+        }
+    }
+
+    @Test("A preview closed again before the words are saved: compose is back, so its draft stays open and isn't uploaded")
+    func previewClosedBeforeTheWordsAreSaved() async throws {
+        try await withCard({ account, _ in ComposeView(account: account) }) { card in
+            try await Self.withServer { server in
+                try await card.type("Saturday works")
+                let (writer, release) = await Self.holdWriter(card.pool)
+                try await Self.closePreview(Self.openPreview(card))
+                #expect(try await card.drafts().isEmpty, "control: the words are still being saved")
+                release.signal()
+                try await writer.value
+                // Nothing else saves here: these words show that compose was reported gone.
+                try await Self.waitUntil { try await !card.drafts().isEmpty }
+                let draft = try #require(try await card.drafts().first)
+                #expect(draft.body == "Saturday works")
+                await AccountManager.shared.drainPendingQueue()
+                try await Task.sleep(for: .milliseconds(500))
+                #expect(DraftSessionRegistry.shared.openCount(draft.id) == 1 && Self.copies(server).isEmpty)
+
+                try await Self.takeAway(card)
+                // The upload is held as long as the mark stands, and the queue is quiet then.
+                try await Self.waitUntil { !DraftSessionRegistry.shared.isActive(draft.id) }
+                await ComposeLeaveSaveServerTests.settle()
+                let copies = Self.copies(server)
+                #expect(copies.count == 1 && copies.allSatisfy { $0.contains("Saturday works") }, "compose gone, it goes up")
+            }
+        }
+    }
+
+    /// Send saves the draft before it queues the email, so its row is newer than the preview.
+    @Test("After a preview compose is back: words written after a Send in vain are saved on leaving")
+    func wordsAfterAPreviewAndASendInVain() async throws {
+        try await withCard({ account, _ in
+            ComposeView(account: account, prefillTo: ["kim@example.com"], prefillSubject: "Picnic")
+        }) { card in
+            try await card.type("Saturday works")
+            try await Self.closePreview(Self.openPreview(card))
+            #expect(try await card.drafts().map(\.body) == ["Saturday works"], "control: the preview took compose away")
+            try await card.pool.write { db in
+                try db.execute(sql: """
+                    CREATE TRIGGER refuse_send BEFORE INSERT ON outboxMessage
+                    BEGIN SELECT RAISE(ABORT, 'refused by the test'); END
+                    """)
+            }
+            let view = try #require(card.view)
+            let send = try #require(HostedAccessibility.elements(under: view).first { $0.accessibilityLabel == "Send" })
+            #expect(send.accessibilityActivate())
+            try await Self.waitUntil { card.alert != nil }
+            try card.press("OK", on: try #require(card.alert, "Send says that it failed"))
+            try await Self.waitUntil { card.alert == nil }
+
+            try await Self.typeAtTheEnd(" for me", card)
+            try await card.leave { try await card.drafts().first?.body == "Saturday works for me" }
+            #expect(try await card.drafts().map(\.body) == ["Saturday works for me"])
+        }
+    }
+
+    @Test("After a preview compose is back: words removed there and compose taken away leave no draft")
+    func wordsRemovedAfterAPreview() async throws {
+        try await withCard({ account, _ in ComposeView(account: account) }) { card in
+            try await card.type("a")
+            try await Self.closePreview(Self.openPreview(card))
+            #expect(try await card.drafts().map(\.body) == ["a"], "control: the preview took compose away")
+            let field = try #require(card.field)
+            field.becomeFirstResponder()
+            field.selectedTextRange = field.textRange(from: field.endOfDocument, to: field.endOfDocument)
+            field.deleteBackward()
+            try await Task.sleep(for: .milliseconds(300))
+            #expect(card.field?.text == "", "control: the words are removed")
+            try await Self.takeAway(card)
+            try await Self.waitUntil { try await card.drafts().isEmpty }
+            #expect(try await card.drafts().isEmpty, "an empty email is no draft")
+        }
+    }
+
+    @Test("Five previews over an unchanged email save it once, and an empty compose never")
+    func previewsOverAnUnchangedEmail() async throws {
+        for words in ["Saturday works", ""] {
+            try await withCard({ account, _ in ComposeView(account: account) }) { card in
+                if !words.isEmpty { try await card.type(words) }
+                var saves: [Double] = []
+                for _ in 0..<5 {
+                    let preview = try await Self.openPreview(card)
+                    saves += try await card.drafts().map(\.updatedAt)
+                    try await Self.closePreview(preview)
+                }
+                #expect(card.field?.text == words)
+                let drafts = try await card.drafts()
+                let uploads = try await Self.uploads(card)
+                if words.isEmpty {
+                    #expect(drafts.isEmpty && uploads.isEmpty && saves.isEmpty)
+                } else {
+                    #expect(drafts.count == 1 && saves.count == 5 && Set(saves).count == 1, "one save")
+                    #expect(uploads == [.saveDraft], "one upload")
+                }
+            }
+        }
+    }
+
+    @Test("The app left and compose taken away right after each other, in either order, make one draft and one upload",
+          arguments: [true, false])
+    func takenAwayAndLeft(leftFirst: Bool) async throws {
+        try await withCard({ account, _ in ComposeView(account: account) }) { card in
+            try await card.type("Saturday works")
+            let (writer, release) = await Self.holdWriter(card.pool)
+            if leftFirst {
+                card.stage.phase = .background
+                try await Task.sleep(for: .milliseconds(200))
+                card.stage.isOpen = false
+            } else {
+                card.stage.isOpen = false
+                card.stage.phase = .background
+            }
+            try await Task.sleep(for: .milliseconds(500))
+            release.signal()
+            try await writer.value
+            try await Self.waitUntil { try await !Self.uploads(card).isEmpty }
+            try await Task.sleep(for: .milliseconds(700))
+            #expect(try await card.drafts().map(\.body) == ["Saturday works"])
+            #expect(try await Self.uploads(card) == [.saveDraft])
+        }
+    }
+
+    @Test("Closed by the user, nothing is saved after that: Save keeps its one save, Discard and an unchanged Close leave none",
+          arguments: ["Save", "Discard", "unchanged"])
+    func decidedIsNotSavedAgain(answer: String) async throws {
+        try await withCard({ account, _ in ComposeView(account: account) }) { card in
+            if answer == "unchanged" {
+                try card.close()
+                try await Self.waitUntil { !card.stage.isOpen }
+            } else {
+                try await card.type("Saturday works")
+                try await card.close(answer)
+            }
+            let after = try await card.drafts()
+            #expect(after.map(\.body) == (answer == "Save" ? ["Saturday works"] : []))
+            try await Task.sleep(for: .milliseconds(1500))
+            #expect(card.view == nil, "control: compose is gone")
+            let later = try await card.drafts()
+            #expect(later.map(\.updatedAt) == after.map(\.updatedAt), "no second save")
+            #expect(try await Self.uploads(card) == (answer == "Save" ? [.saveDraft] : []))
+        }
+    }
+
+    @Test("Taken away while Discard is running, the email stays discarded")
+    func takenAwayDuringDiscard() async throws {
+        try await withCard({ account, _ in ComposeView(account: account) }) { card in
+            try await card.type("Saturday works")
+            try await card.leave { try await !card.drafts().isEmpty }
+            #expect(try await card.drafts().count == 1, "control: leaving saved it")
+            try card.close()
+            try await Self.waitUntil { card.alert?.title == "Save Draft?" }
+            let (writer, release) = await Self.holdWriter(card.pool)
+            try card.press("Discard", on: try #require(card.alert, "Close asks"))
+            try await Task.sleep(for: .milliseconds(200))
+            card.stage.isOpen = false
+            try await Task.sleep(for: .milliseconds(500))
+            #expect(try await card.drafts().count == 1, "control: Discard is still waiting")
+            release.signal()
+            try await writer.value
+            try await Self.waitUntil { try await card.drafts().isEmpty }
+            try await Task.sleep(for: .milliseconds(700))
+            #expect(try await card.drafts().isEmpty)
+        }
+    }
+
+    @Test("Taken away while Send is running: the sent email leaves no draft beside it, a refused one is in Drafts",
+          arguments: [true, false])
+    func takenAwayDuringSend(refused: Bool) async throws {
+        try await withCard({ account, _ in
+            ComposeView(account: account, prefillTo: ["kim@example.com"], prefillSubject: "Picnic")
+        }) { card in
+            try await card.type("Saturday works")
+            if refused {
+                try await card.pool.write { db in
+                    try db.execute(sql: """
+                        CREATE TRIGGER refuse_send BEFORE INSERT ON outboxMessage
+                        BEGIN SELECT RAISE(ABORT, 'refused by the test'); END
+                        """)
+                }
+            }
+            let (writer, release) = await Self.holdWriter(card.pool)
+            let view = try #require(card.view)
+            let send = try #require(HostedAccessibility.element(labelled: "Send", in: view))
+            #expect(send.accessibilityActivate())
+            try await Task.sleep(for: .milliseconds(300))
+            try await Self.takeAway(card)
+            #expect(try await card.drafts().isEmpty, "control: the Send is under way")
+            release.signal()
+            try await writer.value
+            if refused {
+                try await Self.waitUntil { try await !Self.uploads(card).isEmpty }
+                #expect(try await card.drafts().map(\.body) == ["Saturday works"])
+                #expect(try await Self.uploads(card) == [.saveDraft], "the words are in Drafts")
+            } else {
+                try await Self.waitUntil { try await card.pool.read { try OutboxMessage.fetchCount($0) } == 1 }
+                try await Task.sleep(for: .milliseconds(1000))
+                #expect(try await card.pool.read { try OutboxMessage.fetchCount($0) } == 1)
+                #expect(try await Self.uploads(card).isEmpty, "no draft of it goes to the server")
+                let listed = try await card.pool.read { db in
+                    try MessageHeader.filter(Column("folderPath") == "Drafts").fetchCount(db)
+                }
+                #expect(listed == 0, "nor into the Drafts list")
+            }
+        }
+    }
+
+    @Test("Taken away while a Save is running that the queue then refuses, the email is in Drafts all the same")
+    func takenAwayDuringARefusedSave() async throws {
+        try await withCard({ account, _ in ComposeView(account: account) }) { card in
+            try await card.type("Saturday works")
+            try card.close()
+            try await Self.waitUntil { card.alert?.title == "Save Draft?" }
+            // Refuses what was saved up to this time, so Save's own write and not the one after it.
+            let limit = Date().addingTimeInterval(2)
+            try await card.pool.write { db in
+                try db.execute(sql: """
+                    CREATE TRIGGER refuse_queue BEFORE INSERT ON pendingOperation
+                    WHEN (SELECT MAX(updatedAt) FROM draft) < \(limit.timeIntervalSince1970)
+                    BEGIN SELECT RAISE(ABORT, 'refused by the test'); END
+                    """)
+            }
+            let (writer, release) = await Self.holdWriter(card.pool)
+            try card.press("Save", on: try #require(card.alert, "Close asks"))
+            try await Task.sleep(for: .milliseconds(500))
+            #expect(Date() < limit, "control: Save began before the limit")
+            try await Self.takeAway(card)
+            try await Task.sleep(for: .seconds(max(0, limit.timeIntervalSinceNow) + 0.2))
+            release.signal()
+            try await writer.value
+            try await Self.waitUntil { try await !Self.uploads(card).isEmpty }
+            #expect(try await card.drafts().map(\.body) == ["Saturday works"])
+            #expect(try await Self.uploads(card) == [.saveDraft])
+            let saved = try #require(try await card.drafts().first).updatedAt
+            #expect(saved > limit.timeIntervalSince1970, "control: Save's own write was refused")
+        }
+    }
+
+    @Test("Answered again, also before the words were saved: Reply shows them, and its own Save works",
+          arguments: [true, false])
+    func answeredAgain(atOnce: Bool) async throws {
+        try await withCard({ account, pool in
+            ComposeView(replyTo: try await Self.insertEmail(pool), account: account)
+        }) { card in
+            try await card.type("Saturday works")
+            if atOnce {
+                let (writer, release) = await Self.holdWriter(card.pool)
+                let again = try await Self.reply(card)
+                try await Self.takeAway(card)
+                try await card.open(again)
+                try await Task.sleep(for: .milliseconds(1000))
+                #expect(try await card.drafts().isEmpty, "control: the words are not saved yet")
+                release.signal()
+                try await writer.value
+            } else {
+                try await Self.takeAway(card)
+                try await Self.waitUntil { try await !Self.uploads(card).isEmpty }
+                try await card.open(try await Self.reply(card))
+            }
+            try await Self.waitUntil { card.field?.text == "Saturday works" }
+            #expect(card.field?.text == "Saturday works", "Reply brings the words back")
+            try await Task.sleep(for: .milliseconds(1000))
+            let field = try #require(card.field)
+            field.becomeFirstResponder()
+            field.selectedTextRange = field.textRange(from: field.endOfDocument, to: field.endOfDocument)
+            field.insertText(" for me")
+            try await Task.sleep(for: .milliseconds(300))
+            try await card.close("Save")
+            #expect(try await card.drafts().map(\.body) == ["Saturday works for me"], "one draft, with the newer words")
+        }
+    }
+
+    @Test("Answered again twice while the words are still being saved: the last one shows them, and its Save works")
+    func answeredAgainTwice() async throws {
+        try await withCard({ account, pool in
+            ComposeView(replyTo: try await Self.insertEmail(pool), account: account)
+        }) { card in
+            try await card.type("Saturday works")
+            let (writer, release) = await Self.holdWriter(card.pool)
+            try await Self.takeAway(card)
+            for again in [true, false] {
+                try await card.open(try await Self.reply(card))
+                try await Self.waitUntil { card.view != nil }
+                try await Task.sleep(for: .milliseconds(700))
+                if again { try await Self.takeAway(card) }
+            }
+            #expect(try await card.drafts().isEmpty, "control: the words are not saved yet")
+            release.signal()
+            try await writer.value
+            try await Self.waitUntil { card.field?.text == "Saturday works" }
+            #expect(card.field?.text == "Saturday works")
+            try await Task.sleep(for: .milliseconds(1000))
+            try #require(card.field).insertText("!")
+            try await Task.sleep(for: .milliseconds(300))
+            try await card.close("Save")
+            let drafts = try await card.drafts()
+            #expect(drafts.count == 1 && drafts.first?.body.contains("!") == true)
+        }
+    }
+
+    @Test("When the words could not be saved, Reply opens empty, can be written in, and is saved")
+    func answeredAgainAfterAFailedSave() async throws {
+        try await withCard({ account, pool in
+            ComposeView(replyTo: try await Self.insertEmail(pool), account: account)
+        }) { card in
+            try await card.type("Saturday works")
+            try await card.pool.write { db in
+                try db.execute(sql: """
+                    CREATE TRIGGER refuse_draft BEFORE INSERT ON draft
+                    BEGIN SELECT RAISE(ABORT, 'refused by the test'); END
+                    """)
+            }
+            try await Self.takeAway(card)
+            try await card.open(try await Self.reply(card))
+            try await Self.waitUntil { card.field != nil }
+            #expect(card.field?.text == "", "Reply starts empty")
+            #expect(try await card.drafts().isEmpty, "control: the save was refused")
+            try await card.pool.write { try $0.execute(sql: "DROP TRIGGER refuse_draft") }
+            try await Task.sleep(for: .milliseconds(1000))
+            try await card.type("Sunday then")
+            try await card.close("Save")
+            #expect(try await card.drafts().map(\.body) == ["Sunday then"])
+        }
+    }
+
+    @Test("An account that is gone keeps nothing: no draft without a mailbox")
+    func accountGone() async throws {
+        try await withCard({ account, _ in ComposeView(account: account) }) { card in
+            try await card.type("Saturday works")
+            try await card.pool.write { _ = try Account.deleteAll($0) }
+            try await Self.takeAway(card)
+            try await Task.sleep(for: .milliseconds(1000))
+            #expect(try await card.drafts().isEmpty)
         }
     }
 }

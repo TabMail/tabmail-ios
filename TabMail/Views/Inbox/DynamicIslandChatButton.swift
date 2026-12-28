@@ -2585,7 +2585,8 @@ struct DynamicIslandChat: View {
                     try await DraftStore.shared.saveAsync(
                         existingToSave,
                         epoch: newEpoch,
-                        expectedPredecessor: predecessor)
+                        expectedPredecessor: predecessor,
+                        goneSince: cursor.goneSince)
                 }
                 guard result == .applied else {
                     finishAttachmentSnapshot(saveApplied: false)
@@ -2652,7 +2653,8 @@ struct DynamicIslandChat: View {
                     try await DraftStore.shared.saveAsync(
                         draftToSave,
                         epoch: newEpoch,
-                        expectedPredecessor: predecessor)
+                        expectedPredecessor: predecessor,
+                        goneSince: cursor.goneSince)
                 }
                 guard result == .applied else {
                     finishAttachmentSnapshot(saveApplied: false)
