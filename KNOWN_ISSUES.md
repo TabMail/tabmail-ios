@@ -101,6 +101,10 @@ The full records are split into [`Companion/Process/Current/KnownIssues/`](Compa
 
 ## Post-freeze amendments
 
+> **Current tracker census (2026-12-27, #2317): unchanged at 6 `open` records.** Amends `IOS-DRAFT-011` and
+> `IOS-DRAFT-015`: a slow draft upload is no longer cut off after 15 seconds on Gmail and Outlook, and IMAP keeps the old
+> copy until the new one is on the server.
+
 > **Current tracker census (2026-12-27, #2326): unchanged at 6 `open` records.** Amends `IOS-DRAFT-028`: the same limits
 > hold when a tapped notification takes an open compose away, and a save that fails then is not reported.
 

@@ -58,8 +58,8 @@ Added after the line beginning "9. **Auto-retry then escalate** ":
    Only a round asked for from outside the Outbox since the error counts (`outboxAskedAt`): the rounds the Outbox starts
    for lost answers would let several such messages start each other's tries, all three within a minute.
    The requests that carry an email being sent, or its files (`AuthedHTTP.sendsEmail`), have no limit as a whole either:
-   they end after 180 s without movement (`HTTPConfig.sendIdleTimeoutSeconds`, which says why no sooner). Every other web
-   request keeps 60 s without movement and 300 s as a whole.
+   they end after 180 s without movement (`HTTPConfig.sendIdleTimeoutSeconds`, which says why no sooner). Draft uploads have the same
+   limits (#2317). Every other web request keeps 60 s without movement and 300 s as a whole.
    Since #654 and #2108 a message that was not taken but only has to wait is `waits`; it goes out by itself and never ends
    as Failed for this. Two causes: (1) the server asked to try later (4yz except 421, a 454 to the sign-in too):
    `holdUntil` is its next try, with the growing gap of a lost answer (10 s, 30 minutes, 1 h, 2 h and so on, counted in

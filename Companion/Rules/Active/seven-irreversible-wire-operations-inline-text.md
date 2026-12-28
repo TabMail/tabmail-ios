@@ -40,6 +40,10 @@ Routed out of `CLAUDE.md` by the `companion-compact` skill (2026-11-10). A short
 
 ### The count now (outside the preserved block)
 
+**(3) is gone (2026-12-27, #2317), so the lists below hold one fewer than they count.** `saveDraft` only stores. The copy
+it replaces goes through (2): `DraftStore.applyPushCompletion` queues its removal, at its recorded number, once the server
+has the new one.
+
 The block above is preserved as written (seven). The census has since grown, each step adjudicated in
 `Companion/Memory/Current/102-there-are-four-irreversible-wire-operations-not-one.md`, and the inline
 list in `CLAUDE.md` carries all of them. **Eleven** (2026-11-14): (8) the CalDAV one-occurrence

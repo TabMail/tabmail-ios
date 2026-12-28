@@ -52,6 +52,9 @@ Drafts; `IMAPProvider.saveDraft`; `.unaddressable`; `DraftStore.applyPushComplet
 > login, iCloud, QQ and OVH after login. Orange, Free and Comcast do not list it before login; their
 > answer after login is not known.
 >
+> **Since 2026-12-27 (#2317)** `saveDraft` only stores; the copy before is removed by an action queued once the new one
+> is in. On a server without UIDPLUS the counts above stay the same.
+>
 > **Still not done, by ADR-IOS-068 D4:** the server copy is never looked up by its Message-ID, since one match
 > does not prove that the copy is this upload's.
 <!-- KNOWN-ISSUES-AMENDMENT-END -->

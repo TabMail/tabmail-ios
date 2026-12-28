@@ -654,9 +654,10 @@ final class AccountOperationExecutor {
             // The HTTP layer sees the same deadline, so a refusal received in
             // time is returned rather than retried past it, unless a retry runs
             // slower than the request before it (`HTTPDeadline`).
-            let deadline = ContinuousClock.now + .seconds(SyncConfig.pendingOperationTimeoutSeconds)
+            let wait = manager.queueOperationWaitSeconds
+            let deadline = ContinuousClock.now + .seconds(wait)
             let executed = try await withTimeout(
-                seconds: SyncConfig.pendingOperationTimeoutSeconds
+                seconds: wait
             ) { () -> ExecutedOperation in
                 try await HTTPDeadline.$current.withValue(deadline) {
                     try await manager.executeOperation(currentOp, provider: provider)
@@ -845,6 +846,11 @@ final class AccountOperationExecutor {
             }
             return .completed
         } catch {
+            // The round's wait ended, not the upload (#2317): nothing failed, so the account's other actions go on.
+            if currentOp.type == .saveDraft, DraftUploadBesideQueue.isRunning(for: currentOp.accountId) {
+                queueLog("[Queue] the draft upload of \(currentOp.id.prefix(8)) goes on beside the queue")
+                return .retryLater(scope: .relatedChain, chargeRetry: false)
+            }
             // T2.7 checkpoint B refusal is typed and precedes the generic
             // message-not-found arm. The epoch scopes the whole
             // provider-address bundle, so no member may be dispositioned
@@ -1628,7 +1634,11 @@ final class AccountOperationExecutor {
             //  - `DraftStore.PushClaimError.alreadyInFlight` — a push for the same
             //    draft is still live in this process (reachable because `withTimeout`
             //    ABANDONS its operation task, so a slow APPEND outlives the drain
-            //    that started it). Lands in the generic transient arm below.
+            //    that started it; a Gmail or Outlook upload that goes on beside the
+            //    queue is held back earlier, in `preflight`, except when From was
+            //    changed to another account meanwhile: the new account's save waits
+            //    here for the rest of the upload). Lands in the generic transient
+            //    arm below, which never ends a draft's action, however often.
             //  - `ProviderError.actionIdentityResolutionFailed` — an unresolvable
             //    runtime kind. That one is TERMINAL here, deliberately and with its
             //    cost adjudicated at `IOS-QUEUE-003` item 4; read that arm's comment
@@ -1637,14 +1647,19 @@ final class AccountOperationExecutor {
             // == "pushing"` row. It used to return `.notApplied` and be retired here;
             // `pushDraftToServer` now re-admits provably-orphaned residue itself
             // (`DraftStore.reAdmitOrphanedPushingDraft`).
-            let disposition = try await DraftStore.shared.pushDraftToServer(
-                draftId: draftId,
-                accountId: op.accountId,
-                expectedInstanceEpoch: instanceEpoch,
-                provider: provider,
-                runtimeKind: AccountManager.draftRuntimeIdentityKind(for: provider),
-                draftsFolderPath: op.folderPath
-            )
+            let runtimeKind = AccountManager.draftRuntimeIdentityKind(for: provider)
+            let upload = { @Sendable in
+                try await DraftStore.shared.pushDraftToServer(
+                    draftId: draftId,
+                    accountId: op.accountId,
+                    expectedInstanceEpoch: instanceEpoch,
+                    provider: provider,
+                    runtimeKind: runtimeKind,
+                    draftsFolderPath: op.folderPath
+                )
+            }
+            let disposition = provider.draftUploadOutlivesQueueWait
+                ? try await DraftUploadBesideQueue.run(for: op.accountId, upload) : try await upload()
             if DebugModeManager.isLoggingEnabled() {
                 BackgroundSyncLogger.logDebug("[DraftQueue] Retiring save producer \(op.id) with disposition \(disposition)")
             }

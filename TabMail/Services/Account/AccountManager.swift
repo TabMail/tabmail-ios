@@ -1484,9 +1484,12 @@ actor AccountManager {
 
     /// How long a round waits for one send before it goes on (`SyncConfig.outboxSendWaitSeconds`).
     private(set) var outboxSendWaitSeconds = SyncConfig.outboxSendWaitSeconds
+    /// How long a round of the action queue waits for one action (`SyncConfig.pendingOperationTimeoutSeconds`).
+    private(set) var queueOperationWaitSeconds = SyncConfig.pendingOperationTimeoutSeconds
 
     #if DEBUG
     func setOutboxSendWaitForTesting(_ seconds: TimeInterval) { outboxSendWaitSeconds = seconds }
+    func setQueueOperationWaitForTesting(_ seconds: TimeInterval) { queueOperationWaitSeconds = seconds }
     var outboxIsIdleForTesting: Bool { !isDrainingOutbox && lostAnswerLooks.isEmpty && liveOutboxSends.isEmpty }
     #endif
 
