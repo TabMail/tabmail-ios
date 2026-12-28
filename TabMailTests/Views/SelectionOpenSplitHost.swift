@@ -48,7 +48,7 @@ struct SelectionOpenSplitHost: View {
                 MessageOpenView(messageId: messageId)
                     .environment(\.chatNavigationSlot, ChatNavigationSlot(
                         kind: .detail, selectedMessageId: $model.selected, pushedMessageId: $model.pushedMessageId,
-                        pushedShowsAccount: $model.showsAccount).opening([messageId]))
+                        pushedShowsAccount: $model.showsAccount, pagesOverEmail: .constant([])).opening([messageId]))
             } else {
                 Text("Select a Message")
             }

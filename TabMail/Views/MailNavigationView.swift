@@ -111,7 +111,14 @@ struct MailNavigationView: View {
     ///
     /// Popping the pushed view (back button / swipe-back) writes `nil` into
     /// this binding automatically — no manual reset needed.
+    ///
+    /// Only for an open with no email selected. From the content column a push takes the place of
+    /// the email column's page, so over an open email it would replace that email, and the way back
+    /// left the inbox opening nothing (#2341): such an open goes on `pagesOverEmail`.
     @State private var pushedMessageId: String?
+    /// What the selected email opened over itself, oldest first: a linked email, the account page.
+    /// The email column's own navigation stack, so Back leads to the page it was opened from.
+    @State private var pagesOverEmail: [PageOverEmail] = []
     /// The detail a notification tap opened, so its chat can highlight that email.
     @State private var notificationOpenedId: String?
     /// The Message-ID of the email that open is looking for (`MessageDetailViewModel.openIdentity`).
@@ -137,8 +144,34 @@ struct MailNavigationView: View {
     /// the pushes, never its own appearance callbacks.
     private func navigationSlot(_ kind: ChatNavigationSlot.Kind) -> ChatNavigationSlot {
         ChatNavigationSlot(kind: kind, selectedMessageId: $selectedMessageId, pushedMessageId: $pushedMessageId,
-                           pushedShowsAccount: $pushedShowsAccount)
+                           pushedShowsAccount: $pushedShowsAccount, pagesOverEmail: $pagesOverEmail)
     }
+
+    /// Opens a linked email or the account page: over the selected email on the email column's stack,
+    /// and over the content column when no email is selected. The page already on top stays as it is.
+    private func push(_ content: PageOverEmail.Content) {
+        guard selectedMessageId != nil else {
+            switch content {
+            case .email(let id): pushedMessageId = id
+            case .account: pushedShowsAccount = true
+            }
+            return
+        }
+        guard pagesOverEmail.last?.content != content else { return }
+        pagesOverEmail.append(PageOverEmail(content: content, depth: pagesOverEmail.count))
+        // A page opened over the chat ends the Reply tag's request, as the pushes below do.
+        replyStartId = nil
+    }
+
+    /// The content column's push, for the inbox: an email it opens or shows again has nothing over it,
+    /// so its nil also empties the email column's stack.
+    private var inboxPush: Binding<String?> {
+        Binding(get: { pushedMessageId }, set: { id in
+            pushedMessageId = id
+            if id == nil { pagesOverEmail = [] }
+        })
+    }
+
     /// One-shot guard for `onChange(of: selection)` to suppress the default
     /// "clear detail pane" behavior during programmatic notification-tap
     /// navigation. The handler sets selection + selectedMessageId together
@@ -598,33 +631,38 @@ struct MailNavigationView: View {
             // (inbox, folder, settings, etc), not just the inbox case. See
             // `pushedMessageId` doc comment above for why pill opens use this
             // instead of `selectedMessageId`.
-            MailContentColumn(selection: selection, selectedMessageId: $selectedMessageId, pushedMessageId: $pushedMessageId,
-                              replyStartId: $replyStartId, emailsOpenBeside: sizeClass == .regular, accountPushed: pushedShowsAccount)
+            MailContentColumn(selection: selection, selectedMessageId: $selectedMessageId, pushedMessageId: inboxPush,
+                              replyStartId: $replyStartId, emailsOpenBeside: sizeClass == .regular, accountPushed: pushedShowsAccount,
+                              emailCovered: !pagesOverEmail.isEmpty)
                 .environment(\.listPresentationWriter, listPresentation)
                 .navigationDestination(item: $pushedMessageId) { id in
-                    // On iPad an email pill's email opens in the detail column, beside the list.
                     PushedMessageDestination(messageId: id)
                         .environment(\.listPresentationBesideDetail, listPresentation)
                         .environment(\.chatNavigationSlot, navigationSlot(.pushed))
                 }
-                .navigationDestination(isPresented: $pushedShowsAccount) {
-                    // Mirrors SettingsContentColumn's `.account` case.
-                    if DemoModeStore.shared.isActive {
-                        DemoAccountDashboardView()
-                    } else {
-                        AccountDashboardView()
-                    }
-                }
+                .navigationDestination(isPresented: $pushedShowsAccount) { AccountPage() }
         } detail: {
             // Extracted into a separate struct so NavigationStore refreshes in
             // MailNavigationView don't cascade into the detail pane.
             // SwiftUI skips MessageDetailContainer.body when selectedMessageId
             // hasn't changed, even if the parent re-renders.
-            MessageDetailContainer(selectedMessageId: selectedMessageId, notificationOpenedId: notificationOpenedId,
-                                   notificationRfc822MessageId: notificationRfc822MessageId,
-                                   replyStartId: $replyStartId)
-                .environment(\.listPresentationBesideDetail, listPresentation)
-                .environment(\.chatNavigationSlot, navigationSlot(.detail))
+            NavigationStack(path: $pagesOverEmail) {
+                MessageDetailContainer(selectedMessageId: selectedMessageId, notificationOpenedId: notificationOpenedId,
+                                       notificationRfc822MessageId: notificationRfc822MessageId,
+                                       replyStartId: $replyStartId)
+                    .environment(\.listPresentationBesideDetail, listPresentation)
+                    .environment(\.chatNavigationSlot, navigationSlot(.detail))
+                    .navigationDestination(for: PageOverEmail.self) { page in
+                        switch page.content {
+                        case .email(let id):
+                            PushedMessageDestination(messageId: id)
+                                .environment(\.listPresentationBesideDetail, listPresentation)
+                                .environment(\.chatNavigationSlot, navigationSlot(.overEmail(page)))
+                        case .account:
+                            AccountPage()
+                        }
+                    }
+            }
         }
         .background(Palette.previewPaneBg)
         .onChange(of: selection) { oldValue, newValue in
@@ -646,6 +684,8 @@ struct MailNavigationView: View {
             }
         }
         .onChange(of: selectedMessageId) { _, newId in
+            // The email went, and what it opened with it.
+            if newId == nil { pagesOverEmail = [] }
             notificationOpenedId = MessageDetailViewModel.keptAfterSelecting(newId, held: notificationOpenedId)
             replyStartId = MessageDetailViewModel.keptAfterSelecting(newId, held: replyStartId)
             // The read an inbox open made before its chat slid in is held only while that open is the
@@ -661,7 +701,7 @@ struct MailNavigationView: View {
         .onChange(of: pushedShowsAccount) { _, shown in
             if shown { replyStartId = nil }
         }
-        .modifier(NavigationNotificationHandlers(selection: $selection, pushedShowsAccount: $pushedShowsAccount))
+        .modifier(NavigationNotificationHandlers(selection: $selection, pushAccount: { push(.account) }))
         .fullScreenCover(isPresented: $showsTutorialReplay) {
             TutorialWelcomeView(onStart: {
                 await TutorialCoordinator.shared.start(.actOnEmail, hasTabMailSession: TabMailAuthService.hasSession())
@@ -697,18 +737,15 @@ struct MailNavigationView: View {
             consumePendingPlanNavigation()
         }
         .onSignal(.emailPillTapped) { notification in
-            // Fallback handler: ensures email navigation works even when InboxView
-            // isn't mounted (e.g., user is viewing Settings/Calendar/Contacts).
-            // When InboxView IS mounted, both handlers fire — harmless (same state).
-            // Uses `pushedMessageId`, NOT `selectedMessageId` — see doc comment
-            // on `pushedMessageId` above.
+            // The one handler that opens it, mounted on every screen. A real push, NOT
+            // `selectedMessageId` — see doc comment on `pushedMessageId` above.
             guard let realId = notification.userInfo?["realId"] as? String else { return }
             // #309: a saved draft opens in its compose cover, not as a pushed message.
             if let header = DraftOpenPreparation.draftsHeader(messageId: realId) {
                 pillDraftOpen = DraftOpenRequest(source: .header(header))
                 return
             }
-            pushedMessageId = realId
+            push(.email(realId))
         }
         .fullScreenCover(item: $pillDraftOpen) { open in
             DraftComposePresenter(source: open.source)
@@ -983,6 +1020,8 @@ struct MailNavigationView: View {
         BootProfiler.mark(isSentinel
             ? "notifTap: pushed instantly (staged first frame, or skeleton) \(messageId.prefix(24))"
             : "notifTap: pushed instantly (staged) \(messageId.prefix(24))")
+        // Also when this email is the selection already and a page it opened covers it.
+        pagesOverEmail = []
         notificationOpenedId = openId
         notificationRfc822MessageId = rfc822MessageId
         selectedMessageId = openId
@@ -1045,7 +1084,7 @@ struct MailNavigationView: View {
 /// the already-large body modifier chain past the Swift type-checker's limit.
 private struct NavigationNotificationHandlers: ViewModifier {
     @Binding var selection: MailboxSelection?
-    @Binding var pushedShowsAccount: Bool
+    let pushAccount: () -> Void
 
     func body(content: Content) -> some View {
         content
@@ -1058,10 +1097,10 @@ private struct NavigationNotificationHandlers: ViewModifier {
                 // selection away mid re-render, cancelling the dashboard's
                 // `.task`. Skip the push when the sidebar already shows Account.
                 if DebugModeManager.isLoggingEnabled() {
-                    BackgroundSyncLogger.logDebug("[NavAccount] navigateToAccount → push (selection=\(String(describing: selection)) alreadyPushed=\(pushedShowsAccount))")
+                    BackgroundSyncLogger.logDebug("[NavAccount] navigateToAccount → push (selection=\(String(describing: selection)))")
                 }
                 guard selection != .account else { return }
-                pushedShowsAccount = true
+                pushAccount()
             }
             .onSignal(.navigateToPlanPicker) { _ in
                 selection = .planPicker
@@ -1090,13 +1129,15 @@ private struct MailContentColumn: View {
     let emailsOpenBeside: Bool
     /// The account page is pushed on this navigation (`pushedShowsAccount`).
     let accountPushed: Bool
+    /// A page the selected email opened covers it (`pagesOverEmail`).
+    let emailCovered: Bool
 
     var body: some View {
         switch selection {
         case .unified, .folder:
             if let selection {
                 InboxColumnResolver(selection: selection, selectedMessageId: $selectedMessageId, pushedMessageId: $pushedMessageId,
-                                    replyStartId: $replyStartId, emailsOpenBeside: emailsOpenBeside, accountPushed: accountPushed)
+                                    replyStartId: $replyStartId, emailsOpenBeside: emailsOpenBeside, accountPushed: accountPushed, emailCovered: emailCovered)
                     .id(selection)
             }
         case .outbox:
@@ -1120,13 +1161,7 @@ private struct SettingsContentColumn: View {
     var body: some View {
         switch selection {
         case .account:
-            // Show the demo-specific dashboard
-            // (calls remaining, exit demo, AI status) when demo is active.
-            if DemoModeStore.shared.isActive {
-                DemoAccountDashboardView()
-            } else {
-                AccountDashboardView()
-            }
+            AccountPage()
         case .planPicker:
             PlanPickerView()
         case .prompts:
@@ -1147,6 +1182,19 @@ private struct SettingsContentColumn: View {
     }
 }
 
+/// The TabMail Account page, from the sidebar and from a push.
+private struct AccountPage: View {
+    var body: some View {
+        // Show the demo-specific dashboard
+        // (calls remaining, exit demo, AI status) when demo is active.
+        if DemoModeStore.shared.isActive {
+            DemoAccountDashboardView()
+        } else {
+            AccountDashboardView()
+        }
+    }
+}
+
 /// Resolves inbox/folder selection to title + matching folders via NavigationStore.
 /// Isolated so only inbox views observe NavigationStore, not settings views.
 private struct InboxColumnResolver: View {
@@ -1156,12 +1204,13 @@ private struct InboxColumnResolver: View {
     @Binding var replyStartId: String?
     let emailsOpenBeside: Bool
     let accountPushed: Bool
+    let emailCovered: Bool
     @Environment(NavigationStore.self) private var navigationStore
 
     var body: some View {
         let (title, matchingFolders) = resolve(selection)
         InboxView(title: title, folders: matchingFolders, selection: selection, selectedMessageId: $selectedMessageId, pushedMessageId: $pushedMessageId,
-                  replyStartId: $replyStartId, emailsOpenBeside: emailsOpenBeside, accountPushed: accountPushed)
+                  replyStartId: $replyStartId, emailsOpenBeside: emailsOpenBeside, accountPushed: accountPushed, emailCovered: emailCovered)
     }
 
     private func resolve(_ selection: MailboxSelection) -> (String, [Folder]) {
@@ -1333,10 +1382,10 @@ private struct MessageDetailContainer: View {
 /// Shared by two call sites:
 /// - `MessageDetailContainer` — the detail column's selection-driven content
 ///   (`selectedMessageId`, i.e. inbox row taps / notification deep links).
-/// - `PushedMessageDestination` — the content column's programmatic push
-///   (`pushedMessageId`, i.e. chat email-pill opens). See `pushedMessageId`
-///   doc comment on `MailNavigationView` for why pill opens use a real
-///   navigation push instead of riding `selectedMessageId`.
+/// - `PushedMessageDestination` — a programmatic push, i.e. chat email-pill opens
+///   (`pagesOverEmail` over an open email, else `pushedMessageId`). See
+///   `pushedMessageId` doc comment on `MailNavigationView` for why pill opens
+///   use a real navigation push instead of riding `selectedMessageId`.
 ///
 /// The content keeps the identity it was opened with when its email moves
 /// (`OpenedMessage`), so the open detail, its compose cover and its chat are
@@ -1383,16 +1432,19 @@ private struct MessageDetailResolvedContent: View {
 /// can change the row's id while the user reads, replies or chats, and a
 /// changed identity would rebuild the view and drop that work. The input may
 /// follow the move (the selection, `HeaderRekeyReceiver`) or keep the id it
-/// was opened with (a pushed open); both map to the same identity and the
-/// same current row. A different input is a different open.
+/// was opened with (a pushed open, a selection a page covers); both map to the
+/// same identity and the same current row. A different input is a different open.
 struct OpenedMessage: Equatable {
     /// The id the detail was opened with, once a move named it.
     private(set) var opened: String?
     /// The id its row has after the moves followed since.
     private(set) var current: String?
+    /// The input at the last move. An input that keeps its id while a page covers its email
+    /// (`HeaderRekeyReceiver.emailCovered`) can be neither of the two after a second move.
+    private(set) var input: String?
 
     private func names(_ input: String) -> Bool {
-        input == opened || input == current
+        input == opened || input == current || input == self.input
     }
 
     /// The SwiftUI identity of the detail for `input`.
@@ -1406,9 +1458,9 @@ struct OpenedMessage: Equatable {
     }
 
     /// Every id the open shown for `input` goes by: `input`, and, for the same open, the id it opened
-    /// on and the one its email moved to.
+    /// on, the one its email moved to and the one the navigation named it by at that move.
     func ids(for input: String) -> Set<String> {
-        names(input) ? Set([input, opened, current].compactMap { $0 }) : [input]
+        names(input) ? Set([input, opened, current, self.input].compactMap { $0 }) : [input]
     }
 
     /// Follows the moves of one post, for the detail open on `input`.
@@ -1418,6 +1470,7 @@ struct OpenedMessage: Equatable {
         guard next != shown else { return }
         if !names(input) { opened = input }
         current = next
+        self.input = input
     }
 
     /// The detail now shows `input`. An input this state does not name is a
@@ -1428,7 +1481,8 @@ struct OpenedMessage: Equatable {
     }
 }
 
-/// Destination for programmatic (chat email-pill) message opens, pushed via
+/// Destination for programmatic (chat email-pill) message opens, pushed on the
+/// email column's stack (`pagesOverEmail`) or, with no email selected, via
 /// `.navigationDestination(item: $pushedMessageId)` on the content column's
 /// root view. A genuine navigation-stack push — the inbox `List(selection:)`
 /// has no way to revoke it. See `pushedMessageId` doc comment on

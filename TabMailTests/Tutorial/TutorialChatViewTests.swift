@@ -1457,7 +1457,7 @@ struct TutorialChatViewWiringTests {
         let inbox = try Self.source("TabMail/Views/Inbox/InboxView.swift")
         let tagged = try #require(inbox.range(of: "private func executeTaggedAction("))
         let reply = try #require(inbox.range(of: "case .reply:", range: tagged.upperBound..<inbox.endIndex))
-        let opens = try #require(inbox.range(of: "ChatOpenPreparation.shared.open(id) { replyStartId = id selectedMessageId = id } break }", range: reply.upperBound..<inbox.endIndex))
+        let opens = try #require(inbox.range(of: "ChatOpenPreparation.shared.open(id) { replyStartId = id showEmail(id) } break }", range: reply.upperBound..<inbox.endIndex))
         let markRead = try #require(inbox.range(of: "Mark as read", range: reply.upperBound..<inbox.endIndex))
         #expect(opens.lowerBound < markRead.lowerBound)
     }
