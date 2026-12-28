@@ -314,6 +314,57 @@ struct InlineImageShownOrListedTests {
         #expect(image.parentEmlSection == "2", "listed with the attached email it came in")
     }
 
+    /// `[cid:…]` stands in the plain text many mail programs make from a page with pictures. Read from a made-up mail server.
+    @Test("IMAP, main app: an image the plain text only mentions is listed beside an attached email, and the words stay as written",
+          arguments: [false, true])
+    func imapPlainTextMentionsItsImageBesideAnAttachedEmail(isFile: Bool) async throws {
+        let words = "See [cid:photo@example.com], CID:photo@example.com and <img src=\"cid:photo@example.com\">"
+        let inner = "<p>Inner words</p>"
+        let raw = "From: Sam <sam@example.com>\r\nSubject: Inner\r\nDate: Wed, 01 Oct 2025 12:00:00 +0000\r\n"
+            + "Content-Type: text/html; charset=utf-8\r\n\r\n\(inner)"
+        let (file, picture) = (Data(raw.utf8).base64EncodedString(), Self.png.base64EncodedString())
+        let sam = "((\"Sam\" NIL \"sam\" \"example.com\"))"
+        let attached = isFile
+            ? "(\"APPLICATION\" \"OCTET-STREAM\" (\"NAME\" \"inner.eml\") NIL NIL \"BASE64\" \(file.utf8.count) NIL "
+                + "(\"attachment\" (\"filename\" \"inner.eml\")))"
+            : "(\"MESSAGE\" \"RFC822\" (\"NAME\" \"inner.eml\") NIL NIL \"7BIT\" \(raw.utf8.count) "
+                + "(\"Wed, 01 Oct 2025 12:00:00 +0000\" \"Inner\" \(sam) \(sam) \(sam) NIL NIL NIL NIL NIL) "
+                + "(\"TEXT\" \"HTML\" (\"CHARSET\" \"UTF-8\") NIL NIL \"7BIT\" \(inner.utf8.count) 1) 6)"
+        let head = "From: Ana <ana@example.com>\r\nTo: Bo <bo@example.com>\r\nSubject: Mentions\r\n"
+            + "Date: Thu, 02 Oct 2025 01:50:00 +0000\r\nMessage-ID: <mentions@example.com>\r\n"
+            + "Content-Type: multipart/mixed; boundary=\"b\"\r\n\r\n"
+        let whole = head + "--b\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n\(words)\r\n--b\r\n"
+            + "Content-Type: image/png; name=\"photo.png\"\r\nContent-ID: <photo@example.com>\r\n"
+            + "Content-Disposition: inline; filename=\"photo.png\"\r\nContent-Transfer-Encoding: base64\r\n\r\n\(picture)\r\n--b\r\n"
+            + (isFile ? "Content-Type: application/octet-stream; name=\"inner.eml\"\r\nContent-Transfer-Encoding: base64\r\n\r\n\(file)"
+                      : "Content-Type: message/rfc822; name=\"inner.eml\"\r\n\r\n\(raw)") + "\r\n--b--\r\n"
+        let server = FakeIMAPServer(messages: [FakeIMAPServer.makeMultipartMessage(
+            uid: 5, subject: "Mentions", from: "Ana <ana@example.com>", to: "Bo <bo@example.com>",
+            date: "Thu, 02 Oct 2025 01:50:00 +0000", internalDate: "02-Oct-2025 01:50:00 +0000",
+            messageID: "<mentions@example.com>", rawHeader: head, fullMessage: Data(whole.utf8),
+            bodystructure: "((\"TEXT\" \"PLAIN\" (\"CHARSET\" \"UTF-8\") NIL NIL \"7BIT\" \(words.utf8.count) 1)"
+                + "(\"IMAGE\" \"PNG\" (\"NAME\" \"photo.png\") \"<photo@example.com>\" NIL \"BASE64\" \(picture.utf8.count) NIL "
+                + "(\"INLINE\" (\"FILENAME\" \"photo.png\")) NIL NIL)\(attached) \"MIXED\")",
+            partBodies: ["1": Data(words.utf8), "2": Data(picture.utf8), "3": Data((isFile ? file : raw).utf8), "3.1": Data(inner.utf8)])])
+        try server.start()
+        defer { server.stop() }
+        let provider = IMAPProvider(host: "127.0.0.1", port: server.port, username: "testuser", password: "testpass",
+                                    smtpHost: "127.0.0.1", smtpPort: 587, useTLS: false)
+        try await provider.connect()
+        let full = try await provider.fetchMessage(id: "5", folder: "INBOX")
+        let (body, searched, _) = await BodyFetchProcessor.renderBody(headerId: "mentions-\(UUID().uuidString)", fullMessage: full)
+        try? await provider.disconnect()
+        let files = try body.attachmentsJSON.map { try JSONDecoder().decode([AttachmentInfo].self, from: Data($0.utf8)) } ?? []
+        #expect(files.map(\.filename).sorted() == ["inner.eml", "photo.png"])
+        let html = try #require(body.htmlContent)
+        #expect(html.contains("Inner words"), "control: the attached email is stored with it")
+        let shown = EmailFilter.htmlToPlainText(EmailFilter.stripEmbeddedEmlSections(html))
+        #expect(shown.contains(words), "\(shown)")
+        let text = try #require(searched)
+        #expect(text.contains(words), "\(text)")
+        #expect(EmailFilter.snippetFromPlainText(text).hasPrefix(words), "the line in the list")
+    }
+
     // MARK: - Gmail (#831)
 
     private static let gmailMessageId = "g1"

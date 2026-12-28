@@ -278,7 +278,8 @@ enum IMAPFetchMapping {
     /// The parts the message's attachment list carries as files: `hasAttachments`, `extractAttachments` and
     /// `IMAPProvider.buildFullMessageInfo` use this one rule. A named part is a file, also when its sender marked it as
     /// inline (#2330), unless it is of a kind the email shows: a picture (`inlineImageParts` reports one it can't show),
-    /// an HTML text, or a plain text that `isShown`. Every read of a header asks this, so no part is compared with every other.
+    /// an HTML text, or a plain text that `isShown` (an `.eml` file never is). Every read of a header asks this, so no part
+    /// is compared with every other.
     static func listedFiles(of parts: [MessagePart]) -> [MessagePart] {
         let carried = Set(parts.filter { $0.contentType.lowercased().hasPrefix("message/rfc822") }.map(\.section.components))
         var pageBranches: [EnclosingMultipart: Set<Int>] = [:]
@@ -290,7 +291,8 @@ enum IMAPFetchMapping {
         return parts.filter { part in
             let type = part.contentType.lowercased(), disposition = part.disposition?.lowercased()
             func isShownInTheEmail() -> Bool {
-                type.hasPrefix("text/plain") ? isShown(places(of: part, carried: carried), pageBranches: pageBranches)
+                type.hasPrefix("text/plain")
+                    ? !EmlParsing.isEmlFilename(part.filename) && isShown(places(of: part, carried: carried), pageBranches: pageBranches)
                     : isImage(part) || type.hasPrefix("text/html")
             }
             let isNamedFile = part.filename != nil && !isRelatedPartNamedByContentID(part)
@@ -560,10 +562,10 @@ enum IMAPFetchMapping {
     ///   only ever show a top-level marker.
     ///
     /// Special case: when rendering HTML and the main message body is text/plain only
-    /// (no top-level text/html parts) but embedded .eml parts have HTML bodies, the
-    /// main message's text/plain is converted to HTML and prepended. Without this,
-    /// `MessageBody.create` would pick the .eml-only HTML and the main body would be
-    /// invisible to the user.
+    /// (no top-level text/html parts) but an email is attached to it, forwarded or as an
+    /// `.eml` file, the main message's text/plain is converted to HTML and prepended.
+    /// Without this, `MessageBody.create` would pick the .eml-only HTML and the main body
+    /// would be invisible to the user.
     static func renderBodyWithEmbeddedHeaders(message: Message, type: String) -> String? {
         let isHtml = type == "text/html"
 
@@ -603,12 +605,17 @@ enum IMAPFetchMapping {
         let embedded = message.embeddedMessagesWithParts
         var topLevelContent = ownBodyContent(of: "text/html", in: message)
 
-        // Fallback: when there are rfc822 parts but no top-level HTML, promote the
+        // Fallback: when an email is attached but there is no top-level HTML, promote the
         // main message's text/plain to HTML so the primary body is visible.
-        if topLevelContent.isEmpty && !embedded.isEmpty {
-            for textPart in ownBodies(of: "text/plain", in: message) {
+        if topLevelContent.isEmpty && !(embedded.isEmpty && emlFileParts.isEmpty) {
+            // An `.eml` file sent as plain text is the attached email, not the email's own words.
+            for textPart in ownBodies(of: "text/plain", in: message) where !EmlParsing.isEmlFilename(textPart.filename) {
                 if let content = textPart.textContent, !content.isEmpty {
-                    topLevelContent += EmailFilter.plainTextToHTML(content)
+                    // Plain text shows no picture, it can only mention one, as in "[cid:photo@example.com]". The
+                    // colon as an entity keeps `BodyRenderer` from taking that for a reference: it would put an
+                    // internal address in the words and leave the picture out of the list of files.
+                    topLevelContent += EmailFilter.plainTextToHTML(content).replacingOccurrences(
+                        of: "(cid):", with: "$1&#58;", options: [.regularExpression, .caseInsensitive])
                     // Debug-gated per global rule 12. `#if DEBUG` rather than
                     // `DebugModeManager.isLoggingEnabled()` because `Shared/` also
                     // compiles into the notification-service extension, where
