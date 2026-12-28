@@ -229,6 +229,35 @@ struct InlineImageShownOrListedTests {
         #expect(!rendered.hasUnresolvedCIDs)
     }
 
+    /// The notes of an invitation are the plain text of its description, so they can mention a picture just the same.
+    @Test("An invitation that mentions an image keeps its words and takes no picture, below a page and below plain text",
+          arguments: [true, false], [true, false])
+    func invitationMentionsAnImage(isPage: Bool, imageIsThere: Bool) async throws {
+        let ics = ["BEGIN:VCALENDAR", "METHOD:REQUEST", "BEGIN:VEVENT", "UID:walk@example.com", "SUMMARY:Walk [cid:photo@example.com]",
+                   "LOCATION:Gate CID:photo@example.com", "DESCRIPTION:Notes [cid:photo@example.com] <img src=\"cid:photo@example.com\">",
+                   "DTSTART:20990101T100000Z", "DTEND:20990101T110000Z", "END:VEVENT", "END:VCALENDAR"].joined(separator: "\r\n")
+        var info = MessageInfo(sequenceNumber: SequenceNumber(1), subject: "Walk")
+        info.parts = [
+            isPage && imageIsThere
+                ? MessagePart(sectionString: "1", contentType: "text/html", data: Data("<p>Words</p><img src=\"cid:photo@example.com\">".utf8))
+                : MessagePart(sectionString: "1", contentType: isPage ? "text/html" : "text/plain; charset=utf-8", data: Data("Words".utf8)),
+            MessagePart(sectionString: "2", contentType: "text/calendar; method=REQUEST", filename: "invite.ics", data: Data(ics.utf8)),
+        ]
+        if imageIsThere {
+            info.parts.append(MessagePart(sectionString: "3", contentType: "image/jpeg", disposition: "inline",
+                                          filename: "photo.jpg", contentId: "<photo@example.com>", data: Self.png))
+        }
+        let rendered = await IMAPFetchMapping.renderBody(info: info, message: Message(header: info, parts: info.parts))
+        let html = try #require(rendered.htmlContent), shown = html.replacingOccurrences(of: "&#58;", with: ":")
+        for words in ["Walk [cid:photo@example.com]", "Gate CID:photo@example.com", "Notes [cid:photo@example.com]"] {
+            #expect(shown.contains(words), "\(words) in \(html)")
+            #expect(rendered.textContent?.contains(words) == true, "for search: \(words)")
+        }
+        #expect(html.components(separatedBy: "data:image").count == (isPage && imageIsThere ? 2 : 1), "only the page shows it: \(html)")
+        #expect(rendered.attachments.filter { $0.filename == "photo.jpg" }.count == (!isPage && imageIsThere ? 1 : 0))
+        #expect(!rendered.hasUnresolvedCIDs)
+    }
+
     @Test("IMAP, main app: an image the body does not show is listed")
     func imapMainApp() async throws {
         let (info, message, images, html) = Self.imapMessage()
@@ -451,9 +480,9 @@ struct InlineImageShownOrListedTests {
         """
     }
 
-    /// A Gmail `format=full` message: an HTML part, then `parts` (JSON objects).
-    private static func gmailJSON(id: String, html: String, parts: [String]) -> String {
-        let htmlPart = "{\"mimeType\": \"text/html\", \"body\": {\"size\": \(html.utf8.count), \"data\": \"\(b64url(html))\"}}"
+    /// A Gmail `format=full` message: an HTML part, or a text of another `type`, then `parts` (JSON objects).
+    private static func gmailJSON(id: String, html: String, type: String = "text/html", parts: [String]) -> String {
+        let htmlPart = "{\"mimeType\": \"\(type)\", \"body\": {\"size\": \(html.utf8.count), \"data\": \"\(b64url(html))\"}}"
         return """
         {
           "id": "\(id)", "threadId": "t-\(id)", "internalDate": "1700000000000", "labelIds": ["INBOX"],
@@ -614,6 +643,125 @@ struct InlineImageShownOrListedTests {
             Self.gmailProvider(http).fetchMessage(id: id, folder: "INBOX"))
         let image = try #require(stored.first { $0.section == "att-fwd" })
         #expect(image.parentEmlSection == "att-eml", "listed with the attached email it came in")
+    }
+
+    // MARK: - A plain text shown as a page
+
+    private static let mentioning = "See [cid:photo@example.com], CID:photo@example.com, acid:photo@example.com and <img src=\"cid:photo@example.com\">"
+
+    /// Whose plain text stands in the stored page: the email's own beside an attached one, or that of an attached email
+    /// or `.eml` file, which on a mail server is so for an attached email that carries another one. The email around an
+    /// attached one shows the picture. The answers are made up in their documented shape. Outlook's type for an attached
+    /// email allows a plain text; it isn't known whether Outlook ever answers one that way.
+    enum PlainText: String, CaseIterable, Sendable {
+        case gmailOwn, gmailAttached, outlookAttached, serverAttached, serverFile
+
+        private static let outer = "<p>Outer words</p><img src=\"cid:photo@example.com\">"
+
+        func read() async throws -> FullMessageInfo {
+            let words = InlineImageShownOrListedTests.mentioning, png = InlineImageShownOrListedTests.png
+            switch self {
+            case .gmailOwn, .gmailAttached:
+                let isOwn = self == .gmailOwn, id = "g-mention"
+                let inner = isOwn ? "<p>Inner words</p>" : words
+                let eml = """
+                {"mimeType": "message/rfc822", "filename": "inner.eml", "body": {"size": 100, "attachmentId": "att-eml"},
+                 "parts": [{"mimeType": "text/\(isOwn ? "html" : "plain")", "body": {"size": \(inner.utf8.count), "data": "\(b64url(inner))"}}]}
+                """
+                let http = gmailServer(id: id, json: gmailJSON(
+                    id: id, html: isOwn ? words : Self.outer, type: isOwn ? "text/plain" : "text/html",
+                    parts: [gmailImagePart(contentId: "photo@example.com", attachmentId: "att-photo"), eml]),
+                    attachmentIds: ["att-eml", "att-photo"])
+                defer { http.close() }
+                let info = try await gmailProvider(http).fetchMessage(id: id, folder: "INBOX")
+                let isDownloaded = http.recordedCalls().contains { $0.url.contains("att-photo") }
+                #expect(isDownloaded == !isOwn, "a picture that is only mentioned isn't downloaded")
+                return info
+            case .outlookAttached:
+                func json(_ value: [String: Any]) throws -> String {
+                    String(decoding: try JSONSerialization.data(withJSONObject: value), as: UTF8.self)
+                }
+                let sam: [String: Any] = ["emailAddress": ["name": "Sam", "address": "sam@example.com"]]
+                let photo: [String: Any] = [
+                    "@odata.type": "#microsoft.graph.fileAttachment", "id": "pic", "name": "photo.png", "contentType": "image/png",
+                    "size": png.count, "isInline": true, "contentId": "photo@example.com", "contentBytes": png.base64EncodedString()]
+                var attached: [String: Any] = [
+                    "@odata.type": "#microsoft.graph.itemAttachment", "id": "att1", "name": "Inner", "size": 900, "isInline": false,
+                    "contentType": "message/rfc822"]
+                let http = FakeHTTP.Scenario()
+                defer { http.close() }
+                http.register(path: "/messages/o1/attachments/pic", response: .json(raw: try json(photo)))
+                http.register(path: "/messages/o1/attachments?", response: .json(raw: try json(["value": [photo, attached]])))
+                attached["item"] = ["subject": "Inner", "from": sam, "receivedDateTime": "2020-10-01T12:00:00Z", "toRecipients": [sam],
+                                    "body": ["contentType": "text", "content": words], "hasAttachments": false] as [String: Any]
+                http.register(path: "/messages/o1/attachments/att1", response: .json(raw: try json(attached)))
+                http.register(path: "/messages/o1?", response: .json(raw: try json([
+                    "id": "o1", "subject": "Outer", "from": sam, "toRecipients": [sam], "receivedDateTime": "2020-10-02T01:50:00Z",
+                    "isRead": true, "hasAttachments": true, "parentFolderId": "inbox-id",
+                    "body": ["contentType": "html", "content": Self.outer]])))
+                return try await ExchangeProvider(userEmail: "test@example.com", accessToken: { _ in "token" }, session: http.session)
+                    .fetchMessage(id: "o1", folder: "INBOX")
+            case .serverAttached, .serverFile:
+                var info = MessageInfo(sequenceNumber: SequenceNumber(1), subject: "Outer")
+                func attached(_ section: String, _ name: String) -> MessagePart {
+                    MessagePart(sectionString: section, contentType: "message/rfc822", filename: name,
+                                embeddedMessageInfo: MessageInfo(sequenceNumber: SequenceNumber(1), subject: "Inner"))
+                }
+                info.parts = [
+                    MessagePart(sectionString: "1", contentType: "text/html", data: Data(Self.outer.utf8)),
+                    MessagePart(sectionString: "2", contentType: "image/png", disposition: "inline", filename: "photo.png",
+                                contentId: "<photo@example.com>", data: png),
+                ]
+                if self == .serverFile {
+                    info.parts.append(MessagePart(
+                        sectionString: "3", contentType: "application/octet-stream", disposition: "attachment", filename: "inner.eml",
+                        data: Data("From: Sam <sam@example.com>\r\nSubject: Inner\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n\(words)".utf8)))
+                } else {
+                    info.parts += [
+                        attached("3", "inner.eml"),
+                        MessagePart(sectionString: "3.1", contentType: "text/plain; charset=utf-8", data: Data(words.utf8)),
+                        attached("3.2", "deeper.eml"),
+                        MessagePart(sectionString: "3.2.1", contentType: "text/html", data: Data("<p>Deeper words</p>".utf8)),
+                    ]
+                }
+                let message = Message(header: info, parts: info.parts)
+                let (files, inlineImages) = IMAPProvider.filesAndInlineImages(info: info, message: message)
+                return FullMessageInfo(
+                    header: header("server-mention"),
+                    htmlBody: IMAPFetchMapping.renderBodyWithEmbeddedHeaders(message: message, type: "text/html"), textBody: nil,
+                    attachments: files, inlineImages: inlineImages)
+            }
+        }
+    }
+
+    @Test("The page of an attached email or of an .eml file still names its pictures")
+    func attachedPageNamesItsPicture() throws {
+        let page = "<p>Inner words</p><img src=\"cid:photo@example.com\">"
+        let file = Data("Subject: Inner\r\nContent-Type: text/html; charset=utf-8\r\n\r\n\(page)".utf8)
+        let parsed = try #require(EmlParsing.parse(rawBytes: file))
+        #expect(parsed.bodyHtml.contains("src=\"cid:photo@example.com\""))
+        var info = MessageInfo(sequenceNumber: SequenceNumber(1), subject: "Outer")
+        info.parts = [
+            MessagePart(sectionString: "1", contentType: "text/html", data: Data("<p>Outer words</p>".utf8)),
+            MessagePart(sectionString: "2", contentType: "message/rfc822", filename: "inner.eml",
+                        embeddedMessageInfo: MessageInfo(sequenceNumber: SequenceNumber(1), subject: "Inner")),
+            MessagePart(sectionString: "2.1", contentType: "text/html", data: Data(page.utf8)),
+        ]
+        let html = IMAPFetchMapping.renderBodyWithEmbeddedHeaders(message: Message(header: info, parts: info.parts), type: "text/html")
+        #expect(html?.contains("src=\"cid:photo@example.com\"") == true)
+    }
+
+    @Test("A plain text that mentions a picture stays as written, in the email and in an attached one, and takes no picture from the list",
+          arguments: PlainText.allCases)
+    func plainTextMentionsAPicture(whose: PlainText) async throws {
+        let (rendered, files) = try await Self.mainAppRender(whose.read())
+        let html = try #require(rendered)
+        let words = Self.mentioning.replacingOccurrences(of: "<", with: "&lt;").replacingOccurrences(of: ">", with: "&gt;")
+        #expect(html.replacingOccurrences(of: "&#58;", with: ":").contains(words), "\(html)")
+        let isOwn = whose == .gmailOwn
+        #expect(!isOwn || EmailFilter.htmlToPlainText(html).contains(Self.mentioning), "the search text and the preview hold the words too")
+        #expect(html.components(separatedBy: "tabmail-asset").count == (isOwn ? 1 : 2), "only the page around it shows the picture: \(html)")
+        #expect(files.filter { ["photo.png", "photo@example.com"].contains($0.filename) }.count == (isOwn ? 1 : 0), "\(files.map(\.filename))")
     }
 }
 

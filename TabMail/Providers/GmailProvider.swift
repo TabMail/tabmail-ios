@@ -2166,7 +2166,7 @@ actor GmailProvider: EmailProvider {
         let attachedText = try await attachedEmails(in: payload.parts ?? [], messageId: msg.id, mimeType: "text/plain")
         // A blank HTML part counts as none, as in `BodyRenderer.render`.
         if !attachedHtml.isEmpty, !text.isEmpty, html.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            html = MessageBody.plainTextToHTML(text)
+            html = EmailFilter.plainTextToPagePart(text)
         }
         func joined(_ own: String, _ attached: String) -> String? {
             let all = own + attached
@@ -2285,7 +2285,7 @@ actor GmailProvider: EmailProvider {
         for type in mimeType == "text/html" ? ["text/html", "text/plain"] : [mimeType] {
             if let own = try await extractFirstBody(
                 parts: parts, messageId: messageId, mimeType: type, hasUnnamedText: hasUnnamedText) {
-                return type == mimeType ? own : MessageBody.plainTextToHTML(own)
+                return type == mimeType ? own : EmailFilter.plainTextToPagePart(own)
             }
         }
         for carried in Self.carriedEmails(in: parts) {

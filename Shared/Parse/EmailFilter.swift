@@ -11,6 +11,18 @@ import SwiftMail
 /// Main-app-only functions that need GRDB (e.g. `isSelfSent`, which reads user
 /// emails from AppDatabase) live in TabMail/Helpers/EmailFilter.swift as an extension.
 enum EmailFilter {
+    /// Plain text as a part of a page that `BodyRenderer` still puts the pictures into. Plain text shows no picture, it can
+    /// only mention one, as in "[cid:photo@example.com]". The colon as an entity keeps that from being taken for a
+    /// reference, which would put an internal address in the words and leave the picture out of the list of files.
+    static func plainTextToPagePart(_ text: String) -> String {
+        namingNoPicture(plainTextToHTML(text))
+    }
+
+    /// `html` that holds words and no picture of its own, with every "cid:" in the words written so that it stays one.
+    static func namingNoPicture(_ html: String) -> String {
+        html.replacingOccurrences(of: "(cid):", with: "$1&#58;", options: [.regularExpression, .caseInsensitive])
+    }
+
     /// Convert plain-text email bodies to HTML preserving:
     /// - RFC 3676 `format=flowed` soft/hard line breaks (trailing space = soft wrap,
     ///   no trailing space = hard break; `"-- "` is always a hard break per the
