@@ -115,6 +115,9 @@ struct ChatThreadView: View {
     @State private var highlightedId: String?
     @State private var showsJumpButton = false
     @State private var cardMessage: MessageHeader?
+    /// Taps on the line that names TabMail Account in the email card's chat: the card closes, then the page opens.
+    @State private var cardAccountLineTaps = 0
+    @Environment(\.accountLineTaps) private var accountLineTapsBelow
 
     // The reply field: today's Chat pill on the newest email.
     @State private var chatExpanded = false
@@ -530,6 +533,11 @@ struct ChatThreadView: View {
     /// The chat's sheets and covers, on `content` (the body's `container`) after its lifecycle modifiers.
     private func presentations(on content: some View) -> some View {
         content
+        .onChange(of: cardAccountLineTaps) {
+            guard cardMessage != nil else { return }
+            cardMessage = nil
+            AccountLine.tapped(in: accountLineTapsBelow)
+        }
         .sheet(item: $cardMessage, onDismiss: cardClosed) { msg in
             // Today's detail rendering of that email alone, from the bottom, with no row swipe
             // actions: a swipe down, or sideways either way, returns (ADR-IOS-114 decision 9). Its
@@ -538,6 +546,8 @@ struct ChatThreadView: View {
                 MessageDetailView(messageId: msg.id, expectedRfc822MessageId: msg.rfc822MessageId,
                                   asChatCard: true, onChatReplyTag: { cardReplyTagTapped() })
             }
+            // TabMail Account would open behind the card.
+            .environment(\.accountLineTaps, $cardAccountLineTaps)
             .presentationDetents([.fraction(ChatViewLayout.cardHeightFraction)])
             .presentationDragIndicator(.visible)
         }

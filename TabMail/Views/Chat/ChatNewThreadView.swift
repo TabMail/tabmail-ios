@@ -71,6 +71,12 @@ struct ChatNewThreadView: View {
     /// The compose card the agent wrote from the field's words (`email_compose`), taken by this
     /// chat's pill for this chat's own session only.
     @State private var agentCompose: AgentCard?
+    /// Taps on the line that names TabMail Account: this chat's own, and those its compose card closed for.
+    @State private var accountLineTaps = 0
+    @State private var cardAccountLineTaps = 0
+    /// What Back is leaving for: such a tap (the page opens once the chat has closed) or not. Set anew by all that starts it or asks.
+    @State private var leavingOpensAccount = false
+    @Environment(\.accountLineTaps) private var accountLineTapsBelow
     /// A panel turn's compose card opened (its `email_compose`): that turn's closing words then open
     /// nothing. The field's own card leaves it as it is: the field's Send asks the agent nothing, so
     /// no answer follows that card. Cleared by the next field Send and by every new turn
@@ -167,7 +173,10 @@ struct ChatNewThreadView: View {
         .background(ChatBackSwipeGate { [model] in !model.savesBeforeLeaving })
         .toolbar {
             ToolbarItem(placement: .topBarLeading) {
-                Button { leave() } label: {
+                Button {
+                    leavingOpensAccount = false
+                    leave()
+                } label: {
                     Image(systemName: "chevron.backward")
                 }
                 .disabled(isLeaving)
@@ -224,6 +233,9 @@ struct ChatNewThreadView: View {
             Text(model.failedImports.joined(separator: ", "))
         }
         .undoOutcomesPresented(by: modalId)
+        // The page would open behind this chat.
+        .environment(\.accountLineTaps, $accountLineTaps)
+        .onChange(of: accountLineTaps) { leaveForAccount() }
         #if DEBUG
         // Test seam: a hosted test cannot drive the photo picker, and the next email's model is this
         // screen's own, so the test is handed the model here. Production never posts it.
@@ -338,7 +350,15 @@ struct ChatNewThreadView: View {
         .fullScreenCover(isPresented: $showsCamera) {
             CameraPickerView { image in model.addCameraPhoto(image) }
         }
-        .fullScreenCover(item: $agentCompose, onDismiss: cardClosed) { cardView(for: $0) }
+        .fullScreenCover(item: $agentCompose, onDismiss: {
+            cardClosed()
+            guard cardAccountLineTaps > 0 else { return }
+            cardAccountLineTaps = 0
+            leaveForAccount()
+        }) {
+            // Its own count, read once the card has gone: `cardClosed` first settles what of the email is left to save.
+            cardView(for: $0).environment(\.accountLineTaps, $cardAccountLineTaps)
+        }
         .onChange(of: scenePhase) { _, phase in
             if phase == .background { Task { await saveInBackground() } }
         }
@@ -777,10 +797,21 @@ struct ChatNewThreadView: View {
         dismiss()
     }
 
+    /// The line that names TabMail Account was tapped: this chat's own Back, then the page. While Back already asks, its
+    /// answer comes first and the tap is dropped.
+    private func leaveForAccount() {
+        guard !asksToLeavePhotos, saveRefusal == nil else { return }
+        leavingOpensAccount = true
+        leave()
+    }
+
     /// The app went to the background, or the chat became the sent email's thread: the draft is saved
     /// (`ChatNewThreadModel.saveInBackground`); the chat stays.
     private func saveInBackground() async {
-        if case .refused(let message) = await model.saveInBackground() { saveRefusal = message }
+        if case .refused(let message) = await model.saveInBackground() {
+            leavingOpensAccount = false
+            saveRefusal = message
+        }
     }
 
     /// The screen opened: the draft is marked open while the user writes it, as one open in compose,
@@ -811,6 +842,8 @@ struct ChatNewThreadView: View {
         let model = model
         model.isLeft = true
         let saves = !leavesWithoutSaving
+        // Only now: the inbox can't show the page while it still takes this chat off its stack.
+        if leavingOpensAccount, isLeaving || leavesWithoutSaving { AccountLine.tapped(in: accountLineTapsBelow) }
         ChatPillState.shared.endSession(for: model.sessionKey)
         Task { @MainActor [weak returns = self.returns] in
             if saves, case .refused(let message) = await model.saveAsClosed() {

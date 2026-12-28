@@ -356,15 +356,18 @@ struct LinkedEmailBackTests {
     /// its own inbox would hear the signals too, and the assistant's notice goes to the first that asks.
     private static func withRows(beside: Bool = false, _ body: @MainActor (Screen, MessageHeader) async throws -> Void) async throws {
         try await SignalNotLostTests().shown(sideBySide: beside) { _ in MailNavigationView().environment(StoreKitManager()) } body: { screen in
-            if beside {
-                try await screen.wait { split(in: screen.window) != nil }
-                let split = try #require(split(in: screen.window), "control: the split view")
-                split.preferredSplitBehavior = .tile
-                split.preferredDisplayMode = .oneBesideSecondary
-                try await ThreadChatTests.settle()
-            }
+            if beside { try await putBeside(screen) }
             try await body(screen, try await twoRows(screen))
         }
+    }
+
+    /// The list beside the email's column, as on a large iPhone in landscape.
+    static func putBeside(_ screen: Screen) async throws {
+        try await screen.wait { split(in: screen.window) != nil }
+        let split = try #require(split(in: screen.window), "control: the split view")
+        split.preferredSplitBehavior = .tile
+        split.preferredDisplayMode = .oneBesideSecondary
+        try await ThreadChatTests.settle()
     }
 
     /// The assistant's notice goes to the first inbox that hears of it. The test host's own window can show
@@ -384,7 +387,7 @@ struct LinkedEmailBackTests {
         try await screen.pool.read { db in try MessageHeader.fetchOne(db, key: id)?.isRead == true }
     }
 
-    private static func showsAccountPage(_ screen: Screen) -> Bool {
+    static func showsAccountPage(_ screen: Screen) -> Bool {
         stacks(screen.window.rootViewController!).contains { $0.viewIfLoaded?.window != nil && $0.topViewController?.navigationItem.title == "TabMail Account" }
     }
 
@@ -433,7 +436,7 @@ struct LinkedEmailBackTests {
         #expect(openEmail(screen) == nil && screen.shows("Ben Example"), "control: the inbox: \(screen.labels)")
     }
 
-    private static func everyRowOpens(_ names: [String], _ screen: Screen) async throws {
+    static func everyRowOpens(_ names: [String], _ screen: Screen) async throws {
         for name in names {
             try await openRow(name, screen)
             #expect(openEmail(screen)?.contains(name.prefix(3)) == true, "\(name)'s row opens it: \(screen.labels)")
@@ -442,8 +445,11 @@ struct LinkedEmailBackTests {
     }
 
     /// The page on top: the last page of the navigation stack that shows the open email.
-    private static func page(_ screen: Screen) -> UIView {
-        stacks(screen.window.rootViewController!).last { $0.viewIfLoaded?.window != nil }?.topViewController?.view ?? screen.view
+    static func page(_ screen: Screen) -> UIView { topPage(screen).view }
+
+    static func topPage(_ screen: Screen) -> UIViewController {
+        let root = screen.window.rootViewController!
+        return stacks(root).last { $0.viewIfLoaded?.window != nil }?.topViewController ?? root
     }
 
     private static func fieldWords(_ view: UIView) -> String {
@@ -457,7 +463,7 @@ struct LinkedEmailBackTests {
     }
 
     /// The inbox with a second email in it.
-    private static func twoRows(_ screen: Screen) async throws -> MessageHeader {
+    static func twoRows(_ screen: Screen) async throws -> MessageHeader {
         var other = ThreadChatTests.header("902", from: "Ben Example", rfc: "linked-2@example.com", thread: "other-thread", minutesAgo: 3)
         other.headerComplete = true
         other.bodyComplete = true
@@ -479,13 +485,13 @@ struct LinkedEmailBackTests {
     }
 
     /// Whom the open email's header names; nil while no email is on top.
-    private static func openEmail(_ screen: Screen) -> String? {
+    static func openEmail(_ screen: Screen) -> String? {
         HostedAccessibility.elements(under: screen.view)
             .first { HostedAccessibility.identifier(of: $0) == ChatHeaderView.namesId }
             .map { ($0.accessibilityLabel ?? "") + ($0.accessibilityValue ?? "") }
     }
 
-    private static func openRow(_ name: String, _ screen: Screen) async throws {
+    static func openRow(_ name: String, _ screen: Screen) async throws {
         func lists(_ view: UIView) -> [UICollectionView] { ((view as? UICollectionView).map { [$0] } ?? []) + view.subviews.flatMap(lists) }
         let found = lists(screen.view).lazy.compactMap { list in
             list.visibleCells.first { ThreadChatTests.shows(name, in: $0) }.flatMap { list.indexPath(for: $0) }.map { (list, $0) }
@@ -498,7 +504,7 @@ struct LinkedEmailBackTests {
         try await Task.sleep(for: .milliseconds(700))
     }
 
-    private static func back(_ screen: Screen) async throws {
+    static func back(_ screen: Screen) async throws {
         let root = try #require(screen.window.rootViewController)
         let shown = stacks(root).filter { $0.viewIfLoaded?.window != nil && $0.viewControllers.count > 1 }
         let top = try #require(shown.last, "control: a page to go back from: \(screen.labels)")

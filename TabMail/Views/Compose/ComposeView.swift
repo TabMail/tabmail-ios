@@ -1428,6 +1428,8 @@ struct ComposeView: View {
     /// This Close came from the chat's line that names TabMail Account, which opens once the compose has closed.
     @State private var closeOpensAccount = false
     @State private var accountLineTaps = 0
+    /// The screen under this compose when that has to close for TabMail Account too: a new email's chat, or Search.
+    @Environment(\.accountLineTaps) private var accountLineTapsBelow
     @Environment(\.dismiss) private var dismiss
     @Environment(NavigationStore.self) private var navigationStore
     @Environment(\.hasTabMailSession) private var hasTabMailSession
@@ -3759,7 +3761,7 @@ struct ComposeView: View {
     private func leave() {
         leaveSave.isDecided = true
         dismiss()
-        if closeOpensAccount { NotificationCenter.default.post(name: .navigateToAccount, object: nil) }
+        if closeOpensAccount { AccountLine.tapped(in: accountLineTapsBelow) }
     }
 
     // MARK: - Prepopulate

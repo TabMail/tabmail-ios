@@ -45,13 +45,22 @@ private struct ChatModalSheet<Sheet: View>: ViewModifier {
     @Binding var isPresented: Bool
     let sheet: () -> Sheet
     @State private var id = UUID()
+    @State private var accountLineTaps = 0
+    @Environment(\.accountLineTaps) private var accountLineTapsBelow
 
     private var service: PendingSendService { PendingSendService.shared }
 
     func body(content: Content) -> some View {
         content
+            // TabMail Account would open behind the sheet.
+            .onChange(of: accountLineTaps) {
+                guard isPresented else { return }
+                isPresented = false
+                AccountLine.tapped(in: accountLineTapsBelow)
+            }
             .sheet(isPresented: $isPresented) {
                 sheet()
+                    .environment(\.accountLineTaps, $accountLineTaps)
                     .onAppear { service.chatModalOpened(id, closesForOutcome: true) }
                     .onDisappear { service.chatModalClosed(id) }
             }
