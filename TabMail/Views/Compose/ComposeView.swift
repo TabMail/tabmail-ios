@@ -1376,6 +1376,8 @@ struct ComposeView: View {
     @State private var showErrorDiscardEditsPrompt = false
     @State private var showEmptyBodyPrompt = false
     @State private var isSavingDraft = false
+    /// The user's Discard is under way.
+    @State private var isDiscarding = false
     @State private var loadedDraft = false
     /// #217: true while a saved draft reloads its server copy before it opens
     /// (`ExternalDraftAdoption.refreshBeforeOpen`). The editor is covered
@@ -2379,14 +2381,26 @@ struct ComposeView: View {
             }
         }
         // Normal teardown path: mark the tracker so its deinit
-        // fallback is a no-op, then fire the outcome/hooks directly
+        // fallback is a no-op, then fire the hook directly
         // (synchronous — faster than the deinit path).
         lifecycleTracker.markDisappearedNormally()
         AgentToolRouter.shared.composePresentationDidEnd()
-        // Default outcome for agent-initiated compose. No-op if
-        // `.sent` already fired inside `send()` —
-        // `ComposeOutcomeState.tryResolve` guards against re-entry.
-        onAgentOutcome?(.cancelled)
+        reportClosedIfGone()
+    }
+
+    /// Tells the agent that asked for this card that it closed, once the card is gone and no Send, Save or Discard
+    /// runs that may still end otherwise. A no-op after one of them told its end (`ComposeOutcomeState.tryResolve`
+    /// takes the first word only). Each of the three calls this as it ends: in a card that is gone nobody can try
+    /// again (#2335). A Save that waits for a file in a card that is gone is told only when it ends, at most a few
+    /// seconds later (`settledAttachmentSnapshot`): until then neither "saved" nor "closed" is true.
+    ///
+    /// Under an attachment's preview SwiftUI reports the card as gone although it comes back, so this looks once no
+    /// preview shows: a card that comes back has appeared again by then.
+    private func reportClosedIfGone() {
+        AttachmentQuickLook.whenNoneShows {
+            guard lifecycleTracker.hasDisappeared, !isSending, !isSavingDraft, !isDiscarding else { return }
+            onAgentOutcome?(.cancelled)
+        }
     }
 
     private func endOpenMark() {
@@ -3620,6 +3634,7 @@ struct ComposeView: View {
         defer {
             isSavingDraft = false
             keepIfGone()
+            reportClosedIfGone()
         }
         // F3: commit any pending in-progress recipient so it is PERSISTED (not
         // dropped) by this save. Reached directly from the close prompt's "Save",
@@ -3715,6 +3730,11 @@ struct ComposeView: View {
     }
 
     private func discardDraftAndDismiss(_ scope: ComposeDraftGuards.DiscardScope) async {
+        isDiscarding = true
+        defer {
+            isDiscarding = false
+            reportClosedIfGone()
+        }
         await leaveSave.settled()
         // From here on leaving saves nothing, or it would bring back what this takes away.
         leaveSave.isDecided = true
@@ -4327,6 +4347,7 @@ struct ComposeView: View {
                 isSending = false
                 agentSendFence.releaseExclusiveDisposition()
                 keepIfGone()
+                reportClosedIfGone()
             }
         }
         // Defense-in-depth for every alternate send entry (including the empty-
@@ -4615,9 +4636,7 @@ struct ComposeView: View {
         // Report success to the agent tool (if any) before dismissing. Fires
         // at outbox-persistence granularity, not SMTP — this is the trade-off
         // for the durable, persist-latency-shortened Undo window.
-        // `.onDisappear` will fire
-        // `.cancelled` after dismiss, but
-        // `ComposeOutcomeState.tryResolve` makes that a no-op.
+        // `isSending` stays set, so `reportClosedIfGone` says nothing after it.
         onAgentOutcome?(.sent)
 
         leaveSave.isDecided = true
@@ -5261,7 +5280,7 @@ final class ComposeLifecycleTracker: @unchecked Sendable {
     }
 
     /// Called from `.onDisappear`. Marks the tracker so its deinit skips the
-    /// fallback — the synchronous path already fired the router hook + outcome.
+    /// fallback — the synchronous path fires the router hook and tells the outcome (`reportClosedIfGone`).
     func markDisappearedNormally() {
         lock.withLock {
             _disappearedNormally = true

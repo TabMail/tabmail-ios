@@ -1,4 +1,18 @@
 <!-- COMPANION-CURRENT-NOTE-BEGIN -->
+> **Amendment 8, 2026-12-28 (ios#2335): a compose card reports its real end, once.** The assistant was told "closed"
+> whenever the card's screen went, also under an attachment's preview and while Send, Save or Discard still ran; the
+> first word counts, so the real end came too late. Now a cover is no end, and a card taken away while Send, Save or
+> Discard runs reports what came of that, and "closed" if it was refused, as nobody can try again there. The one place
+> is `ComposeView.reportClosedIfGone`, called as the card disappears and as each of the three ends. It looks once no
+> preview shows (`AttachmentQuickLook.whenNoneShows`): SwiftUI reports a card under a preview as gone, and by the
+> preview's end a card that comes back has appeared again. That end always comes: a preview that never comes up is let
+> go, and one that comes up over a card just going stays on the screen until the user closes it: in that moment the
+> answer comes when the file is closed, not at once. Waiting for the card's release instead (the deinit of
+> `ComposeLifecycleTracker`) can last for good, as a file that still loads holds the card.
+> `composePresentationDidEnd` stays as it was: it is called at every disappearance, a covered card's too, and the next
+> waiting card isn't offered over a preview (`PresentedOverScreen`). Tests: "What the assistant is told about its card"
+> in `ComposeLeavingTheAppTests`.
+>
 > **Amendment 7, 2026-12-26 (ios#2282): every reply and forward card has a draft of its own**, not only the field's
 > (amendment 3): a card that brings its own words never opens on, saves over or deletes the draft the user saved for
 > that email; a saved one is found in Drafts, not behind Reply. Tests: `AssistantCardOwnDraftTests`.

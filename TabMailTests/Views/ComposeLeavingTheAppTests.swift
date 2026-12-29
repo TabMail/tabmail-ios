@@ -1290,4 +1290,293 @@ struct ComposeLeavingTheAppTests {
             #expect(try await card.drafts().isEmpty)
         }
     }
+
+    // MARK: - What the assistant is told about its card (#2335)
+
+    /// The assistant's wait for a card, as its tools do it, and the text the tool then gives it.
+    @MainActor
+    private final class Asked {
+        private(set) var told: String?
+        private var report: (@MainActor (ComposeOutcome) -> Void)?
+        private var request: Task<Void, Never>?
+
+        func start() async throws {
+            request = Task { @MainActor in
+                let outcome = await AgentToolRouter.shared.enqueueComposeAndAwaitOutcome { onOutcome, state in
+                    self.report = onOutcome
+                    return AgentToolRouter.ComposeRequest(
+                        mode: .compose, replyTo: nil, to: [], cc: [], bcc: [], subject: nil, body: nil,
+                        origin: ComposeOrigin(sessionKey: "told-about-its-card", screen: .chat), onOutcome: onOutcome,
+                        outcomeState: state)
+                }
+                self.told = outcome.describeForLLM
+            }
+            try await ComposeLeavingTheAppTests.waitUntil { self.report != nil }
+            try #require(report != nil, "control: the assistant waits")
+        }
+
+        func hear(_ outcome: ComposeOutcome) { report?(outcome) }
+        func stop() { request?.cancel() }
+    }
+
+    fileprivate enum CardEnd: String, CaseIterable {
+        case send, save, discard, close, takenAway
+
+        var told: String {
+            switch self {
+            case .send: "Email sent successfully."
+            case .save: "User saved the email as a draft."
+            case .discard: "User discarded the email."
+            case .close, .takenAway: ComposeLeavingTheAppTests.closed
+            }
+        }
+    }
+
+    nonisolated private static let closed = "User closed the compose window without sending."
+
+    /// A photo that never lands.
+    private static func photoThatNeverLands() -> NSItemProvider {
+        let provider = NSItemProvider()
+        provider.registerDataRepresentation(forTypeIdentifier: "public.png", visibility: .all) { _ in nil }
+        return provider
+    }
+
+    /// The card the assistant asked for, ready to be sent.
+    private func withAskedCard(photo: Bool = false, _ body: @MainActor (Card, Asked) async throws -> Void) async throws {
+        let asked = Asked()
+        defer { asked.stop() }
+        try await withCard({ account, _ in
+            try await asked.start()
+            return ComposeView(
+                account: account, prefillTo: ["kim@example.com"], prefillSubject: "Picnic", prefillBody: "Saturday works",
+                attachmentPick: photo ? .photos([Self.photoThatNeverLands()]) : nil, onAgentOutcome: { asked.hear($0) })
+        }) { try await body($0, asked) }
+    }
+
+    private static func tapSend(_ card: Card) throws {
+        let view = try #require(card.view)
+        let send = try #require(HostedAccessibility.element(labelled: "Send", in: view))
+        #expect(send.accessibilityActivate())
+    }
+
+    @Test("The assistant is told how its card really ended, also when a file's preview was over it before",
+          arguments: [false, true], CardEnd.allCases)
+    fileprivate func toldHowTheCardEnded(preview: Bool, end: CardEnd) async throws {
+        try await withAskedCard { card, asked in
+            if preview {
+                let shown = try await Self.openPreview(card)
+                #expect(asked.told == nil, "a cover is no end")
+                try await Self.closePreview(shown)
+            }
+            #expect(asked.told == nil, "the card is still open")
+            switch end {
+            case .send: try Self.tapSend(card)
+            case .save, .discard:
+                try await Self.typeAtTheEnd(" for me", card)
+                try await card.close(end == .save ? "Save" : "Discard")
+            case .close: try card.close()
+            case .takenAway: card.stage.isOpen = false
+            }
+            try await Self.waitUntil { asked.told != nil }
+            #expect(asked.told == end.told)
+        }
+    }
+
+    /// The file still loads, and may do so for minutes: the assistant doesn't wait for it.
+    @Test("A card taken away with the preview over it is told as closed at once, also while a file loads", arguments: [false, true])
+    func toldWhenTheCardGoesWithItsPreview(photo: Bool) async throws {
+        try await withAskedCard(photo: photo) { card, asked in
+            _ = try await Self.openPreview(card)
+            #expect(asked.told == nil, "a cover is no end")
+            try await Self.takeAway(card)
+            try await Self.waitUntil { asked.told != nil }
+            #expect(asked.told == Self.closed)
+        }
+    }
+
+    /// A tapped notification can take the card away before the preview is up. UIKit then drops the preview, or shows it
+    /// although the card is gone: the user closes it by its own button. The card doesn't appear again.
+    @Test("A card taken away as its preview is about to open is told as closed, at the latest when the user closes that preview",
+          arguments: [false, true], [0, 50])
+    func toldWhenTheCardGoesBeforeItsPreviewIsUp(photo: Bool, wait: Int) async throws {
+        try await withAskedCard(photo: photo) { card, asked in
+            let window = try #require(card.controller.view.window)
+            let file = URL.temporaryDirectory.appending(path: "preview-\(UUID().uuidString).txt")
+            try Data("A file".utf8).write(to: file)
+            #expect(AttachmentQuickLook.present(url: file), "control: a preview is asked for")
+            if wait > 0 { try await Task.sleep(for: .milliseconds(wait)) }
+            card.stage.isOpen = false
+            try await Self.waitUntil {
+                if asked.told == nil { _ = HostedAccessibility.activate(labelled: "close", in: window) }
+                return asked.told != nil
+            }
+            #expect(asked.told == Self.closed)
+            #expect(!AttachmentQuickLook.isShowing || asked.told == nil, "nothing is told while a preview shows")
+        }
+    }
+
+    /// UIKit refuses to present and lets the preview go, here only when told to.
+    private final class Refusing: UIViewController {
+        var refused: UIViewController?
+        override func present(_ controller: UIViewController, animated: Bool, completion: (() -> Void)? = nil) { refused = controller }
+    }
+
+    /// `body` with a screen in front of the card's that refuses every preview asked for.
+    private static func whileRefusing(_ card: Card, _ body: @MainActor (Refusing) async throws -> Void) async throws {
+        let cardWindow = try #require(card.view?.window)
+        let window = UIWindow(windowScene: try #require(cardWindow.windowScene))
+        let refusing = Refusing()
+        window.rootViewController = refusing
+        window.makeKeyAndVisible()
+        defer {
+            window.isHidden = true
+            cardWindow.makeKey()
+        }
+        try await body(refusing)
+    }
+
+    @Test("What waits for a preview's end runs then, once, and is let go; with no preview it runs at once")
+    func waitingRunsOnce() async throws {
+        final class Held {}
+        try await withAskedCard { card, _ in
+            try await Self.whileRefusing(card) { refusing in
+                let file = URL.temporaryDirectory.appending(path: "preview-\(UUID().uuidString).txt")
+                try Data("A file".utf8).write(to: file)
+                var runs = 0
+                AttachmentQuickLook.whenNoneShows { runs += 1 }
+                #expect(runs == 1, "no preview shows")
+                runs = 0
+                weak var held: Held?
+                for preview in 1...2 {
+                    #expect(AttachmentQuickLook.present(url: file), "control: preview \(preview) is asked for")
+                    if preview == 1 {
+                        let one = Held()
+                        held = one
+                        AttachmentQuickLook.whenNoneShows {
+                            _ = one
+                            runs += 1
+                        }
+                    }
+                    #expect(runs == preview - 1)
+                    refusing.refused = nil
+                    try await Self.waitUntil { !AttachmentQuickLook.isShowing }
+                    #expect(!AttachmentQuickLook.isShowing, "control: preview \(preview) has ended")
+                    #expect(runs == 1)
+                }
+                #expect(held == nil, "nothing keeps what has run")
+            }
+        }
+    }
+
+    @Test("A card taken away while a preview is on its way that never comes up is told as closed once that preview is let go")
+    func toldWhenThePreviewNeverComesUp() async throws {
+        try await withAskedCard(photo: true) { card, asked in
+            let file = URL.temporaryDirectory.appending(path: "preview-\(UUID().uuidString).txt")
+            try Data("A file".utf8).write(to: file)
+            try await Self.whileRefusing(card) { refusing in
+                #expect(AttachmentQuickLook.present(url: file))
+                #expect(refusing.refused != nil, "control: it is asked for and doesn't come up")
+                try await Self.takeAway(card)
+                try await Task.sleep(for: .milliseconds(500))
+                #expect(asked.told == nil && AttachmentQuickLook.isShowing, "control: it may still come")
+                refusing.refused = nil
+                try await Self.waitUntil { asked.told != nil }
+                #expect(asked.told == Self.closed)
+            }
+        }
+    }
+
+    /// Save waits for the file a few seconds, then ends with a question nobody sees in a card that is gone.
+    @Test("A card taken away while its Save waits for a file that never lands is told as closed when that Save ends")
+    func toldWhenASaveWaitsForAFileThatNeverLands() async throws {
+        try await withAskedCard(photo: true) { card, asked in
+            try await Self.typeAtTheEnd(" for me", card)
+            try card.close()
+            try await Self.waitUntil { card.alert?.title == "Save Draft?" }
+            try card.press("Save", on: try #require(card.alert, "Close asks"))
+            try await Task.sleep(for: .milliseconds(500))
+            try await Self.takeAway(card)
+            try await Task.sleep(for: .milliseconds(500))
+            #expect(asked.told == nil, "the Save still waits for the file")
+            try await Self.waitUntil { asked.told != nil }
+            #expect(asked.told == Self.closed)
+        }
+    }
+
+    fileprivate enum Interrupted: CaseIterable { case send, save, discard }
+
+    @Test("A card taken away while Send, Save or Discard runs: the assistant is told what came of it, and only then",
+          arguments: Interrupted.allCases, [false, true])
+    fileprivate func toldAfterTheCardWasTakenAway(_ running: Interrupted, refused: Bool) async throws {
+        try await withAskedCard { card, asked in
+            if running != .send {
+                try await Self.typeAtTheEnd(" for me", card)
+                try await card.leave { try await !card.drafts().isEmpty }
+                #expect(try await card.drafts().count == 1, "control: leaving saved it")
+                try await Self.typeAtTheEnd("!", card)
+                try card.close()
+                try await Self.waitUntil { card.alert?.title == "Save Draft?" }
+            }
+            if refused {
+                let refusal = switch running {
+                case .send: "BEFORE INSERT ON outboxMessage"
+                case .save: "BEFORE UPDATE ON draft"
+                case .discard: "BEFORE DELETE ON draft"
+                }
+                try await card.pool.write { db in
+                    try db.execute(sql: "CREATE TRIGGER refuse \(refusal) BEGIN SELECT RAISE(ABORT, 'refused by the test'); END")
+                }
+            }
+            let (writer, release) = await Self.holdWriter(card.pool)
+            switch running {
+            case .send: try Self.tapSend(card)
+            case .save: try card.press("Save", on: try #require(card.alert, "Close asks"))
+            case .discard: try card.press("Discard", on: try #require(card.alert, "Close asks"))
+            }
+            try await Task.sleep(for: .milliseconds(500))
+            try await Self.takeAway(card)
+            try await Task.sleep(for: .milliseconds(500))
+            let early = asked.told
+            release.signal()
+            try await writer.value
+            #expect(early == nil, "nothing is decided yet")
+            try await Self.waitUntil { asked.told != nil }
+            let decided: CardEnd = switch running { case .send: .send; case .save: .save; case .discard: .discard }
+            #expect(asked.told == (refused ? Self.closed : decided.told))
+            #expect(try await card.pool.read { try OutboxMessage.fetchCount($0) } == (running == .send && !refused ? 1 : 0))
+        }
+    }
+
+    @Test("A Send refused in a card that is gone, with a preview elsewhere by then: told as closed once that one ends")
+    func toldUnderAnotherPreview() async throws {
+        try await withAskedCard { card, asked in
+            try await card.pool.write { db in
+                try db.execute(sql: "CREATE TRIGGER refuse BEFORE INSERT ON outboxMessage BEGIN SELECT RAISE(ABORT, 'refused by the test'); END")
+            }
+            let (writer, release) = await Self.holdWriter(card.pool)
+            try Self.tapSend(card)
+            try await Task.sleep(for: .milliseconds(300))
+            try await Self.takeAway(card)
+            // SwiftUI reports the card gone only a moment later; before that the preview would cover it.
+            try await Task.sleep(for: .milliseconds(500))
+            #expect(asked.told == nil && !AttachmentQuickLook.isShowing, "control: gone, with no preview yet")
+            let file = URL.temporaryDirectory.appending(path: "preview-\(UUID().uuidString).txt")
+            try Data("A file".utf8).write(to: file)
+            #expect(AttachmentQuickLook.present(url: file), "control: a preview shows")
+            try await Task.sleep(for: .milliseconds(300))
+            #expect(asked.told == nil, "the Send still runs")
+            release.signal()
+            try await writer.value
+            try await Self.waitUntil { card.controller.presentedViewController?.viewIfLoaded?.window != nil }
+            let preview = try #require(card.controller.presentedViewController)
+            // In a card that is gone a refused Send keeps the words, right as it ends.
+            try await Self.waitUntil { try await !card.drafts().isEmpty }
+            #expect(try await card.drafts().count == 1, "control: the Send has ended")
+            try await Task.sleep(for: .milliseconds(300))
+            #expect(asked.told == nil && AttachmentQuickLook.isShowing, "it waits for the preview")
+            try await Self.closePreview(preview)
+            try await Self.waitUntil { asked.told != nil }
+            #expect(asked.told == Self.closed)
+        }
+    }
 }

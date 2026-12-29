@@ -907,6 +907,14 @@ enum AttachmentQuickLook {
     /// Shown through UIKit, it makes SwiftUI report the screen under it as gone.
     static var isShowing: Bool { activeId != nil }
 
+    private static var waiting: [@MainActor () -> Void] = []
+
+    /// Runs `action` now, or once the preview that `isShowing` has ended, whichever way it ends. One that came up over a
+    /// screen just going stays on the screen, and ends as the user closes it (measured, #2335).
+    static func whenNoneShows(_ action: @escaping @MainActor () -> Void) {
+        if isShowing { waiting.append(action) } else { action() }
+    }
+
     /// Release the freeze gate + the slot once the preview dismisses, or went without ever coming up.
     /// Idempotent — guarded so a stray call can't unbalance the gate.
     fileprivate static func handleDismiss() {
@@ -918,6 +926,9 @@ enum AttachmentQuickLook {
         if DebugModeManager.isLoggingEnabled() {
             BackgroundSyncLogger.logDebug("[Attachment] QuickLook dismissed — freeze released")
         }
+        let actions = waiting
+        waiting = []
+        for action in actions { action() }
     }
 
     #if DEBUG
