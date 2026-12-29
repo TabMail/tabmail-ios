@@ -605,6 +605,63 @@ struct AttachedEmailOpensOnATapTests {
         }
     }
 
+    /// The sheet shows no picture the `.eml` carries, so one its text refers to is listed too.
+    @Test("Every file inside an uploaded .eml is listed once in its sheet and opens its own bytes, also one whose place was stored before #2331",
+          arguments: [AccountProvider.imap, .gmail, .outlook])
+    func everyFileInsideAnUploadedEmail(kind: AccountProvider) async throws {
+        let raw = EveryFileEmlFixture.message(text: Self.inner), base64 = Data(raw.utf8).base64EncodedString()
+        func check(
+            _ id: String, _ provider: any EmailProvider, _ html: String?, _ files: [AttachmentInfo],
+            _ bytes: (AttachmentInfo) async throws -> Data
+        ) async throws {
+            let parent = try #require(files.first { $0.filename == "inner.eml" })
+            let inside = files.filter { $0.parentEmlSection != nil }
+            #expect(inside.map(\.filename) == EveryFileEmlFixture.names)
+            for file in inside { #expect(try await String(decoding: bytes(file), as: UTF8.self) == file.filename) }
+            for (place, file) in EveryFileEmlFixture.listedBefore.enumerated() {
+                let stored = AttachmentInfo(filename: file.name, contentType: file.type, section: "\(parent.section)|eml-nested|\(place)",
+                                            size: 9, encoding: parent.encoding, parentEmlSection: parent.section)
+                #expect(try await String(decoding: bytes(stored), as: UTF8.self) == file.name, "stored before")
+            }
+            try await withRows(html: html, files: files, id: id, kind: kind, provider: provider) { window, controller in
+                let opened = await Self.press("inner.eml", in: window, of: controller)
+                #expect(opened.showsTheEmail, "opened: \(opened)")
+                for name in EveryFileEmlFixture.names { #expect(Self.elements(name, in: window).count == 1, "\(name)") }
+            }
+        }
+        let http = FakeHTTP.Scenario()
+        defer { http.close() }
+        switch kind {
+        case .gmail:
+            http.register(path: "/messages/g1/attachments/", response: .json(raw: try Self.json(["size": raw.utf8.count, "data": Self.base64(raw)])))
+            http.register(path: "/messages/g1", response: .json(raw: try Self.gmailMessage([
+                ["partId": "1", "mimeType": "application/octet-stream", "filename": "inner.eml", "headers": [[String: String]](),
+                 "body": ["size": raw.utf8.count, "attachmentId": "att-inner"] as [String: Any]]])))
+            let provider = GmailProvider(userEmail: "test@example.com", accessToken: { _ in "token" }, session: http.session)
+            let (html, files) = try await stored(provider.fetchMessage(id: "g1", folder: "INBOX"))
+            try await check("g1", provider, html, files) { try await provider.fetchAttachment(messageId: "g1", attachmentId: $0.section) }
+        case .outlook:
+            let file: [String: Any] = [
+                "@odata.type": "#microsoft.graph.fileAttachment", "id": "att1", "name": "inner.eml", "size": raw.utf8.count, "isInline": false,
+                "contentType": "application/octet-stream"]
+            try Self.registerOutlook(http, attachment: file, answer: Self.json(file.merging(["contentBytes": base64]) { given, _ in given }))
+            let provider = ExchangeProvider(userEmail: "test@example.com", accessToken: { _ in "token" }, session: http.session)
+            let (html, files) = try await stored(provider.fetchMessage(id: "o1", folder: "INBOX"))
+            try await check("o1", provider, html, files) { try await provider.fetchAttachment(messageId: "o1", attachmentId: $0.section) }
+        default:
+            try await withIMAP(
+                part: "(\"APPLICATION\" \"OCTET-STREAM\" (\"NAME\" \"inner.eml\") NIL NIL \"BASE64\" \(base64.utf8.count) NIL "
+                    + "(\"attachment\" (\"filename\" \"inner.eml\")))",
+                header: "Content-Type: application/octet-stream; name=\"inner.eml\"\r\nContent-Transfer-Encoding: base64",
+                body: base64, bodies: ["2": Data(base64.utf8)]
+            ) { html, files, provider in
+                try await check("5", provider, html, files) {
+                    try await provider.fetchAttachment(messageId: "5", folder: "INBOX", section: $0.section, encoding: $0.encoding)
+                }
+            }
+        }
+    }
+
     // MARK: - Outlook
 
     @Test("On Outlook, the files of an attached email whose text came on the tap are listed in its sheet")

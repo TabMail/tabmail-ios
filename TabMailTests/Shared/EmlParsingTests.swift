@@ -318,6 +318,32 @@ struct EmlParsingTests {
         #expect(EmlParsing.nestedBytes(rawBytes: raw, index: 2) == nil)
     }
 
+    /// #2331. The text that is shown is no file, and the files of a further attached email are its own.
+    @Test("A picture without a name, or with an empty one, is listed under a made-up name; no text without a name is, nor what a further attached email carries")
+    func whatIsNoFileOfTheEmail() throws {
+        let inside = "From: b@example.com\r\nSubject: Further\r\nContent-Type: multipart/mixed; boundary=\"far\"\r\n\r\n"
+            + "--far\r\nContent-Type: text/plain\r\n\r\nfurther\r\n--far\r\nContent-Type: image/png; name=\"far.png\"\r\n"
+            + "Content-ID: <far@example.com>\r\n\r\nFAR\r\n--far--\r\n"
+        func part(_ header: String, _ body: String) -> String { "--in\r\n\(header)\r\n\r\n\(body)\r\n" }
+        let parts = [
+            part("Content-Type: text/html; name=\"page.html\"\r\nContent-ID: <page@example.com>", "<p>shown</p>"),
+            part("Content-Type: image/png\r\nContent-Disposition: inline", "PICTURE"),
+            part("Content-Type: image/png; name=\"\"\r\nContent-ID: <empty@example.com>\r\nContent-Disposition: inline; filename=\"\"", "EMPTY"),
+            part("Content-Type: message/rfc822; name=\"further.eml\"\r\nContent-Disposition: attachment; filename=\"further.eml\"", inside),
+            part("Content-Type: text/plain; charset=utf-8", "the same words, plain"),
+            part("Content-Type: text/plain; name=\"\"", "more words"),
+        ]
+        let head = "From: a@example.com\r\nSubject: S\r\nContent-Type: multipart/mixed; boundary=\"in\"\r\n\r\n"
+        let raw = Data((head + parts.joined() + "--in--\r\n").utf8)
+        let parsed = try #require(EmlParsing.parse(rawBytes: raw))
+        #expect(parsed.bodyHtml.contains("shown"))
+        #expect(parsed.nested.map(\.filename) == ["further.eml", "part_2.png", "part_3.png"])
+        for (place, bytes) in [(1, "PICTURE"), (2, "EMPTY")] {
+            let picture = try #require(EmlParsing.nestedBytes(rawBytes: raw, index: place))
+            #expect(String(decoding: picture, as: UTF8.self).hasPrefix(bytes))
+        }
+    }
+
     @Test("Envelope round-trips through EmlMarker.build + parser")
     func roundTripThroughMarker() throws {
         let rfc822 = """

@@ -411,10 +411,12 @@ struct ExchangeProviderMockTests {
 
     /// Register a message whose only Graph attachment is the signed email's
     /// `smime.p7m`, its bytes answered by `p7m`.
-    private static func registerSignedMessage(messageId: String, p7mId: String, p7m: FakeHTTP.CannedResponse) {
+    private static func registerSignedMessage(
+        messageId: String, p7mId: String, p7m: FakeHTTP.CannedResponse, body: (type: String, content: String) = ("text", "Signed body.")
+    ) {
         FakeHTTP.register(path: "/messages/\(messageId)?", method: "GET", response: .json(raw: """
         {"id": "\(messageId)", "subject": "Signed", "receivedDateTime": "2025-10-02T01:50:00Z",
-         "hasAttachments": true, "body": {"contentType": "text", "content": "Signed body."}}
+         "hasAttachments": true, "body": {"contentType": "\(body.type)", "content": "\(body.content)"}}
         """))
         FakeHTTP.register(path: "/messages/\(messageId)/attachments", method: "GET", response: .json(raw: """
         {"value": [{"@odata.type": "#microsoft.graph.fileAttachment", "id": "\(p7mId)", "name": "smime.p7m",
@@ -489,6 +491,32 @@ struct ExchangeProviderMockTests {
         let wholeUploadOpensSheet = AttachmentListView.opensRenderedEmail(wholeUpload)
         #expect(!nestedUploadOpensSheet)
         #expect(wholeUploadOpensSheet)
+    }
+
+    /// Graph gives a signed email's picture only inside `smime.p7m`, so the text can't show it (#2331).
+    @Test("fetchMessage lists a signed email's picture that its text refers to, as nothing shows it")
+    func signedMessageListsItsPicture() async throws {
+        FakeHTTP.reset()
+        defer { FakeHTTP.reset() }
+        let page = "<p>Signed body.</p><img src=\\\"cid:logo@example.com\\\">"
+        let entity = SignedEmlFixture.message(
+            headers: "Subject: Signed",
+            bodyPart: "Content-Type: multipart/related; boundary=\"rel\"\r\n\r\n--rel\r\nContent-Type: text/html\r\n\r\n<p>Signed body.</p>\r\n"
+                + "--rel\r\nContent-Type: image/png; name=\"logo.png\"\r\nContent-Disposition: inline; filename=\"logo.png\"\r\n"
+                + "Content-ID: <logo@example.com>\r\n\r\nLOGO\r\n--rel--",
+            filePart: "Content-Type: application/pdf\r\nContent-Disposition: attachment; filename=\"report.pdf\"\r\n\r\nPDF", signed: true)
+        Self.registerSignedMessage(messageId: "msg-logo", p7mId: "p7m-logo", p7m: Self.p7mDetail(
+            id: "p7m-logo", contentBytes: Data(entity.utf8).base64EncodedString()), body: ("html", page))
+        let provider = ExchangeProvider(userEmail: "test@example.com", accessToken: { _ in "tok" }, session: FakeHTTP.makeSession())
+
+        let info = try await provider.fetchMessage(id: "msg-logo", folder: "INBOX")
+
+        #expect(info.htmlBody?.contains("cid:logo@example.com") == true, "control: the text refers to it")
+        #expect(info.inlineImages.isEmpty, "nothing to show it with")
+        #expect(info.attachments.map(\.filename) == ["report.pdf", "logo.png"])
+        let logo = try #require(info.attachments.last)
+        let bytes = try await provider.fetchAttachment(messageId: "msg-logo", attachmentId: logo.section)
+        #expect(String(decoding: bytes, as: UTF8.self).hasPrefix("LOGO"))
     }
 
     /// A `smime.p7m` whose bytes do not parse (`unreadable: false`, empty
