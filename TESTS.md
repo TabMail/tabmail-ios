@@ -1964,7 +1964,8 @@ out with the next round, one whose answer is lost after its round is looked for 
 message that waits for one. A server that offers
 `starttls` in lower case is asked for STARTTLS. The stored error text is checked word for word, and
 `FakeSMTPServer.bytesAfterSTARTTLS` shows that after every accepted STARTTLS the client sent only a TLS
-handshake record, never a plain-text AUTH or MAIL FROM. `startTLSUpgradeFailureClassification` pins
+handshake record, never a plain-text AUTH or MAIL FROM. A server that says more in plain text behind its 220 gets nothing at all
+after it, and the send is Failed on the third strike (`moreTextBehindTheSTARTTLSAcceptanceEndsFailed`). `startTLSUpgradeFailureClassification` pins
 `AccountManager.isTransientSendError` on SwiftMail's exact wording, including the EHLO timeout after a completed
 upgrade, which no loopback fake can reach without a certificate, the closed connection before the handshake (pinned in SwiftMail by `connectionClosedBeforeTheHandshakeIsAConnectionFailure`; SwiftMail's `socketErrorDuringTheHandshakeIsAConnectionFailureReportedOverTheLaterEOF` pins that the first error before the handshake completes is the one reported, and with `socketErrorBeforeTheHandshakeIsAConnectionFailure` that a socket error is reported as `SMTP connection failed: <socket error>`; the classifier checks NIO's text for a reset, a timed-out read and a network that went down), and NIOSSL's two host-name check failures for hosts whose names hold the transient words; `hostnameMismatchOnImplicitTLSIsNotTransient` checks the same error as it arrives bare on 465. In
 `IMAPTLSFloorErrorTests`, `belowFloorSTARTTLSIsNamed` maps the below-floor alert in SwiftMail's upgrade-failure

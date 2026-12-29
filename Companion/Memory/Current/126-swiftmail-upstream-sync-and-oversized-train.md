@@ -636,3 +636,15 @@ serializer that writes recipients:
   so far, and whether it has completed) goes through the handler's lock. The event loop could write both at the same
   moment, and the app could close by itself. The crash is known from two test runs only; none from a phone.
 - No command, wait, timeout or order of work differs from `db1f7f6`. The tag `tabmail-ios-pin-b88c0b8` names the pin.
+
+## 2026-12-26 — pin `0cb6739`
+
+- `b88c0b8` plus one change of ours, for IMAP and SMTP: TLS goes in place in the same step that reads the server's
+  acceptance of STARTTLS. That answer is the last thing a server sends in plain text (RFC 3501, 6.2.1; RFC 3207, 4). If
+  more came with it, the upgrade fails and the connection is closed. A server that keeps to the RFCs sees no difference.
+- The app's own code is unchanged. A send that ends this way costs a strike and is Failed on the third
+  (`moreTextBehindTheSTARTTLSAcceptanceEndsFailed`). On IMAP it reads as a failed connect (`isConnectionError`).
+- A server that accepts and closes in the same moment always costs a send a strike now; before, it could also read as a
+  closed connection, without one. An IMAP connection that closes during the upgrade makes `connect()` fail; the library
+  no longer opens another one inside it.
+- No wait, timeout or order of commands differs from `b88c0b8`. The tag `tabmail-ios-pin-0cb6739` names the pin.

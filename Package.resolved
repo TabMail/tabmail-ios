@@ -204,7 +204,7 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/TabMail/SwiftMail.git",
       "state" : {
-        "revision" : "b88c0b85f1b8c5d1f5e115bad10c4bb0f745e5c1"
+        "revision" : "0cb6739d8a1629fbf20eeeaad79dd696d512212e"
       }
     },
     {
