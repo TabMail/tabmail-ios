@@ -5,7 +5,6 @@
 import SwiftUI
 import GRDB
 import PhotosUI
-import TipKit
 import UniformTypeIdentifiers
 
 /// Completion boundary for every asynchronous attachment preparation path.
@@ -2083,14 +2082,6 @@ struct ComposeView: View {
                     .padding(.top, chatExpanded ? 0 : (Self.headerHeight - 56) / 2)
                     .scaleEffect(pillAppeared ? 1 : 0.6)
                     .opacity(pillAppeared ? 1 : 0)
-                    .popoverTip(ComposeSaveDraftTip(), arrowEdge: .top)
-                    .onChange(of: chatExpanded) { wasExpanded, isExpanded in
-                        // First time the compose chat collapses → unlock the
-                        // ComposeSaveDraftTip on the (now-collapsed) pill.
-                        if wasExpanded && !isExpanded {
-                            ComposeSaveDraftTip.hasClosedComposeChat = true
-                        }
-                    }
 
                     if chatExpanded { Spacer() }
                 }

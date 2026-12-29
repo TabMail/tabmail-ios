@@ -374,31 +374,6 @@ struct AgentBackgroundTipModifier: ViewModifier {
     }
 }
 
-// MARK: - Compose Save-Draft Background Tip
-
-/// Shown once after the user has used the compose agent AND collapsed the chat
-/// at least once. Anchors on the (collapsed) compose chat pill in `ComposeView`.
-/// Teaches that closing the compose view lets the agent keep working in the
-/// background — distinct from `ComposeChatCollapseTip` (shown on the expanded
-/// header) which teaches that collapsing the chat keeps the agent working.
-struct ComposeSaveDraftTip: Tip {
-    @Parameter
-    static var hasClosedComposeChat: Bool = false
-
-    var title: Text { Text("Agent Keeps Working") }
-    var message: Text? { Text("You can save this draft and leave by pressing Close — the agent will finish editing in the background and notify you when done.\u{00A0}") }
-    var image: Image? { Image(systemName: "arrow.down.doc") }
-
-    var rules: [Rule] {
-        #Rule(Self.$hasClosedComposeChat) { $0 == true }
-        #Rule(OnboardingTipGate.$onboardingComplete) { $0 == true }
-    }
-
-    var options: [any TipOption] {
-        MaxDisplayCount(1)
-    }
-}
-
 // MARK: - Chat Pill Collapse Background Tips
 
 /// Shown once when the user first sends a message in the inbox chat pill.
