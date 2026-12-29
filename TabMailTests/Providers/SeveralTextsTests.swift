@@ -31,6 +31,8 @@ struct SeveralTextsTests {
         // Several texts.
         case plainAroundAPDF, plainAroundAnInlinePDF, plainAroundAPhoto, pageAroundAPDF, plainAndPagesAroundAPDF, tenTexts, blankFirstText
         case anotherCharacterSet, picturesInBothPages, noticeAroundAnEmail
+        // An HTML version with nothing to see: the plain one has the words.
+        case emptyPageBesidePlain, emptyPageThenPlain, emptyPageAndPlainAroundAPDF
         // A plain text after a page: a mail server account doesn't show it either.
         case pageThenPlain, plainAndPageThenPlain
 
@@ -41,6 +43,7 @@ struct SeveralTextsTests {
             let first = Part.text("PLAIN", "First words.\r\n"), last = Part.text("PLAIN", "Last words.")
             let firstPage = Part.text("HTML", "<html><body><p>First words.</p></body></html>")
             let lastPage = Part.text("HTML", "<html><body><p>Last words.</p></body></html>")
+            let emptyPage = "<html><head><title>Plans</title><style>p { margin: 0 }</style></head><body><div><br>&nbsp;</div></body></html>"
             let pdf = Part.file("APPLICATION/PDF", "plan.pdf"), photo = Part.file("IMAGE/JPEG", "photo.jpeg", as: "inline")
             return switch self {
             case .onlyPlain: first
@@ -69,6 +72,10 @@ struct SeveralTextsTests {
             case .noticeAroundAnEmail:
                 .multipart("mixed", [
                     .text("PLAIN", "List notice.\r\n"), .multipart("mixed", [first, pdf]), .text("PLAIN", "List footer.")])
+            case .emptyPageBesidePlain: .multipart("alternative", [first, .text("HTML", emptyPage)])
+            case .emptyPageThenPlain: .multipart("mixed", [.text("HTML", emptyPage), first])
+            case .emptyPageAndPlainAroundAPDF:
+                .multipart("mixed", [.multipart("alternative", [first, .text("HTML", emptyPage)]), pdf, last])
             case .pageThenPlain: .multipart("mixed", [firstPage, last])
             case .plainAndPageThenPlain: .multipart("mixed", [.multipart("alternative", [first, firstPage]), last])
             }
@@ -77,9 +84,10 @@ struct SeveralTextsTests {
         /// What the email shows, in this order and each once.
         var words: [String] {
             switch self {
-            case .onlyPlain, .onlyPage, .plainAndPage, .pageThenPlain, .plainAndPageThenPlain: ["First words."]
+            case .onlyPlain, .onlyPage, .plainAndPage, .pageThenPlain, .plainAndPageThenPlain, .emptyPageBesidePlain, .emptyPageThenPlain:
+                ["First words."]
             case .plainAroundAPDF, .plainAroundAnInlinePDF, .plainAroundAPhoto, .pageAroundAPDF, .plainAndPagesAroundAPDF,
-                 .picturesInBothPages:
+                 .picturesInBothPages, .emptyPageAndPlainAroundAPDF:
                 ["First words.", "Last words."]
             case .tenTexts: (1...10).map { "Text number \($0)." }
             case .blankFirstText: ["Last words."]
@@ -92,7 +100,7 @@ struct SeveralTextsTests {
             switch self {
             case .plainAroundAPhoto: ["photo.jpeg"]
             case .plainAroundAPDF, .plainAroundAnInlinePDF, .pageAroundAPDF, .plainAndPagesAroundAPDF, .blankFirstText, .anotherCharacterSet,
-                 .picturesInBothPages, .noticeAroundAnEmail: ["plan.pdf"]
+                 .picturesInBothPages, .noticeAroundAnEmail, .emptyPageAndPlainAroundAPDF: ["plan.pdf"]
             default: []
             }
         }
@@ -490,6 +498,15 @@ struct SeveralTextsTests {
         #expect(body.textContent?.contains("Last words.") == true)
     }
 
+    @Test("A notification isn't made from an HTML version with nothing to see when the plain one can't be read", arguments: Broken.allCases)
+    func unreadablePlainVersionOfAnEmptyPage(broken: Broken) async throws {
+        await #expect(throws: (any Error).self) {
+            _ = try await Self.withGmail(Email.emptyPageBesidePlain.part, large: true, broken: ["content-0-end": broken.answer]) {
+                try await Self.gmailNotification($0)
+            }
+        }
+    }
+
     @Test("Of two versions of a text the first one with words is shown", arguments: ["HTML", "PLAIN"])
     func versionsOfOneText(kind: String) async throws {
         for (versions, shown) in [(["One version.", "Other version."], "One version."), ([" \r\n", "Other version."], "Other version.")] {
@@ -514,7 +531,7 @@ struct SeveralTextsTests {
     }
 
     @Test("The quote in a reply and in a forward has every text",
-          arguments: [Email.plainAroundAPDF, .pageAroundAPDF, .plainAndPagesAroundAPDF], [false, true])
+          arguments: [Email.plainAroundAPDF, .pageAroundAPDF, .plainAndPagesAroundAPDF, .emptyPageAndPlainAroundAPDF], [false, true])
     func quote(email: Email, isForward: Bool) async throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)

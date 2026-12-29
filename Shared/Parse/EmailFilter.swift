@@ -413,14 +413,21 @@ enum EmailFilter {
         v == 0x0A || v == 0x0B || v == 0x0C || v == 0x0D || v == 0x85 || v == 0x2028 || v == 0x2029
     }
 
+    /// Whether an email's HTML version has nothing to see while its plain one has words, so that the plain one is the
+    /// email. In doubt the page counts (`HTMLText.showsNothing`).
+    static func isEmptyPage(_ html: String, beside text: String?) -> Bool {
+        guard let text, !text.allSatisfy(\.isWhitespace) else { return false }
+        return HTMLText.showsNothing(html)
+    }
+
     /// Extract plain text from a fetched message body for FTS indexing.
     /// HTML is source of truth — uses `htmlToPlainText()` (the battle-tested UTF-8
     /// byte-level parser that handles display:none, <style>/<script>/<head> skipping,
     /// HTML entity decoding, block-level newlines).
-    /// text/plain is fallback only when HTML is absent.
+    /// text/plain is fallback only when HTML is absent or has nothing to see (`isEmptyPage`).
     /// Returns nil if both are empty/nil (confirmed empty body).
     static func extractPlainText(htmlBody: String?, textBody: String?) -> String? {
-        if let html = htmlBody, !html.isEmpty {
+        if let html = htmlBody, !html.isEmpty, !isEmptyPage(html, beside: textBody) {
             return htmlToPlainText(html)
         }
         if let text = textBody, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
