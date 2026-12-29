@@ -352,8 +352,7 @@ struct LinkedEmailBackTests {
 
     // MARK: - The finger's part
 
-    /// The inbox with its two rows, upright or beside the email's column. No other screen of the app is up:
-    /// its own inbox would hear the signals too, and the assistant's notice goes to the first that asks.
+    /// The inbox with its two rows, upright or beside the email's column.
     private static func withRows(beside: Bool = false, _ body: @MainActor (Screen, MessageHeader) async throws -> Void) async throws {
         try await SignalNotLostTests().shown(sideBySide: beside) { _ in MailNavigationView().environment(StoreKitManager()) } body: { screen in
             if beside { try await putBeside(screen) }

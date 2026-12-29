@@ -213,7 +213,20 @@ struct ComposeLoadingAttachmentsTests {
 
     private static func waitUntil(_ condition: @MainActor () async throws -> Bool) async throws {
         let deadline = Date().addingTimeInterval(10)
-        while try await !condition(), Date() < deadline { try await Task.sleep(for: .milliseconds(50)) }
+        while try await !condition(), Date() < deadline {
+            let start = Date()
+            try await Task.sleep(for: .milliseconds(50))
+            longestTurn = max(longestTurn, Date().timeIntervalSince(start))
+        }
+    }
+
+    /// What the last press met, for the text of a failure after it (ios#2307).
+    private static var lastPress = (title: "", wasComingIn: false, actionRan: false)
+    /// The longest a wait's 50 ms took since that press: the main thread was held up for the rest.
+    private static var longestTurn: TimeInterval = 0
+    private static var pressNote: String {
+        "after \(lastPress.title): its action \(lastPress.actionRan ? "ran" : "did not run"), the alert was \(lastPress.wasComingIn ? "still coming in" : "up"), "
+            + "a wait of 50 ms took up to \(Int(longestTurn * 1000)) ms"
     }
 
     /// Presses an alert's button as the user does (`ChatNewThreadScreenTests`): UIKit dismisses the
@@ -224,7 +237,12 @@ struct ComposeLoadingAttachmentsTests {
         try #require(action.responds(to: NSSelectorFromString("handler")), "UIAlertAction exposes its handler")
         let block = try #require(action.value(forKey: "handler") as AnyObject?, "\(title) has a handler")
         let handler = unsafeBitCast(block, to: Handler.self)
-        alert.dismiss(animated: false) { handler(action) }
+        lastPress = (title, alert.isBeingPresented, false)
+        longestTurn = 0
+        alert.dismiss(animated: false) {
+            lastPress.actionRan = true
+            handler(action)
+        }
     }
 
     /// Opens a new email's card with picked photos that are still loading; they load one after another.
@@ -311,9 +329,9 @@ struct ComposeLoadingAttachmentsTests {
             try await Task.sleep(for: .milliseconds(300))
             #expect(HostedAccessibility.activate(ComposePreparingAttachments.id, in: try #require(card.view)))
             try await Self.waitUntil { card.alert != nil }
-            try Self.press("Remove it", on: try #require(card.alert, "it asks again"))
+            try Self.press("Remove it", on: try #require(card.alert, "it asks again, \(Self.pressNote)"))
             try await Self.waitUntil { card.element(ComposeView.sendButtonId) != nil }
-            #expect(card.element(ComposeView.sendButtonId) != nil, "Send is back")
+            #expect(card.element(ComposeView.sendButtonId) != nil, "Send is back, \(Self.pressNote)")
             card.photo.finish(Data([7]))
             try await Task.sleep(for: .milliseconds(500))
             #expect(!card.showsPhoto && card.stage.isOpen, "the photo stays out and nothing was sent")
