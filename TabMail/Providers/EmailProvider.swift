@@ -452,6 +452,10 @@ protocol EmailProvider: Sendable {
     /// (HTTP providers); IMAP overrides to `.uid`. See `StaleWindowMode`.
     var staleWindowMode: StaleWindowMode { get }
 
+    /// Whether `saveDraft` may go on after the action queue stopped waiting for it (`DraftUploadBesideQueue`). Gmail
+    /// and Outlook: web requests of their own. Not IMAP, whose upload holds the one connection of the account's actions.
+    var draftUploadOutlivesQueueWait: Bool { get }
+
     /// The backfill progress denominator's source. Progress is display, not a
     /// sync counter: it never reads the stored folder counters (which only a
     /// folder's listing writes). See `ProgressTotal`. `crawling` false: the
@@ -912,6 +916,8 @@ extension EmailProvider {
     /// HTTP providers (Gmail, Exchange) return most-recent-by-date → date window.
     /// IMAP overrides to `.uid`.
     var staleWindowMode: StaleWindowMode { .date }
+
+    var draftUploadOutlivesQueueWait: Bool { false }
 
     /// No server total by default: progress counts stored rows.
     func progressTotal(crawling: Bool) async -> ProgressTotal { .none }

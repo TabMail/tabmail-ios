@@ -619,7 +619,7 @@ struct DraftFromChangedTests {
 
     /// The row's Message-ID says that the draft is still the one being uploaded. Compose saves with the draft it loaded,
     /// which has none, or an earlier upload's, when it was opened before this upload began: the row keeps its own.
-    @Test("Saved, then sent, from a compose opened before the upload: the draft keeps that upload's Message-ID, and nothing is removed while the email waits or was not sent",
+    @Test("Saved, then sent, from a compose opened before the upload: the draft keeps that upload's Message-ID, and its copy is not removed while the email waits or was not sent",
           arguments: Kind.allCases, [false, true])
     func openedBeforeTheUpload(_ kind: Kind, uploadedBefore: Bool) async throws {
         let f = try await makeFixture(kind)
@@ -656,7 +656,12 @@ struct DraftFromChangedTests {
         }
         #expect(try await upload(f, draftId, account: f.first, to: mock) == .completed)
         #expect(try await pool.read { db in try OutboxMessage.fetchCount(db) } == 1, "control: the email waits")
-        #expect(try await queued(f, .deleteDraft).isEmpty)
+        if kind == .imap, uploadedBefore {
+            // IMAP can't change a copy: this upload is a new one, and only the copy it replaced goes.
+            try await expectRemoval(f, ofCopy: 1)
+        } else {
+            #expect(try await queued(f, .deleteDraft).isEmpty)
+        }
         let left = try await row(f, draftId)
         #expect(left.body == "Third words" && left.serverPushStatus == "dirty")
         #expect(DraftStore.priorIdentity(for: left, runtimeKind: kind.runtimeKind) == kind.known(copy))

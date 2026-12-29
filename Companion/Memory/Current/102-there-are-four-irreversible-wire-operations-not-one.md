@@ -749,3 +749,11 @@ whole-event edit's existing `PUT`.
 **Negative case.** Re-adjudicate if an earlier end ever removes an occurrence placed on or before the
 new last date, if the card's count stops coming from the stored rule, or if CalDAV's drop runs for an
 edit whose rule differs from the stored one other than in its end.
+
+### 2026-12-27 (#2317): `saveDraft` no longer destroys anything
+
+Entry 3 above removed the old copy BEFORE the new one was sent, so an APPEND cut off by the queue's 15 seconds left the
+server without the draft. `IMAPProvider.saveDraft` now only APPENDs. The replaced copy is removed by an ordinary queued
+draft removal, admitted by `DraftStore.applyPushCompletion` in the write that records the new copy, and carried out by
+`deleteDraftStrong` (entry 2), which checks the mailbox's number itself. `expunge\(` still has its two call sites, in
+`IMAPProvider.move` and in `expungeScopedToTargets`; what changed is who reaches the second.

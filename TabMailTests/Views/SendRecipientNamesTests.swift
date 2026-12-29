@@ -410,21 +410,19 @@ struct SendRecipientNamesTests {
         Self.expectHardNames(String(decoding: firstCopy[0].message.raw, as: UTF8.self), "IMAP first draft")
         let firstUid = firstCopy[0].message.uid
 
-        // The next save replaces that copy, with the first To renamed since.
+        // The next save stores its own copy beside that one, with the first To renamed since.
         var renamed = Self.hardDraft()
         renamed.to[0] = RecipientEntry.text(name: "Renamed Person", address: "q@example.com")
         _ = try await provider.saveDraft(
             renamed, existingIdentity: .imap(folder: folder, uidValidity: uidValidity, uid: uid),
             draftsFolderPath: "Drafts")
-        let replaced = server.snapshotMessagesWithFlags(in: "Drafts")
-        // One copy is left, and it is the replacement (its renamed To is checked
-        // below). The old copy is expunged before the new one is appended, and
-        // this server numbers an APPEND one above its highest UID still present,
-        // so the replacement can get the old copy's UID here.
-        let replacedUids = replaced.map(\.message.uid)
-        #expect(replacedUids.count == 1, "Drafts UIDs \(replacedUids), first \(firstUid)")
-        guard replaced.count == 1 else { return }
-        let replacement = String(decoding: replaced[0].message.raw, as: UTF8.self)
+        // The old copy goes later, by an action of its own (#2317).
+        let copies = server.snapshotMessagesWithFlags(in: "Drafts")
+        #expect(copies.map(\.message.uid).contains(firstUid))
+        let added = copies.filter { $0.message.uid != firstUid }
+        #expect(added.count == 1)
+        guard added.count == 1 else { return }
+        let replacement = String(decoding: added[0].message.raw, as: UTF8.self)
         let replacedTo = Self.written("To", in: replacement)
         let replacedCc = Self.written("Cc", in: replacement)
         let replacedBcc = Self.written("Bcc", in: replacement)

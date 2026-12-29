@@ -5582,25 +5582,9 @@ actor IMAPProvider: EmailProvider, MessageExistenceProbe {
     /// what the server just reported for `folder`; `expected` is the epoch the
     /// operation is authorized under.
     ///
-    /// ⚠️ IT IS NOT "THE SINGLE EPOCH COMPARISON IN THIS FILE", WHICH IS WHAT THIS
-    /// SENTENCE CLAIMED UNTIL R16-7 (corrected 2026-08-06). There are **two**, and
-    /// the second one — `saveDraft`'s old-copy delete guard, which compares
-    /// `selection.uidValidity.value == UInt32(exactly: recordedEpoch)` — is LIVE.
-    /// A reader who trusted "single" and changed the epoch contract here would have
-    /// left it untouched. Re-derive rather than trust; the predicate skips `//` and
-    /// `///` lines so this paragraph cannot satisfy it:
-    ///   `rg -n --pcre2 '^(?!\s*(///|//)).*(live == expected|uidValidity\.value ==)'
-    ///    TabMail/Providers/IMAPProvider.swift` → **2** (this guard, and the
-    ///   `saveDraft` one). Non-vacuity control, so a broken regex cannot read as a
-    ///   clean two: the same command with the alternation replaced by `uidValidity`
-    ///   returns **29**.
-    ///
-    /// THE TWO ARE NOT INTERCHANGEABLE AND MUST NOT BE MERGED. This one is a
-    /// MUTATION ADMISSION guard: a mismatch is a PROVEN turnover and throws
-    /// `ProviderError.uidValidityChanged`, which the drain treats as exit 4 and
-    /// retires. `saveDraft`'s is a fail-closed SKIP: a mismatch means the recorded
-    /// coordinates are stale, so it declines the old-copy delete and continues to
-    /// APPEND, dropping no intention. Same fact, opposite dispositions.
+    /// It is the only one a mutation is admitted by. `saveDraft` compared epochs too, before it removed the copy it
+    /// replaced; it now only stores, and the removal is a queued action of its own that comes through `deleteDraftStrong`
+    /// (#2317).
     ///
     /// THREE outcomes, not two, and the split is the whole point:
     ///  - both epochs real and EQUAL ⇒ proceed;
@@ -6731,28 +6715,8 @@ actor IMAPProvider: EmailProvider, MessageExistenceProbe {
         // observation — and a UID paired with the wrong epoch is worse than a UID with
         // no epoch, because it makes the delete path's equality check pass vacuously.
         return try await withActionConnectionSelection(folder: draftsFolderPath) { server, selection in
-            // PORT 83205c5's strong tuple. SUBTRACT the reference's RFC old-copy
-            // search: it can wrong-delete the sole surviving same-RFC sibling.
-            // Save-path polarity is fail-closed but intention-preserving: missing,
-            // malformed, mailbox-mismatched or stale prior coordinates simply skip
-            // the old delete and continue to APPEND.
-            if case .imap(let folder, let recordedEpoch, let uid) = existingIdentity,
-               folder == draftsFolderPath,
-               recordedEpoch > 0,
-               uid > 0,
-               selection.uidValidity.value == UInt32(exactly: recordedEpoch),
-               let uidValue = UInt32(exactly: uid) {
-                let target = UIDSet(UID(uidValue))
-                let infos = try await server.fetchMessageInfosBulk(using: target)
-                if infos.contains(where: { $0.uid?.value == uidValue }) {
-                    try await server.store(
-                        flags: [.deleted], on: target, operation: .add)
-                    try await self.expungeScopedToTargets(
-                        target, server: server,
-                        logDescription: "old draft uid=\(uid) from \(draftsFolderPath)")
-                }
-            }
-
+            // Only stores the new copy. The old one goes once this one is on the server (`DraftStore.applyPushCompletion`
+            // queues its removal): a line that breaks here must not leave the server without the draft (#2317).
             // APPEND new draft with \Draft + \Seen flags (drafts are never "unread").
             // PORT 4d34ee864/82c9ce5: APPENDUID is the exact attempt-correlated
             // identity and always wins over a mailbox search.
@@ -6812,7 +6776,7 @@ actor IMAPProvider: EmailProvider, MessageExistenceProbe {
             // null `serverDraftId` / `serverDraftUidValidity` /
             // `serverDraftFolderPath`, so
             // `DraftStore.priorIdentity` returns nil on the NEXT save of the same
-            // draft, the old-copy delete is skipped, and each subsequent save
+            // draft, no removal of the copy before is queued, and each subsequent save
             // APPENDs another copy. A user who edits a draft repeatedly
             // accumulates one stray server copy PER SAVE.
             //
@@ -7116,13 +7080,13 @@ actor IMAPProvider: EmailProvider, MessageExistenceProbe {
             // Then adjudicate every hit against THE PROPERTY; a pattern proposes a
             // candidate, it never decides membership.
             //
-            // ⚠️ THE SET HAS TWO FAMILIES, AND `splitSeries` IS IN IT. The five members
+            // ⚠️ THE SET HAS TWO FAMILIES, AND `splitSeries` IS IN IT. The four members
             // listed below are the **deletion family**. `CalDAVProvider.splitSeries`
             // step 3 `PUT`s a capped ICS over the EXISTING master event resource, so
             // every occurrence after the split point ceases to exist on the server and
             // the pre-cap representation is gone — the same WebDAV absence of trash,
             // undelete and restore that puts `CalDAVProvider.deleteEvent` in the set. It
-            // satisfies THE PROPERTY exactly. It is deliberately **NOT** a sixth
+            // satisfies THE PROPERTY exactly. It is deliberately **NOT** a fifth
             // numbered member: it is the **replacement family**, and the routed
             // authority adjudicates it that way so the distinction stays reusable
             // (both destroy; only one is spelled like it). Consequence for design: it is
@@ -7145,16 +7109,15 @@ actor IMAPProvider: EmailProvider, MessageExistenceProbe {
             // enumeration is not the whole set without it):
             // `IMAPProvider.move`'s `COPYUID`-gated source expunge (which
             // removes a proven DUPLICATE and is the only member that touches a message
-            // rather than a draft or an event); THIS function; `saveDraft`'s old-copy
-            // replacement, which issues the same `STORE \Deleted` +
-            // `expungeScopedToTargets` pair against the previous draft UID on the
-            // ordinary save path; Gmail's `DELETE /drafts/{id}`, which Google documents
+            // rather than a draft or an event); THIS function, which also removes the
+            // copy a newer upload replaced (#2317; `saveDraft` itself only stores);
+            // Gmail's `DELETE /drafts/{id}`, which Google documents
             // as immediate and permanent rather than a trash; and
             // `CalDAVProvider.deleteEvent`, a WebDAV `DELETE` on the event's own `.ics`
             // for which RFC 4918/4791 define no trash, undelete or restore.
             //
             // NEGATIVE CASE, because an absolute without one is what produced the wrong
-            // enumeration twice: this function and `saveDraft`'s replacement are
+            // enumeration twice: this function is
             // irreversible ONLY where the server advertises UIDPLUS —
             // `expungeScopedToTargets` issues `UID EXPUNGE` there and NOTHING AT ALL
             // otherwise, deliberately refusing to degrade to a mailbox-wide `EXPUNGE`,
@@ -7214,25 +7177,11 @@ actor IMAPProvider: EmailProvider, MessageExistenceProbe {
     /// A bare `EXPUNGE` is MAILBOX-WIDE (RFC 3501 §6.4.3): it names no UID and
     /// removes EVERY message flagged `\Deleted` in the selected mailbox — another
     /// client's soft-deleted mail, or a copy a crashed prior attempt left marked
-    /// but unexpunged. On the draft path the blast radius lands in Drafts, which is
-    /// precisely where `saveDraft` leaves `\Deleted`-but-unexpunged messages behind.
+    /// but unexpunged. On the draft path the blast radius lands in Drafts, where
+    /// `deleteDraftStrong` leaves such messages behind: without UIDPLUS on purpose
+    /// (below), and on any server when the line drops between its STORE and its expunge.
     /// That is a wrong-message deletion — C3 — with or without any UIDVALIDITY
     /// change.
-    ///
-    /// ⚠️ **THIS SENTENCE SAID "on its `try?`-swallowed legs" UNTIL 2026-08-06 AND
-    /// THAT MECHANISM DOES NOT EXIST.** `saveDraft`'s old-copy replacement issues
-    /// `try await server.store(flags: [.deleted], …)` and `try await
-    /// self.expungeScopedToTargets(…)` — both propagate, neither swallows, and the
-    /// current polarity is CORRECT (do not "restore" `try?` to make a comment
-    /// true). The conclusion is unchanged, because Drafts accumulates
-    /// marked-but-unexpunged messages by **two live mechanisms** instead:
-    ///   1. **This function's own non-UIDPLUS arm deliberately issues nothing.** The
-    ///      caller has already sent the `\Deleted` STORE, so on every server without
-    ///      UIDPLUS the message stays marked and present, by design, forever.
-    ///   2. **A crash, kill or connection drop between the STORE `await` and the
-    ///      expunge `await`** leaves the same residue, on any server.
-    /// Both are recoverable soft deletes and both are exactly the population a bare
-    /// mailbox-wide `EXPUNGE` would destroy.
     ///
     /// UID EXPUNGE (RFC 4315) when the server advertises UIDPLUS, and NOTHING
     /// otherwise. `target` must already name exactly the verified UID(s) to
@@ -7265,13 +7214,11 @@ actor IMAPProvider: EmailProvider, MessageExistenceProbe {
             // No UIDPLUS: a mailbox-wide EXPUNGE is the ONLY server-side purge
             // available, and it removes EVERY `\Deleted` message in the selected
             // mailbox (RFC 3501 §6.4.3) — another client's soft-deleted mail, or a
-            // copy left marked-but-unexpunged by a `saveDraft` that was killed
-            // between its STORE `await` and its expunge `await`, or by an EARLIER
+            // copy left marked-but-unexpunged by a `deleteDraftStrong` that was cut
+            // off between its STORE `await` and its expunge `await`, or by an EARLIER
             // TRIP THROUGH THIS VERY BRANCH. That is a wrong-message deletion, with
-            // or without any UIDVALIDITY change. (This said "on one of its
-            // `try?`-swallowed legs" until 2026-08-06; `saveDraft` has no `try?` on
-            // that path and never did in this revision — see the doc comment above.
-            // Note the self-reference: on a non-UIDPLUS server this arm is itself
+            // or without any UIDVALIDITY change.
+            // (Note the self-reference: on a non-UIDPLUS server this arm is itself
             // the main producer of the residue, so the population grows with every
             // draft replacement and a bare EXPUNGE gets more dangerous over time,
             // not less.) FAIL CLOSED: the `\Deleted` STORE the

@@ -263,18 +263,26 @@ struct WebSendTimeLimitTests {
         #expect(limits.all["send"] == Self.ofASend)
     }
 
-    @Test("Outlook: saving a draft with the same files keeps the usual limits")
+    @Test("Outlook: saving a draft with the same files gets the limits of a send, also when it is saved again")
     func outlookDraft() async throws {
         let http = FakeHTTP.Scenario(), limits = Limits()
         defer { http.close() }
-        _ = try await Self.outlook(http, limits: limits)
-            .saveDraft(Self.draft(files: true), existingIdentity: nil, draftsFolderPath: "Drafts")
-        #expect(limits.all == [
-            "create": Self.usual, "file": Self.usual, "session": Self.usual, "range": Self.usual, "list": Self.usual,
+        http.register(path: "/messages/g1", method: "PATCH") {
+            limits.note("change", $0)
+            return .json(raw: #"{"id":"g1"}"#)
+        }
+        let provider = Self.outlook(http, limits: limits)
+        _ = try await provider.saveDraft(Self.draft(files: true), existingIdentity: nil, draftsFolderPath: "Drafts")
+        let first = limits.all
+        #expect(first == [
+            "create": Self.ofASend, "file": Self.ofASend, "session": Self.ofASend, "range": Self.ofASend, "list": Self.usual,
         ])
+        _ = try await provider.saveDraft(
+            Self.draft(files: true), existingIdentity: .outlook(graphId: "g1"), draftsFolderPath: "Drafts")
+        #expect(limits.all == first.merging(["change": Self.ofASend]) { old, _ in old })
     }
 
-    @Test("Gmail: the send gets the limits of a send; saving a draft doesn't")
+    @Test("Gmail: the send and saving a draft get the limits of a send")
     func gmail() async throws {
         let http = FakeHTTP.Scenario(), limits = Limits()
         defer { http.close() }
@@ -286,9 +294,15 @@ struct WebSendTimeLimitTests {
             limits.note("draft", $0)
             return .json(raw: #"{"id":"d-1","message":{"id":"m-2"}}"#)
         }
+        http.register(path: "/drafts/d-1", method: "PUT") {
+            limits.note("change", $0)
+            return .json(raw: #"{"id":"d-1","message":{"id":"m-3"}}"#)
+        }
         let provider = GmailProvider(userEmail: "user@example.com", accessToken: { _ in "token" }, session: http.session)
         _ = try await provider.send(draft: Self.draft(files: false))
         _ = try await provider.saveDraft(Self.draft(files: false), existingIdentity: nil, draftsFolderPath: "DRAFT")
-        #expect(limits.all == ["send": Self.ofASend, "draft": Self.usual])
+        _ = try await provider.saveDraft(
+            Self.draft(files: false), existingIdentity: .gmail(resourceId: "d-1"), draftsFolderPath: "DRAFT")
+        #expect(limits.all == ["send": Self.ofASend, "draft": Self.ofASend, "change": Self.ofASend])
     }
 }

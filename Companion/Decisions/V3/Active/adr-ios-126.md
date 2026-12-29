@@ -70,7 +70,26 @@ save on the phone has to stay immediate, so that the edit survives an app that e
    the same write as the words, and the queued upload then ends without a request. Only a row the server already had in
    full, and that still records the same copy and Message-ID there; any other goes up again as `"dirty"`.
 
+9. **A slow upload holds up only the account's other drafts, and arrives (2026-12-27, #2317).** The queue gives every
+   action 15 seconds. A draft with a big file on a slow line needs longer, so its upload was cut off and started over in
+   every round: Gmail's never arrived, Outlook left a copy without the file each time, and IMAP had removed the old copy
+   before the new one was in. The account's later actions waited as well.
+   - Gmail and Outlook (`EmailProvider.draftUploadOutlivesQueueWait`): the 15 seconds limit only how long the queue waits.
+     The upload runs on beside it (`DraftUploadBesideQueue`), with a send's limits: 180 seconds without movement, none as a
+     whole. Its action stays queued without a counted failure, and the account's other actions go on in the same round.
+   - One upload at a time for each account, since Outlook takes four requests at once per mailbox. Another draft of the
+     account waits, and so do newer words of the same one, which then follow into the same copy.
+   - An upload that arrives starts the next round itself. One that fails starts none: the next ordinary round tries
+     again, so a line that keeps breaking isn't sent the file without end. An address that Outlook gives for a big
+     file is valid for a limited time that uploading doesn't extend; a file that needs longer starts over.
+   - IMAP keeps its 15 seconds. It stores the new copy first; the write that records it queues the old copy's removal, at
+     the number recorded for it, never by a search (ADR-IOS-068). A renumbered mailbox, or an answer that names the old
+     number, removes nothing. Nothing new is stored: the running upload is known in memory only, and its action on disk
+     starts it again after the app ended.
+
 **Consequences:**
+- IMAP: a draft too big to go up within 15 seconds still doesn't arrive, but the server keeps the copy it had.
+- IMAP: between the new copy's arrival and the old one's removal, a sync can show both.
 - Other devices show an AI edit after Save or close, not during the edit.
 - A send that failed for good keeps its draft off the server until the user retries it, moves it to Drafts or discards it;
   the email is visible in the Outbox meanwhile.

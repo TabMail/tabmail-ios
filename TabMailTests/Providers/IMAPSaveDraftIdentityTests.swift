@@ -273,7 +273,7 @@ struct IMAPSaveDraftIdentityTests {
         }
     }
 
-    @Test("A live prior IMAP tuple deletes only its UID; a same-RFC sibling survives and the fresh edit lands")
+    @Test("Saving over an earlier copy only adds the new one; removing the earlier copy then takes only its UID, and a same-RFC sibling survives")
     func livePriorTuple() async throws {
         let shared = "shared-\(UUID().uuidString)@example.com"
         let fresh = "fresh-\(UUID().uuidString)@example.com"
@@ -293,6 +293,8 @@ struct IMAPSaveDraftIdentityTests {
             Self.draft(fresh),
             existingIdentity: .imap(folder: "Drafts", uidValidity: epoch, uid: 3),
             draftsFolderPath: "Drafts")
+        #expect(server.messageIDs(in: "Drafts").count == 3, "the save itself removes nothing")
+        try await provider.deleteDraft(identity: .imap(folder: "Drafts", uidValidity: epoch, uid: 3))
 
         let ids = server.messageIDs(in: "Drafts")
         let uids = server.snapshotMessagesWithFlags(in: "Drafts").map { $0.message.uid }

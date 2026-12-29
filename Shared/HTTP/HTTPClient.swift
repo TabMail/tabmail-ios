@@ -22,7 +22,7 @@ enum HTTPConfig {
     /// (`BackendClient.llmSession`, `SyncConfig.llmResourceTimeoutSeconds`) and
     /// is unaffected.
     static let sharedResourceTimeoutSeconds: TimeInterval = 300
-    /// How long a request that carries an email being sent (`AuthedHTTP.sendsEmail`) may stand still before it ends,
+    /// How long a request that carries an email being sent or a draft (`AuthedHTTP.sendsEmail`) may stand still before it ends,
     /// the same as a send to a mail server. It has no limit as a whole: any limit ends a slow upload that still
     /// moves, and every new try with it (#2169). Not shorter, because `URLSession` notices an upload's progress only
     /// about every 2 MB (measured 2026-12-24 against a local server): at 25 kB/s its usual 60 s ended an upload that
@@ -44,7 +44,8 @@ enum HTTPConfig {
 
 /// The moment by which the caller needs an answer, when it has one: the queue
 /// sets it to its operation deadline (`SyncConfig.pendingOperationTimeoutSeconds`)
-/// around each queued action. `performHTTPRequestWithRetry` makes a retry only if
+/// around each queued action, except a draft upload that goes on after it
+/// (`DraftUploadBesideQueue`). `performHTTPRequestWithRetry` makes a retry only if
 /// its wait plus one more request (as long as the one just answered took, slot
 /// wait included) ends before it, and otherwise returns the refusal it holds, so
 /// a refusal received in time reaches the caller as a refusal rather than being
@@ -69,7 +70,8 @@ let sharedEphemeralSession: URLSession = {
     return URLSession(configuration: config, delegate: OwnServerRedirectPolicy.shared, delegateQueue: nil)
 }()
 
-/// `sharedEphemeralSession` without its limit on the whole transfer, for the requests that carry an email being sent.
+/// `sharedEphemeralSession` without its limit on the whole transfer, for the requests that carry an email being sent
+/// or a draft being uploaded (`AuthedHTTP.sendsEmail`).
 let sendingEphemeralSession = withoutTotalLimit(sharedEphemeralSession)
 
 /// A session with `session`'s own settings and the system's limit on the whole transfer (7 days).
@@ -80,7 +82,7 @@ func withoutTotalLimit(_ session: URLSession) -> URLSession {
 }
 
 /// The session for `request`: `given`, else a test's, else the shared one. A request that carries part of an email
-/// being sent also gets the limits of a send. One without a body uploads nothing and keeps the usual limits.
+/// being sent, or of a draft, also gets the limits of a send. One without a body uploads nothing and keeps the usual limits.
 func sessionForRequest(_ request: inout URLRequest, given: URLSession?) -> URLSession {
     let given = given ?? AuthedHTTP.sessionOverride
     guard AuthedHTTP.sendsEmail, request.httpBody != nil else { return given ?? sharedEphemeralSession }

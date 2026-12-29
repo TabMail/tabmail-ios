@@ -605,6 +605,21 @@ actor DraftStore {
                 return PushCompletion(applied: false, migration: nil)
             }
         }
+        // Gmail and Outlook replaced the earlier copy in place; an IMAP upload only added one. The new copy is stored,
+        // so the old one goes now, by its own recorded number (#2317). Never when the answer shows that the mailbox was
+        // renumbered since, or names that same number; the removal itself asks the server again before it deletes.
+        if case .imap(let folder, let uidValidity, let uid) = context.previousIdentity, folder == draftsFolderPath {
+            let isAnotherCopy = switch outcome {
+            case .created(.imap(_, let newValidity, let newUid)): newValidity == uidValidity && newUid != uid
+            case .created: false
+            case .unaddressable: true
+            }
+            if isAnotherCopy {
+                try AccountManager.admitServerDraftRemoval(
+                    db: db, address: (String(uid), .providerResource, uidValidity), accountId: context.accountId,
+                    folderPath: folder, draftId: context.draftId, instanceEpoch: context.instanceEpoch)
+            }
+        }
         // The Gmail copy this attempt replaced, whose message id keys its Drafts
         // entry; read before the arms below overwrite it.
         let previousGmailMessageId = draft.serverDraftMessageId

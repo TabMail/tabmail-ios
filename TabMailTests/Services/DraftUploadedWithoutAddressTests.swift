@@ -167,8 +167,7 @@ struct DraftUploadedWithoutAddressTests {
             try await world.waitForRefusedUpload()
             let waiting = try await world.pool.read { db in try PendingOperation.fetchCount(db) }
             #expect(waiting == 1, "control: the refused save is still queued")
-            // With an address the old copy goes before the new one is sent.
-            #expect(world.copies == (kind == .withUIDPLUS ? 0 : 1), "control: the edit is not on the server")
+            #expect(world.copies == 1, "the edit is not on the server, which keeps the copy it had")
             world.server.stopFailingCommands(containing: "APPEND")
 
             try await world.updateTheApp()

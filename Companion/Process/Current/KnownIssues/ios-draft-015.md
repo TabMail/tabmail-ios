@@ -36,4 +36,29 @@ sync exposes the stray as an ordinary Drafts message that one delete gesture rem
 same recoverable residual class above, now also reachable through a failed cleanup rather than
 only a lost creation response. `ExchangeNewDraftAttachmentTests` pins failure propagation,
 successful cleanup and retry, and preservation of the original error when cleanup fails.
+
+## A slow upload is no longer cut off (#2317, 2026-12-27)
+
+The most common way into this residual was a big file on a slow line: the queue's 15 seconds ended the upload in every
+round, and with it Outlook's cleanup, so each round left one copy without the file. Gmail and Outlook uploads now run to
+their end beside the queue (ADR-IOS-126 decision 9). What is left is a line that breaks, or iOS ending the app, during
+the upload. IMAP stores the new copy before the old one is removed, so an APPEND whose answer is lost leaves the old
+copy and the new one, and the next one that arrives replaces the old one only.
+
+**While an Outlook upload runs, Drafts can show two entries**: the user's own and the server's copy that has no file
+yet. The app can't tell a sync that the copy is its own: a draft is uploaded without a Message-ID of the app's
+(memory 067), so Graph makes one up, and the draft gets its Graph id only when the upload ends. The user's own entry opens as always. The unfinished one says "This draft didn't
+finish loading. Please try again in a moment." (`ExchangeProvider.fetchDraftCopy`, `copiesBeingFilled`; a send with files
+fills its copy the same way), because opened without its file it became a second draft of the same copy, whose next save
+deleted the file on the server. Deleting that entry removes only the server's copy; the draft is uploaded again (deleted in the upload's first 15
+seconds, the removal waits behind the upload and, if that ends first, removes the finished draft, as before). When the
+upload ends, one entry is left. Accepted, since each needs a sync and a tap in the same moment, or leaves what was there
+before: a copy opened while the answer that names it is still on its way isn't refused; between the end of the upload and
+the row getting its number the copy opens as a second draft, but whole, so no file is lost; after the app was ended, a
+leftover copy opens as an ordinary draft. `SlowDraftUploadTests` pins this.
+
+**From changed to another account while the first account's upload runs**: the new account's save waits for the rest of
+the upload, whose end starts a round at once, or for the next round if the upload fails. Until then the save's tries are
+counted, but a draft's action has no limit, so none is lost; each such try also ends that round for the new account's
+other actions. The same refusal existed before for an upload that outlived its 15 seconds; it can only last longer now.
 <!-- KNOWN-ISSUES-AMENDMENT-END -->

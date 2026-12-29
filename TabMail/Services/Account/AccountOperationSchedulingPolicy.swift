@@ -70,6 +70,9 @@ extension AccountOperationExecutor {
             if try AccountManager.draftHeldByOutbox(draftId: draftId, db: db) {
                 return .notReady("the draft is in the Outbox")
             }
+            if DraftUploadBesideQueue.isRunning(for: fetched.accountId) {
+                return .notReady("a draft of this account is still uploading")
+            }
         }
         let nonDraftTypes: Set<OperationType> = [
             .archive, .delete, .move,

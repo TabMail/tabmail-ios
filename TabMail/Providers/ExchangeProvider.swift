@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import Foundation
+import Synchronization
 
 /// Every Exchange request whose decoded payload reaches `parseGraphMessage`.
 ///
@@ -1144,14 +1145,7 @@ actor ExchangeProvider: EmailProvider {
             let _ = try await request(path: "/sendMail", method: "POST", body: jsonData, reportsLostAnswer: true)
             return
         }
-        let graphId = try await createDraftWithAttachments(draft, sending: true)
-        do {
-            let encodedId = try Self.encodedGraphPathSegment(graphId, context: "Graph draft message id")
-            _ = try await request(path: "/messages/\(encodedId)/send", method: "POST", reportsLostAnswer: true)
-        } catch {
-            try? await deleteDraft(identity: .outlook(graphId: graphId))
-            throw error
-        }
+        _ = try await createDraftWithAttachments(draft, sending: true)
     }
 
     /// Searches the whole mailbox: Graph answers a send once the message is saved, and moves it to Sent Items
@@ -1198,6 +1192,8 @@ actor ExchangeProvider: EmailProvider {
 
     // MARK: - Drafts
 
+    nonisolated var draftUploadOutlivesQueueWait: Bool { true }
+
     func saveDraft(
         _ draft: DraftMessage,
         existingIdentity: DraftDeleteIdentity?,
@@ -1226,19 +1222,33 @@ actor ExchangeProvider: EmailProvider {
             let encodedExistingId = try Self.encodedGraphPathSegment(
                 existingId, context: "Graph draft message id"
             )
-            let response = try await request(path: "/messages/\(encodedExistingId)", method: "PATCH", body: jsonData)
-            let graphId = (try? JSONSerialization.jsonObject(with: response) as? [String: Any])?["id"] as? String
-                ?? existingId
-            try await replaceDraftAttachments(graphId: graphId, with: draft.attachments)
+            let graphId = try await AuthedHTTP.$sendsEmail.withValue(true) {
+                let response = try await request(path: "/messages/\(encodedExistingId)", method: "PATCH", body: jsonData)
+                let graphId = (try? JSONSerialization.jsonObject(with: response) as? [String: Any])?["id"] as? String
+                    ?? existingId
+                try await replaceDraftAttachments(graphId: graphId, with: draft.attachments)
+                return graphId
+            }
             return .created(.outlook(graphId: graphId))
         } else {
-            return .created(.outlook(graphId: try await createDraftWithAttachments(draft, sending: false)))
+            let graphId = try await AuthedHTTP.$sendsEmail.withValue(true) {
+                try await createDraftWithAttachments(draft, sending: false)
+            }
+            return .created(.outlook(graphId: graphId))
         }
     }
 
+    /// The new copies whose files, or whose send, are still on their way (#2317). Shared by every provider of the
+    /// mailbox in this process, like `GraphMailboxGates`: an account can have a second one, and the draft is opened
+    /// through either.
+    private static let copiesBeingFilled = Mutex<Set<String>>([])
+
+    private func fillingKey(_ graphId: String) -> String { userEmail.lowercased() + "\n" + graphId }
+
     /// Create a new draft holding `draft` and every one of its files; returns its
     /// Graph id. Used by a first draft save and by a send with files (#422);
-    /// `sending` is true only for the send.
+    /// `sending` is true only for the send, which also goes out here, so that the
+    /// copy counts as being filled until it is sent.
     private func createDraftWithAttachments(_ draft: DraftMessage, sending: Bool) async throws -> String {
         // Create the message first, then add each file through the same
         // size-aware path as an update (#237). Sending them in this POST
@@ -1252,9 +1262,16 @@ actor ExchangeProvider: EmailProvider {
               let msgId = dict["id"] as? String else {
             throw NSError(domain: "ExchangeProvider", code: -1, userInfo: [NSLocalizedDescriptionKey: "No message ID in draft response"])
         }
+        let filling = fillingKey(msgId)
+        Self.copiesBeingFilled.withLock { _ = $0.insert(filling) }
+        defer { Self.copiesBeingFilled.withLock { _ = $0.remove(filling) } }
         do {
             if !draft.attachments.isEmpty {
                 try await replaceDraftAttachments(graphId: msgId, with: draft.attachments)
+            }
+            if sending {
+                let encodedId = try Self.encodedGraphPathSegment(msgId, context: "Graph draft message id")
+                _ = try await request(path: "/messages/\(encodedId)/send", method: "POST", reportsLostAnswer: true)
             }
         } catch {
             // The local draft (or Outbox row) still owns every byte and the
@@ -1283,10 +1300,16 @@ actor ExchangeProvider: EmailProvider {
         return .gone
     }
 
-    /// #217: the draft's current copy, or nil when the mailbox no longer has it (`draftOnServer`).
+    /// #217: the draft's current copy, or nil when the mailbox no longer has it (`draftOnServer`). Throws while this
+    /// app still fills the copy (#2317): opened without its files, it would become a second draft of the same copy,
+    /// whose next save deletes them there.
     func fetchDraftCopy(identity: DraftDeleteIdentity) async throws -> FullMessageInfo? {
         guard case .outlook(let graphId) = identity else {
             throw ProviderError.actionIdentityResolutionFailed("ExchangeProvider received a non-Outlook draft identity")
+        }
+        let copy = fillingKey(graphId)
+        guard !Self.copiesBeingFilled.withLock({ $0.contains(copy) }) else {
+            throw ProviderError.actionIdentityResolutionFailed("the draft's files are still being uploaded")
         }
         guard try await draftOnServer(identity: identity) != .gone else { return nil }
         return try await readMessage(id: graphId, forDraft: true)

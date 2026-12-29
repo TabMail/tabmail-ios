@@ -921,6 +921,8 @@ actor GmailProvider: EmailProvider {
 
     // MARK: - Drafts
 
+    nonisolated var draftUploadOutlivesQueueWait: Bool { true }
+
     func saveDraft(
         _ draft: DraftMessage,
         existingIdentity: DraftDeleteIdentity?,
@@ -948,7 +950,9 @@ actor GmailProvider: EmailProvider {
             // Update existing draft
             let body: [String: Any] = ["message": messagePayload]
             let jsonData = try JSONSerialization.data(withJSONObject: body)
-            let response = try await request(path: "/drafts/\(existingId)", method: "PUT", body: jsonData)
+            let response = try await AuthedHTTP.$sendsEmail.withValue(true) {
+                try await request(path: "/drafts/\(existingId)", method: "PUT", body: jsonData)
+            }
             if let json = try? JSONSerialization.jsonObject(with: response) as? [String: Any] {
                 let draftId = json["id"] as? String ?? existingId
                 let msgId = (json["message"] as? [String: Any])?["id"] as? String
@@ -962,7 +966,9 @@ actor GmailProvider: EmailProvider {
             // Create new draft
             let body: [String: Any] = ["message": messagePayload]
             let jsonData = try JSONSerialization.data(withJSONObject: body)
-            let response = try await request(path: "/drafts", method: "POST", body: jsonData)
+            let response = try await AuthedHTTP.$sendsEmail.withValue(true) {
+                try await request(path: "/drafts", method: "POST", body: jsonData)
+            }
             guard let json = try? JSONSerialization.jsonObject(with: response) as? [String: Any], let draftId = json["id"] as? String else {
                 throw NSError(domain: "GmailProvider", code: -1, userInfo: [NSLocalizedDescriptionKey: "No draft ID in response"])
             }
