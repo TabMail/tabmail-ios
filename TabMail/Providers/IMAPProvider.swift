@@ -4882,6 +4882,17 @@ actor IMAPProvider: EmailProvider, MessageExistenceProbe {
         }
     }
 
+    /// A search that is one phrase in quotes, without them. `TEXT` finds a string as it is: the words together and in
+    /// order anyway, and with the quotes only where the email has them too (#2377). “ ” „ are what the iPhone's keyboard
+    /// types. What the phrase finds includes everything the quoted form does.
+    private static func withoutPhraseQuotes(_ query: String) -> String {
+        let quotes: Set<Character> = ["\"", "\u{201C}", "\u{201D}", "\u{201E}"]
+        let phrase = query.dropFirst().dropLast()
+        guard let first = query.first, let last = query.last, quotes.contains(first), quotes.contains(last),
+              !phrase.contains(where: quotes.contains), !phrase.allSatisfy(\.isWhitespace) else { return query }
+        return String(phrase)
+    }
+
     private func searchOnConnection(query: String, folder: String, after: Date? = nil, before: Date? = nil, from: String? = nil, to: String? = nil, form: FetchMessageInfoOptions, server: IMAPServer) async throws -> [MessageHeaderInfo] {
         // T5.3 PORT — `v2final:…:IMAPProvider.searchOnConnection` tracks this
         // SELECT. LOOP VARIANT (unchanged by this edit): the one recursive call
@@ -4891,7 +4902,7 @@ actor IMAPProvider: EmailProvider, MessageExistenceProbe {
         // throws — so it cannot hold that bound constant.
         _ = try await selectMailboxTracked(server, folder: folder)
         var criteria: [SearchCriteria] = []
-        if !query.isEmpty { criteria.append(.text(query)) }
+        if !query.isEmpty { criteria.append(.text(Self.withoutPhraseQuotes(query))) }
         if let after { criteria.append(.since(after)) }
         if let before { criteria.append(.before(before)) }
         if let from, !from.isEmpty { criteria.append(.from(from)) }
