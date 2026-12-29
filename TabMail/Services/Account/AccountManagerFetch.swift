@@ -259,7 +259,8 @@ extension AccountManager {
             provider: queue.provider,
             enableAI: true,
             // Every caller of `fetchBody` is user-driven: the detail-view paths
-            // (open, poll, pull-to-refresh, thread load) and the chat agent's
+            // (open, poll, pull-to-refresh, thread load), compose for a reply's or
+            // forward's original, and the chat agent's
             // `attachment_read_pdf`, run when the user asks about that message.
             // So this producer is user intent by construction: the AI enqueue it triggers is
             // window-exempt (ADR-IOS-078 pathway regating — the deferred-body
@@ -277,6 +278,33 @@ extension AccountManager {
         case .retry:
             throw BodyFetchRefusal.error(
                 BodyFetchRefusal.retryable, BodyFetchRefusal.retryableMessage)
+        }
+    }
+
+    /// `fetchBody`, tried up to three times while the account can't be connected, 200 and 500 ms apart: what a person who
+    /// opened the email waits for. An account that answers without the text, whatever the reason, is asked once:
+    /// `fetchBody` reports that as `BodyFetchRefusal`, which isn't matched here.
+    /// The final attempt either succeeds or propagates its error: the filtered catch clauses match only attempts one
+    /// and two, so there is deliberately no post-loop guessed-row recovery.
+    func fetchBodyWithRetry(
+        for message: MessageHeader,
+        replaceExistingBody: Bool = false
+    ) async throws {
+        let maxAttempts = 3
+        let retryDelays = [200, 500] // ms — indexed by (attempt - 1)
+        for attempt in 1...maxAttempts {
+            do {
+                try await fetchBody(
+                    for: message,
+                    replaceExistingBody: replaceExistingBody)
+                return
+            } catch ProviderError.messageNotFound where attempt < maxAttempts {
+                if DebugModeManager.isLoggingEnabled() { BackgroundSyncLogger.logDebug("[FetchBody] messageNotFound (attempt \(attempt)/\(maxAttempts)), retrying...") }
+                try await Task.sleep(for: .milliseconds(retryDelays[attempt - 1]))
+            } catch let error where attempt < maxAttempts && SyncEngine.isConnectionError(error) {
+                if DebugModeManager.isLoggingEnabled() { BackgroundSyncLogger.logDebug("[FetchBody] connection error (attempt \(attempt)/\(maxAttempts)): \(error), retrying...") }
+                try await Task.sleep(for: .milliseconds(retryDelays[attempt - 1]))
+            }
         }
     }
 
