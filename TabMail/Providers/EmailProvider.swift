@@ -1324,9 +1324,14 @@ struct ProviderFolderNotListable: Error, CustomStringConvertible {
 /// structures (#1008). Asking again with less in the answer can succeed; asking
 /// the same again cannot. The next read uses a new connection.
 /// Also an email whose text Gmail doesn't give, though it has just answered the
-/// email itself (#2323): that is no connection's fault, and not named as one.
+/// email itself (#2323), or a part missing from a mail server's answer (`missing`): that is no connection's fault, and
+/// not named as one. Such a part may come when it is asked for again, on the same connection.
 struct ProviderStructureUnreadable: Error, CustomStringConvertible {
     let underlying: any Error
+    /// What was missing from a mail server's answer, when that is the cause. A later read may get it, so the body queues
+    /// give the email no lasting mark, which would also keep a tap from asking the server.
+    enum Missing { case aPart, everyPart }
+    var missing: Missing?
     /// Content-free: the refused answer can hold message text, so only the kind
     /// of the failure is named. The kind keeps the two words the connection and
     /// size checks look for.

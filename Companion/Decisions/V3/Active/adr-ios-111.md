@@ -2070,6 +2070,42 @@ Keywords: ProviderStructureUnreadable, headerReadForms, bodyReadForms, readingUn
 refusedAnswers, IMAPDecoderError, PayloadTooLargeError, ENVELOPE, BODYSTRUCTURE, smaller form, unusual structure,
 #1008.
 
+## Amendment 2026-12-29: a part missing from the answer is asked for again, with a bound
+
+**Rule.** An email whose HTML part is missing from a mail server's answer is never stored as plain text, never recorded
+as empty and never taken for deleted. `IMAPProvider.fetchMessagesBatch` throws `ProviderStructureUnreadable` and says
+what was `missing`: `.aPart` (other parts arrived) or `.everyPart` (nothing arrived; the library throws `fetchFailed`).
+The part is asked for once more at once, then by a read of its own, which also asks twice.
+
+**Missing each time.** Both body queues set the email aside until the app returns (`setAsideUntilReturn`, in memory,
+emptied by `cancelAllInFlight`, where the connections are renewed): at most four requests by one queue per return.
+A background run renews the connections too: each one empties the set of `ActiveBodyQueue`, a long one also that of
+`BackfillBodyQueue`.
+A new email of which nothing arrived is not set aside: `ActiveBodyQueue` ends its tries for this drain
+(`retryExhaustedThisDrain`) and asks twice more at the next `repopulateFromDatabase`: a return to the app, a push,
+a background run. The poll of an open app doesn't call it. The cause can be over in a minute, and with the app open
+the email would stay without its text until the person leaves the app. Opening the email always asks.
+
+**No lasting mark.** `bodyMetadataOversized` is for an answer the app can't take. A missing part may arrive a minute
+later, and with the mark a tap wouldn't ask the server.
+
+**Isolation stays owed.** `ActiveBodyQueue.batchItemDone` keeps `isolationPending` when an email's retries are used up,
+as the older-mail queue does.
+
+**Beside a plain text that was cut off.** `FullMessageInfo.textMissing` is for an email without an HTML page of its own
+that lost a plain text while other parts arrived. This rule comes first: it throws when an HTML part is missing, or when
+nothing arrived in the whole read. Such a read stores nothing and doesn't raise `emptyFetchCount`.
+
+**Limits.** "Sync Complete" stays open for an email set aside. A read cut off during or between its two requests (a lost
+connection, the app being paused) costs one more. When the cut took the HTML part and another part had arrived, the read
+counts as `.aPart`: two such reads in a row of an isolated email set it aside until the return. A renumbered folder and
+a moved email start the count again.
+
+- **Tests:** `MissingPartReadTests`.
+
+Keywords: setAsideUntilReturn, everyPart, aPart, fetchFailed, hasDroppedTopLevelHTMLSection, missing part,
+isolationPending, retryExhaustedThisDrain, BODY.PEEK, set aside.
+
 ## Amendment 2026-12-25: an Outlook folder the pass never asked is not a read (#2205)
 
 **Problem.** An Outlook pass whose time ended before it had asked every folder counted the unasked ones as read. With

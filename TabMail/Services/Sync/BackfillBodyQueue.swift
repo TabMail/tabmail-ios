@@ -172,6 +172,10 @@ actor BackfillBodyQueue {
     /// connection teardown per attempt. `private(set)` so tests can assert membership.
     private(set) var oversizedDeferredThisSession: Set<String> = []
 
+    /// Emails with a part that was missing each time, also when isolated: out of the queue until the app returns
+    /// (`cancelAllInFlight`, where the connections are renewed). Never durable.
+    private(set) var setAsideUntilReturn: Set<String> = []
+
     // Background-tagged: deep-backfill body writes (partition/cleanup flag flips)
     // yield to foreground/UI work. The shared `BodyFetchProcessor` is tagged
     // separately at its call sites via `PriorityGate.background` (it's also used
@@ -301,6 +305,7 @@ actor BackfillBodyQueue {
     @discardableResult
     func admit(_ item: Item) -> Bool {
         guard !oversizedDeferredThisSession.contains(item.headerId) else { return false }
+        guard !setAsideUntilReturn.contains(item.headerId) else { return false }
         return storage.enqueue(item)
     }
 
@@ -322,6 +327,9 @@ actor BackfillBodyQueue {
         resetGeneration &+= 1
         let before = oversizedDeferredThisSession.count + isolationPending.count
         oversizedDeferredThisSession = oversizedDeferredThisSession.filter {
+            !MessageIdentity.headerIdBelongsToFolder($0, accountId: accountId, folderPath: folderPath)
+        }
+        setAsideUntilReturn = setAsideUntilReturn.filter {
             !MessageIdentity.headerIdBelongsToFolder($0, accountId: accountId, folderPath: folderPath)
         }
         isolationPending = isolationPending.filter {
@@ -508,6 +516,7 @@ actor BackfillBodyQueue {
         connectivityWatchTask = nil
         gateWatchTask?.cancel()
         gateWatchTask = nil
+        setAsideUntilReturn.removeAll()
         if itemCount > 0 || taskCount > 0 {
             BackgroundSyncLogger.logDebug("[BackfillBody] Cancelled \(taskCount) batch tasks, \(itemCount) in-flight items")
         }
@@ -854,7 +863,8 @@ actor BackfillBodyQueue {
                         // `items.count`, NOT the shared folderMaxBatch cap.
                         self.handlePayloadTooLarge(
                             items: items, folderPath: key.folderPath,
-                            capturedGeneration: capturedResetGeneration
+                            capturedGeneration: capturedResetGeneration,
+                            missing: (error as? ProviderStructureUnreadable)?.missing
                         )
                     } else {
                         // Connection-level error — retry all items
@@ -955,7 +965,9 @@ actor BackfillBodyQueue {
     ///    `groupCandidatesForDispatch`), INDEPENDENT of `folderMaxBatch`; each
     ///    genuinely oversized single then defers here, ordinary siblings fetch
     ///    normally. Failure-local, so a sibling success can never undo the isolation.
-    func handlePayloadTooLarge(items: [Item], folderPath: String, capturedGeneration: Int? = nil) {
+    ///
+    /// `missing`: a single item gets no durable flag and is asked for again when the app returns; a tap always asks.
+    func handlePayloadTooLarge(items: [Item], folderPath: String, capturedGeneration: Int? = nil, missing: ProviderStructureUnreadable.Missing? = nil) {
         // Generation guard: a UIDVALIDITY reset landed during this batch's fetch
         // window (`clearOversizedDeferred` bumped `resetGeneration` and already
         // cleared the sets). The items in hand are OLD-epoch; re-adding their
@@ -977,13 +989,13 @@ actor BackfillBodyQueue {
                 BackgroundSyncLogger.logDebug("[BackfillBody] Single item too large in \(folderPath) — deferring \(item.headerId.prefix(30)) in-memory (bodyComplete=0, NOT marked empty)")
             }
             BackgroundSyncLogger.logBackfill("[BackfillBody] oversized single item in \(folderPath) — deferring \(item.headerId.prefix(30)) in-memory (bodyComplete=0, NOT marked empty)")
-            oversizedDeferredThisSession.insert(item.headerId)
+            if missing == nil { oversizedDeferredThisSession.insert(item.headerId) } else { setAsideUntilReturn.insert(item.headerId) }
             isolationPending.remove(item.headerId)   // resolved as the oversized one
             storage.removeFromQueue(item)
             // Durable half of the same disposition. Dispatched, never awaited — see
             // `markOversizedDurably`; the critical section above must stay
             // synchronous.
-            markOversizedDurably(item.headerId)
+            if missing == nil { markOversizedDurably(item.headerId) }
         } else {
             // One (or a few) of these is oversized, but the batch error doesn't say
             // which. Isolate each so a later dispatch tests it ALONE — reaching the

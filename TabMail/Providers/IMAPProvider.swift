@@ -2015,6 +2015,7 @@ actor IMAPProvider: EmailProvider, MessageExistenceProbe {
     nonisolated static func pooledConnectionUnusable(after error: Error) -> Bool {
         if error is IMAPConnectionAbortedError { return true }
         if case IMAPError.loginFailed = error { return true }
+        if let unreadable = error as? ProviderStructureUnreadable { return pooledConnectionUnusable(after: unreadable.underlying) }
         return SyncEngine.isConnectionError(error)
             || "\(error)".contains("PayloadTooLargeError")
     }
@@ -4787,7 +4788,11 @@ actor IMAPProvider: EmailProvider, MessageExistenceProbe {
             let tParts = CFAbsoluteTimeGetCurrent()
             let pipelinedResults: [UID: [(section: Section, data: Data)]]
             if !partRequests.isEmpty {
-                pipelinedResults = try await server.fetchPartsPipelined(parts: partRequests)
+                // The library leaves a missing part out while another one arrives, and throws when none does.
+                do { pipelinedResults = try await server.fetchPartsPipelined(parts: partRequests) } catch let error as IMAPError {
+                    guard case .fetchFailed = error else { throw error }
+                    throw ProviderStructureUnreadable(underlying: error, missing: .everyPart)
+                }
             } else {
                 pipelinedResults = [:]
             }
@@ -4831,8 +4836,9 @@ actor IMAPProvider: EmailProvider, MessageExistenceProbe {
                 // i.e. the HTML content was silently DROPPED under NIO buffer pressure.
                 // Rendering would fall back to the text/plain part — an HTML email FALSELY
                 // shown as plaintext — frozen by MessageBody.create's onConflict:.ignore
-                // until a manual pull-to-refresh. THROW so the body queue retries the batch
-                // on a fresh connection (same policy as PayloadTooLargeError). We must NOT
+                // until a manual pull-to-refresh. THROW: `readingUnusualStructures` asks once
+                // more at once, then the body queue isolates the email and at last sets it
+                // aside until the app returns (`Missing.aPart`). We must NOT
                 // omit the message from `results`: BackfillBodyQueue treats
                 // "missing from result" as confirmed-gone and can DELETE the header.
                 //
@@ -4844,11 +4850,11 @@ actor IMAPProvider: EmailProvider, MessageExistenceProbe {
                 if IMAPFetchMapping.hasDroppedTopLevelHTMLSection(
                     info: entry.info, fetchedSections: Set(fetchedBySection.keys)
                 ) {
-                    if DebugModeManager.isLoggingEnabled() { BackgroundSyncLogger.logDebug("[IMAP] fetchMessagesBatch: UID \(uidValue) — top-level text/html section dropped by pipelined fetch; failing batch for retry (not caching HTML as plaintext)") }
-                    throw NSError(
+                    if DebugModeManager.isLoggingEnabled() { BackgroundSyncLogger.logDebug("[IMAP] fetchMessagesBatch: UID \(uidValue) — top-level text/html section dropped by pipelined fetch; reading again (not caching HTML as plaintext)") }
+                    throw ProviderStructureUnreadable(underlying: NSError(
                         domain: "IMAPProvider.IncompleteBodyFetch", code: 1,
                         userInfo: [NSLocalizedDescriptionKey: "top-level text/html section dropped after pipelined fetch for UID \(uidValue)"]
-                    )
+                    ), missing: .aPart)
                 }
                 results[entry.id] = fullInfo
                 fetchedCount += 1
