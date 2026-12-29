@@ -4820,10 +4820,11 @@ actor IMAPProvider: EmailProvider, MessageExistenceProbe {
                 let message = Message(header: entry.info, parts: parts)
                 // Skip entries where the header can't be parsed (date parse failure).
                 // Caller sees the entry missing from results and treats as fetch failure.
-                guard let fullInfo = self.buildFullMessageInfo(info: entry.info, message: message) else {
+                guard var fullInfo = self.buildFullMessageInfo(info: entry.info, message: message) else {
                     failedCount += 1
                     continue
                 }
+                fullInfo.textMissing = IMAPFetchMapping.isMissingOwnPlainText(message: message)
                 // Data-integrity guard (CLAUDE.md rule #1 — never cache unfetched content).
                 // A top-level text/html section listed in BODYSTRUCTURE was NOT returned
                 // by the pipelined fetch (its section is absent from `fetchedBySection`) —
