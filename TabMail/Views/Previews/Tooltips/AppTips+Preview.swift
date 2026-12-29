@@ -28,7 +28,6 @@ import TipKit
                 TipView(DeviceSyncTip())
                 TipView(OutboxSwipeActionsTip())
                 TipView(AgentBackgroundTip())
-                TipView(ComposeSaveDraftTip())
                 TipView(ComposeChatCollapseTip())
                 TipView(InboxChatCollapseTip())
                 TipView(MessageChatCollapseTip())

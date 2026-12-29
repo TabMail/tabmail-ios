@@ -257,7 +257,6 @@ enum PreviewMocks {
         DeviceSyncTip.self,
         OutboxSwipeActionsTip.self,
         AgentBackgroundTip.self,
-        ComposeSaveDraftTip.self,
         ComposeChatCollapseTip.self,
         InboxChatCollapseTip.self,
         MessageChatCollapseTip.self,
@@ -275,7 +274,6 @@ enum PreviewMocks {
         ArchiveOldEmailsTip.isLargeInbox = false
         EnableInboxPushTip.pushEnabled = false
         AgentBackgroundTip.hasNavigatedAwayDuringWork = false
-        ComposeSaveDraftTip.hasClosedComposeChat = false
         ComposeChatCollapseTip.hasStartedComposeChat = false
         InboxChatCollapseTip.hasStartedInboxChat = false
         MessageChatCollapseTip.hasStartedMessageChat = false
