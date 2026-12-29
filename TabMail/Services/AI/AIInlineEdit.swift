@@ -102,6 +102,19 @@ extension ComposeEditContext {
         case readsAsMissing
     }
 
+    /// Loads `header`'s page when it is not on the phone, as opening the email does, for `relatedBodyText` to read next:
+    /// the page of an older email expires. The search index still has its text, but with that of the emails attached to it,
+    /// which are other people's. When the page doesn't come, the context carries the snippet. Throws only when the request
+    /// was ended, which ends the load too.
+    static func loadPage(of header: MessageHeader, _ load: ToolContext.BodyLoader) async throws {
+        do {
+            try await load(header)
+        } catch {
+            try Task.checkCancellation()
+            BackgroundSyncLogger.logDebug("[ComposeEdit] Page not loaded for \(header.id.prefix(30)): \(DebugModeManager.escapedForLogLine(String(describing: error)))")
+        }
+    }
+
     /// THE body read of every compose edit's context: the text of `header`'s body, the primary
     /// message only (embedded .eml sections stripped, they are other people's emails), read in the
     /// same snapshot as the check that the row at its address is still that email

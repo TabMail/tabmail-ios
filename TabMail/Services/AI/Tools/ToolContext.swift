@@ -78,6 +78,15 @@ struct ToolContext: Sendable {
     /// The accounts whose emails the assistant changes on a server of its own (`AssistantMailChange`).
     let assistantMail: AssistantMailSupport
 
+    typealias BodyLoader = @Sendable (MessageHeader) async throws -> Void
+
+    /// Loads the page of an email whose text isn't on the phone, as opening that email does; one that is stored is not
+    /// asked for (`AccountManager.fetchBody`).
+    static let loadBody: BodyLoader = { try await AccountManager.shared.fetchBodyWithRetry(for: $0) }
+
+    /// `Self.loadBody`; tests give their own, and by default no account answers.
+    let loadBody: BodyLoader
+
     /// Production default: uses app singletons.
     init() {
         self.db = AppDatabase.rawPool
@@ -86,6 +95,7 @@ struct ToolContext: Sendable {
         self.deviceZoneOverride = nil
         self.contacts = UserContacts.load
         self.assistantMail = .live
+        self.loadBody = Self.loadBody
     }
 
     /// Test injection: provide custom DB, translator, and (optionally) router and device zone.
@@ -97,7 +107,8 @@ struct ToolContext: Sendable {
         router: AgentToolRouter? = nil,
         deviceZone: TimeZone? = nil,
         contacts: @escaping @Sendable () async -> [AddedRecipients.Contact] = { [] },
-        assistantMail: AssistantMailSupport = .live
+        assistantMail: AssistantMailSupport = .live,
+        loadBody: @escaping BodyLoader = { _ in throw ProviderError.notConnected }
     ) {
         self.db = db
         self.translator = translator
@@ -105,5 +116,6 @@ struct ToolContext: Sendable {
         self.deviceZoneOverride = deviceZone
         self.contacts = contacts
         self.assistantMail = assistantMail
+        self.loadBody = loadBody
     }
 }

@@ -2202,7 +2202,9 @@ struct DynamicIslandChat: View {
             // body read: another email seated at the replied email's address refuses it.
             var requestContext = ctx
             if let contextSource {
+                // Without one, the time may have run out while the email's page loaded: not an email that changed.
                 guard let read = await contextSource() else {
+                    try Task.checkCancellation()
                     throw InlineEditFailure(message: "The email this draft answers changed. Close and reopen the draft before editing.")
                 }
                 requestContext = read

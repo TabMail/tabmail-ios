@@ -557,8 +557,8 @@ struct PrivacyToolSitesTests {
         }
         let read = try code("TabMail/Services/AI/Tools/EmailReadTool.swift")
         let compose = try code("TabMail/Views/Compose/ComposeView.swift")
-        let readArm = "} else if let ftsBody = try? await SearchIndex.shared.bodyText( contentKey: ContentKey(rawValue: realId)), !ftsBody.isEmpty, "
-            + "(try? await ctx.db.read({ db in try AIWriteTarget.stillHolds(header, db: db) })) == true { bodyText = ftsBody }"
+        let readArm = "guard let indexed = try? await SearchIndex.shared.bodyText(contentKey: ContentKey(rawValue: header.id)), !indexed.isEmpty, "
+            + "(try? await ctx.db.read({ db in try AIWriteTarget.stillHolds(header, db: db) })) == true else { return (page, nil) } return (page, indexed)"
         let composeArm = "} else if let ftsBody = try? await SearchIndex.shared.bodyText(contentKey: ContentKey(rawValue: reply.id)), !ftsBody.isEmpty, "
             + "(try? await dbPool.read({ db in try AIWriteTarget.stillHolds(reply, db: db) })) == true { bodyText = ftsBody }"
         #expect(read.components(separatedBy: readArm).count == 2, "email_read checks the row after its FTS read")

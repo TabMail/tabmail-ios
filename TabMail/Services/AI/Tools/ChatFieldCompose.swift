@@ -103,6 +103,7 @@ struct ChatFieldCompose: Sendable {
         guard let origin = invocation.composeOrigin else { return .failed(ComposeOrigin.noScreenReason) }
         let shown: Shown?
         do {
+            try await ComposeEditContext.loadPage(of: field.email, ctx.loadBody)
             shown = try await ctx.db.read { db -> Shown? in
                 guard case .some(let bodyText) = try ComposeEditContext.relatedBodyText(of: field.email, db: db),
                       let header = try MessageHeader.fetchOne(db, key: field.email.id) else { return nil }

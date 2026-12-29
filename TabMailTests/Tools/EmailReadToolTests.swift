@@ -58,7 +58,7 @@ struct EmailReadToolTests {
         #expect(result.contains("[Hello world](https://example.com/cachelinkunique)"))
     }
 
-    @Test("Falls back to snippet when no body")
+    @Test("An email whose text can't be loaded says so, with its preview")
     func fallbackToSnippet() async throws {
         let (ctx, db, translator) = try makeContext()
         try TestDatabase.insertAccount(db)
@@ -71,7 +71,7 @@ struct EmailReadToolTests {
 
         let tool = EmailReadTool(context: ctx)
         let result = try await tool.execute(arguments: ["unique_id": .int(10)])
-        #expect(result.contains("This is the snippet"))
+        #expect(result.contains("\nbody:\n(this email's text could not be loaded)\npreview: This is the snippet"))
     }
 
     @Test("unique_id as string")
