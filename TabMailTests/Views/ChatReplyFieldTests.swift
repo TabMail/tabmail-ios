@@ -2045,7 +2045,8 @@ struct ChatReplyFieldTests {
                 "the pill's send and its resume carry no field request")
         #expect(Self.count("return ComposeOrigin(sessionKey: sessionKey, screen: fieldReply != nil ? .chat : screen, fromAccountId: composeFromAccountId, pick: composePick)", in: island) == 1)
         // A covered screen does not take: the pill takes only while its screen shows and nothing covers it.
-        #expect(Self.count("let host = (composeHostShown ?? composeHostAppeared) && !composeHostCovered", in: island) == 1)
+        #expect(Self.count("private var hostInFront: Bool { (composeHostShown ?? composeHostAppeared) && !composeHostCovered }", in: island) == 1)
+        #expect(Self.count("let host = hostInFront && !composeHostHoldsCard", in: island) == 1)
         // A recovered send keeps its origin: the resume carries the cut-off send's request and
         // origin (ChatReplyRecoveryTests sends it through the real chat).
         #expect(Self.count("pendingResume = .init(request: resumable.resumeRequest, origin: origin, privacy: resumable.privacy)", in: island) == 1)
