@@ -139,6 +139,7 @@ struct EmailReplyTool: AgentTool, Sendable {
             // The email's body, read with the check that the row is still that email
             // (`ComposeEditContext.relatedBodyText`): a UIDVALIDITY reset can seat another email at
             // its address, and its body is never sent as this email's context.
+            try await ComposeEditContext.loadPage(of: header, ctx.loadBody)
             guard let bodyText = try await ctx.db.read({ db in
                 try ComposeEditContext.relatedBodyText(of: header, onBodyReadFailure: .readsAsMissing, db: db)
             }) else {

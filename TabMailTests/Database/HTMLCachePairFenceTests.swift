@@ -48,7 +48,7 @@ struct HTMLCachePairFenceTests {
         "TabMail/Services/AI/AIInlineEdit.swift\tComposeEditContext.relatedBodyText": Allowed(count: 1, reason: readsHTML),
         "TabMail/Services/AI/DraftStore.swift\tDraftStore.removeDraftsEntry": Allowed(count: 1, reason: deletesHTML),
         "TabMail/Services/AI/Tools/AttachmentReadPdfTool.swift\tAttachmentReadPdfTool.readBody": Allowed(count: 1, reason: readsHTML),
-        "TabMail/Services/AI/Tools/EmailReadTool.swift\tEmailReadTool.execute": Allowed(count: 1, reason: readsHTML),
+        "TabMail/Services/AI/Tools/EmailReadTool.swift\tEmailReadTool.stored": Allowed(count: 1, reason: readsHTML),
         "TabMail/Services/AppDataWiper.swift\tAppDataWiper.wipeRowsTxn": Allowed(count: 2, reason: "wipe: " + deletesHTML),
         "TabMail/Services/BodyAssetMaintenance.swift\tBodyAssetMaintenance.dropMessage": Allowed(count: 2, reason: deletesHTML),
         "TabMail/Services/BodyAssetMaintenance.swift\tBodyAssetMaintenance.wipeAll": Allowed(count: 2, reason: deletesHTML),

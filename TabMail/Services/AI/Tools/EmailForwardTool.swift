@@ -100,6 +100,7 @@ struct EmailForwardTool: AgentTool, Sendable {
             let wrappedRequest = "Forward email with subject \"\(header.subject)\" to recipients: \(recipientsFormatted). Content request: \(composeRequest)"
             // The related email's body for context, through the one identity-checked read: another
             // email seated at its address since it was read refuses the request.
+            try await ComposeEditContext.loadPage(of: header, ctx.loadBody)
             guard let relatedBodyText = try await ctx.db.read({ db in
                 try ComposeEditContext.relatedBodyText(of: header, onBodyReadFailure: .readsAsMissing, db: db)
             }) else {

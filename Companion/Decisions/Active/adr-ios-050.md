@@ -21,6 +21,10 @@ before. What the chat view shows from them (its chips, "+N" and invite card) is 
 header (`messageHeader.chatExtrasJSON`, v119), written by the body writers in the body's own write,
 so no evictor changes and none of them takes it. The evictors still touch only `messageBody` (and
 never `bodyComplete`).
+Added to point 4 of the decision:
+
+*Amended 2026-12-29 (#2387):* with neither the page nor the indexed text on the phone, `EmailReadTool` loads the page as
+opening the email does, and says so when the text can't be loaded (memory 178).
 <!-- COMPANION-CURRENT-NOTE-END -->
 
 ## ADR-IOS-050: `bodyComplete` Is the FTS-Indexed Truth — Display-Cache Eviction Never Touches It

@@ -328,11 +328,12 @@ struct PlainErrorLineTests {
     /// The compose screen's chat, open on a new email.
     private struct ComposePill: View {
         let cursor: ComposeGenerationCursor
+        var readContext: (@MainActor () async -> ComposeEditContext?)?
         @State private var expanded = true
         var body: some View {
             DynamicIslandChat(
                 draftSubject: "Lunch", draftBody: "See you Thursday.", composeContext: ComposeEditMarkerTests.context,
-                draftId: "plain-error-draft", composeGenerationCursor: cursor, isExpanded: $expanded)
+                composeEditContext: readContext, draftId: "plain-error-draft", composeGenerationCursor: cursor, isExpanded: $expanded)
             .environment(\.hasTabMailSession, true)
         }
     }
@@ -366,6 +367,31 @@ struct PlainErrorLineTests {
                 let log = AppLogStore.read(channel: .chatError)
                 #expect(log.contains("Edit failed: ") == logged)
                 #expect(!log.contains(Self.keyPart), "the provider's words are never logged")
+            }
+        }
+    }
+
+    /// The card loads the page of the email it answers before the edit goes out.
+    @Test("An edit whose time runs out before it went out says so, not that the email changed", arguments: [true, false])
+    func editTimedOutBeforeItWentOut(_ timeIsUp: Bool) async throws {
+        #expect(HostedAccessibility.isAvailable, "control: the test can press the hosted chat")
+        let http = FakeHTTP.Scenario()
+        defer { http.close() }
+        let cursor = ComposeGenerationCursor(newEpoch: UUID().uuidString, initialExpectedPredecessor: nil)
+        let pill = ComposePill(cursor: cursor, readContext: {
+            if timeIsUp { withUnsafeCurrentTask { $0?.cancel() } }
+            return nil
+        })
+        try await ChatPrivacyRuntimeTests().withPillRequests(to: http) {
+            try await ThreadChatTests.mount(pill) { view in
+                let session = ChatPillState.shared.session(
+                    for: ActiveAgentTracker.composeSessionKey(draftId: "plain-error-draft", epoch: cursor.newEpoch))
+                try await Task.sleep(for: .milliseconds(600))
+                try await ChatPrivacyRuntimeTests.send("Move it to Friday", in: view)
+                try await ChatReplyRecoveryTests.waitUntil { session.chatMessages.last.map { $0.role != .user } ?? false }
+                #expect(session.chatMessages.last?.content == (timeIsUp ? "Edit timed out. Please try again."
+                    : "The email this draft answers changed. Close and reopen the draft before editing."))
+                #expect(http.recordedCalls().isEmpty)
             }
         }
     }

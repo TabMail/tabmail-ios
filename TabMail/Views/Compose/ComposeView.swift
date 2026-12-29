@@ -2722,7 +2722,8 @@ struct ComposeView: View {
             mode: ComposeDraftGuards.editorMode(related: reply, isForward: isForward), related: reply,
             compositionPrompt: PromptStore.shared.compositionMarkdown(), kbText: PromptStore.shared.kbText()
         ) { reply in
-            try? await dbPool.read { db in try ComposeEditContext.relatedBodyText(of: reply, db: db) }
+            try? await ComposeEditContext.loadPage(of: reply, ToolContext.loadBody)
+            return try? await dbPool.read { db in try ComposeEditContext.relatedBodyText(of: reply, db: db) }
         }
         if context == nil, let reply {
             BackgroundSyncLogger.logDebug("[ComposeView] compose edit refused: the row is no longer \(reply.messageId)")

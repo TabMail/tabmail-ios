@@ -260,8 +260,9 @@ extension AccountManager {
             enableAI: true,
             // Every caller of `fetchBody` is user-driven: the detail-view paths
             // (open, poll, pull-to-refresh, thread load), compose for a reply's or
-            // forward's original, and the chat agent's
-            // `attachment_read_pdf`, run when the user asks about that message.
+            // forward's original, and the tools of a chat on the screen that read,
+            // answer or forward an email the user asks about. `EmailReadTool` loads
+            // nothing for a request without a chat (the reply written by itself).
             // So this producer is user intent by construction: the AI enqueue it triggers is
             // window-exempt (ADR-IOS-078 pathway regating — the deferred-body
             // half of the manual-open exemption).
