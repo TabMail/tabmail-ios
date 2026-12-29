@@ -322,6 +322,22 @@ email that carries the attachment load the same stored HTML; the view-mode CSS i
 Gmail puts an attached email's own headers on the only child of the `message/rfc822` part, not on that part, so
 `GmailProvider` reads its From, Subject, Date and To there.
 
+**The layout that gives the card the email's margin fits the page again (2026-12-28, #1715).** The page asks for its first
+fit before its load ends. At about the same moment `gutterAdjust` takes the email's own margin off the card's gutter, so
+the card goes from 358 to 378 or 382 points. SwiftUI calls `updateUIView` with that width only if something else changes
+too, such as the height, and an email opened before starts at its known height. The page then stayed at the scale of the
+narrower card: 26 of 160 opens of a wide email.
+
+- `gutterAdjust` notes the card's width before the margin (`widthBeforeMargin`). The web view's layout compares it with
+  the new width and calls `resetAndFit`, the one-step path of ADR-IOS-039, once. It does nothing before the first fit
+  (`isFitted`) and nothing for 10 points or less, as `updateUIView`.
+- Only the layout uses the note up. SwiftUI also calls `updateUIView` between the margin and the layout, with the old
+  width; a version that dropped the note there left 22 of 160 opens wrong.
+- A width that changes later, such as a turned phone's, stays with `updateUIView`.
+- The next page in the same card can have a smaller margin and make the card narrower. It is fitted in the same way.
+- Pinned by `EmailFitAfterCardWidensTests`, which hands the page's messages, the end of the load and the layout over in
+  each order and counts the fits.
+
 <!-- COMPANION-CURRENT-NOTE-END -->
 
 ### HTML Email Render Pipeline (AutoSizingHTMLView) — MUST stay idempotent (ADR-IOS-039)
