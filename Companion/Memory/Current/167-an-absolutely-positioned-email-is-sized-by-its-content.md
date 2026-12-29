@@ -83,6 +83,23 @@ dedup was tried in ios#1680: it also fixes an A -> B -> A sequence where another
 at the same width, but it changes the path for every email. That sequence stays ios#1690 (accepted,
 `IOS-UI-009`). An opening whose card widens after the first post can now post twice, with the same card.
 
+**A box with its width cap lifted keeps its width at every fit (2026-12-28, ios#2352).** `fitViewportJS` has two
+steps for wide blocks. The strip sets `width:auto` on a `div`, `p`, `section` or `hr` wider than the card; the lift takes
+the wrapper's `max-width: 100%` off an absolute box inside an absolute or fixed box (the page box of a report export, whose
+outer box is about 1px wide). At the first fit the page box was still capped and passed the strip. After a turn it was 720px
+wide, the strip took its width, and a box that holds only absolute boxes shrank to nothing: the email was blank until it was
+opened again. Both steps now read one list, `boxesInAbsoluteBoxes`, and the strip leaves those boxes alone. It also leaves such
+a box alone at the first fit if it is already wider than the card there (a `min-width`, or a containing block wider than the
+card), up to the screen's width: `constrainWidthsJS` takes the width of any wider box before the fit. An absolute box that
+isn't in another one is still stripped.
+
+**The list is made before any width is read, and must stay so (2026-12-28, ios#2354).** `viewportResetJS` puts the viewport back
+to the device's width, but the first layout read after it can still give the page's old, wide layout. The strip used to read the
+first box's width as its first step: it saw the old width, took it, and a report's first box shrank to nothing. A picture that came
+late and stuck out of that box (at most 100% of it) was then 0 wide, also when the email was opened again. Measured on the email screen:
+18 of 18 pictures lost before the list, 0 of 18 with it; in a web view of its own, a trial that read each width first and asked for the containing block
+afterwards still lost 20 of 20. The list reads `offsetParent`, a layout of its own, for every absolute box.
+
 **Rejected: `position: relative` on the wrapper's `body`.** It makes the body the containing block, so
 the blocks count in `body.scrollHeight` with no script change, but it moves every absolutely
 positioned element of an email whose sender styles the body with a border or padding: the containing
@@ -129,6 +146,12 @@ rule it hides. The scan changes nothing for any email whose body has a height.
   later one exactly one more, and a `load` event from a non-image none.
 - `quoteToggleResizesTheCard`: a real quote toggle inside an absolutely positioned block (body
   empty throughout); each click is one disclosure, and the card follows the block both ways.
+
+`EmailHeightAfterTurnTests.aReportInOneBoxKeepsItsText` (email screen and chat card): a report in one clipping page box, in an
+absolute box, in a fixed one and with a least width, is turned and turned back twice, and every text is hit at its place each
+time. `anOrdinaryBoxIsNarrowed`: an absolute box in a `position:relative` wrapper and a hidden one aren't in the list, so the
+email stays at full size. `aLatePictureIsShown`: a picture that comes late in a report's first or second box is 300 wide and both
+boxes 720, also turned and turned back.
 
 `EmailRenderPipelineTests.fitViewportPostWidenMeasuresAnEmptyBody` (JSContext widen harness, which
 now installs the shared measure): with the body box empty, the widen's three delayed re-reads post
