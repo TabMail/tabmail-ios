@@ -33,7 +33,7 @@ enum EmlParsing {
     /// Bytes are intentionally absent — providers re-fetch the parent
     /// `.eml` at tap time rather than caching bytes across the session.
     struct NestedMeta: Sendable {
-        /// The part's position among SwiftMail's attachments of the `.eml`,
+        /// The part's position among the files of the `.eml` (`files(of:)`),
         /// the key `nestedBytes(rawBytes:index:)` reads. The signature of a
         /// signed body is left out of `nested` but keeps its place in that
         /// list, so the sections stored before it was left out still resolve.
@@ -68,18 +68,15 @@ enum EmlParsing {
             cc: message.cc
         )
 
-        // Some mail programs write an empty text part before the real one.
-        func text(_ type: String) -> String? {
-            message.bodies.filter { $0.contentType.lowercased().hasPrefix(type) }.compactMap(\.textContent)
-                .first { !$0.allSatisfy(\.isWhitespace) }
-        }
-        let bodyHtml = text("text/html") ?? text("text/plain").map(EmailFilter.plainTextToHTML) ?? ""
+        let shown = shownText(of: message)
+        let bodyHtml = shown.map { $0.isPage ? $0.text : EmailFilter.plainTextToHTML($0.text) } ?? ""
 
         // A signed body's signature is not an attachment (ios#1731).
-        let nested: [NestedMeta] = message.attachments.enumerated().compactMap { (idx, part) in
+        let nested: [NestedMeta] = files(of: message).enumerated().compactMap { (idx, part) in
             IMAPFetchMapping.isSignatureOfSignedBody(part) ? nil : NestedMeta(
                 index: idx,
-                filename: part.filename ?? part.suggestedFilename,
+                // An empty name opens nothing. `suggestedFilename` would also rewrite a real one.
+                filename: part.filename.flatMap { $0.isEmpty ? nil : $0 } ?? part.suggestedFilename,
                 contentType: part.contentType.isEmpty ? "application/octet-stream" : part.contentType,
                 size: part.data?.count ?? 0
             )
@@ -88,14 +85,39 @@ enum EmlParsing {
         return Parsed(envelope: envelope, bodyHtml: bodyHtml, nested: nested)
     }
 
-    /// Extract the decoded bytes of the attachment at `index` among SwiftMail's
-    /// attachments of an already-downloaded `.eml` byte buffer (`NestedMeta.index`,
+    /// The text the email shows: its first HTML text, or else its first plain one. Some mail programs write an empty text
+    /// part before the real one.
+    private static func shownText(of message: Message) -> (part: MessagePart, text: String, isPage: Bool)? {
+        func first(_ type: String) -> (part: MessagePart, text: String, isPage: Bool)? {
+            for part in message.bodies where part.contentType.lowercased().hasPrefix(type) {
+                if let text = part.textContent, !text.allSatisfy(\.isWhitespace) { return (part, text, type == "text/html") }
+            }
+            return nil
+        }
+        return first("text/html") ?? first("text/plain")
+    }
+
+    /// The email's files. SwiftMail's list comes first and unchanged, because a file's place in this one is stored with
+    /// the email that carries the `.eml`. After it come the files SwiftMail leaves out of those not marked as an
+    /// attachment: a named one with a Content-ID, and a picture that is inline, has a Content-ID or has no name. The sheet
+    /// shows no picture the `.eml` carries, so each is listed, also one the text refers to (#2331).
+    private static func files(of message: Message) -> [MessagePart] {
+        let listed = message.attachments
+        var known = Set(listed.map(\.section.components))
+        if let shown = shownText(of: message) { known.insert(shown.part.section.components) }
+        return listed + message.parts.filter {
+            ($0.filename?.isEmpty == false || IMAPFetchMapping.isImage($0)) && !known.contains($0.section.components)
+        }
+    }
+
+    /// Extract the decoded bytes of the attachment at `index` among `files(of:)`
+    /// of an already-downloaded `.eml` byte buffer (`NestedMeta.index`,
     /// not the position in `Parsed.nested`), so the index the UI stored when
     /// rendering resolves back to the correct attachment at tap time, even
     /// across process restarts.
     static func nestedBytes(rawBytes: Data, index: Int) -> Data? {
         guard let message = try? EMLParser.parse(rawBytes) else { return nil }
-        let attachments = message.attachments
+        let attachments = files(of: message)
         guard index >= 0, index < attachments.count else { return nil }
         return attachments[index].decodedData() ?? attachments[index].data
     }

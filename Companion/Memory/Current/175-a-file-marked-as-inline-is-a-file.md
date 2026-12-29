@@ -22,7 +22,14 @@ paperclip and, through the stored list, a forward and the assistant's tools. #83
 - **An email of files only** that was once taken for empty ("This message has no content.", Delete) is cured by a pull
   on the open email: `persistDisplayableBody` clears both while `bodyEmptyConfirmed` is set. Smart Reindex doesn't cure
   it: it clears that mark, but the stored empty body stays, and a later pull then leaves the summary and the tag.
-- **Not covered:** inside an uploaded `.eml` SwiftMail's `Message.attachments` decides, which leaves out an inline file
-  with a Content-ID and an inline picture without one.
+- **Inside an uploaded `.eml`** (ios#2331) `EmlParsing.files(of:)` decides: SwiftMail's `Message.attachments`, then the
+  files that list leaves out of those not marked as an attachment: a named one with a Content-ID, and a picture that is
+  inline, has a Content-ID or has no name. A part without a name that is neither a picture, a calendar
+  nor marked as an attachment is still not listed; for a nameless attached email that is a fault (#2348, not planned).
+  A file's place in this list is stored with the carrying email (`<parent>|eml-nested|<place>`), so a new kind is only ever added
+  at the end. The sheet shows no picture the `.eml` carries, so one its text refers to is listed too, a logo included; the
+  same goes for a signed email on Outlook, whose files are read from `smime.p7m`. An email read before keeps its old list
+  until it is read again.
 
-Tests: `InlineFileListedTests` (raw BODYSTRUCTURE; the same emails as Gmail answers them).
+Tests: `InlineFileListedTests` (raw BODYSTRUCTURE; the same emails as Gmail answers them); `everyFileInsideAnUploadedEmail` in
+`AttachedEmailOpensOnATapTests` (each kind of file inside an uploaded `.eml`, on each kind of account).
