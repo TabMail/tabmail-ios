@@ -1112,6 +1112,7 @@ struct ExchangeProviderSelectionWiringTests {
               "x=1;y=2 ?query #tag /path",
               // An address, and every reserved character RFC 3986 names.
               "sender@example.com :/?#[]@!$&'()*+,;=",
+              "\u{201C}budget plan\u{201D}",
               "plain",
           ])
     func searchTextReachesGraphIntact(typed: String) async throws {

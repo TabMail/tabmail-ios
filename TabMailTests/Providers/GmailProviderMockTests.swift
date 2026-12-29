@@ -514,6 +514,7 @@ struct GmailProviderMockTests {
               ("100% #1 ? / ; : , @ $ ! ' ( ) *", nil),
               ("caf\u{e9} \u{1F4E7}", nil),
               ("literal%26term%2Btag%3Dvalue%25 %2526", nil),
+              ("\u{201C}budget plan\u{201D}", nil),
               ("invoice", "user+tag@example.com"),
               ("\(GmailProvider.archivePath) notes", nil),
           ])

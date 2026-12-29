@@ -15,8 +15,8 @@ import UIKit
 @Suite("Search says which account it couldn't search", .serialized, .processGlobalState)
 @MainActor
 struct SearchFailureShownTests {
-    nonisolated private static let sam = "sam@example.com"
-    nonisolated private static let alex = "alex@example.com"
+    nonisolated static let sam = "sam@example.com"
+    nonisolated static let alex = "alex@example.com"
     nonisolated private static let note = "Only emails on this iPhone were searched."
     /// Matches no email on the device.
     nonisolated private static let query = "zzpicnic"
@@ -24,7 +24,7 @@ struct SearchFailureShownTests {
     private struct Failure: Error {}
 
     /// One Gmail account (searched in one call) and one IMAP account with two folders.
-    private struct World {
+    struct World {
         let pool: DatabasePool
         let window: UIWindow
         let sam: MockEmailProvider
@@ -64,7 +64,7 @@ struct SearchFailureShownTests {
             isReplied: false, isForwarded: false, actionTag: nil)
     }
 
-    private func withPage(index: SearchIndex = .shared, _ body: (World) async throws -> Void) async throws {
+    func withPage(index: SearchIndex = .shared, _ body: (World) async throws -> Void) async throws {
         #expect(HostedAccessibility.isAvailable, "control: the test can read the hosted page")
         let (pool, dir, previous) = try FolderEpochTestFixture.makeAppDB()
         defer { InstalledTestDatabaseLifetime.finish(previous: previous, pool: pool, directory: dir) }
@@ -502,12 +502,12 @@ struct SearchFailureShownTests {
 
     // MARK: - Helpers
 
-    private func field(in view: UIView) -> UITextField? {
+    func field(in view: UIView) -> UITextField? {
         if let field = view as? UITextField { return field }
         return view.subviews.lazy.compactMap { field(in: $0) }.first
     }
 
-    private func submit(_ text: String, in page: World) async throws {
+    func submit(_ text: String, in page: World) async throws {
         #expect(await waitUntil { field(in: page.window) != nil }, "control: the page has its search field")
         #expect(ThreadChatTests.type(text, in: page.window), "control: the field takes typed text")
         try await Task.sleep(for: .milliseconds(100))
@@ -523,9 +523,9 @@ struct SearchFailureShownTests {
     }
 
     /// Longer than the typing pause plus the local reads, for a check that something is NOT shown.
-    private func settle() async throws { try await Task.sleep(for: .milliseconds(600)) }
+    func settle() async throws { try await Task.sleep(for: .milliseconds(600)) }
 
-    private func waitUntil(seconds: TimeInterval = 5, _ condition: () -> Bool) async -> Bool {
+    func waitUntil(seconds: TimeInterval = 5, _ condition: () -> Bool) async -> Bool {
         await waitUntilAsync(seconds: seconds) { condition() }
     }
 

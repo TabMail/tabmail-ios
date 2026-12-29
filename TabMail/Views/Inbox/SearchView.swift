@@ -824,7 +824,7 @@ struct SearchView: View {
             guard !Task.isCancelled else { return }
 
             let ftsAnswer = try? await searchIndex.keywordSearch(
-                query: trimmed, folderIds: activeFolderIds)
+                query: Self.withStraightQuotes(trimmed), folderIds: activeFolderIds)
             // An index that couldn't be opened answers with no hits.
             let isIndexOpen = await searchIndex.isReady
             guard !Task.isCancelled else { return }
@@ -1356,6 +1356,15 @@ struct SearchView: View {
         }
         merged.sort { $0.date > $1.date }
         return merged.count > budget ? Array(merged.prefix(budget)) : merged
+    }
+
+    /// The iPhone's keyboard types a phrase's quotes as “ ” (German „ “); the index knows a phrase only by " (#269).
+    /// A single mark stays: a phrase still being typed would lose the matches for its unfinished word.
+    /// So do two closing marks: they are also what is typed after a number, for inches (27” OR 32”).
+    /// Not for a mail server: beside other words IMAP looks for the quotes as typed, so other ones would lose it emails.
+    nonisolated static func withStraightQuotes(_ text: String) -> String {
+        text.replacingOccurrences(of: "„([^\"“”„]*)[“”]", with: "\"$1\"", options: .regularExpression)
+            .replacingOccurrences(of: "“([^\"“”„]*)”", with: "\"$1\"", options: .regularExpression)
     }
 
     /// Preserve the remote merge's identity ownership when an asynchronous local
