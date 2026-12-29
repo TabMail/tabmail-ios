@@ -2092,8 +2092,8 @@ later, and with the mark a tap wouldn't ask the server.
 **Isolation stays owed.** `ActiveBodyQueue.batchItemDone` keeps `isolationPending` when an email's retries are used up,
 as the older-mail queue does.
 
-**Beside a plain text that was cut off.** `FullMessageInfo.textMissing` is for an email without an HTML page of its own
-that lost a plain text while other parts arrived. This rule comes first: it throws when an HTML part is missing, or when
+**Beside a plain text that was cut off.** `FullMessageInfo.textMissing` is for an email without an HTML page of its own,
+or with one that has nothing to see, that lost a plain text while other parts arrived. This rule comes first: it throws when an HTML part is missing, or when
 nothing arrived in the whole read. Such a read stores nothing and doesn't raise `emptyFetchCount`.
 
 **Limits.** "Sync Complete" stays open for an email set aside. A read cut off during or between its two requests (a lost

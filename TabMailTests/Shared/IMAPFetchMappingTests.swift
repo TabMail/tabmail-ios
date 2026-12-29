@@ -260,6 +260,21 @@ struct IMAPFetchMappingTests {
         #expect(isMissingText([text, MessagePart(sectionString: "2", contentType: "message/rfc822"), MessagePart(sectionString: "2.1", contentType: "text/html")]))
     }
 
+    @Test("Beside a page that arrived, a plain text is missing only when no page has anything to see")
+    func ownPlainTextMissingBesideAPage() {
+        let text = MessagePart(sectionString: "1", contentType: "text/plain")
+        func page(_ html: String, _ section: String = "2") -> MessagePart {
+            MessagePart(sectionString: section, contentType: "text/html; charset=utf-8", data: Data(html.utf8))
+        }
+        #expect(isMissingText([text, page("")]))
+        #expect(isMissingText([text, page("<html><body><br></body></html>")]))
+        #expect(isMissingText([text, page("<p></p>"), page("<br>", "3")]))
+        #expect(!isMissingText([text, page("<p>Page words</p>")]))
+        #expect(!isMissingText([text, page("<img src=\"cid:photo\">")]))
+        #expect(!isMissingText([text, page("<br>"), page("<p>Page words</p>", "3")]))
+        #expect(!isMissingText([MessagePart(sectionString: "1", contentType: "text/plain", data: Data()), page("<br>")]))
+    }
+
     @Test("A plain text that arrived empty, one beside a page, and an attached file or email are not missing")
     func ownPlainTextNotMissing() {
         let text = MessagePart(sectionString: "1", contentType: "text/plain", data: Data("a".utf8))

@@ -45,6 +45,7 @@ struct CutReadTests {
         let type: String, content: String, fileName: String?
         static func text(_ words: String) -> Part { Part(type: "text/plain", content: words, fileName: nil) }
         static let page = Part(type: "text/html", content: "<p>Page words</p>", fileName: nil)
+        static let emptyPage = Part(type: "text/html", content: "<html><body><br></body></html>", fileName: nil)
         static let file = Part(type: "application/pdf", content: "file", fileName: "report.pdf")
         static let textFile = Part(type: "text/plain", content: "notes", fileName: "notes.txt")
 
@@ -63,9 +64,13 @@ struct CutReadTests {
 
     /// Email 2, whose connection is lost at its last part.
     enum Shape: String, CaseIterable, Sendable {
-        case fileThenText, twoTexts
+        case fileThenText, twoTexts, emptyPageFileThenText
         var parts: [Part] {
-            [self == .twoTexts ? .text("First words") : .file, .text("Last words")]
+            switch self {
+            case .fileThenText: [.file, .text("Last words")]
+            case .twoTexts: [.text("First words"), .text("Last words")]
+            case .emptyPageFileThenText: [.emptyPage, .file, .text("Last words")]
+            }
         }
         var words: [String] { self == .twoTexts ? ["First words", "Last words"] : ["Last words"] }
     }
@@ -129,9 +134,9 @@ struct CutReadTests {
         }
     }
 
-    /// The connection is lost at part 2 of email 2, `times` times in a row.
-    private func cutAtPart2(times: Int, _ w: World) {
-        for _ in 1...times { w.server.killConnectionOnNextCommand(containing: "FETCH 2 (BODY.PEEK[2]") }
+    /// The connection is lost at `part` of email 2, `times` times in a row.
+    private func cut(at part: Int, times: Int, _ w: World) {
+        for _ in 1...times { w.server.killConnectionOnNextCommand(containing: "FETCH 2 (BODY.PEEK[\(part)]") }
     }
 
     @Test("Lost once or twice: the next read stores the text, shown and found", arguments: Reader.allCases, Shape.allCases)
@@ -139,14 +144,15 @@ struct CutReadTests {
     func nextReadStoresTheText(reader: Reader, shape: Shape) async throws {
         for times in 1...2 {
             try await world("next-\(reader.rawValue)-\(shape.rawValue)-\(times)", shape.parts) { w in
-                cutAtPart2(times: times, w)
+                let last = shape.parts.count
+                cut(at: last, times: times, w)
                 let queue = Queue(reader)
                 try await read([2], queue, w)
                 await queue.stop()
                 let row = try header(2, w), page = try await page(w), search = try await search(w)
                 #expect(row.bodyComplete)
                 #expect(row.emptyFetchCount == times)
-                #expect(asked(2, 2, w) == times + 1)
+                #expect(asked(2, last, w) == times + 1)
                 for words in shape.words {
                     #expect(page.contains(words))
                     #expect(search.contains(words))
@@ -182,7 +188,7 @@ struct CutReadTests {
         for run in 1...4 {
             try await world("unread-\(reader.rawValue)-\(run)", Shape.fileThenText.parts) { w in
                 w.server.stallNextCommand(containing: "FETCH 2 (BODY.PEEK[1]", seconds: 0.3)
-                cutAtPart2(times: 1, w)
+                cut(at: 2, times: 1, w)
                 let queue = Queue(reader)
                 try await read(Array(2...12), queue, w)
                 await queue.stop()
@@ -198,7 +204,8 @@ struct CutReadTests {
     @MainActor
     func thirdReadEndsTheAsking(reader: Reader, shape: Shape) async throws {
         try await world("thrice-\(reader.rawValue)-\(shape.rawValue)", shape.parts) { w in
-            cutAtPart2(times: 6, w)
+            let last = shape.parts.count
+            cut(at: last, times: 6, w)
             let queue = Queue(reader)
             try await read([2], queue, w)
             // Time for a fourth request, which must not come.
@@ -208,7 +215,7 @@ struct CutReadTests {
             #expect(row.bodyComplete)
             #expect(!row.bodyEmptyConfirmed)
             #expect(row.emptyFetchCount == 2)
-            #expect(asked(2, 2, w) == 3)
+            #expect(asked(2, last, w) == 3)
             #expect(search.contains(shape == .twoTexts ? "First words" : "[attachment]"))
         }
     }
@@ -226,19 +233,30 @@ struct CutReadTests {
         }
     }
 
-    @Test("An email whose own text or page arrived is stored, whatever else is missing", arguments: Reader.allCases, [true, false])
+    /// Email 2 has its own text or page; its last part doesn't arrive.
+    enum Kept: String, CaseIterable, Sendable {
+        case page, text, textBesideAnEmptyPage
+        var parts: [Part] {
+            switch self {
+            case .page: [.page, .text("First words")]
+            case .text: [.text("First words"), .textFile]
+            case .textBesideAnEmptyPage: [.text("First words"), .emptyPage, .textFile]
+            }
+        }
+    }
+
+    @Test("An email whose own text or page arrived is stored, whatever else is missing", arguments: Reader.allCases, Kept.allCases)
     @MainActor
-    func otherPartMissing(reader: Reader, hasPage: Bool) async throws {
-        let parts: [Part] = hasPage ? [.page, .text("First words")] : [.text("First words"), .textFile]
-        try await world("other-\(reader.rawValue)-\(hasPage)", parts) { w in
-            cutAtPart2(times: 1, w)
+    func otherPartMissing(reader: Reader, kept: Kept) async throws {
+        try await world("other-\(reader.rawValue)-\(kept.rawValue)", kept.parts) { w in
+            cut(at: kept.parts.count, times: 1, w)
             let queue = Queue(reader)
             try await read([2], queue, w)
             await queue.stop()
             let page = try await page(w)
             #expect(try header(2, w).bodyComplete)
             #expect(try header(2, w).emptyFetchCount == 0)
-            #expect(page.contains(hasPage ? "Page words" : "First words"))
+            #expect(page.contains(kept == .page ? "Page words" : "First words"))
             #expect(asked(2, 1, w) == 1)
         }
     }
