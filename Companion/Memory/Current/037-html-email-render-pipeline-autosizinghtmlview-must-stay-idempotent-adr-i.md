@@ -312,9 +312,11 @@ email that carries the attachment load the same stored HTML; the view-mode CSS i
 - A block that is left out still ends the line, as it does on the page.
 - Text directly in the section (a sender's `</div>` too many) gets no fold: the quote block would go beside the
   section, where the sheet hides it.
-- `IMAPFetchMapping.htmlWithEmbeddedHeaders` puts only the body contents of the HTML parts together (an attached email can
-  have several, and carry others), never whole documents: the section is cut
-  at its first `<body>` and last `</body>`, and a document inside it would take the closing tags with it.
+- `IMAPFetchMapping.htmlWithEmbeddedHeaders` puts the HTML parts together (an attached email can have several, and carry
+  others) without the tags and hidden parts of their pages, never whole documents. Every way that writes the section does
+  the same (`EmlMarker.extractBodyContent`, `HTMLText.withoutPageTags`): it takes page tags and heads out wherever
+  they stand and keeps every word outside a head. A head ends at its first `</head>`, whatever it leaves open. It never cuts from a first `<body>` to a last `</body>`: a reply can be a few words around a whole
+  page that it quotes, and those words went.
 - `previewMode` comes from Swift (`previewFilename != nil`), never from the page: a sender can write our class names.
   An ordinary email whose sender wrote a `tm-eml-section` block around text keeps that block hidden, and text after
   it is no longer folded into a quote that started inside it.

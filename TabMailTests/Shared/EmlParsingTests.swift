@@ -368,6 +368,24 @@ struct EmlParsingTests {
         #expect(metadata?.from?.contains("rt@example.com") ?? false)
     }
 
+    /// Its own words stand beside multipart bodies that hold one another: the words are read, and what lies deeper than
+    /// the parser reads stays one part.
+    @Test("An uploaded .eml with many multipart bodies inside one another is read", arguments: [3, 40])
+    func deeplyNestedMultipart(levels: Int) throws {
+        var raw = "From: a@example.com\r\nSubject: Deep\r\nContent-Type: multipart/mixed; boundary=\"top\"\r\n\r\n"
+            + "--top\r\nContent-Type: text/plain\r\n\r\nOwn words\r\n--top\r\n"
+        for level in 0..<levels {
+            raw += "Content-Type: multipart/mixed; boundary=\"b\(level).\"\r\n\r\n--b\(level).\r\n"
+        }
+        raw += "Content-Type: application/pdf; name=\"inner.pdf\"\r\n\r\nPDF\r\n"
+
+        let parsed = try #require(EmlParsing.parse(rawBytes: Data(raw.utf8)))
+
+        #expect(parsed.envelope.subject == "Deep")
+        #expect(parsed.bodyHtml.contains("Own words"))
+        #expect(parsed.nested.contains { $0.filename == "inner.pdf" } == (levels == 3))
+    }
+
     // MARK: - Signed email inside an uploaded .eml (ios#1731)
 
     /// An uploaded `.eml` whose body holds a signed part (RFC 1847) and then a

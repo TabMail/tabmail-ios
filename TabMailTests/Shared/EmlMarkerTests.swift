@@ -238,154 +238,117 @@ struct EmlMarkerBuildTests {
     }
 }
 
-/// `EmlMarker.extractBodyContent` builds a slice from two bounds searched in
-/// **opposite directions**: `<body\b[^>]*>` forward (so the FIRST open wins)
-/// and `</body>` with `.backwards` (so the LAST close wins). They used to be
-/// searched independently, so the trap condition is directional and exact —
-/// it fires iff **every** `</body>` precedes the **first** `<body…>`, which
-/// produced a **reversed** `Range`, and `String` subscripting TRAPS on one: an
-/// uncatchable precondition failure, not a throwable error.
-///
-/// That directionality is why `<body>A</body><body>B` is safe and
-/// `</body><body>B` is not, and why a fix that merely special-cased a leading
-/// `</body>` would look correct. The table below therefore carries both.
-///
-/// Its input is the concatenated `textContent` of nested `message/rfc822`
-/// parts — raw sender bytes reached from background sync and the
-/// notification-service extension with no user gesture, so the trap was a
-/// relaunch-crash loop on a retryable fetch.
-///
-/// These tests pin the **invariant**, not the one crafted string that exposed
-/// it: *for any input the extraction either slices correctly-ordered bounds or
-/// takes the no-pair branch — it never traps, and it never drops content.*
-/// The table varies the bound pair on every axis independently (ordering,
-/// presence, multiplicity, case, attributes) because a fixture that only feeds
-/// `</body><body>x` pins the example and the next spelling walks past it.
-///
-/// All HTML here is synthetic.
-@Suite("EmlMarker.extractBodyContent — bound-pair invariant")
-struct EmlMarkerBoundPairTests {
-
-    /// One row of the adversarial shape table.
+/// What `EmlMarker.extractBodyContent` keeps of the HTML of an attached email: every word its sender wrote, wherever it
+/// stands, and nothing of a page's own tags and hidden parts. The HTML is what a sender chose, read in the background and in
+/// the notification extension without a tap, so no input may trap.
+@Suite("EmlMarker.extractBodyContent keeps every word, whatever the page looks like")
+struct EmlMarkerBodyContentTests {
     struct Shape: CustomStringConvertible, Sendable {
-        let name: String
+        let description: String
         let html: String
-        /// Substrings that MUST survive into the output on whichever branch runs.
-        /// Their presence is what proves the crossed shapes fell through to the
-        /// no-pair branch rather than silently returning an empty/clamped slice.
-        let mustRetain: [String]
-        /// Substrings that must NOT survive (the `<style>` strip runs on both
-        /// branches).
-        var mustNotContain: [String] = []
-        var description: String { name }
+        /// What stands in the wrapper.
+        let kept: String
+        init(_ description: String, _ html: String, _ kept: String) {
+            self.description = description
+            self.html = html
+            self.kept = kept
+        }
     }
+
+    static let page = "<!DOCTYPE html>\n<html lang=\"en\"><head><meta charset=\"utf-8\"><title>Hidden</title><style>.hidden{}</style></head>"
+        + "<body class=\"c\"><p>Page</p></body></html>"
 
     static let shapes: [Shape] = [
-        // --- close precedes open: the reversed-Range family ---
-        Shape(name: "close before open",
-              html: "</body><body>x",
-              mustRetain: ["</body>", "<body>", "x"]),
-        Shape(name: "close before open, uppercase tags",
-              html: "</BODY><BODY>x",
-              mustRetain: ["</BODY>", "<BODY>", "x"]),
-        Shape(name: "close before open, mixed case",
-              html: "</Body><BoDy>x",
-              mustRetain: ["</Body>", "<BoDy>", "x"]),
-        Shape(name: "close before open, attributes on the open tag",
-              html: "</body><body class=\"c\" id=\"i\">x",
-              mustRetain: ["class=\"c\"", "id=\"i\"", "x"]),
-        Shape(name: "close before open, inside a full document",
-              html: "<html></body><body>x</html>",
-              mustRetain: ["x", "<html>"]),
-        Shape(name: "close before open, with a style block to strip",
-              html: "<style>.z{}</style></body><body>x",
-              mustRetain: ["x"],
-              mustNotContain: ["<style", ".z{}"]),
-        Shape(name: "close before open, open tag is the final token",
-              html: "</body>x<body>",
-              mustRetain: ["x", "</body>"]),
-
-        // --- one bound only: must take the no-pair branch, not half a slice ---
-        Shape(name: "close only",
-              html: "</body>plain",
-              mustRetain: ["plain", "</body>"]),
-        Shape(name: "open only",
-              html: "<body>plain",
-              mustRetain: ["plain"]),
-        Shape(name: "neither bound (fragment)",
-              html: "<p>fragment</p>",
-              mustRetain: ["<p>fragment</p>"]),
-        Shape(name: "empty input",
-              html: "",
-              mustRetain: []),
-
-        // --- multiplicity: an ordered pair still exists, and must still be used ---
-        Shape(name: "multiple opens",
-              html: "<body><body>a</body></html>",
-              mustRetain: ["a"]),
-        Shape(name: "multiple closes",
-              html: "<body>a</body>b</body>",
-              mustRetain: ["a"]),
-        Shape(name: "close, open, close",
-              html: "</body><body>a</body>",
-              mustRetain: ["a"]),
-        // The directional negative control. A `</body>` AFTER the first `<body>`
-        // does not cross even though a later `<body>` has no close of its own —
-        // forward-first-open vs backwards-last-close still orders correctly. A
-        // fix that special-cased "input begins with `</body>`" would pass the
-        // crossed rows above and break nothing here, which is why this row and
-        // `directionalNegativeControlUnchanged` below both exist.
-        Shape(name: "open, close, open (does NOT cross)",
-              html: "<body>A</body><body>B",
-              mustRetain: ["A"]),
+        // Whole pages, one and more, with words around them.
+        Shape("a page", page, "\n<p>Page</p>"),
+        Shape("words around a page", "<p>Before</p>\(page)<p>After</p>", "<p>Before</p>\n<p>Page</p><p>After</p>"),
+        Shape("a page in a page", "<html><body>Before<div>\(page)</div>After</body></html>", "Before<div>\n<p>Page</p></div>After"),
+        Shape("two pages", page + page, "\n<p>Page</p>\n<p>Page</p>"),
+        Shape("words after the body", "<html><body>a</body>b</html>c", "abc"),
+        Shape("no page", "<p>Fragment</p>", "<p>Fragment</p>"),
+        Shape("nothing", "", ""),
+        // The body's tags in any number and order.
+        Shape("close before open", "</body><body>x", "x"),
+        Shape("close before open, other spelling", "</BODY ><BoDy id=\"i\">x", "x"),
+        Shape("close before open, in a page", "<html></body><body>x</html>", "x"),
+        Shape("open at the end", "</body>x<body>", "x"),
+        Shape("close only", "</body>x", "x"),
+        Shape("open only", "<body>x", "x"),
+        Shape("two opens", "<body><body>x</body></html>", "x"),
+        Shape("two closes", "<body>x</body>y</body>", "xy"),
+        Shape("two bodies", "<body>x</body><body>y", "xy"),
+        // A head left open ends where the words begin.
+        Shape("an open head before a body", "<html><head><title>Hidden</title><body>x</body></html>", "x"),
+        Shape("an open head before a page", "<head><p>x</p>\(page)", "<p>x</p>\n<p>Page</p>"),
+        Shape("an open head, nothing after it", "<head><meta name=\"a\"><p>x</p>", "<p>x</p>"),
+        Shape("a head with a tag's text in its style", "<head><style>/*</head><body>*/</style></head>x", "*/x"),
+        Shape("a body in an open head, with a head's stray end", "<head><body>a</head>b", "ab"),
+        Shape("stray ends of a head", "a</head>b</head>c", "abc"),
+        Shape("a title left open in a head", "<html><head><title>Hidden</head><body>x</body></html>", "x"),
+        Shape("a style left open in a head", "<p>a</p><head><meta name=\"a\"><style>.hidden{}</head><body>x</body>", "<p>a</p>x"),
+        Shape("a comment left open in a head", "<head><!-- hidden</head ><body>x<br>y", "x<br>y"),
+        Shape("left open in one head and in the next", "<head><style>.hidden{}</head>a<head><title>Hidden</head>b", "ab"),
+        // What a head leaves open ends with it, also when something behind the head would close it.
+        Shape("an empty title in a head, and a page with one behind the words",
+              "<html><head><title/></head><body><p>My answer.</p>\(page)</body></html>", "<p>My answer.</p>\n<p>Page</p>"),
+        Shape("a style left open in a head, and one behind the words",
+              "<head><style>.hidden{}</head><body>a<style>.hidden{}</style>b</body>", "ab"),
+        Shape("a comment left open in a head, and one behind the words",
+              "<head><!-- hidden</head><body>a<!--[if mso]>x<![endif]-->b</body>", "a<!--[if mso]>x<![endif]-->b"),
+        Shape("a value left open in a head, and one behind the words",
+              "<head><meta content=\"hidden></head><body>a<br class=\"b\">c</body>", "a<br class=\"b\">c"),
+        Shape("a page's tags in a head's script", "<head><script>hidden('<body>')</script><title>Hidden</title></head>x", "x"),
+        Shape("other elements in a head", "<head><header>hidden</header><body-text>hidden</body-text></head>x", "x"),
+        Shape("a head left open, and a tag cut off in its name", "x<head><body", "x"),
+        Shape("a loose less-than sign before something left open", "1 <<title>Hidden</head>b", "1 < "),
+        // Hidden parts outside a head.
+        Shape("a link and a base", "a<link rel=\"stylesheet\" href=\"hidden\">b<base href=\"https://example.com/hidden\">c", "abc"),
+        Shape("stray ends of a style, a script and a title", "a</style>b</script>c</title>d", "abcd"),
+        Shape("style, script and title", "a<style>.hidden{}</style>b<script>hidden('<p>')</script>c<title>Hidden</title>d", "abcd"),
+        Shape("a style left open", "x<style>.hidden{}", "x"),
+        Shape("a script left open", "x<script>hidden()</scr", "x"),
+        Shape("a comment left open", "x<!-- hidden", "x"),
+        Shape("a tag left open", "x<p hidden", "x"),
+        Shape("a value left open", "x<a href=\"hidden>y</a>", "x"),
+        Shape("an empty title in a drawing", "<svg><title/><path d=\"M0 0\"/></svg><p>a</p>", "<svg><path d=\"M0 0\"/></svg><p>a</p>"),
+        Shape("an empty title in a drawing, and a page with one behind the words",
+              "<svg><title /></svg><p>a</p>\(page)", "<svg></svg><p>a</p>\n<p>Page</p>"),
+        // What only looks like a page's tag.
+        Shape("tags in a comment", "a<!--[if mso]><body>hidden</body><![endif]-->b", "a<!--[if mso]><body>hidden</body><![endif]-->b"),
+        Shape("tags in a value", "<body title=\"</body>\">a<img alt=\"<body>\">b</body>", "a<img alt=\"<body>\">b"),
+        Shape("the shortest comment", "a<!-->b", "a<!-->b"),
+        Shape("a comment at the end", "a<!-- b -->", "a<!-- b -->"),
+        Shape("other elements", "<header>a</header><body-text>b</body-text>", "<header>a</header><body-text>b</body-text>"),
+        Shape("a loose less-than sign", "1 < 2 <<body>!-- x", "1 < 2 < !-- x"),
+        Shape("only a less-than sign", "<", "<"),
+        Shape("an end without a name before a page's tag", "a</<body>b", "a</<body>b"),
+        Shape("an instruction before a page's tag", "a<?b <body>c", "a<?b <body>c"),
     ]
 
-    @Test("Any bound-pair shape returns a wrapped result and never traps", arguments: shapes)
-    func boundPairNeverTraps(shape: Shape) {
+    @Test("Every word stays, and nothing of a page's own", arguments: shapes)
+    func keeps(shape: Shape) {
         let out = EmlMarker.extractBodyContent(from: shape.html)
-        // Reaching this line IS the first half of the invariant: a reversed
-        // Range is a `fatalError`, so a regression kills the test host outright
-        // rather than recording a failure here.
-        #expect(out.hasPrefix("<div class=\"tm-email-body\">"), "\(shape.name): missing wrapper prefix")
-        #expect(out.hasSuffix("</div>"), "\(shape.name): missing wrapper suffix")
-        for needle in shape.mustRetain {
-            #expect(out.contains(needle), "\(shape.name): dropped \(needle.debugDescription)")
+        #expect(out == "<div class=\"tm-email-body\">\(shape.kept)</div>")
+        #expect(EmlMarker.extractBodyContent(from: out) == "<div class=\"tm-email-body\">\(out)</div>", "taken again it stays the same")
+        #expect(!EmailFilter.htmlToPlainText(out).lowercased().contains("hidden"))
+    }
+
+    /// Any order of page pieces is read to its end, and a second time takes nothing more out.
+    @Test("Pieces of pages in any order never trap, and a second time takes nothing")
+    func anyOrder() {
+        let pieces = ["<html>", "</html>", "<head>", "</head>", "<body>", "</body>", "<head", "<body", "<body a='", "<p>", "</p>", "<title>", "<title/>", "</title>",
+                      "<style>", "</style>", "<!--", "-->", "<!doctype", "<", "</", "<?", ">", "/", "'", "\"", "&", "word ", "\u{E9}"]
+        for _ in 0..<5_000 {
+            let html = (0..<Int.random(in: 1...12)).compactMap { _ in pieces.randomElement() }.joined()
+            let once = HTMLText.withoutPageTags(html)
+            #expect(HTMLText.withoutPageTags(once) == once, "from \(html)")
         }
-        for needle in shape.mustNotContain {
-            #expect(!out.contains(needle), "\(shape.name): retained \(needle.debugDescription)")
-        }
     }
 
-    // MARK: - Benign controls (literal expectations — a derived one could bless the bug)
-
-    @Test("Benign full document is byte-identical to the pre-fix output")
-    func benignFullDocumentUnchanged() {
-        let out = EmlMarker.extractBodyContent(from: "<html><body>hello</body></html>")
-        #expect(out == "<div class=\"tm-email-body\">hello</div>")
-    }
-
-    @Test("Benign document with head styles and body attributes keeps only the body inner")
-    func benignWithHeadStylesUnchanged() {
-        let out = EmlMarker.extractBodyContent(
-            from: "<html><head><style>.a{}</style></head><body class=\"c\"><p>Hi</p></body></html>"
-        )
-        #expect(out == "<div class=\"tm-email-body\"><p>Hi</p></div>")
-    }
-
-    @Test("The LAST close still wins inside the bounded region")
-    func lastCloseStillWins() {
-        // `.backwards` is preserved by the fix — only its search window moved.
-        let out = EmlMarker.extractBodyContent(from: "<html><body>a</body>b</body></html>")
-        #expect(out == "<div class=\"tm-email-body\">a</body>b</div>")
-    }
-
-    @Test("A close AFTER the first open does not cross — byte-identical to pre-fix")
-    func directionalNegativeControlUnchanged() {
-        // The boundary case for the trap CONDITION. An unclosed trailing `<body>`
-        // is not a crossing: the forward search takes the first open (index 0),
-        // the backwards search takes the last close (index 7), and 6 < 7. Pinned
-        // with a literal so a fix that clamps or widens the window is caught.
-        let out = EmlMarker.extractBodyContent(from: "<body>A</body><body>B")
-        #expect(out == "<div class=\"tm-email-body\">A</div>")
+    @Test("A very long page keeps its first and last words")
+    func longPage() {
+        let rows = String(repeating: "<tr><td style=\"color:red\">word</td></tr>", count: 50_000)
+        let out = EmlMarker.extractBodyContent(from: "First<html><body><table>\(rows)</table></body></html>Last")
+        #expect(out == "<div class=\"tm-email-body\">First<table>\(rows)</table>Last</div>")
     }
 }

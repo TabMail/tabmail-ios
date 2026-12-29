@@ -47,8 +47,8 @@ struct EmailText: Sendable {
         return joined(shown)
     }
 
-    /// The page of an attached email. Its block holds no whole HTML document, so only the body of each page goes into it,
-    /// and nothing of a blank one.
+    /// The page of an attached email. Its block holds no whole HTML document, so each page goes into it without its own
+    /// tags and hidden parts, and nothing of a blank one.
     static func attachedPage(of texts: [EmailText], orWords: Bool) -> String? {
         page(of: texts.filter { !$0.text.allSatisfy(\.isWhitespace) }.map {
             $0.isPage ? EmailText(isPage: true, text: EmlMarker.extractBodyContent(from: $0.text), versions: $0.versions) : $0

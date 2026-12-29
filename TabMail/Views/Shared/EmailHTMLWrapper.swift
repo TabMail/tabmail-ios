@@ -685,8 +685,7 @@ enum EmailHTMLWrapper {
 
         // Extract <style> blocks from <head>, then remove the entire <head>...</head>.
         //
-        // Both searches run FORWARD (first match each) — unlike the `<body>` pair
-        // in `EmlMarker.extractBodyContent`, which mixes forward and `.backwards`.
+        // Both searches run FORWARD (first match each).
         // So without the bound below the trap condition here is simply "the first
         // `</head>` precedes the first `<head…>`", and it reverses BOTH slices
         // taken from this pair: the `headContent` read just below, and the
