@@ -394,6 +394,9 @@ final class FakeIMAPServer: @unchecked Sendable {
         /// window — infinite-scroll paging, whose cursor IS the window — opts in via
         /// `honorSearchDateCriteria()`.
         var honorsSearchDateCriteria = false
+        /// Whether UID SEARCH honours a `TEXT` search key; see `honorSearchTextCriterion()`. Off by default: the
+        /// answer then ignores the key.
+        var honorsSearchTextCriterion = false
         /// Whether UID SEARCH honours a `UID <set>` search key (RFC 3501 §6.4.4):
         /// a conforming server answers only UIDs in the set, where `n:*` with the
         /// mailbox's highest UID below `n` still matches that highest UID (§6.4.8,
@@ -1545,6 +1548,26 @@ final class FakeIMAPServer: @unchecked Sendable {
     /// `State.honorsSearchDateCriteria`.
     func honorSearchDateCriteria() {
         withState { $0.honorsSearchDateCriteria = true }
+    }
+
+    /// Test seam: make UID SEARCH answer only with the messages that hold the search's `TEXT` string. RFC 3501
+    /// §6.4.4: a message matches when the string is a substring of its header or body, whatever the case. The text is
+    /// compared as the fixture writes it, so a fixture that is searched uses no transfer encoding.
+    func honorSearchTextCriterion() {
+        withState { $0.honorsSearchTextCriterion = true }
+    }
+
+    /// The string of the `TEXT` key in a UID SEARCH's arguments, its `\"` and `\\` undone, or nil without the key.
+    static func searchText(in args: String) -> String? {
+        guard let key = args.range(of: "TEXT \"") else { return nil }
+        var text = "", isEscaped = false
+        for character in args[key.upperBound...] {
+            if isEscaped { text.append(character); isEscaped = false; continue }
+            if character == "\\" { isEscaped = true; continue }
+            if character == "\"" { return text }
+            text.append(character)
+        }
+        return nil
     }
 
     /// Test seam (adversarial): make UID SEARCH ignore the search's `UID <set>`
@@ -3351,12 +3374,16 @@ final class FakeIMAPServer: @unchecked Sendable {
             // The date keys are read once per SEARCH and checked last among the
             // keys, on the messages the UID keys leave; none, no date check.
             let dateCriteria = honorsDates ? SearchDateCriteria(args: subargs) : nil
+            let text = withState { $0.honorsSearchTextCriterion } ? Self.searchText(in: subargs) : nil
             let uids = all
                 .filter { message in
                     messageIDQuery.map { message.messageID.trimmingCharacters(in: bracketSet).contains($0) } ?? true
                 }
                 .filter { message in uidSets.allSatisfy { $0.contains(message.uid) } }
                 .filter { message in dateCriteria?.matches(message) ?? true }
+                .filter { message in
+                    text.map { String(decoding: message.raw, as: UTF8.self).range(of: $0, options: .caseInsensitive) != nil } ?? true
+                }
                 .filter { !omitted.contains($0.uid) }
                 .filter { !undeletedOnly || !(flags[$0.uid] ?? []).contains("\\Deleted") }
                 .map { String($0.uid) }
