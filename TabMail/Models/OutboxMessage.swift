@@ -369,10 +369,7 @@ struct OutboxMessage: Codable, FetchableRecord, PersistableRecord, Identifiable,
                 throw DraftAttachmentLoadError.ambiguousMetaFilename(name: url.lastPathComponent)
             }
         }
-        // Sorted by index prefix.
-        let attachmentFiles = dataFiles.sorted { $0.lastPathComponent < $1.lastPathComponent }
-
-        return try attachmentFiles.map { fileURL in
+        return try DraftAttachmentStorage.inAddedOrder(dataFiles).map { fileURL in
             let data = try Data(contentsOf: fileURL)
             let metaURL = fileURL.appendingPathExtension("meta")
             let metaContent = (try? String(contentsOf: metaURL, encoding: .utf8)) ?? "application/octet-stream"
@@ -404,9 +401,8 @@ struct OutboxMessage: Codable, FetchableRecord, PersistableRecord, Identifiable,
         else { return nil }
         let allNames = Set(files.map { $0.lastPathComponent })
         // In the send's order (`loadAttachments`).
-        let dataFiles = files
-            .filter { DraftAttachmentStorage.metaBase($0.lastPathComponent).map(allNames.contains) != true }
-            .sorted { $0.lastPathComponent < $1.lastPathComponent }
+        let dataFiles = DraftAttachmentStorage.inAddedOrder(
+            files.filter { DraftAttachmentStorage.metaBase($0.lastPathComponent).map(allNames.contains) != true })
         let attachments: [AttachmentInfo] = dataFiles.enumerated().compactMap { index, fileURL in
             let meta = (try? String(contentsOf: fileURL.appendingPathExtension("meta"), encoding: .utf8)) ?? "application/octet-stream"
             let metaLines = meta.components(separatedBy: "\n")

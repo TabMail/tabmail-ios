@@ -1431,6 +1431,22 @@ enum DraftAttachmentStorage {
         return String(recovered)
     }
 
+    /// The data files of one attachments folder in the order they were added: by the number
+    /// `saveAttachments` wrote in front of each name. As text "10_" comes before "1_", which moved
+    /// every file from the eleventh on (#1203). THE one order for a draft's and a send's files, so the
+    /// email sent, the reopened draft and the chat's chips agree. Read scalar by scalar, as in
+    /// `afterIndexPrefix`: a mark that begins the user's name joins the "_" into one `Character`.
+    static func inAddedOrder(_ files: [URL]) -> [URL] {
+        func number(_ name: String) -> Int {
+            Int(String(String.UnicodeScalarView(name.unicodeScalars.prefix { $0 != "_" }))) ?? .max
+        }
+        return files.sorted {
+            let (first, second) = ($0.lastPathComponent, $1.lastPathComponent)
+            let (firstNumber, secondNumber) = (number(first), number(second))
+            return firstNumber == secondNumber ? first < second : firstNumber < secondNumber
+        }
+    }
+
     /// PORT — `v2final`'s `DraftAttachmentStorage.loadAttachments(dirName:root:)`
     /// (commit `d2f0c96a3`), verbatim.
     ///
@@ -1482,8 +1498,7 @@ enum DraftAttachmentStorage {
             }
         }
 
-        let sorted = dataFiles.sorted { $0.lastPathComponent < $1.lastPathComponent }
-        return try sorted.map { fileURL in
+        return try inAddedOrder(dataFiles).map { fileURL in
             let data: Data
             do {
                 data = try Data(contentsOf: fileURL)
