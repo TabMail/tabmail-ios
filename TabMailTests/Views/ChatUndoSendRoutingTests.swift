@@ -940,7 +940,9 @@ struct ChatUndoSendRoutingTests {
         #expect(HostedAccessibility.isAvailable, "control: the test can tap the hosted compose")
         try await withSendEnvironment { fixture, saved in
             saved.setChatView(on: true)
-            let service = PendingSendService.shared
+            // A service of its own: a closed cover clears its presenter's binding a moment late, so on `shared` the cover
+            // RootView still shows of the test before could remove the first reopen. A new email's chat watches `shared` only.
+            let service = overANewEmailsChat ? PendingSendService.shared : PendingSendService()
             let emailWords = "Here is the plan.", replyWords = Self.readySuggestion.body
             let email = try await Self.send(Self.newEmail(fixture), fixture: fixture)
             try await Self.holdOpen(email, fixture)
@@ -957,7 +959,7 @@ struct ChatUndoSendRoutingTests {
             let chat = UUID()
             let hosted = try Self.host(
                 overANewEmailsChat
-                    ? AnyView(Color.clear.undoOutcomesPresented(by: chat)) : AnyView(Color.clear.modifier(UndoReopenPresenter())),
+                    ? AnyView(Color.clear.undoOutcomesPresented(by: chat)) : AnyView(Color.clear.modifier(UndoReopenPresenter(service: service))),
                 fixture: fixture)
             defer { hosted.close() }
             @MainActor func field(_ words: String) -> UITextView? {
@@ -1059,18 +1061,19 @@ struct ChatUndoSendRoutingTests {
     }
 
     /// Undoes `emails` one after the other, before any compose opens.
-    private static func undo(_ emails: [UndoneEmail]) throws {
+    private static func undo(_ emails: [UndoneEmail], in service: PendingSendService) throws {
         for email in emails {
-            PendingSendService.shared.undoAndReopen(PendingSendService.Pending(
+            service.undoAndReopen(PendingSendService.Pending(
                 id: email.row.id, draftId: try #require(email.row.draftId), instanceEpoch: try #require(email.row.instanceEpoch),
                 toSummary: "", presentedAt: Date(), holdUntil: Date().addingTimeInterval(3600)))
         }
-        #expect(PendingSendService.shared.reopenQueue.map(\.id) == emails.map(\.row.id), "control: every compose waits, in order")
+        #expect(service.reopenQueue.map(\.id) == emails.map(\.row.id), "control: every compose waits, in order")
     }
 
     /// The compose RootView's presenter shows, as a user reads and uses it.
     @MainActor private struct ReopenedCompose {
         let hosted: Hosted
+        let service: PendingSendService
 
         var view: UIView? { hosted.controller.presentedViewController?.view }
         var alert: UIAlertController? { ChatUndoSendRoutingTests.topPresented(hosted.controller) as? UIAlertController }
@@ -1097,7 +1100,7 @@ struct ChatUndoSendRoutingTests {
 
         /// Taps Close until it asks, or until `email`'s compose is gone.
         func close(_ email: UndoneEmail) async throws {
-            for _ in 0..<20 where alert == nil && PendingSendService.shared.reopenSnapshot?.id == email.row.id {
+            for _ in 0..<20 where alert == nil && service.reopenSnapshot?.id == email.row.id {
                 if let view { _ = HostedAccessibility.activate(labelled: "Close", in: view) }
                 try await Task.sleep(for: .milliseconds(500))
             }
@@ -1131,7 +1134,8 @@ struct ChatUndoSendRoutingTests {
     func threeUndoneEmailsStayApart(_ end: ReopenEnd) async throws {
         #expect(HostedAccessibility.isAvailable, "control: the test can tap the hosted compose")
         try await withSendEnvironment { fixture, _ in
-            let service = PendingSendService.shared
+            // Its own, as in `eachUndoneEmailHasItsOwnCompose`.
+            let service = PendingSendService()
             let other = try FolderEpochTestFixture.makeAccount(id: "acc-undo-other", provider: .gmail, pool: fixture.pool)
             for (path, role) in [("INBOX", FolderRole.inbox), ("Sent", .sent), ("Drafts", .drafts)] {
                 try FolderEpochTestFixture.insertFolder(accountId: other.id, path: path, role: role, pool: fixture.pool)
@@ -1140,10 +1144,10 @@ struct ChatUndoSendRoutingTests {
                 try await Self.sendEmail("first", from: fixture.account, answers: true, fixture),
                 try await Self.sendEmail("second", from: other, answers: true, fixture),
                 try await Self.sendEmail("third", from: fixture.account, answers: false, fixture)]
-            try Self.undo(emails)
-            let hosted = try Self.host(Color.clear.modifier(UndoReopenPresenter()), fixture: fixture, otherAccounts: [other])
+            try Self.undo(emails, in: service)
+            let hosted = try Self.host(Color.clear.modifier(UndoReopenPresenter(service: service)), fixture: fixture, otherAccounts: [other])
             defer { hosted.close() }
-            let compose = ReopenedCompose(hosted: hosted)
+            let compose = ReopenedCompose(hosted: hosted, service: service)
 
             @MainActor func expectOnlyItsOwn(_ email: UndoneEmail) async throws {
                 try await compose.waitFor(email)
