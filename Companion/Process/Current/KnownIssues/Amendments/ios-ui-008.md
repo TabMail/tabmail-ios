@@ -40,8 +40,8 @@ told to the user, and the upgrade stays available from the banner.
 
 ## Tests
 
-In the test host the notice opens on a clean simulator once a suite keeps an account for a few
+In a test that shows `RootView` the notice opens on a clean simulator once an account is kept for a few
 seconds. An alert asked for behind it, whose notice is cleared before it shows, then stays on the
-shared window: `UndoProviderIdentitySafetyTests.activeHostWindow` clears it before each hosted case
+window: `UndoProviderIdentitySafetyTests.clearPresentations` clears it before each hosted case
 (`alertQueuedBehindACoverIsCleared`). In the app a refused move's notice is cleared only by the
 alert's own OK button.

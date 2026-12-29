@@ -501,6 +501,19 @@ struct ProcessGlobalTestStateTests {
 
     private struct BoundaryScopeFailure: Error {}
 
+    @Test("a Couldn't undo notice one scope leaves set is gone in the next")
+    func nextScopeStartsWithoutAnUndoNotice() async throws {
+        try await ProcessGlobalTestState.withLock {
+            try await ProcessGlobalTestState.withLock {
+                await UndoService.shared.reportLostUndo(emailCount: 2)
+                #expect(await UndoFailureNotice.current != nil, "control: the notice is set")
+            }
+            try await ProcessGlobalTestState.withLock {
+                #expect(await UndoFailureNotice.current == nil)
+            }
+        }
+    }
+
     @Test(
         "a scope that leaves an outbox drain in its post-send gap does not hand it to the next scope, on a normal or a throwing exit",
         arguments: [false, true]

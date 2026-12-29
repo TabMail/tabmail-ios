@@ -508,6 +508,9 @@ struct TabMailApp: App {
                             KeyboardFocusTestScene()
                         } else if ProcessInfo.processInfo.arguments.contains("--search-chat-words-ui-test") {
                             SearchChatWordsTestScene()
+                        } else if PrivacyKeyStore.isUnitTestHost {
+                            // The unit tests host their own screens; this one would hear the app's signals beside them.
+                            Color.clear
                         } else {
                             RootView()
                         }

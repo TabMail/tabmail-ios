@@ -79,6 +79,10 @@ enum ProcessGlobalTestState {
             // a queued test wipe the entries the RUNNING test just recorded.
             await AccountManager.shared.clearRecentlyCompletedForTesting()
             AccountManager.shared.clearActionCompletionsForTesting()
+            // A "Couldn't undo" notice an earlier test left set would show in this test's start screen, in place
+            // of its own alert. `UndoService.dismissAll()` leaves it set.
+            await UndoService.shared.dismissUndoFailure()
+            await PendingSendService.shared.dismissUndoFailure()
             // 🚨 Also INSIDE the critical section, on both exits: a scope must not
             // hand the next one an outbox drain still holding `isDrainingOutbox`
             // through its post-send gap, or that test's `reconcileOutbox()` skips

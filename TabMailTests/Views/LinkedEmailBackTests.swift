@@ -275,7 +275,6 @@ struct LinkedEmailBackTests {
 
     @Test("The assistant's notice for the covered email shows that email")
     func theNoticeOfTheEmailUnderneath() async throws {
-        try await Self.leaveTheHostsInbox()
         try await Self.withRows(beside: true) { screen, other in
             try await Self.openRow("Ann Example", screen)
             try await Self.open(.linkedEmail, other, screen)
@@ -367,19 +366,6 @@ struct LinkedEmailBackTests {
         split.preferredSplitBehavior = .tile
         split.preferredDisplayMode = .oneBesideSecondary
         try await ThreadChatTests.settle()
-    }
-
-    /// The assistant's notice goes to the first inbox that hears of it. The test host's own window can show
-    /// one, and that one hears it even after its root left the window: it goes to Settings first.
-    private static func leaveTheHostsInbox() async throws {
-        func isHeard() -> Bool {
-            ActiveAgentTracker.shared.setPendingResponse("control", text: "Heard by another inbox")
-            NotificationCenter.default.post(name: .agentSessionDidFinish, object: nil, userInfo: ["sessionKey": "control"])
-            return ActiveAgentTracker.shared.consumePendingResponse("control") == nil
-        }
-        NotificationCenter.default.post(name: .navigateToSettings, object: nil)
-        try await ThreadChatTests.wait { !isHeard() }
-        try #require(!isHeard(), "control: no other inbox takes the notice")
     }
 
     private static func isRead(_ id: String, _ screen: Screen) async throws -> Bool {

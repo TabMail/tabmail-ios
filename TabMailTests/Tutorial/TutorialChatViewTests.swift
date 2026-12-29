@@ -420,16 +420,14 @@ struct TutorialChatViewRunTests {
         defer { _ = PendingMailtoStore.consume() }
         let link = MailtoRequest(to: ["Maria Lee <maria@example.com>"], subject: "Lunch")
         let announced = Notification(name: .contactPillComposeTapped)
-        try await TestHostRoot.setAside {
-            try await withSettings(chatView: true) {
-                try await whileRunning(.reuseReply) {
-                    PendingMailtoStore.open(link)
-                    #expect(ChatNewEmailCover.request(from: announced) == nil, "the made-up mail opens no new email")
-                    #expect(PendingMailtoStore.isWaiting)
-                }
+        try await withSettings(chatView: true) {
+            try await whileRunning(.reuseReply) {
+                PendingMailtoStore.open(link)
+                #expect(ChatNewEmailCover.request(from: announced) == nil, "the made-up mail opens no new email")
+                #expect(PendingMailtoStore.isWaiting)
             }
-            #expect(ChatNewEmailCover.request(from: announced) == link, "taken once the tutorial is over")
         }
+        #expect(ChatNewEmailCover.request(from: announced) == link, "taken once the tutorial is over")
     }
 
     @Test("With Chat View on or off, the run teaches in the chat view from its start to the switch, whatever the setting does meanwhile",

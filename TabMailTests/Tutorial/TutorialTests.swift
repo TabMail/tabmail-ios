@@ -1124,9 +1124,8 @@ struct TutorialLifecycleTests {
             account.id = realAccountId
             try account.insert(db)
         }
-        // The test host's RootView starts the real path monitor for each new
-        // database, and its first update sets the cached value back to
-        // connected; a drain decides online or offline once, when it starts.
+        // A RootView shown by an earlier test starts the real path monitor, and
+        // its first update sets the cached value back to connected; a drain decides online or offline once, when it starts.
         // Hold offline until that update has landed and no drain begun online
         // is still running.
         let heldOffline = await eventually {
@@ -1399,8 +1398,8 @@ struct TutorialLifecycleTests {
         // Only the code under test may run while the pool's one reader is
         // held: RootView's demo splash and its setup. In the full suite,
         // anything else that reads the database during the hold (the
-        // tutorial's own start, with what earlier tests left to wipe, or a
-        // view the host still shows) parked this test until the hold limit.
+        // tutorial's own start, with what earlier tests left to wipe)
+        // parked this test until the hold limit.
         // So the order is: no app view in the window, the start with no hold,
         // the hold, and only then RootView.
         let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
@@ -1412,9 +1411,8 @@ struct TutorialLifecycleTests {
         try #require(sceneActive, "the test host's scene is active")
         let window = try #require(scene.windows.first)
         let hostRoot = window.rootViewController
-        // No app view while the demo starts: the host's root may still show
-        // what an earlier test left there (a chat reads the database while it
-        // renders), and no RootView may start the setup before the hold.
+        // No RootView while the demo starts: none may start the setup before
+        // the hold.
         window.rootViewController = UIViewController()
         window.makeKeyAndVisible()
         window.layoutIfNeeded()

@@ -494,11 +494,6 @@ struct RefreshChangeReadTests {
     /// its place, over the same rows.
     @Test("switching between list and triage while a pull waits keeps the rows on screen", arguments: [true, false])
     func switchingTheListDuringAPull(openingSyncRuns: Bool) async throws {
-        // The app's own inbox behind the tests would show this account too, and hand its list to the hook below.
-        try await TestHostRoot.setAside { try await switchTheListDuringAPull(openingSyncRuns: openingSyncRuns) }
-    }
-
-    private func switchTheListDuringAPull(openingSyncRuns: Bool) async throws {
         #expect(HostedAccessibility.isAvailable, "control: the test can read the hosted inbox")
         try await withAccounts(1) { pool, members in
             let member = try #require(members.first)
