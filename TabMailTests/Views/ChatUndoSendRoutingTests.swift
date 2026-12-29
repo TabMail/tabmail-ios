@@ -937,7 +937,9 @@ struct ChatUndoSendRoutingTests {
         #expect(HostedAccessibility.isAvailable, "control: the test can tap the hosted compose")
         try await withSendEnvironment { fixture, saved in
             saved.setChatView(on: true)
-            let service = PendingSendService.shared
+            // A service of its own: a closed cover clears its presenter's binding a moment late, so on `shared` the cover
+            // of the test before could remove the first reopen. A new email's chat watches `shared` only.
+            let service = overANewEmailsChat ? PendingSendService.shared : PendingSendService()
             let emailWords = "Here is the plan.", replyWords = Self.readySuggestion.body
             let email = try await Self.send(Self.newEmail(fixture), fixture: fixture)
             try await Self.holdOpen(email, fixture)
