@@ -19,7 +19,8 @@ words and starts the next after it. Until #2323 both Gmail readers stopped at th
   email is attached to it. The search text comes from the page when there is one.
 - A text sent twice without being marked as versions stands twice (known limit). An uploaded `.eml` file shows the first of
   its own texts only (`EmlParsing.parse`), and so does an attached email that is read on the tap (memory 172): on a mail
-  server account one of plain texts only. Outlook answers one body only, and the draft readers don't use this.
+  server account one of plain texts only. Outlook answers one body only.
+- A draft opens with the last version that has something to see, not the first (`EmailText.lastToShow`, ADR-IOS-091).
 - On a mail server account a plain text that is listed as a file isn't in the page beside another text that has
   something to show (memory 175).
 - **Words before a whole HTML document:** the page then starts with a doctype of its own, so that `EmailHTMLWrapper.wrapHTML`
