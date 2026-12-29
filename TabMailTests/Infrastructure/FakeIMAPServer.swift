@@ -2518,6 +2518,10 @@ final class FakeIMAPServer: @unchecked Sendable {
                             _ = state.loggedInFds.remove(fd)
                             _ = state.testInitiatedCloseFds.insert(fd)
                         }
+                        // The end is sent before the close: after a bare close with the client's
+                        // next requests still unread, macOS often never tells the client that the
+                        // connection is gone, and its read then waits for its own time limit.
+                        shutdown(fd, SHUT_RDWR)
                         break clientLoop
                     }
                     if let malformed = matchedFailure.malformedAnswer {
