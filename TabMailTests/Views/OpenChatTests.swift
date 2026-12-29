@@ -159,35 +159,48 @@ struct OpenChatTests {
         try await eventually("gone with its screen") { !isOpen(older) && !isOpen(newer) }
     }
 
-    @Test("The chat view on screen reports its chat: opened, moved to another email, closed, and gone")
-    func theChatViewReports() async throws {
+    // An open chat never moves to another thread's email: each opened email has its own screen. SwiftUI may drop such a
+    // move, whose keys change twice (`onChange` "tried to update multiple times per frame").
+    @Test("The chat view on screen reports its chat: opened, moved to its thread's other email, closed, and gone",
+          arguments: [false, true])
+    func theChatViewReports(twoKeys: Bool) async throws {
         typealias Pills = ChatFieldWordsRuntimeTests
-        try await Pills.withDatabase { _ in
-            let first = Pills.header("open-1", thread: "open-thread-A"), second = Pills.header("open-2", thread: "open-thread-B")
-            // Read anew each time: a chat that opens drops the idle ones from memory.
-            @MainActor func isOpen(_ email: MessageHeader) -> Bool {
-                SessionUISink(session: ChatPillState.shared.session(for: ChatThreadKey.key(for: email))).isOpen
-            }
-            @MainActor func shows(_ open: [Bool], _ what: String) async throws {
-                try await eventually(what) { [isOpen(first), isOpen(second)] == open }
-            }
+        let (pool, directory, previous) = try ThreadChatTests.install()
+        defer { InstalledTestDatabaseLifetime.finish(previous: previous, pool: pool, directory: directory) }
+        let store = ChatPillState.shared
+        store.removeAllSessions()
+        defer { store.removeAllSessions() }
+        let (first, second) = twoKeys ? ThreadChatTests.twoKeyThread("reports") : (
+            ThreadChatTests.header("91", from: "Ann Example", rfc: "reports-1@example.com", thread: "reports", minutesAgo: 60),
+            ThreadChatTests.header("92", from: "Bea Example", rfc: "reports-2@example.com", thread: "reports", minutesAgo: 1))
+        try ThreadChatTests.insert(first, second, pool: pool)
+        let keys = await ThreadChatReader.keys(about: first)
+        try #require(keys.count == (twoKeys ? 2 : 1), "control: the thread's keys")
+        // Read anew each time: a chat that opens drops the idle ones from memory.
+        @MainActor func counts(open: Bool) -> Bool {
+            keys.allSatisfy { SessionUISink(session: store.session(for: $0)).isOpen == open }
+        }
+
+        // Closed at once after the move, and later.
+        for pause in [0, 30, 250] {
             let host = Pills.Host(first)
             let pill = try await Pills.mount(Pills.PillView(host: host, replyField: false))
-            try await shows([false, false], "mounted closed")
+            try await eventually("mounted closed") { counts(open: false) }
             host.expanded = true
-            try await shows([true, false], "opened")
+            try await eventually("opened") { counts(open: true) }
             host.message = second
-            try await shows([false, true], "moved to another email")
+            try await Task.sleep(for: .milliseconds(pause))
+            #expect(counts(open: true), "moved to the thread's other email")
             host.expanded = false
-            try await shows([false, false], "closed")
+            try await eventually("closed \(pause) ms after the move") { counts(open: false) }
             pill.close()
-
-            // Mounted open, as when a chat's screen opens with it, and gone with its screen.
-            let open = try await Pills.mount(Pills.PillView(host: Pills.Host(first, expanded: true), replyField: false))
-            try await shows([true, false], "mounted open")
-            open.close()
-            try await shows([false, false], "gone with its screen")
         }
+
+        // Mounted open, as when a chat's screen opens with it, and gone with its screen.
+        let open = try await Pills.mount(Pills.PillView(host: Pills.Host(first, expanded: true), replyField: false))
+        try await eventually("mounted open") { counts(open: true) }
+        open.close()
+        try await eventually("gone with its screen") { counts(open: false) }
     }
 
     @Test("Closing the chat ends an open question, and only that chat counts as open")
