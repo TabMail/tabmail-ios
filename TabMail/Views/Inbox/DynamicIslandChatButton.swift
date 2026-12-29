@@ -239,8 +239,10 @@ struct DynamicIslandChat: View {
         let offer: Int
         let host: AgentToolRouter.ComposeHost?
     }
+    /// The pill's screen is the one in front: on screen, with none of its own sheets or covers over it.
+    private var hostInFront: Bool { (composeHostShown ?? composeHostAppeared) && !composeHostCovered }
     private var composeTakeWatch: ComposeTakeWatch {
-        let host = (composeHostShown ?? composeHostAppeared) && !composeHostCovered && !composeHostHoldsCard
+        let host = hostInFront && !composeHostHoldsCard
             ? composeScreen.map { AgentToolRouter.ComposeHost(screen: $0, sessionKeys: chatKeys, presenters: composeHoldPresenters) } : nil
         return ComposeTakeWatch(offer: AgentToolRouter.shared.composeOffer, host: host)
     }
@@ -1046,7 +1048,9 @@ struct DynamicIslandChat: View {
         }
         .buttonStyle(ExpandablePillPressStyle())
         .modifier(ChatPillTipModifier(isComposeMode: isComposeMode, hasMessage: message != nil))
-        .modifier(AgentBackgroundTipModifier(active: !isWorking && ActiveAgentTracker.shared.anyBackgroundWorking))
+        .modifier(AgentBackgroundTipModifier(
+            active: !isWorking && ActiveAgentTracker.shared.anyBackgroundWorking,
+            mayShow: hostInFront && !isComposeMode))
         .accessibilityIdentifier("chatPill")
     }
 

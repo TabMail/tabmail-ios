@@ -358,11 +358,15 @@ struct AgentBackgroundTip: Tip {
 /// in a different view (message-detail or compose).
 struct AgentBackgroundTipModifier: ViewModifier {
     let active: Bool
+    /// The pill's screen is in front, and it is no email being written. A pill behind that email sees
+    /// the email's own work, which the user hasn't left; on the email's pill, at the top of the screen,
+    /// the tip has no room. Either way it took the user's next tap (#2304).
+    let mayShow: Bool
 
     func body(content: Content) -> some View {
         content
-            .popoverTip(AgentBackgroundTip(), arrowEdge: .bottom)
-            .onChange(of: active) { _, isActive in
+            .popoverTip(mayShow ? AgentBackgroundTip() : nil, arrowEdge: .bottom)
+            .onChange(of: active && mayShow) { _, isActive in
                 if isActive {
                     AgentBackgroundTip.hasNavigatedAwayDuringWork = true
                 }
