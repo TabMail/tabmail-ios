@@ -6416,12 +6416,21 @@ private let fitViewportJS: String = {
         // Outlook/OWA quoted-content separator `<hr class="_qc_B"
         // style="width:1457.4px">`, logmain.log 2026-07-07: sole overflowing
         // element → widened to the 1200 cap → whole email at 0.24x.
+        // An absolute box inside an absolute box is left alone. Its width cap is
+        // lifted below, so at the next fit (a turned phone) it is wider than the
+        // viewport, and `width:auto` would shrink it to its in-flow content,
+        // which is nothing when it holds only absolute boxes (ios#2352).
+        var boxesInAbsoluteBoxes = Array.prototype.filter.call(document.body.querySelectorAll('table,div,p'), function(el) {
+            if (window.getComputedStyle(el).position !== 'absolute' || !el.offsetParent) return false;
+            var around = window.getComputedStyle(el.offsetParent).position;
+            return around === 'absolute' || around === 'fixed';
+        });
         var toFix = document.body.querySelectorAll('div,p,section,hr');
         var fixCount = 0;
         var fixSamples = [];
         for (var i = 0; i < toFix.length; i++) {
             var elWidth = toFix[i].getBoundingClientRect().width;
-            if (elWidth > vw + 1) {
+            if (elWidth > vw + 1 && boxesInAbsoluteBoxes.indexOf(toFix[i]) < 0) {
                 if (fixSamples.length < 5) {
                     fixSamples.push(toFix[i].tagName + '[' + (toFix[i].className || '') + '] w=' + Math.round(elWidth));
                 }
@@ -6451,24 +6460,11 @@ private let fitViewportJS: String = {
         // container (the usual position:relative wrapper) keeps the wrapper's
         // responsive cap exactly as an in-flow box does. The first fix lifted
         // only for a 0px containing block and missed the 1px one on the
-        // device. Document order visits an outer box before the boxes inside
-        // it, so each check reads the already-lifted outer width. This runs AFTER the
-        // width strip above: a lifted box is wider than the viewport, and the
-        // strip's width:auto would shrink an absolute box back to its
-        // content, which is about 0px here (absolute children only).
-        var absBoxes = document.body.querySelectorAll('table,div,p');
-        var liftCount = 0;
-        for (var ai = 0; ai < absBoxes.length; ai++) {
-            var ab = absBoxes[ai];
-            if (window.getComputedStyle(ab).position !== 'absolute') continue;
-            var cb = ab.offsetParent;
-            if (!cb) continue;
-            var cbPos = window.getComputedStyle(cb).position;
-            if (cbPos !== 'absolute' && cbPos !== 'fixed') continue;
-            ab.style.setProperty('max-width', 'none', 'important');
-            liftCount++;
+        // device.
+        for (var ai = 0; ai < boxesInAbsoluteBoxes.length; ai++) {
+            boxesInAbsoluteBoxes[ai].style.setProperty('max-width', 'none', 'important');
         }
-        if (liftCount > 0) log('lifted the width cap of ' + liftCount + ' absolute boxes inside an absolute containing block');
+        if (boxesInAbsoluteBoxes.length > 0) log('lifted the width cap of ' + boxesInAbsoluteBoxes.length + ' absolute boxes inside an absolute containing block');
 
         // No Pass 2 table reflow. Prior attempts (display:block + tbody hacks,
         // word-break descendants, CSS zoom) all broke some layouts — multi-column
