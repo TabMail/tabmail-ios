@@ -141,8 +141,7 @@ struct NotificationTapOpensItsOwnEmailTests {
     /// The page a tap on the pushed email's notification opens, through the app's own link.
     private func tap(_ fixture: Fixture, fetches: Fetches) throws -> MessageDetailViewModel {
         let content = notification(for: fixture)
-        // The link the tap handler makes (`tapHandlerMakesTheLink`). The handler itself also tells the test
-        // host's own window, which opens a second page for this email in the middle of the test.
+        // The link the tap handler makes (`tapHandlerMakesTheLink`).
         guard case .message(let id, let accountId, let rfc822MessageId)? = NotificationDelegate.nseMessageDeepLink(from: content.userInfo)?.link else {
             throw TapLost()
         }

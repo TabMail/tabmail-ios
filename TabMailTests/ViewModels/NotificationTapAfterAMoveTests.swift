@@ -33,25 +33,14 @@ struct NotificationTapAfterAMoveTests {
         return page
     }
 
-    /// The test host's own window hears the tap too, and is told at once to close its page again, before it is drawn:
-    /// that page would look the email up and mark it read as well.
+    /// Returns once the running app has been told of the tap, which is one step later on the main thread.
     private func link(byTapOn userInfo: [AnyHashable: Any]) async -> PendingDeepLink? {
         _ = PendingDeepLinkStore.consume()
         let delegate = NotificationDelegate(readiness: { true }, action: { _, _, _, _ in })
-        delegate.handleNotificationResponse(actionId: UNNotificationDefaultActionIdentifier, userInfo: userInfo) {}
-        let link = PendingDeepLinkStore.consume()
-        guard case .message(let id, let accountId, let rfc822MessageId)? = link else { return link }
-        let hostPage = MessageDetailViewModel.notificationOpenId(
-            messageId: id, accountId: accountId, rfc822MessageId: rfc822MessageId,
-            stagedRows: NSEDataBridge.latestStagedRows.withLock { $0 })
-        await withCheckedContinuation { done in
-            DispatchQueue.main.async {
-                NotificationCenter.default.post(
-                    name: .notificationTapUnresolved, object: nil, userInfo: ["messageId": hostPage])
-                DispatchQueue.main.async { done.resume() }
-            }
-        }
-        return link
+        let told = OneShotGate()
+        delegate.handleNotificationResponse(actionId: UNNotificationDefaultActionIdentifier, userInfo: userInfo) { told.open() }
+        await told.wait()
+        return PendingDeepLinkStore.consume()
     }
 
     /// What the tap shows once its page has loaded and marked its email read: the subject, or "Inbox".

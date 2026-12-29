@@ -34,8 +34,8 @@ the effect right after the post instead.
 - `.tabMailDidSignIn` and `.tabMailDidSignOut` are the only things that change `RootView.hasTabMailSession`, so a missed
   one leaves the old screens up, after a sign-in until the next start. Their handlers run inside the login page's callback and inside
   `TabMailAuthService.completeSession`: what a handler reads (the deletion's receipt, the age check's flag against a second
-  message) has to be set before the call. Pinned by `SignInSignalTests`; in the test host its own start screen hears them
-  too, also while `TestHostRoot.setAside` holds it, so those tests count it.
+  message) has to be set before the call. Pinned by `SignInSignalTests`. The app shows an empty screen while unit tests
+  run (`TabMailApp`): its own start screen would hear these signals beside the test's, even after leaving the window.
 - `AccountDetailView`'s two debounced listeners wait on purpose and stay as they are.
 
 Pinned by `SignalNotLostTests` (the app's own screens, drawn again right after the signal) and

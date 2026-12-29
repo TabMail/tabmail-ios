@@ -57,7 +57,7 @@ struct RefusedMoveReReadTests {
     }
 
     /// Runs `body` with an empty warning store. The store is the app's own: no warning is left
-    /// for the live test host's inbox.
+    /// for a later test's inbox.
     static func withNoWarnings(_ body: () async throws -> Void) async throws {
         await RefusedMailChangeStore.shared.removeAllForTesting()
         do { try await body() } catch {

@@ -172,13 +172,11 @@ struct AIRecipientsPageTests {
     func mailAddressIsKept() async throws {
         _ = PendingMailtoStore.consume()
         let request = MailtoRequest(to: ["Maria Lee <maria@example.com>"], subject: "Lunch")
-        try await TestHostRoot.setAside {
-            try await hosted(AIRecipientsView(onComplete: { _ in }), until: "No Thanks") { _ in
-                PendingMailtoStore.open(request)
-            }
-            #expect(PendingMailtoStore.consume() == request)
-            #expect(PendingMailtoStore.consume() == nil, "opened once")
+        try await hosted(AIRecipientsView(onComplete: { _ in }), until: "No Thanks") { _ in
+            PendingMailtoStore.open(request)
         }
+        #expect(PendingMailtoStore.consume() == request)
+        #expect(PendingMailtoStore.consume() == nil, "opened once")
     }
 
     // MARK: - Where it is shown

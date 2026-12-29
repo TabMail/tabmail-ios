@@ -41,7 +41,7 @@ struct IMAPRefusedChangeReReadTests {
             #expect(!seeded.isRead && !seeded.isFlagged, "setup: the email is unread and not flagged")
             #expect(try Self.reReadList(w).isEmpty, "setup: nothing is listed to read again")
             RefusedMailChangeStore.shared.removeAllForTesting()
-            // The store is the app's own: leave no warning for the live test host's inbox.
+            // The store is the app's own: leave no warning for a later test's inbox.
             defer { RefusedMailChangeStore.shared.removeAllForTesting() }
             if change == "read" {
                 await AccountManager.shared.markRead([seeded])
@@ -89,7 +89,7 @@ struct IMAPRefusedChangeReReadTests {
             }
             let other = try #require(try await w.pool.read { db in try MessageHeader.fetchOne(db, key: otherId) })
             RefusedMailChangeStore.shared.removeAllForTesting()
-            // The store is the app's own: leave no warning for the live test host's inbox.
+            // The store is the app's own: leave no warning for a later test's inbox.
             defer { RefusedMailChangeStore.shared.removeAllForTesting() }
             await AccountManager.shared.unregisterProviderForTesting(accountId: w.accountId)
             await AccountManager.shared.markRead([seeded, other])
@@ -126,7 +126,7 @@ struct IMAPRefusedChangeReReadTests {
             }
             let archived = try #require(try await w.pool.read { db in try MessageHeader.fetchOne(db, key: archivedId) })
             RefusedMailChangeStore.shared.removeAllForTesting()
-            // The store is the app's own: leave no warning for the live test host's inbox.
+            // The store is the app's own: leave no warning for a later test's inbox.
             defer { RefusedMailChangeStore.shared.removeAllForTesting() }
             await AccountManager.shared.markRead([inInbox])
             try await w.drain()

@@ -4,6 +4,7 @@
 
 import Foundation
 import GRDB
+import SwiftUI
 import Synchronization
 import Testing
 import UIKit
@@ -1666,7 +1667,8 @@ struct UndoProviderIdentitySafetyTests {
     func refusedMoveUndoRaisesTheNotice(source: UndoInvocationSource) async throws {
         let restoreLogging = try enableNoticeDiagnostics()
         defer { restoreLogging() }
-        _ = try await activeHostWindow()
+        let window = try await startScreen()
+        defer { close(window) }
         let fixture = try install(provider: .imap)
         UndoService.shared.dismissUndoFailure()
         defer {
@@ -1685,7 +1687,7 @@ struct UndoProviderIdentitySafetyTests {
                 "a refused move Undo must tell the user it did not take")
         // The notice was set and is cleared within moments: its alert, if it
         // started to show, must still leave the window.
-        await clearNoticesAndSettle(after: "a refused move Undo whose notice was cleared at once")
+        await clearNoticesAndSettle(in: window, after: "a refused move Undo whose notice was cleared at once")
     }
 
     /// Why `undoMove` refuses, for `refusedMoveUndoRaisesTheNoticeForEveryReason`.
@@ -1704,7 +1706,8 @@ struct UndoProviderIdentitySafetyTests {
     func refusedMoveUndoRaisesTheNoticeForEveryReason(reason: MoveUndoRefusal) async throws {
         let restoreLogging = try enableNoticeDiagnostics()
         defer { restoreLogging() }
-        _ = try await activeHostWindow()
+        let window = try await startScreen()
+        defer { close(window) }
         let fixture = try install(provider: .gmail, accountId: "undo-refusal-\(reason.rawValue)")
         UndoService.shared.dismissUndoFailure()
         defer {
@@ -1734,7 +1737,7 @@ struct UndoProviderIdentitySafetyTests {
                 "every refused move Undo must tell the user it did not take")
         // The notice was set and is cleared within moments: its alert, if it
         // started to show, must still leave the window.
-        await clearNoticesAndSettle(after: "a refused move Undo whose notice was cleared at once")
+        await clearNoticesAndSettle(in: window, after: "a refused move Undo whose notice was cleared at once")
     }
 
     @Test("A move Undo that restores raises no notice")
@@ -1777,22 +1780,35 @@ struct UndoProviderIdentitySafetyTests {
         return true
     }
 
-    /// The test host's window once its scene is active and no notice is up. The
-    /// test host's own RootView is the one that shows the notices.
+    /// The app's start screen, which shows the notices, in a window of the test's own, with no notice up. The test
+    /// takes it down again with `close`: the unit tests' app itself shows an empty screen.
     @MainActor
-    private func activeHostWindow() async throws -> UIWindow {
+    private func startScreen() async throws -> UIWindow {
         let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let sceneActive = await eventually { scene.activationState == .foregroundActive }
-        try #require(sceneActive, "precondition: the test host's scene is active")
-        let window = try #require(scene.windows.first { $0.isKeyWindow } ?? scene.windows.first)
+        try #require(sceneActive, "precondition: the scene is active")
         UndoService.shared.dismissUndoFailure()
         PendingSendService.shared.dismiss()
-        // The host window is shared with every other hosted suite, and its live RootView also answers
-        // what those suites do: the database notice opens by itself a few seconds after a suite adds an
-        // account. A presentation left up there blocks the notice, so each case starts with nothing
-        // presented. Closing one can bring up another: an alert asked for while a cover is up waits
-        // for the cover to close, and then shows although its notice was cleared in the meantime. So
-        // this dismisses until the window stays clear. What was left is printed to name it.
+        let window = UIWindow(windowScene: scene)
+        window.rootViewController = UIHostingController(rootView: RootView().environment(NavigationStore()).environment(StoreKitManager()))
+        window.makeKeyAndVisible()
+        do { try await clearPresentations(on: window) } catch { close(window); throw error }
+        return window
+    }
+
+    @MainActor
+    private func close(_ window: UIWindow) {
+        window.rootViewController?.dismiss(animated: false)
+        window.isHidden = true
+        window.rootViewController = nil
+    }
+
+    /// Dismisses what is up over the start screen, which can open a notice of its own (the database one).
+    /// Closing one can bring up another: an alert asked for while a cover is up waits for the cover to
+    /// close, and then shows although its notice was cleared in the meantime. So this dismisses until the
+    /// window stays clear. What was up is printed to name it.
+    @MainActor
+    private func clearPresentations(on window: UIWindow) async throws {
         var lastSeen: ContinuousClock.Instant?
         var printed: UIViewController?
         let clear = await eventually(within: 10) {
@@ -1801,7 +1817,7 @@ struct UndoProviderIdentitySafetyTests {
             }
             if printed !== leftover {
                 printed = leftover
-                print("[UndoNoticeTest] presentation left on the host window by an earlier test: "
+                print("[UndoNoticeTest] presentation up before a hosted case: "
                     + Self.presentationChain(from: leftover))
             }
             lastSeen = .now
@@ -1810,8 +1826,7 @@ struct UndoProviderIdentitySafetyTests {
             }
             return false
         }
-        try #require(clear, "precondition: nothing is presented on the host window before a hosted case")
-        return window
+        try #require(clear, "precondition: nothing is presented on the window before a hosted case")
     }
 
     /// Each controller in a presentation chain, with an alert's title, for the leftover diagnostic.
@@ -1825,13 +1840,6 @@ struct UndoProviderIdentitySafetyTests {
             controller = current.presentedViewController
         }
         return parts.joined(separator: " > ")
-    }
-
-    /// The test host's key window, if its scene is connected.
-    @MainActor
-    private func hostWindow() -> UIWindow? {
-        let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
-        return scene?.windows.first { $0.isKeyWindow } ?? scene?.windows.first
     }
 
     /// One line describing an alert left up, for matching against UIKit's
@@ -1850,10 +1858,9 @@ struct UndoProviderIdentitySafetyTests {
     /// recorded with a diagnostic line; it is then dismissed, so one leftover
     /// fails one test and the next test starts clean.
     @MainActor
-    private func clearNoticesAndSettle(after context: String) async {
+    private func clearNoticesAndSettle(in window: UIWindow, after context: String) async {
         UndoService.shared.dismissUndoFailure()
         PendingSendService.shared.dismiss()
-        guard let window = hostWindow() else { return }
         let settled = await eventually { presentedUndoFailureAlert(in: window) == nil }
         if !settled, let leftover = presentedUndoFailureAlert(in: window) {
             print(noticeAlertDiagnostic(leftover, context))
@@ -1950,19 +1957,18 @@ struct UndoProviderIdentitySafetyTests {
         return (try #require(PendingSendService.shared.undoFailureMessage), outbox.id)
     }
 
-    @Test("A presentation another test left on the host window does not keep the Couldn't undo alert from showing")
+    @Test("A presentation left on the window does not keep the Couldn't undo alert from showing")
     @MainActor
-    func foreignLeftoverOnTheHostWindowDoesNotBlockTheNotice() async throws {
-        // Start from a settled host window, so the planted leftover is the only presentation on it
-        // (an earlier suite's own leftover would refuse it).
-        let host = try await activeHostWindow()
-        let root = try #require(host.rootViewController)
-        // What another suite can leave: an alert that is not a "Couldn't undo" one.
-        let other = UIAlertController(title: "Another test's alert", message: nil, preferredStyle: .alert)
+    func leftoverPresentationDoesNotBlockTheNotice() async throws {
+        let window = try await startScreen()
+        defer { close(window) }
+        let root = try #require(window.rootViewController)
+        // What can be up: an alert that is not a "Couldn't undo" one.
+        let other = UIAlertController(title: "Another alert", message: nil, preferredStyle: .alert)
         root.present(other, animated: false)
         try #require(await eventually { root.presentedViewController === other }, "control: the leftover is up")
 
-        let window = try await activeHostWindow()
+        try await clearPresentations(on: window)
         let fixture = try install(provider: .imap)
         defer {
             presentedUndoFailureAlert(in: window)?.dismiss(animated: false)
@@ -1977,11 +1983,13 @@ struct UndoProviderIdentitySafetyTests {
         #expect(presentedUndoFailureAlert(in: window)?.message == send.text)
     }
 
-    @Test("An alert that waited behind a closing cover, with no notice behind it, does not stay on the host window")
+    @Test("An alert that waited behind a closing cover, with no notice behind it, does not stay on the window")
     @MainActor
     func alertQueuedBehindACoverIsCleared() async throws {
-        let root = try #require(try await activeHostWindow().rootViewController)
-        // What an earlier suite can leave (#1587): the database notice was up when a refused move
+        let window = try await startScreen()
+        defer { close(window) }
+        let root = try #require(window.rootViewController)
+        // What can be up (#1587): the database notice was up when a refused move
         // Undo's notice was set and cleared. SwiftUI closes the cover for the alert, and the alert
         // shows once the cover is gone, with no notice left to take it down.
         let cover = UIViewController()
@@ -1999,10 +2007,10 @@ struct UndoProviderIdentitySafetyTests {
         }
         #expect(UndoFailureNotice.current == nil, "control: no notice is behind the alert")
 
-        let window = try await activeHostWindow()
+        try await clearPresentations(on: window)
 
         #expect(alertShown, "control: the alert showed once the cover was gone")
-        #expect(window.rootViewController?.presentedViewController == nil, "nothing is left on the host window")
+        #expect(window.rootViewController?.presentedViewController == nil, "nothing is left on the window")
     }
 
     @Test("A refused Send Undo shows the Couldn't undo alert, and OK ends that notice and keeps the Send")
@@ -2010,7 +2018,8 @@ struct UndoProviderIdentitySafetyTests {
     func refusedSendUndoAlertIsShownAndDismissed() async throws {
         let restoreLogging = try enableNoticeDiagnostics()
         defer { restoreLogging() }
-        let window = try await activeHostWindow()
+        let window = try await startScreen()
+        defer { close(window) }
         let fixture = try install(provider: .imap)
         defer {
             presentedUndoFailureAlert(in: window)?.dismiss(animated: false)
@@ -2042,7 +2051,8 @@ struct UndoProviderIdentitySafetyTests {
     func moveRefusalDuringTheSendNoticeIsShownNext() async throws {
         let restoreLogging = try enableNoticeDiagnostics()
         defer { restoreLogging() }
-        let window = try await activeHostWindow()
+        let window = try await startScreen()
+        defer { close(window) }
         let fixture = try install(provider: .imap)
         defer {
             presentedUndoFailureAlert(in: window)?.dismiss(animated: false)
@@ -2122,7 +2132,8 @@ struct UndoProviderIdentitySafetyTests {
     func refusedMoveUndoAlertIsShownAndDismissed() async throws {
         let restoreLogging = try enableNoticeDiagnostics()
         defer { restoreLogging() }
-        let window = try await activeHostWindow()
+        let window = try await startScreen()
+        defer { close(window) }
 
         let fixture = try install(provider: .imap)
         defer {
@@ -2185,7 +2196,8 @@ struct UndoProviderIdentitySafetyTests {
     func noticeSetAndClearedBackToBackLeavesNoAlert(kind: NoticeKind) async throws {
         let restoreLogging = try enableNoticeDiagnostics()
         defer { restoreLogging() }
-        let window = try await activeHostWindow()
+        let window = try await startScreen()
+        defer { close(window) }
         let fixture = try install(provider: .imap)
         defer {
             UndoService.shared.dismissAll()
@@ -2200,7 +2212,7 @@ struct UndoProviderIdentitySafetyTests {
         let leftover = presentedUndoFailureAlert(in: window)
         if let leftover { print(noticeAlertDiagnostic(leftover, "a \(kind.rawValue) notice set and cleared back to back")) }
         #expect(leftover == nil, "a notice cleared at once must not leave its alert up")
-        await clearNoticesAndSettle(after: "the back-to-back case's own cleanup")
+        await clearNoticesAndSettle(in: window, after: "the back-to-back case's own cleanup")
     }
 
     @Test("A notice cleared in code takes its Couldn't undo alert down at once",
@@ -2209,7 +2221,8 @@ struct UndoProviderIdentitySafetyTests {
     func noticeClearedInCodeTakesItsAlertDown(source: NoticeKind, onceFullyUp: Bool) async throws {
         let restoreLogging = try enableNoticeDiagnostics()
         defer { restoreLogging() }
-        let window = try await activeHostWindow()
+        let window = try await startScreen()
+        defer { close(window) }
         let fixture = try install(provider: .imap)
         defer {
             presentedUndoFailureAlert(in: window)?.dismiss(animated: false)

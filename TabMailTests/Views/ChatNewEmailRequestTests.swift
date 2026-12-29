@@ -656,19 +656,17 @@ struct ChatNewEmailRequestHostedTests {
         #expect(HostedAccessibility.isAvailable, "control: accessibility automation is available")
         _ = PendingMailtoStore.consume()
         defer { _ = PendingMailtoStore.consume() }
-        try await TestHostRoot.setAside {
-            try await HostedAccessibility.withAutomation {
-                try await withScreen(chatView: chatView, signedIn: signedIn) { Self.place(place, $0) } body: { screen in
-                    switch place {
-                    case .inbox: break
-                    case .otherScreen, .accountOverInbox: try await Self.shown("Some page", screen)
-                    case .chat: try await Self.shown("Ann Example", screen)
-                    case .emailScreen: try await ThreadChatTests.wait { Self.emailScreenIsUp(screen.view) }
-                    }
-                    try await ThreadChatTests.settle()
-                    #expect(screen.topPresented() == nil, "control: nothing is up")
-                    try await body(screen)
+        try await HostedAccessibility.withAutomation {
+            try await withScreen(chatView: chatView, signedIn: signedIn) { Self.place(place, $0) } body: { screen in
+                switch place {
+                case .inbox: break
+                case .otherScreen, .accountOverInbox: try await Self.shown("Some page", screen)
+                case .chat: try await Self.shown("Ann Example", screen)
+                case .emailScreen: try await ThreadChatTests.wait { Self.emailScreenIsUp(screen.view) }
                 }
+                try await ThreadChatTests.settle()
+                #expect(screen.topPresented() == nil, "control: nothing is up")
+                try await body(screen)
             }
         }
     }
@@ -749,18 +747,16 @@ struct ChatNewEmailRequestHostedTests {
     @Test("A link that started the app, or came while a launch page was up, opens once the mail root is there")
     func linkBeforeTheRoot() async throws {
         #expect(HostedAccessibility.isAvailable, "control: accessibility automation is available")
-        try await TestHostRoot.setAside {
-            PendingMailtoStore.open(Self.link)
-            defer { _ = PendingMailtoStore.consume() }
-            try await HostedAccessibility.withAutomation {
-                try await withScreen { Self.place(.inbox, $0) } body: { screen in
-                    try await ThreadChatTests.wait { Self.newEmailView(screen) != nil }
-                    #expect(Self.newEmailView(screen) != nil, "the link's new email is up")
-                    #expect(!PendingMailtoStore.isWaiting, "taken once")
-                    try await Self.backClosesAndSavesNothing(screen)
-                    let stayed = try await Self.keeps { screen.topPresented() == nil }
-                    #expect(stayed, "it doesn't come back")
-                }
+        PendingMailtoStore.open(Self.link)
+        defer { _ = PendingMailtoStore.consume() }
+        try await HostedAccessibility.withAutomation {
+            try await withScreen { Self.place(.inbox, $0) } body: { screen in
+                try await ThreadChatTests.wait { Self.newEmailView(screen) != nil }
+                #expect(Self.newEmailView(screen) != nil, "the link's new email is up")
+                #expect(!PendingMailtoStore.isWaiting, "taken once")
+                try await Self.backClosesAndSavesNothing(screen)
+                let stayed = try await Self.keeps { screen.topPresented() == nil }
+                #expect(stayed, "it doesn't come back")
             }
         }
     }

@@ -287,11 +287,8 @@ struct ChatUndoSendRoutingTests {
         service.dismiss()
         while service.reopenSnapshot != nil { service.finishReopen() }
         try await HostedAccessibility.withAutomation { @MainActor in
-            // The host's own RootView presents every undone email as well (`UndoReopenPresenter`).
-            try await TestHostRoot.setAside {
-                defer { while service.reopenSnapshot != nil { service.finishReopen() } }
-                try await body(try await Self.makeFixture(pool, id: accountId), saved)
-            }
+            defer { while service.reopenSnapshot != nil { service.finishReopen() } }
+            try await body(try await Self.makeFixture(pool, id: accountId), saved)
         }
     }
 
@@ -940,9 +937,7 @@ struct ChatUndoSendRoutingTests {
         #expect(HostedAccessibility.isAvailable, "control: the test can tap the hosted compose")
         try await withSendEnvironment { fixture, saved in
             saved.setChatView(on: true)
-            // A service of its own: a closed cover clears its presenter's binding a moment late, so on `shared` the cover
-            // RootView still shows of the test before could remove the first reopen. A new email's chat watches `shared` only.
-            let service = overANewEmailsChat ? PendingSendService.shared : PendingSendService()
+            let service = PendingSendService.shared
             let emailWords = "Here is the plan.", replyWords = Self.readySuggestion.body
             let email = try await Self.send(Self.newEmail(fixture), fixture: fixture)
             try await Self.holdOpen(email, fixture)
