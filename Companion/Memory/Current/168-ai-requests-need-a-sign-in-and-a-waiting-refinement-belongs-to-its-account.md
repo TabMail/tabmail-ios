@@ -11,7 +11,7 @@ new AI feature gets it without doing anything. It reads the request itself: no `
 - Signed in or in the demo, with no token to be had now, it throws a connection failure, which a caller may try again.
 - Signed in, but the sign-in service has ended the session (`RefreshResult.permanentFailure`), `aiRequestToken` throws
   `SignInEndedError` before the request is built. The chat shows it as the orange line that opens TabMail Account
-  (`DynamicIslandChat.accountLine`), with no Retry. It is its own error: our server's 401 doesn't say that the session is
+  (`DynamicIslandChat.accountLine`), with no Retry. A screen over the mail screens closes first (ADR-IOS-054, ios#2340). It is its own error: our server's 401 doesn't say that the session is
   over. Nobody is signed out by it.
 - `SignedInUser.unknown` is a session the Keychain can't read for a moment. It is never a sign-out.
 - The demo sends with its own token.

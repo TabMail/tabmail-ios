@@ -92,11 +92,7 @@ struct WarningBubble: View {
 
     var body: some View {
         Button {
-            if let accountLineTaps {
-                accountLineTaps.wrappedValue += 1
-            } else {
-                NotificationCenter.default.post(name: .navigateToAccount, object: nil)
-            }
+            AccountLine.tapped(in: accountLineTaps)
         } label: {
             HStack(spacing: 8) {
                 Image(systemName: "exclamationmark.triangle.fill")
@@ -128,9 +124,21 @@ struct WarningBubble: View {
 }
 
 extension EnvironmentValues {
-    /// Counts the taps on the line that names TabMail Account, for an open compose: it closes first, asking about
-    /// unsaved changes as Close does, and then opens the page. Nil everywhere else: the line opens the page itself.
+    /// Counts the taps on the line that names TabMail Account, for the screen it stands in when that screen is over
+    /// the mail screens (a compose, a new email's chat, one email's card, Search): it closes first, as its own Close or Back does, and
+    /// then passes the tap on (`AccountLine.tapped`). Nil on the mail screens: the page opens.
     @Entry var accountLineTaps: Binding<Int>?
+}
+
+enum AccountLine {
+    /// A tap on the line, or one passed on by a screen that closed for it: `screen` takes it, and with none the page opens.
+    @MainActor static func tapped(in screen: Binding<Int>?) {
+        if let screen {
+            screen.wrappedValue += 1
+        } else {
+            NotificationCenter.default.post(name: .navigateToAccount, object: nil)
+        }
+    }
 }
 
 // MARK: - Google's Question

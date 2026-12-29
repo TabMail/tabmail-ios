@@ -132,11 +132,7 @@ struct ComposeAccountLinkTests {
         }
         defer { NotificationCenter.default.removeObserver(observer) }
         try await SignedInUserForTesting.withNobody {
-            _ = try TabMailSessionStore.shared.installNewSession(JSONSerialization.data(withJSONObject: [
-                "access_token": "run-out", "refresh_token": "", "expires_at": Int(Date().timeIntervalSince1970) - 3600,
-                "user": ["id": "user-a", "email": "session@example.com"],
-            ] as [String: Any]))
-            try #require(TabMailAuthService.hasSession(), "control: the app counts as signed in")
+            try Self.storeARunOutSignIn()
             let store = NavigationStore()
             store.loadInitialData()
             let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
@@ -169,14 +165,23 @@ struct ComposeAccountLinkTests {
         }
     }
 
+    /// The app counts as signed in until its first request to the backend.
+    static func storeARunOutSignIn() throws {
+        _ = try TabMailSessionStore.shared.installNewSession(JSONSerialization.data(withJSONObject: [
+            "access_token": "run-out", "refresh_token": "", "expires_at": Int(Date().timeIntervalSince1970) - 3600,
+            "user": ["id": "user-a", "email": "session@example.com"],
+        ] as [String: Any]))
+        try #require(TabMailAuthService.hasSession(), "control: the app counts as signed in")
+    }
+
     /// When the app last found the sign-in ended.
-    private final class LastEnd: Sendable {
+    final class LastEnd: Sendable {
         let time = Mutex<Date?>(nil)
     }
 
     /// The account page asks more than once whether the sign-in has ended. An answer that comes after the case would sign
     /// the next one out, as its sign-in has ended too.
-    private static func accountPageHasAsked(_ lastEnd: LastEnd) async throws {
+    static func accountPageHasAsked(_ lastEnd: LastEnd) async throws {
         try await wait { lastEnd.time.withLock { $0 }.map { Date().timeIntervalSince($0) > 2 } ?? true }
     }
 
@@ -219,7 +224,7 @@ struct ComposeAccountLinkTests {
     }
 
     /// Opens the chat over compose and sends an edit.
-    private static func askTheAI(in compose: UIViewController) async throws {
+    static func askTheAI(in compose: UIViewController) async throws {
         let before = Set(textViews(compose.view).map(ObjectIdentifier.init))
         #expect(HostedAccessibility.activate("chatPill", in: compose.view),
                 "control: compose has its chat: \(HostedAccessibility.identifiers(in: compose.view))")
