@@ -454,8 +454,9 @@ extension AutoSizingHTMLView {
 #endif
 
 /// Gives the disclosure lease a synchronous hook at the exact native layout
-/// pass that applies SwiftUI's tagged height. The callback is weakly wired by
-/// HTMLWebView and cleared on dismantle; ordinary layouts do one nil/lease guard.
+/// pass that applies SwiftUI's tagged height, and fits the page again when that
+/// pass gave the card the email's margin. The callback is weakly wired by
+/// HTMLWebView and cleared on dismantle; ordinary layouts do two nil guards.
 private final class DisclosureLayoutWebView: WKWebView {
     var onDidLayoutSubviews: (() -> Void)?
 
@@ -729,6 +730,7 @@ private struct HTMLWebView: UIViewRepresentable {
         let webView = DisclosureLayoutWebView(frame: .zero, configuration: config)
         context.coordinator.webView = webView
         webView.onDidLayoutSubviews = { [weak coordinator = context.coordinator] in
+            coordinator?.refitIfMarginWidenedCard()
             coordinator?.disclosureWebViewDidLayout()
         }
         // `allowsLinkPreview` is deliberately UNSET, so WebKit's default (ON) applies — the
@@ -883,6 +885,10 @@ private struct HTMLWebView: UIViewRepresentable {
         /// scripts re-run fresh for the new light/dark mode.
         var loadedColorScheme: ColorScheme?
         var lastMeasuredWidth: CGFloat = 0
+        /// The page has asked for its first fit (`requestFit`).
+        private var isFitted = false
+        /// The card's width when `gutterAdjust` changed its gutter, until a layout has given it the new width.
+        fileprivate var widthBeforeMargin: CGFloat?
         weak var webView: WKWebView?
         /// Latest measured height that arrived while `ScrollFreezeGate` was
         /// frozen. Applied (and cleared) by the `.scrollFreezeReleased`
@@ -1214,13 +1220,29 @@ private struct HTMLWebView: UIViewRepresentable {
         /// evaluateJavaScript call — NOT reset-then-fit in two turns — so
         /// WebKit commits a single layout/scale change and the already-revealed
         /// content never paints an intermediate device-width frame. Used by the
-        /// post-image-load width recheck (requestWidthRefit).
+        /// post-image-load width recheck (requestWidthRefit) and for a card the email's
+        /// margin widened (`refitIfMarginWidenedCard`).
         func resetAndFit(_ webView: WKWebView? = nil) {
             guard let webView = webView ?? self.webView, webView.bounds.width > 50 else { return }
             let resetJS = viewportResetJS(deviceWidth: Int(webView.bounds.width.rounded()))
             // P3: `in: RenderContentWorld.isolated` — same reason as `fit()` above, and
             // still ONE evaluate call so WebKit commits a single layout/scale change.
             webView.evaluateJavaScript(resetJS + ";" + fitViewportJS, in: nil, in: RenderContentWorld.isolated) { _ in }
+        }
+
+        /// The page is first fitted when it asks for it, which is before its load ends. At about the same
+        /// moment `gutterAdjust` takes the email's own margin off the card's gutter, and SwiftUI calls
+        /// `updateUIView` with the wider card only if something else changes too, such as the height. So the
+        /// layout that widens the card fits the page again (ios#1715). That is one layout per load: a turned
+        /// phone and every later width stay with `updateUIView`. A smaller margin of the next page in the same
+        /// card makes it narrower, which is fitted in the same way.
+        fileprivate func refitIfMarginWidenedCard() {
+            guard let webView, let before = widthBeforeMargin, webView.bounds.width != before else { return }
+            widthBeforeMargin = nil
+            let width = webView.bounds.width
+            guard isFitted && width > 100 && abs(width - before) > 10 else { return }
+            lastMeasuredWidth = width
+            resetAndFit(webView)
         }
 
         /// Wrap `rawHTML` OFF the main thread, then load it into the web view.
@@ -1244,6 +1266,7 @@ private struct HTMLWebView: UIViewRepresentable {
         func wrapAndLoad(rawHTML: String, previewFilename: String?) {
             retireUserDisclosureAnchorLease(reason: "new-document-issued")
             loadGeneration &+= 1
+            isFitted = false
             let gen = loadGeneration
             let hasHeader = loadedHeaderId != nil
             let timing = EmailRenderTiming(id: webViewId, generation: gen)
@@ -1724,6 +1747,7 @@ private struct HTMLWebView: UIViewRepresentable {
                     bridgeLog("rejected channel=gutterAdjust reason=malformed-payload")
                     return
                 }
+                if leadingPad != padding.leading || trailingPad != padding.trailing { widthBeforeMargin = webView?.bounds.width }
                 if leadingPad != padding.leading { leadingPad = padding.leading }
                 if trailingPad != padding.trailing { trailingPad = padding.trailing }
             } else if message.name == "consoleLog" {
@@ -1878,6 +1902,7 @@ private struct HTMLWebView: UIViewRepresentable {
                     // correctness. That is a reason it is LOW impact, not a reason
                     // to leave it keyed on the issued generation.
                     guard honourOneShot(.fit, channel: "heightChanged") else { return }
+                    isFitted = true
                     fit(webView)
                     return
                 }

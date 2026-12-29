@@ -50,6 +50,9 @@ struct EmailHeightAfterTurnTests {
         <div style="top:130px;left:0px;width:720px;height:900px;"><div id="last" style="top:860px;left:0px;width:300px;height:30px;">Placeholder last line</div></div></div>
         """
 
+    /// The same with a margin of its own, which the app takes off the card's gutter while the email loads.
+    private nonisolated static let reportWithMargin = report.replacingOccurrences(of: "left:0px;width:300px", with: "left:10px;width:300px")
+
     /// A report whose whole page is one box of a fixed size, which hides what is outside it. The box around it has a
     /// fixed place too and holds nothing else but a tiny image, so it is about 1 wide.
     enum OneBox: String, Sendable, CaseIterable {
@@ -178,9 +181,9 @@ struct EmailHeightAfterTurnTests {
         }
     }
 
-    @Test("A wide email is whole in every position of the phone", arguments: [Place.emailScreen, .chatCard])
-    func aWideEmailIsWhole(_ place: Place) async throws {
-        try await withPage(place, html: Self.report) { page in
+    @Test("A wide email is whole in every position of the phone", arguments: [Place.emailScreen, .chatCard], [false, true])
+    func aWideEmailIsWhole(_ place: Place, hasMargin: Bool) async throws {
+        try await withPage(place, html: hasMargin ? Self.reportWithMargin : Self.report) { page in
             let opened = try await page.settles("opened") { page.isWhole($0) }
             try #require(opened[1] > page.webView.bounds.width, "control: upright the page is scaled down. \(opened)")
             for _ in 0..<2 {
@@ -317,9 +320,9 @@ struct EmailHeightAfterTurnTests {
     }
 
     /// The email a reply quotes isn't fitted again when the phone is turned.
-    @Test("The quote of a reply stays as it was opened when the phone is turned")
-    func aQuoteStaysAsItWas() async throws {
-        try await withPage(.composeQuote, html: Self.report) { page in
+    @Test("The quote of a reply stays as it was opened when the phone is turned", arguments: [false, true])
+    func aQuoteStaysAsItWas(hasMargin: Bool) async throws {
+        try await withPage(.composeQuote, html: hasMargin ? Self.reportWithMargin : Self.report) { page in
             let opened = try await page.settles("opened") { page.isWhole($0) }
             for _ in 0..<2 {
                 try await page.turn(true)
