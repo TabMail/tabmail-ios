@@ -23,7 +23,10 @@ struct EmptyPageBesideTextTests {
     ])
     func empty(page: String) {
         #expect(EmailFilter.isEmptyPage(page, beside: Self.words))
-        #expect(EmailFilter.extractPlainText(htmlBody: page, textBody: Self.words) == Self.words)
+        let versions = [EmailText(isPage: false, text: Self.words, versions: [.init(alternative: [], branch: 0)]),
+                        EmailText(isPage: true, text: page, versions: [.init(alternative: [], branch: 1)])]
+        #expect(EmailText.page(of: versions) == nil)
+        #expect(EmailText.plain(of: versions) == Self.words)
     }
 
     @Test("When in doubt it counts as the email's page", arguments: [
@@ -38,6 +41,24 @@ struct EmptyPageBesideTextTests {
     ])
     func somethingToSee(page: String) {
         #expect(!EmailFilter.isEmptyPage(page, beside: Self.words))
+    }
+
+    @Test("Above an invitation the words of the plain version stand")
+    func aboveAnInvitation() async throws {
+        let ics = ["BEGIN:VCALENDAR", "METHOD:REQUEST", "BEGIN:VEVENT", "UID:walk@example.com", "SUMMARY:Walk", "DTSTART:20990101T100000Z",
+                   "DTEND:20990101T110000Z", "END:VEVENT", "END:VCALENDAR"].joined(separator: "\r\n")
+        let versions = [EnclosingMultipart(path: [], subtype: "mixed"), EnclosingMultipart(path: [1], subtype: "alternative")]
+        var info = MessageInfo(sequenceNumber: SequenceNumber(1), subject: "Walk")
+        info.parts = [
+            MessagePart(sectionString: "1.1", contentType: "text/plain", data: Data(Self.words.utf8), enclosingMultiparts: versions),
+            MessagePart(sectionString: "1.2", contentType: "text/html", data: Data(Self.emptyPage.utf8), enclosingMultiparts: versions),
+            MessagePart(sectionString: "2", contentType: "text/calendar; method=REQUEST", filename: "invite.ics", data: Data(ics.utf8)),
+        ]
+        let rendered = await IMAPFetchMapping.renderBody(info: info, message: Message(header: info, parts: info.parts))
+        let html = try #require(rendered.htmlContent)
+        let words = try #require(html.range(of: Self.words)), invitation = try #require(html.range(of: "Walk"))
+        #expect(words.upperBound < invitation.lowerBound)
+        #expect(rendered.textContent?.contains(Self.words) == true)
     }
 
     /// The oracle is the size: ten times the page may not take a hundred times as long.

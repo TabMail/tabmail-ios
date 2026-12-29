@@ -133,7 +133,8 @@ struct GmailOwnTextTests {
         let passedOn = Self.container("multipart/mixed", [
             Self.text("text/plain", "Own words."), Self.attached(Self.text("text/html", "<p>Other words.</p>"))])
         let read = try await read([Self.text("text/plain", "List notice. "), passedOn], with: .app)
-        #expect(read.shown.contains("List notice. Own words."))
+        let notice = try #require(read.shown.range(of: "List notice.")), own = try #require(read.shown.range(of: "Own words."))
+        #expect(notice.upperBound < own.lowerBound)
         #expect(!read.shown.contains("Other words."))
         #expect(read.text.contains("Own words."))
         #expect(read.html.contains("Other words."))

@@ -318,7 +318,7 @@ enum IMAPFetchMapping {
     }
 
     /// Whether a plain text at `places`, marked as inline, is shown. Beside a page of its own message it isn't, unless it
-    /// is that page's other version. In an attached email without a page it isn't sure to be: the sheet shows one text.
+    /// is that page's other version. In an attached email without a page it is listed in any case.
     private static func isShown(
         _ places: (isInAttachedEmail: Bool, multiparts: [(multipart: EnclosingMultipart, branch: Int)]),
         pageBranches: [EnclosingMultipart: Set<Int>]
@@ -569,11 +569,9 @@ enum IMAPFetchMapping {
     ///   never as a marker of its own, because the main view and the preview sheet
     ///   only ever show a top-level marker.
     ///
-    /// Special case: when rendering HTML and the main message body is text/plain only
-    /// (no top-level text/html parts) but an email is attached to it, forwarded or as an
-    /// `.eml` file, the main message's text/plain is converted to HTML and prepended.
-    /// Without this, `MessageBody.create` would pick the .eml-only HTML and the main body
-    /// would be invisible to the user.
+    /// The page has every text of the email in its order (`EmailText`), a plain one beside a page too. When an email is
+    /// attached to one of plain text only, forwarded or as an `.eml` file, that text becomes a page: without this,
+    /// `MessageBody.create` would pick the .eml-only HTML and the main body would be invisible to the user.
     static func renderBodyWithEmbeddedHeaders(message: Message, type: String) -> String? {
         let isHtml = type == "text/html"
 
@@ -611,32 +609,8 @@ enum IMAPFetchMapping {
         // (same shape as Gmail/Exchange) — hidden in main view, shown in
         // EmlAttachmentPreview sheet, still indexed by FTS.
         let embedded = message.embeddedMessagesWithParts
-        var topLevelContent = ownBodyContent(of: "text/html", in: message)
-
-        // Fallback: when an email is attached but there is no top-level HTML, or none with anything to see,
-        // promote the main message's text/plain to HTML so the primary body is visible.
-        if !(embedded.isEmpty && emlFileParts.isEmpty) {
-            // An `.eml` file sent as plain text is the attached email, not the email's own words.
-            let texts = ownBodies(of: "text/plain", in: message).filter { !EmlParsing.isEmlFilename($0.filename) }.compactMap(\.textContent)
-            if topLevelContent.isEmpty || EmailFilter.isEmptyPage(topLevelContent, beside: texts.joined()) {
-                topLevelContent = ""
-                for content in texts where !content.isEmpty {
-                    topLevelContent += EmailFilter.plainTextToPagePart(content)
-                    // Debug-gated per global rule 12. `#if DEBUG` rather than
-                    // `DebugModeManager.isLoggingEnabled()` because `Shared/` also
-                    // compiles into the notification-service extension, where
-                    // `DebugModeManager` does not exist — the same constraint
-                    // `Shared/Persistence/BodyAssetStore.swift` documents at the
-                    // `#if DEBUG` prints in its `catch` arms. Nothing
-                    // sender-authored is interpolated here.
-                    #if DEBUG
-                    print("[EmlRender] Prepending main message text/plain (len=\(content.count)) as HTML for .eml-only HTML message")
-                    #endif
-                }
-            }
-        }
-
-        var result = topLevelContent
+        // Beside an attached email, plain text is a page too: the markers alone show nothing.
+        var result = EmailText.page(of: ownTexts(of: message), orWords: !(embedded.isEmpty && emlFileParts.isEmpty)) ?? ""
 
         // Emit one marker per carried message that has HTML. Delegates to
         // `EmlMarker.build` for the HTML shape so IMAP, Gmail, and Exchange all
@@ -696,6 +670,23 @@ enum IMAPFetchMapping {
         message.bodies.filter { $0.contentType.lowercased().hasPrefix(type) }
     }
 
+    /// The message's own texts, in part order. A plain one that is listed as a file isn't among them beside another text that
+    /// has something to show, and an `.eml` file sent as plain text never is: it is the attached email.
+    private static func ownTexts(of message: Message) -> [EmailText] {
+        let files = Set(listedFiles(of: message.parts).map(\.section.components))
+        let own: [(isListed: Bool, text: EmailText)] = message.bodies.compactMap { part in
+            guard !EmlParsing.isEmlFilename(part.filename), let content = part.textContent else { return nil }
+            let text = EmailText(
+                isPage: part.contentType.lowercased().hasPrefix("text/html"), text: content,
+                versions: part.enclosingMultiparts.filter { $0.subtype == "alternative" }.compactMap { multipart in
+                    part.branch(of: multipart).map { EmailText.Version(alternative: multipart.path, branch: $0) }
+                })
+            return (!text.isPage && files.contains(part.section.components), text)
+        }
+        let unlisted = own.filter { !$0.isListed }
+        return (unlisted.contains { $0.text.content != .nothing } ? unlisted : own).map(\.text)
+    }
+
     /// The concatenated text of the message's own `type` bodies.
     private static func ownBodyContent(of type: String, in message: Message) -> String {
         ownBodies(of: type, in: message).compactMap(\.textContent).joined()
@@ -729,16 +720,12 @@ enum IMAPFetchMapping {
     private static func htmlWithEmbeddedHeaders(_ message: Message) -> String {
         // Each part can be a whole HTML document. Only their body contents go together: the block is stored by its first
         // `<body>` and last `</body>` (`extractBodyContent`), which would cut through the documents inside it.
-        var html = ownBodies(of: "text/html", in: message).compactMap(\.textContent).filter { !$0.allSatisfy(\.isWhitespace) }
-            .map(EmlMarker.extractBodyContent).joined()
-        if !html.isEmpty {
-            let text = ownBodyContent(of: "text/plain", in: message)
-            if EmailFilter.isEmptyPage(html, beside: text) { html = EmailFilter.plainTextToPagePart(text) }
-        }
+        let texts = ownTexts(of: message)
+        var html = EmailText.attachedPage(of: texts, orWords: texts.contains { $0.isPage && !$0.text.allSatisfy(\.isWhitespace) }) ?? ""
         for carried in message.embeddedMessagesWithParts {
             let nested = htmlWithEmbeddedHeaders(carried.message)
             guard !nested.isEmpty else { continue }
-            if html.isEmpty { html = EmailFilter.plainTextToPagePart(ownBodyContent(of: "text/plain", in: message)) }
+            if html.isEmpty { html = EmailText.attachedPage(of: texts, orWords: true) ?? "" }
             html += EmlMarker.nestedEmailHtml(
                 envelope: envelope(of: carried.message.header), filename: carried.part.filename, bodyHtml: nested)
         }

@@ -226,22 +226,13 @@ enum GmailAPI {
         let load: @Sendable (String) async throws -> Data = {
             try await attachment(http: http, messageId: id, attachmentId: $0)
         }
-        // HTML is the display body: a miss fails the fetch (the caller returns nil, no degraded body is staged, and
-        // the app reads the email itself). Never fall back to text.
-        let rawHTML = try await email.ownText("text/html", load: load)
-        let rawText: String?
-        do {
-            rawText = try await email.ownText("text/plain", load: load)
-        } catch {
-            // Beside HTML the plain text is secondary (`BodyRenderer` derives it from the HTML), so a miss is
-            // best-effort. Without HTML, or with one that has nothing to see, it is the email.
-            guard let rawHTML, !HTMLText.showsNothing(rawHTML) else { throw error }
-            rawText = nil
-        }
+        // A miss fails the fetch (the caller returns nil, no degraded body is staged, and the app reads the email itself).
+        // Only a plain text whose page is shown instead isn't read: `BodyRenderer` derives it from the page.
+        let texts = try await email.texts(.shown, load: load)
 
         let ingredients = RawBodyIngredients(
-            rawHTML: rawHTML,
-            rawText: rawText,
+            rawHTML: EmailText.page(of: texts),
+            rawText: EmailText.plain(of: texts),
             attachments: Self.listing(GmailParse.extractAttachmentRefs(from: json), adding: inline.unshowable),
             inlineImages: inline.images,
             icsData: nil

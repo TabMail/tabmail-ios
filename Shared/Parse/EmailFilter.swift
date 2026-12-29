@@ -424,10 +424,10 @@ enum EmailFilter {
     /// HTML is source of truth — uses `htmlToPlainText()` (the battle-tested UTF-8
     /// byte-level parser that handles display:none, <style>/<script>/<head> skipping,
     /// HTML entity decoding, block-level newlines).
-    /// text/plain is fallback only when HTML is absent or has nothing to see (`isEmptyPage`).
+    /// text/plain is fallback only when HTML is absent.
     /// Returns nil if both are empty/nil (confirmed empty body).
     static func extractPlainText(htmlBody: String?, textBody: String?) -> String? {
-        if let html = htmlBody, !html.isEmpty, !isEmptyPage(html, beside: textBody) {
+        if let html = htmlBody, !html.isEmpty {
             return htmlToPlainText(html)
         }
         if let text = textBody, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {

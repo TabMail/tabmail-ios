@@ -6,10 +6,10 @@ paperclip and, through the stored list, a forward and the assistant's tools. #83
 
 - **The rule.** A named part is a file unless the email shows it. (The mail library names a media part without a
   file name after its Content-ID; it counts as named.) Shown are a picture marked inline
-  (`inlineImageParts` reports one the page can't show) and a text marked inline. A plain text beside an HTML page of the
-  same message isn't shown (#2324), so it is listed; one that is the page's other version in a
-  `multipart/alternative` is not. In an attached email without a page such a text is listed too: its sheet shows the first
-  text only, and offers the listed files alone once there is one. An `.eml` file sent as `text/plain` is always listed: it
+  (`inlineImageParts` reports one the page can't show) and a text marked inline. A named plain text beside an HTML page of
+  the same message is listed and isn't in the page (memory 174); one that is the page's other version in a
+  `multipart/alternative` is not. In an attached email without a page such a text is listed too, also when its sheet
+  shows the words. An `.eml` file sent as `text/plain` is always listed: it
   is the attached email, never the words of the email it came with (#2324). Inside an attached email it can still be
   taken for that email's text.
 - **A plain text shows no picture**, it can only mention one, as in "[cid:photo@example.com]". Where it is put into a page
