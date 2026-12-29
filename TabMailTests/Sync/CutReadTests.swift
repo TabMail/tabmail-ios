@@ -61,8 +61,7 @@ struct CutReadTests {
         }
     }
 
-    /// Email 2, whose connection is lost at its last part. That one is the last request of the read, so the server has no
-    /// request left unread when it closes: with one left, macOS sometimes never tells the app that the connection is gone.
+    /// Email 2, whose connection is lost at its last part.
     enum Shape: String, CaseIterable, Sendable {
         case fileThenText, twoTexts
         var parts: [Part] {
@@ -171,6 +170,26 @@ struct CutReadTests {
             for uid in 3...12 {
                 #expect(try header(uid, w).bodyComplete, "UID \(uid)")
                 #expect(asked(uid, 1, w) == 1, "UID \(uid)")
+            }
+        }
+    }
+
+    /// The answer to part 1 is held until the whole read is sent, so the server ends the connection with requests unread.
+    /// Four times, because a connection that ends without the app being told does not hang every time.
+    @Test("Lost with other emails still asked for: the next read brings them all", arguments: Reader.allCases)
+    @MainActor
+    func lostWithRequestsUnread(reader: Reader) async throws {
+        for run in 1...4 {
+            try await world("unread-\(reader.rawValue)-\(run)", Shape.fileThenText.parts) { w in
+                w.server.stallNextCommand(containing: "FETCH 2 (BODY.PEEK[1]", seconds: 0.3)
+                cutAtPart2(times: 1, w)
+                let queue = Queue(reader)
+                try await read(Array(2...12), queue, w)
+                await queue.stop()
+                #expect(w.server.consumedInjectedFailureCount() == 1)
+                let missing = try (2...12).filter { try !header($0, w).bodyComplete }
+                try #require(missing.isEmpty, "run \(run)")
+                #expect(try await page(w).contains("Last words"))
             }
         }
     }
