@@ -619,11 +619,7 @@ enum IMAPFetchMapping {
             // An `.eml` file sent as plain text is the attached email, not the email's own words.
             for textPart in ownBodies(of: "text/plain", in: message) where !EmlParsing.isEmlFilename(textPart.filename) {
                 if let content = textPart.textContent, !content.isEmpty {
-                    // Plain text shows no picture, it can only mention one, as in "[cid:photo@example.com]". The
-                    // colon as an entity keeps `BodyRenderer` from taking that for a reference: it would put an
-                    // internal address in the words and leave the picture out of the list of files.
-                    topLevelContent += EmailFilter.plainTextToHTML(content).replacingOccurrences(
-                        of: "(cid):", with: "$1&#58;", options: [.regularExpression, .caseInsensitive])
+                    topLevelContent += EmailFilter.plainTextToPagePart(content)
                     // Debug-gated per global rule 12. `#if DEBUG` rather than
                     // `DebugModeManager.isLoggingEnabled()` because `Shared/` also
                     // compiles into the notification-service extension, where
@@ -736,7 +732,7 @@ enum IMAPFetchMapping {
         for carried in message.embeddedMessagesWithParts {
             let nested = htmlWithEmbeddedHeaders(carried.message)
             guard !nested.isEmpty else { continue }
-            if html.isEmpty { html = EmailFilter.plainTextToHTML(ownBodyContent(of: "text/plain", in: message)) }
+            if html.isEmpty { html = EmailFilter.plainTextToPagePart(ownBodyContent(of: "text/plain", in: message)) }
             html += EmlMarker.nestedEmailHtml(
                 envelope: envelope(of: carried.message.header), filename: carried.part.filename, bodyHtml: nested)
         }

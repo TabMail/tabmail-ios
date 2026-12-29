@@ -19,7 +19,7 @@ enum EmlParsing {
         let envelope: EmlMarker.Envelope
         /// HTML body ready to go into `EmlMarker.build(bodyHtml:)`. If the
         /// source message had only a text/plain body, it's been converted
-        /// via `MessageBody.plainTextToHTML` so the marker render remains
+        /// via `EmailFilter.plainTextToPagePart` so the marker render remains
         /// styled/linkified.
         let bodyHtml: String
         /// Metadata for each attachment found inside the parsed `.eml`.
@@ -69,7 +69,7 @@ enum EmlParsing {
         )
 
         let shown = shownText(of: message)
-        let bodyHtml = shown.map { $0.isPage ? $0.text : EmailFilter.plainTextToHTML($0.text) } ?? ""
+        let bodyHtml = shown.map { $0.isPage ? $0.text : EmailFilter.plainTextToPagePart($0.text) } ?? ""
 
         // A signed body's signature is not an attachment (ios#1731).
         let nested: [NestedMeta] = files(of: message).enumerated().compactMap { (idx, part) in

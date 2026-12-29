@@ -490,7 +490,7 @@ actor ExchangeProvider: EmailProvider {
             if item.body?.contentType == "html", let content = item.body?.content {
                 nestedBodyHtml = content
             } else if item.body?.contentType == "text", let content = item.body?.content {
-                nestedBodyHtml = MessageBody.plainTextToHTML(content)
+                nestedBodyHtml = EmailFilter.plainTextToPagePart(content)
             }
         }
 

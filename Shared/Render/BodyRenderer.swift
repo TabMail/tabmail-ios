@@ -101,7 +101,8 @@ enum BodyRenderer {
             }
             if let icsData = icsDataResolved, let icsText = String(data: icsData, encoding: .utf8), !icsText.isEmpty {
                 rawIcsText = icsText
-                if let icsRenderer, let inviteHtml = icsRenderer(icsText) {
+                // The invitation's title, place and notes are plain text too: they show no picture.
+                if let icsRenderer, let inviteHtml = icsRenderer(icsText).map(EmailFilter.namingNoPicture) {
                     // Without an HTML part the email's own words are its plain text: they stand above the
                     // invitation, which would otherwise be the whole page (step 4 shows the text only when
                     // there is no HTML).

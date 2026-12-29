@@ -12,6 +12,11 @@ paperclip and, through the stored list, a forward and the assistant's tools. #83
   text only, and offers the listed files alone once there is one. An `.eml` file sent as `text/plain` is always listed: it
   is the attached email, never the words of the email it came with (#2324). Inside an attached email it can still be
   taken for that email's text.
+- **A plain text shows no picture**, it can only mention one, as in "[cid:photo@example.com]". Where it is put into a page
+  that still gets its pictures (beside an attached email, or as an attached email's text), `EmailFilter.plainTextToPagePart`
+  writes that colon as an entity. An invitation's title, place and notes are plain text as well: `BodyRenderer.render` does
+  the same with the finished invitation (`namingNoPicture`). Otherwise `BodyRenderer` puts an internal address into the words and leaves the picture
+  out of the list (#2324). `plainTextToHTML` alone is for a page whose pictures are already in, and for the local copy of a draft or a sent email.
 - **Every read of a header asks this rule**, so it goes over the parts a fixed number of times, whatever the sender built (thousands of
   texts and pages, or of attached emails).
 - **One rule** for the list and the paperclip, in the app and in the notification: `IMAPFetchMapping.listedFiles(of:)`.
@@ -30,6 +35,9 @@ paperclip and, through the stored list, a forward and the assistant's tools. #83
   at the end. The sheet shows no picture the `.eml` carries, so one its text refers to is listed too, a logo included; the
   same goes for a signed email on Outlook, whose files are read from `smime.p7m`. An email read before keeps its old list
   until it is read again.
+- **Not covered, very rare:** the header rows of an attached email (`EmlMarker`), when its subject holds "cid:" and the id of a
+  picture in the same email.
 
 Tests: `InlineFileListedTests` (raw BODYSTRUCTURE; the same emails as Gmail answers them); `everyFileInsideAnUploadedEmail` in
-`AttachedEmailOpensOnATapTests` (each kind of file inside an uploaded `.eml`, on each kind of account).
+`AttachedEmailOpensOnATapTests` (each kind of file inside an uploaded `.eml`, on each kind of account); the mention in
+`InlineImageShownOrListedTests`.
