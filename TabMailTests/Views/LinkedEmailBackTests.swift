@@ -476,7 +476,8 @@ struct LinkedEmailBackTests {
             .map { ($0.accessibilityLabel ?? "") + ($0.accessibilityValue ?? "") }
     }
 
-    static func openRow(_ name: String, _ screen: Screen) async throws {
+    /// `shown`: when the email counts as open; without it, when the chat view's header names `name`.
+    static func openRow(_ name: String, _ screen: Screen, shown: (() -> Bool)? = nil) async throws {
         func lists(_ view: UIView) -> [UICollectionView] { ((view as? UICollectionView).map { [$0] } ?? []) + view.subviews.flatMap(lists) }
         let found = lists(screen.view).lazy.compactMap { list in
             list.visibleCells.first { ThreadChatTests.shows(name, in: $0) }.flatMap { list.indexPath(for: $0) }.map { (list, $0) }
@@ -485,7 +486,7 @@ struct LinkedEmailBackTests {
         list.selectItem(at: index, animated: false, scrollPosition: [])
         list.delegate?.collectionView?(list, didSelectItemAt: index)
         list.delegate?.collectionView?(list, performPrimaryActionForItemAt: index)
-        for _ in 0..<40 where openEmail(screen)?.contains(name.prefix(3)) != true { try await Task.sleep(for: .milliseconds(100)) }
+        for _ in 0..<40 where !(shown?() ?? (openEmail(screen)?.contains(name.prefix(3)) == true)) { try await Task.sleep(for: .milliseconds(100)) }
         try await Task.sleep(for: .milliseconds(700))
     }
 

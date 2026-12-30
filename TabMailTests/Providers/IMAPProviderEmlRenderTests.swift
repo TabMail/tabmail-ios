@@ -282,12 +282,11 @@ struct EmlRenderTests {
 
     // MARK: - Reachability of the bound-pair invariant
 
-    /// The unit invariant lives in `EmlMarkerBoundPairTests`; this proves the
+    /// The unit invariant lives in `EmlMarkerBodyContentTests`; this proves the
     /// crafted bytes actually REACH it. A nested `message/rfc822` `text/html`
     /// part's `textContent` goes into `nestedBodyHtml` through `extractBodyContent` and
     /// is handed to `EmlMarker.build` → `extractBodyContent`, so a sender-supplied
-    /// `</body>` before the first `<body…>` used to reverse the slice's bounds
-    /// and trap here — on the background-sync and NSE paths, with no user
+    /// `</body>` before the first `<body…>` once trapped here — on the background-sync and NSE paths, with no user
     /// gesture. Entirely in-process: no network, no server fake.
     @Test("Nested .eml body whose </body> precedes its <body> renders without trapping")
     func nestedEmlCrossedBodyTagsRender() throws {
@@ -301,8 +300,7 @@ struct EmlRenderTests {
         // which Swift Testing cannot catch — a regression kills the host.
         let result = try #require(IMAPFetchMapping.renderBodyWithEmbeddedHeaders(message: message, type: "text/html"))
         #expect(result.contains("data-filename=\"crafted.eml\""))
-        // The sender's payload survives into the marker (no-pair branch), so the
-        // fix cannot be mistaken for "drop the section on crossed tags".
+        // The sender's words survive into the marker.
         #expect(result.contains("x"))
         #expect(result.contains("tm-email-body"))
     }

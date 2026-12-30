@@ -158,6 +158,16 @@ enum HTMLText {
         }
     }
 
+    /// The tags of a page itself, and the elements that show nothing and work on everything around them.
+    static let pageTags: Set<String> = ["!doctype", "html", "head", "body", "meta", "link", "base", "title", "style", "script"]
+
+    /// The contents of the pages in `html`, to stand inside another page: without `pageTags`, and without what a `<head>`
+    /// holds. All else stays, wherever it stands: a reply can be a few words around a whole page that it quotes.
+    static func withoutPageTags(_ html: String) -> String {
+        var html = html
+        return html.withUTF8 { Scanner(bytes: $0, keepingSpacing: false).withoutPageTags() }
+    }
+
     /// Characters that take no space and join nothing: soft hyphen, combining
     /// grapheme joiner, zero-width space, word joiner, byte order mark.
     static func isInvisible(_ scalar: UInt32) -> Bool {
@@ -589,7 +599,7 @@ private struct Scanner {
             i += 1
             if name == "template" { templates += 1 }
             guard HTMLText.elementKinds[name]?.contains(.rawText) == true else { continue }
-            let end = rawTextEnd(name)
+            let end = rawTextEnd(name, from: i)
             if name == "style", templates == 0, HTMLText.sheetApplies(
                 type: attribute("type", in: attributes), media: attribute("media", in: attributes)) {
                 documentSheet.add(Array(bytes[i..<end]))
@@ -697,14 +707,14 @@ private struct Scanner {
 
     /// Skips `<style>`, `<script>` or `<title>` content, which `readStyleSheets` read.
     private mutating func rawText(_ name: String) {
-        let end = rawTextEnd(name)
+        let end = rawTextEnd(name, from: i)
         i = end < bytes.count ? index(after: ">", from: end) : bytes.count
         if !hidden { writer.space() }
     }
 
-    /// Where the content of raw text element `name`, starting at `i`, ends: its end tag or the input's end.
-    private func rawTextEnd(_ name: String) -> Int {
-        var j = i
+    /// Where the content of raw text element `name`, starting at `start`, ends: its end tag or the input's end.
+    private func rawTextEnd(_ name: String, from start: Int) -> Int {
+        var j = start
         while let open = bytes[j...].firstIndex(of: Byte.lessThan) {
             if isEndTag(name, at: open) { return open }
             j = open + 1
@@ -718,8 +728,13 @@ private struct Scanner {
         let nameEnd = nameStart + name.utf8.count
         guard nameEnd < bytes.count, bytes[open + 1] == Byte.slash,
               zip(bytes[nameStart..<nameEnd], name.utf8).allSatisfy({ $0 | 0x20 == $1 }) else { return false }
-        let next = bytes[nameEnd]
-        return Byte.isWhitespace(next) || next == Byte.slash || next == Byte.greaterThan
+        return endsName(at: nameEnd)
+    }
+
+    /// Whether a tag's name can end at `index`: white space, `/` or `>` stands there.
+    private func endsName(at index: Int) -> Bool {
+        guard index < bytes.count else { return false }
+        return Byte.isWhitespace(bytes[index]) || bytes[index] == Byte.slash || bytes[index] == Byte.greaterThan
     }
 
     /// The lowercased tag name starting at `nameStart`, a letter, and the index past it.
@@ -742,6 +757,78 @@ private struct Scanner {
     private mutating func topChanged() {
         hidden = stack.last?.hidden ?? false
         whiteSpace = stack.last?.whiteSpace ?? .collapse
+    }
+
+    // MARK: - A page inside another
+
+    func withoutPageTags() -> String {
+        var out: [UInt8] = []
+        out.reserveCapacity(bytes.count)
+        var kept = 0, next = 0
+        while let open = bytes[next...].firstIndex(of: Byte.lessThan) {
+            if let piece = piece(at: open) {
+                next = piece.end
+                guard HTMLText.pageTags.contains(piece.name) else { continue }
+                if piece.name == "head", !piece.isEndTag { next = headEnd(from: next) ?? next }
+            } else {
+                // The input ends inside it. It shows nothing, and would hide what comes after the page.
+                next = bytes.count
+            }
+            out.append(contentsOf: bytes[kept..<open])
+            // A loose `<` must not become a tag with what follows.
+            if out.last == Byte.lessThan { out.append(Byte.space) }
+            kept = next
+        }
+        out.append(contentsOf: bytes[kept...])
+        return String(decoding: out, as: UTF8.self)
+    }
+
+    /// The markup at `open`, a `<`, and the index past it; for a `<style>`, `<script>` or `<title>` past its end tag. Nil
+    /// when the input ends inside it. The name is empty for a comment, and for a `<` that starts no markup.
+    private func piece(at open: Int) -> (name: String, isEndTag: Bool, end: Int)? {
+        func untilPast(_ marker: String, from: Int) -> Int? {
+            let end = index(after: marker, from: from)
+            // The input can end with the marker, or without it.
+            return end < bytes.count || bytes.suffix(marker.utf8.count).elementsEqual(marker.utf8) ? end : nil
+        }
+        if bytes[open...].starts(with: "<!--".utf8) { return untilPast("-->", from: open + 2).map { ("", false, $0) } }
+        let first = open + 1 < bytes.count ? bytes[open + 1] : 0
+        if first == UInt8(ascii: "!") || first == UInt8(ascii: "?") {
+            let isDoctype = first == UInt8(ascii: "!") && open + 2 < bytes.count && tagName(at: open + 2).0 == "doctype"
+            return untilPast(">", from: open).map { (isDoctype ? "!doctype" : "", false, $0) }
+        }
+        let isEndTag = first == Byte.slash
+        let nameStart = isEndTag ? open + 2 : open + 1
+        guard nameStart < bytes.count, Byte.isLetter(bytes[nameStart]) else {
+            // `</>` and `</ ...>` show nothing.
+            return isEndTag ? untilPast(">", from: open).map { ("", false, $0) } : ("", false, open + 1)
+        }
+        var (name, nameEnd) = tagName(at: nameStart)
+        let end = tagEnd(from: nameEnd)
+        guard end < bytes.count else { return nil }
+        // `<body-text>` is another element.
+        if !endsName(at: nameEnd) { name = "" }
+        // An empty `<title/>`, as a drawing can have one, holds nothing.
+        guard !isEndTag, bytes[end - 1] != Byte.slash, HTMLText.elementKinds[name]?.contains(.rawText) == true else {
+            return (name, isEndTag, end + 1)
+        }
+        let contentEnd = rawTextEnd(name, from: end + 1)
+        return contentEnd < bytes.count ? (name, false, index(after: ">", from: contentEnd)) : nil
+    }
+
+    /// The index past the end tag of the `<head>` whose content starts at `start`. Nil when it is left open: another
+    /// `<head>` or a `<body>` comes first, or none. Only tags count, not what they stand in: a title, a style or a comment
+    /// left open in a head must not reach for its end in the words behind it.
+    private func headEnd(from start: Int) -> Int? {
+        var next = start
+        while let open = bytes[next...].firstIndex(of: Byte.lessThan) {
+            if isEndTag("head", at: open) { return index(after: ">", from: open) }
+            next = open + 1
+            guard next < bytes.count, Byte.isLetter(bytes[next]) else { continue }
+            let (name, nameEnd) = tagName(at: next)
+            if name == "head" || name == "body", endsName(at: nameEnd) { return nil }
+        }
+        return nil
     }
 
     // MARK: - Attributes

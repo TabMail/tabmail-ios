@@ -719,8 +719,7 @@ enum IMAPFetchMapping {
     /// no HTML at any depth contributes nothing, header included; one that only
     /// carries HTML shows its own plain text first.
     private static func htmlWithEmbeddedHeaders(_ message: Message) -> String {
-        // Each part can be a whole HTML document. Only their body contents go together: the block is stored by its first
-        // `<body>` and last `</body>` (`extractBodyContent`), which would cut through the documents inside it.
+        // Each part can be a whole HTML document. Only their contents go together (`extractBodyContent`).
         let texts = ownTexts(of: message)
         var html = EmailText.attachedPage(of: texts, orWords: texts.contains { $0.isPage && !$0.text.allSatisfy(\.isWhitespace) }) ?? ""
         for carried in message.embeddedMessagesWithParts {

@@ -187,9 +187,7 @@ struct EmailHTMLWrapperScopeTests {
 }
 
 /// `EmailHTMLWrapper.unwrapFullHTMLDocument` extracts the `<head>` block from two
-/// bounds. Unlike the `<body>` pair in `EmlMarker.extractBodyContent` — which
-/// mixes a forward search with a `.backwards` one — **both `<head>` searches run
-/// FORWARD**, taking the first match each. So the trap condition here is simply
+/// bounds. **Both `<head>` searches run FORWARD**, taking the first match each. So the trap condition here is simply
 /// *the first `</head>` precedes the first `<head…>`*, and when they were
 /// searched independently that reversed BOTH slices built from the pair: the
 /// `headContent` read, and the `replaceSubrange` that swaps the head for its

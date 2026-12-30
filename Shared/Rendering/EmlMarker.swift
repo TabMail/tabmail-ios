@@ -69,8 +69,8 @@ enum EmlMarker {
     ///     `AttachmentInfo.parentEmlSection` matching.
     ///   - envelope: Subject/from/date/to/cc carried on the marker.
     ///   - bodyHtml: Raw HTML of the nested message's body. Passed through
-    ///     `extractBodyContent` which strips `<html>/<head>/<style>/<meta>` and
-    ///     wraps in `<div class="tm-email-body">`.
+    ///     `extractBodyContent`, which takes the tags and the hidden parts of its
+    ///     pages out and wraps the rest in `<div class="tm-email-body">`.
     static func build(filename: String, partSection: String, envelope: Envelope, bodyHtml: String) -> String {
         var attrs = "data-filename=\"\(escapeHtml(filename))\""
         attrs += " data-part-section=\"\(escapeHtml(partSection))\""
@@ -161,43 +161,17 @@ enum EmlMarker {
         return html
     }
 
-    /// Extract only the `<body>` inner content from a full HTML document and
-    /// wrap it in `<div class="tm-email-body">`. The wrapper class is what lets
-    /// the main-app CSS target embedded-email content for font/spacing
-    /// overrides without leaking styles onto the outer wrapper's body.
+    /// The HTML of an attached email, or of one text of it, to stand inside the block: without the tags and the hidden
+    /// parts of any page in it (`HTMLText.withoutPageTags`), and with every word, also around a page the email quotes. A
+    /// `<style>` would reach the whole screen. Taking it from its own result again changes nothing but the wrapper: an
+    /// attached email's texts go through this one by one and then together (`EmailText.attachedPage`, `build`).
     ///
-    /// Strips `<html>`, `<head>`, `<style>`, `<meta>`, DOCTYPE. If there is no
-    /// usable `<body>`…`</body>` pair — no open tag, no close tag, or a close
-    /// that precedes the open — strips any `<style>` blocks anywhere and wraps
-    /// the remainder.
+    /// The wrapper's class lets the app's CSS style an embedded email without reaching the page around it.
+    ///
+    /// `html` is what the sender wrote, read in the background and by the notification extension without a tap: no input may
+    /// trap here.
     static func extractBodyContent(from html: String) -> String {
-        var inner: String
-        // `</body>` is searched BACKWARDS so the LAST close wins, but the search
-        // is bounded to start at the open tag's end. Unbounded, the two searches
-        // are independent — a `</body>` before the first `<body…>` yields a
-        // reversed Range and `String` subscripting TRAPS (an uncatchable
-        // precondition failure, not a throw). `<body\b[^>]*>` cannot match inside
-        // `</body>` (the `/` blocks it), which is exactly why they can cross.
-        // `bodyHtml` here is raw sender bytes off the wire, reached from
-        // background sync and the notification-service extension without any
-        // user gesture, so a trap is a relaunch-crash loop, not a render glitch.
-        if let bodyStartRange = html.range(of: #"<body\b[^>]*>"#, options: [.regularExpression, .caseInsensitive]),
-           let bodyEndRange = html.range(of: "</body>",
-                                         options: [.caseInsensitive, .backwards],
-                                         range: bodyStartRange.upperBound..<html.endIndex) {
-            inner = String(html[bodyStartRange.upperBound..<bodyEndRange.lowerBound])
-        } else {
-            inner = html
-            if let styleRegex = try? NSRegularExpression(pattern: #"<style[^>]*>[\s\S]*?</style>"#, options: .caseInsensitive) {
-                inner = styleRegex.stringByReplacingMatches(in: inner, range: NSRange(inner.startIndex..., in: inner), withTemplate: "")
-            }
-        }
-        // Also strip any <style> blocks left inside body content (Outlook sometimes
-        // puts them outside <head>). These are dangerous — they leak globally.
-        if let styleRegex = try? NSRegularExpression(pattern: #"<style[^>]*>[\s\S]*?</style>"#, options: .caseInsensitive) {
-            inner = styleRegex.stringByReplacingMatches(in: inner, range: NSRange(inner.startIndex..., in: inner), withTemplate: "")
-        }
-        return "<div class=\"tm-email-body\">\(inner)</div>"
+        "<div class=\"tm-email-body\">\(HTMLText.withoutPageTags(html))</div>"
     }
 
     static func escapeHtml(_ string: String) -> String {

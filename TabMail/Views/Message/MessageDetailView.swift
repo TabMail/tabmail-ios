@@ -35,6 +35,8 @@ struct MessageDetailView: View {
     @State private var newEmailCover: ChatNewEmailCover?
     @State private var labelMenuMessage: MessageHeader?
     /// The message whose card is most visible in the viewport — used as chat context and action target.
+    /// nil until the cards report their places: every use then takes the opened email. Never set as
+    /// this screen appears: it appears again on Back, when the email in view is still the right one.
     @State var chatContextMessage: MessageHeader?
     /// ID of a card that should flash to indicate a move/state change.
     @State var flashedCardId: String?
@@ -330,7 +332,6 @@ struct MessageDetailView: View {
                 // newer same-sentinel view (see isViewVisible's doc).
                 appeared = true
                 viewModel.isViewVisible = navigationSlot?.shows ?? true
-                chatContextMessage = viewModel.message
                 // Redundant loadBody trigger — covers edge cases where SwiftUI's .task
                 // doesn't fire for programmatically pushed NavigationSplitView detail views
                 // (e.g., notification deep links on iPhone). Safe to call unconditionally —
