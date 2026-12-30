@@ -1,3 +1,12 @@
+<!-- COMPANION-CURRENT-NOTE-BEGIN -->
+> **Corrected 2026-12-30: a cold background launch does run the scene.** Several dated entries below say that a
+> background launch never runs `body.task`, never sets `isReady`, skips the WebKit warm-up, or reaches the CoreML
+> load only through its timeout. Measured on the iOS 27.2 simulator (5 launches by a silent push): `body.task` ran,
+> `isReady` became true within 0.1 s of it, the CoreML load started right after `isReady`, the WebKit warm-up ran,
+> and the deferred FTS open was started. Only the drawing waits until the app is opened. The model-load timeout
+> (`embeddingLoadGateTimeoutSeconds`) therefore counts only when `isReady` is late, on a foreground launch as well.
+> The rule that background entry points wait for `dbReady` and never for `isReady` stands. See `AppStartup`.
+<!-- COMPANION-CURRENT-NOTE-END -->
 
 ## Foreground-return UI freeze — main-actor DB ops must not block (2026-06-21)
 

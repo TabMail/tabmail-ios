@@ -50,10 +50,9 @@ struct TabMailApp: App {
         }
     ) async {
         // background: false → wait for first paint (foreground) so the CoreML
-        // load can't starve the pre-paint merge / first render. On a cold
-        // BACKGROUND launch (no paint) the shorter `embeddingLoadGateTimeoutSeconds`
-        // applies instead of the 8s herd default: just long enough for the
-        // now-unburdened merge to win the CPU, then load — no wasted budget.
+        // load can't starve the pre-paint merge / first render. The wait ends at
+        // `isReady`, on a BACKGROUND launch too (see `AppStartup`), or after
+        // `embeddingLoadGateTimeoutSeconds`, shorter than the 8s herd default.
         guard await readiness() else { return }
         BootProfiler.mark("EmbeddingService.initialize() START (CoreML ~45MB, .utility, post-first-paint)")
         initialize()
@@ -242,11 +241,11 @@ struct TabMailApp: App {
         // merge stretches the pre-paint window and the CoreML load starves it (a
         // debug cold boot showed an 11s load running CONCURRENTLY with the merge,
         // turning a ~50ms merge into 10.5s and blocking first paint for 17.6s). So
-        // gate HARD on first paint via `awaitLaunchReady(background: false)`. Background
-        // launches never paint — its timeout lets the embedding backfill still load (the merge has
-        // long finished, unburdened, by then). Consumers nil-guard
+        // gate HARD on first paint via `awaitLaunchReady(background: false)`. A background
+        // launch draws nothing but reaches `isReady` as well, so the model loads there
+        // too; the timeout only bounds a slow start. Consumers nil-guard
         // `EmbeddingService.shared` and degrade to keyword-only until it lands. Left
-        // here (not in body.task) so a cold BACKGROUND launch still loads it.
+        // here (not in body.task) so the load does not depend on the scene.
         Task.detached(priority: .utility) {
             await Self.initializeEmbeddingAfterStartup()
         }
@@ -256,7 +255,7 @@ struct TabMailApp: App {
         // `deferredSearchIndexInitIfNeeded()`, kicked from body.task AFTER the inbox
         // renders. Safe: the FTS WRITE paths (`indexHeaders`/`updateBodies`/…) call
         // `ensureReady()`, so any earlier consumer — foreground sync indexing, and
-        // background push/sync (which never runs body.task) — self-initializes the
+        // background push/sync (which does not wait for body.task) — self-initializes the
         // index and can't silently drop a write (completion is gated on confirmed-
         // write return sets; `recoverIncompleteHeaders`/`selfHealFTSBodyMembership`
         // re-index any miss). The deferred init only makes foreground SEARCH ready
@@ -407,8 +406,8 @@ struct TabMailApp: App {
     /// rendering. Eliminates ~300-500ms lag on the user's first message-open; the
     /// process pool is shared (iOS 15+) and persists, so the throwaway view can be
     /// released once `loadHTMLString` has kicked the content process off. Driven
-    /// from `body.task` (the foreground UI path): a cold BACKGROUND launch has no
-    /// UI and never opens a message, so it correctly skips warm-up entirely.
+    /// from `body.task` once `isReady`, which a cold BACKGROUND launch reaches too
+    /// (see `AppStartup`): the warm-up runs there as well.
     @MainActor private static func warmUpWebKitIfNeeded() {
         guard !hasWarmedUpWebKit else { return }
         hasWarmedUpWebKit = true
@@ -449,9 +448,9 @@ struct TabMailApp: App {
     /// Initialize the FTS search index AFTER the inbox first render, so its (large)
     /// 257k-doc open doesn't compete for CPU/IO with the first paint — it previously
     /// fired at `dbReady` (pre-render) and showed up mid-stall in device logs.
-    /// Foreground-only (driven from `body.task`): a cold BACKGROUND launch never runs
-    /// `body.task` and doesn't need this — SearchIndex's write methods call
-    /// `ensureReady()`, so push/sync FTS indexing self-initializes the index there.
+    /// Driven from `body.task`, which runs on a cold BACKGROUND launch too (see
+    /// `AppStartup`). Push/sync work does not rely on it: SearchIndex's write methods
+    /// call `ensureReady()`, so their FTS indexing self-initializes the index.
     @MainActor private static func deferredSearchIndexInitIfNeeded() {
         guard !didDeferSearchInit else { return }
         didDeferSearchInit = true
@@ -596,8 +595,8 @@ struct TabMailApp: App {
                 // window of half-repaired derived data (the app doesn't operate
                 // mid-migration).
                 await startup.runIfNeeded(navigationStore: navigationStore)
-                // Inbox is now on screen — prime WebKit off the cold-launch
-                // render path (no-op on a background launch: isReady stays false).
+                // Inbox is ready — prime WebKit off the cold-launch render path.
+                // A background launch gets here too, with nothing on screen.
                 if startup.isReady {
                     BootProfiler.mark("body.task: post-paint deferrals kicked (WebKit warm-up + FTS)")
                     Self.warmUpWebKitIfNeeded()
@@ -621,12 +620,21 @@ struct TabMailApp: App {
 /// from TWO launch paths so it runs no matter how the process starts:
 ///   • `AppDelegate.didFinishLaunchingWithOptions` — fires on EVERY launch,
 ///     including cold BACKGROUND launches (silent push / BGTask / notification
-///     action) where the SwiftUI scene `.task` never runs.
-///   • `TabMailApp.body.task` (via `runIfNeeded`) — the foreground path, which
-///     additionally runs the UI-only sidebar load and flips `isReady`.
-/// Relying solely on `body.task` was a regression: background launches left
-/// `AppDatabase.shared` nil → BGTask handlers crashed and push/notification
-/// handlers hung on `awaitLaunchReady()`.
+///     action), whose handlers must not depend on the scene.
+///   • `TabMailApp.body.task` (via `runIfNeeded`) — which additionally runs the
+///     UI-only sidebar load and flips `isReady`.
+/// Relying solely on `body.task` was a regression: BGTask handlers crashed on a
+/// nil `AppDatabase.shared` and push/notification handlers hung on
+/// `awaitLaunchReady()`.
+///
+/// **A BACKGROUND launch runs the scene too.** iOS connects the window's scene in
+/// the background, so `body.task` runs, `isReady` becomes true and `RootView`'s
+/// tasks start, but no frame is drawn until the app is opened. Measured 2026-12-30
+/// on the iOS 27.2 simulator (5 of 5 launches by a silent push: `isReady` within
+/// 0.1s of `body.task`, the first drawing only when the app was opened); phone logs
+/// show `RootView`'s tasks after background launches as well. So `isReady` means
+/// "the inbox can be drawn", not "it was". Background work must not rely on the
+/// scene: it waits for `dbReady`, never for `isReady`.
 ///
 /// It runs in two phases on a background task:
 ///   1. **Probe** — open the pool and cheaply check for pending migration work
@@ -668,9 +676,9 @@ final class AppStartup {
 
     /// True once the database pool is built, migrated, and published
     /// (`AppDatabase.shared`) and the non-UI DB-dependent launch steps have run.
-    /// This — NOT `isReady` — is what background entry points wait on, because a
-    /// cold BACKGROUND launch (silent push / BGTask / notification action) never
-    /// runs `loadInitialData`/`isReady` (no UI), yet still needs a usable DB.
+    /// This — NOT `isReady` — is what background entry points wait on: a cold
+    /// BACKGROUND launch (silent push / BGTask / notification action) needs a usable
+    /// DB at once, and `isReady` depends on the scene and the sidebar load.
     // `private(set)` so the NSE merge's deferred-herd gate can tell a real,
     // booted foreground app (dbReady == true at merge time) from a unit test that
     // never boots AppStartup (false) — see `NSEDataBridge.flushNSEBatchToFTS`.
@@ -709,9 +717,9 @@ final class AppStartup {
     /// Builds + migrates the database (once) and runs the non-UI DB-dependent
     /// launch steps (screenshot seed, orphan demo wipe, NSE staging + mirror).
     /// Idempotent and `navigationStore`-independent so it can be driven from ANY
-    /// launch path — the foreground `body.task` (via `runIfNeeded`) AND
-    /// `AppDelegate.didFinishLaunchingWithOptions` (which always runs, including
-    /// cold BACKGROUND launches where the SwiftUI scene `.task` never fires).
+    /// launch path — `body.task` (via `runIfNeeded`) AND
+    /// `AppDelegate.didFinishLaunchingWithOptions` (which always runs and does not
+    /// depend on the scene).
     /// Concurrent callers while a build is in flight park on `dbWaiters` rather
     /// than starting a second build. Returns false on terminal database failure.
     func ensureDatabaseReady() async -> Bool {
@@ -910,7 +918,7 @@ final class AppStartup {
         for waiter in waiters { waiter.resume() }
     }
 
-    /// Foreground entry: build the DB (if not already) then run the UI-only step
+    /// Scene entry: build the DB (if not already) then run the UI-only step
     /// — the initial sidebar load — and flip `isReady` to route splash → inbox.
     /// Called from `TabMailApp.body.task`. Idempotent.
     func runIfNeeded(navigationStore: NavigationStore) async {
@@ -961,17 +969,16 @@ final class AppStartup {
     ///
     /// - `background: true` → resume at **`dbReady`** (DB built + migrated). For
     ///   cold BACKGROUND entry points (push / silent-push / notification action /
-    ///   BGTask) that never paint and are budget-bound: they're the time-critical
-    ///   reason the app woke and must run ASAP, NOT wait for a first paint that
-    ///   will never come.
-    /// - `background: false` → resume at **first paint** (`isReady`), or after
+    ///   BGTask), which are budget-bound: they're the time-critical reason the app
+    ///   woke and must run ASAP, NOT wait for the screen's setup.
+    /// - `background: false` → resume at **first paint** (`isReady`, which a
+    ///   background launch reaches without drawing), or after
     ///   `firstPaintTimeoutSeconds` as a fallback. For the deferrable FOREGROUND
     ///   boot herd (NSE merge / sync / queue repopulation / CoreML embedding load):
     ///   "show the inbox" is the sole priority of the first frame, none of that
     ///   work is needed to draw it, and NSE-staged mail already merged pre-paint
-    ///   via the read-through. The timeout only bounds the pathological
-    ///   never-paints case — and lets a task that runs on BOTH launch kinds (the
-    ///   CoreML load) still proceed on a background launch.
+    ///   via the read-through. The timeout only bounds a start that is slow to
+    ///   reach `isReady`, or never does, on either launch kind.
     ///
     /// Both paths return false on database failure. A foreground caller receives
     /// true after usable readiness even if painting times out or is cancelled.

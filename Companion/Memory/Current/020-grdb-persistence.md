@@ -1,3 +1,11 @@
+<!-- COMPANION-CURRENT-NOTE-BEGIN -->
+> **Corrected 2026-12-30:** the bullet "The DB build MUST be triggered from a path that runs on EVERY launch" below
+> says that a cold background launch does not run the scene's `.task` and never sets `isReady`. Both happen: iOS
+> connects the scene in the background, `body.task` runs, `isReady` becomes true and `RootView`'s tasks start; only
+> the drawing waits until the app is opened (measured, see the comment on `AppStartup`). The bullet's rule stands:
+> the handlers do not wait for the scene, so the build starts in `didFinishLaunchingWithOptions` and every
+> background entry point waits for `dbReady`, never for `isReady`.
+<!-- COMPANION-CURRENT-NOTE-END -->
 
 ### GRDB Persistence
 - All persistence via GRDB `DatabasePool` (`AppDatabase.swift`) — thread-safe concurrent readers, serialized writers via WAL journal mode

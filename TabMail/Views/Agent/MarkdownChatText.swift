@@ -394,7 +394,7 @@ struct MarkdownChatText: View {
     /// backward tracking bracket depth to find the opening `[`. A naive
     /// `\[([^\]]+)\]\(...\)` regex stops at the first inner `]` and misses pills
     /// whose label has nested brackets (e.g. Korean banking subjects like
-    /// `[NH농협카드]표준 …`).
+    /// `[예시은행카드]표준 …`).
     nonisolated static func extractPills(_ text: String) -> (text: String, pills: [PillRef]) {
         var pills: [PillRef] = []
         var result = ""

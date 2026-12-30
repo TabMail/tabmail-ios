@@ -257,14 +257,14 @@ struct EmailRenderPipelineTests {
         #expect(js.contains("if (targetWidth >= 1200)"))                // (3) ceiling break
     }
 
-    @Test("fitViewportJS aborts a runaway widen on a fluid culprit (Scholar Inbox logo)")
+    @Test("fitViewportJS aborts a runaway widen on a fluid culprit (a digest's header logo)")
     func fitViewportRunawayGuard() {
         let js = _fitViewportJS
         // A width:auto / max-width:100% element (classically a deferred, not-yet-
         // loaded <img> whose src we strip to data-tmsrc) grows with whatever
         // viewport the loop sets, so it never converges — the loop chases it and
-        // commits a tiny sub-0.5x scale ("desktop size" shrink). Scholar Inbox
-        // digest header logo: 43px overflow at vw=288 ran 288→400→499→648→873 →
+        // commits a tiny sub-0.5x scale ("desktop size" shrink). A research
+        // digest's header logo: 43px overflow at vw=288 ran 288→400→499→648→873 →
         // 0.33x (logmain.log 2026-06-29).
         //
         // The guard distinguishes FLUID (never converges, still overflows the
@@ -1772,7 +1772,7 @@ struct EmailRenderPipelineTests {
         // The colored-bg dim normalizes a fill to luminance ~80 so white text on it
         // stays legible. Applied to (a) TEXTLESS decorations (accent bars) or (b)
         // DELIBERATE SATURATED colors (score badges/chips/buttons), it collapses
-        // sender color-coding: Scholar's score bars AND badges (#C14600 vs #E57C4F)
+        // sender color-coding: a research digest's score bars AND badges (#C14600 vs #E57C4F)
         // both flattened to lum~80. So the dim is gated on text AND low saturation;
         // textless and saturated colors keep their hue (text contrast handled by the
         // safety net).
@@ -2124,7 +2124,7 @@ struct EmailRenderPipelineTests {
     @Test("fitViewportJS overflow measurement excludes not-yet-loaded images (layer 2 upstream fix)")
     func fitViewportHidesUnloadedImagesForMeasurement() {
         let js = _fitViewportJS
-        // UPSTREAM fix for the Scholar-Inbox runaway: a deferred (data-tmsrc, src
+        // UPSTREAM fix for the research digest's runaway: a deferred (data-tmsrc, src
         // stripped for first paint) or still-loading <img> has unreliable extent
         // and, with width:auto, can balloon far past its container — a phantom
         // overflow that makes fitViewportJS widen. measureMaxRight must hide such
@@ -2272,7 +2272,7 @@ struct EmailRenderPipelineTests {
 
     @Test("fixDarkModeColorsJS PAGE_DOMINANCE regression guard: a single bounded near-white panel below the dominance threshold still gets the sunken-panel treatment")
     func darkModeMinorityPanelStaysPanelized() {
-        // Scholar-style case: ONE bright paper card covering a minority of the
+        // Research digest case: ONE bright paper card covering a minority of the
         // body area. Dominance share stays well under 0.6, so pageColorMode is
         // false and the pre-existing outermost-near-white → panel behavior is
         // unchanged (darkModeNearWhitePanelDarkening covers the same treatment

@@ -2362,7 +2362,7 @@ private struct HTMLWebView: UIViewRepresentable {
 
 
 /// Enforce matching @media display rules when CSS cascade fails.
-/// Some email templates (e.g. Apple newsletters) have a mobile layout hidden by
+/// Some email templates (e.g. a shop's newsletters) have a mobile layout hidden by
 /// `display:none !important` in a later stylesheet that overrides an `@media` rule's
 /// Post-render cleanup for embedded .eml content. Outlook/Word HTML exported
 /// to `.eml` files uses dozens of spacer elements (`<p><br></p>`, `<p><o:p>&nbsp;</o:p></p>`,
@@ -2378,7 +2378,7 @@ private struct HTMLWebView: UIViewRepresentable {
 /// `unwrapFullHTMLDocument` also puts `tm-email-body` on top-level full-document
 /// emails (to let `body{…}` CSS selectors be redirected via neutralizeCSSRules)
 /// but those MUST NOT be cleaned up — collapsing their `<br><br>` spacers and
-/// empty `<p>`s breaks newsletters (e.g. RBC statements) that use them for
+/// empty `<p>`s breaks newsletters (e.g. a bank's statements) that use them for
 /// intentional visual rhythm. The `.tm-eml-section` ancestor is emitted only
 /// by `renderBodyWithEmbeddedHeaders` around nested attached .eml blocks.
 /// Exposed as `internal` so unit tests can verify the scope selector is the narrowed
@@ -2549,7 +2549,7 @@ private let constrainWidthsJS = """
 /// `text-indent` (list hanging-indents, e.g. `li { margin-left:-47px;
 /// text-indent:-17px }`) sized for a wide centered container; on a narrow
 /// device-width render the container sits at the edge so those negatives push the
-/// content off-screen-left (Meta/WhatsApp newsletter: nested `<li>` clipped ~8px,
+/// content off-screen-left (a business newsletter: nested `<li>` clipped ~8px,
 /// "Initial"→"nitial", "Business"→"usiness"; logmain.log 2026-06-30).
 ///
 /// Conservative + scoped: only elements whose left edge is actually PAST the body's
@@ -2813,7 +2813,7 @@ private func fixDarkModeColorsJS(backdrop: UIColor) -> String {
         // and got its own sunken-panel overlay: 103 rgba(0,0,0,0.22) hits
         // stacking into dark stripes behind every line of text (logmain.log
         // 2026-07-07). The panel treatment is correct for a bright card
-        // WITHIN a page — e.g. Scholar's paper-card digest, guarded by
+        // WITHIN a page — e.g. a research digest's paper cards, guarded by
         // darkModeNearWhitePanelDarkening — wrong when the near-white IS the
         // email's own page color, repeated block-by-block.
         //
@@ -2877,7 +2877,7 @@ private func fixDarkModeColorsJS(backdrop: UIColor) -> String {
             var nearWhite = hasBg && bgL > 220 && bgS < 10;
             var coloredBg = hasBg && !nearWhite;
             // "Chrome" = a deliberate box: a visible border, rounded corners, or a
-            // shadow. Such boxes (cards, callouts like Scholar's "Important" note)
+            // shadow. Such boxes (cards, callouts like an "Important" note)
             // must stay DISTINCT from their surroundings in dark mode — otherwise a
             // cream callout inside a cream section both collapse to the same dimmed
             // luminance and the box's fill "disappears", leaving only its border.
@@ -2899,7 +2899,7 @@ private func fixDarkModeColorsJS(backdrop: UIColor) -> String {
                 //       bubble shows through, or
                 //   (b) a distinct PANEL (a bright card in light mode) that should
                 //       stay visible — and, per design, render DARKER than its
-                //       surroundings rather than blending in (Scholar's white paper
+                //       surroundings rather than blending in (a research digest's white paper
                 //       cards were vanishing because we forced transparent).
                 //
                 // Two regimes, gated by the PAGE_DOMINANCE pre-pass above:
@@ -2915,8 +2915,8 @@ private func fixDarkModeColorsJS(backdrop: UIColor) -> String {
                 //   a deliberate card) is never page color, so it always falls
                 //   through to the case (b) treatment below, unchanged.
                 //
-                //   pageColorMode = false — the ordinary case (Scholar's paper
-                //   cards, Anthropic/Amazon receipts): per-element case (b) logic,
+                //   pageColorMode = false — the ordinary case (a research
+                //   digest's paper cards, white-heavy receipts): per-element case (b) logic,
                 //   EXACTLY as before this pre-pass was added. The OUTERMOST
                 //   near-white surface (no already-converted near-white ancestor)
                 //   gets a translucent-black overlay so it reads as a slightly
@@ -2963,14 +2963,14 @@ private func fixDarkModeColorsJS(backdrop: UIColor) -> String {
             // to keep (white) text legible on the fill. A decorative colored
             // element with NO text (score/accent bars, rule lines, swatches) must
             // keep its hue: forcing every colored bg to luminance ~80 collapses
-            // sender color-coding (Scholar Inbox per-paper score bars #C14600 and
+            // sender color-coding (a research digest's per-paper score bars #C14600 and
             // #E57C4F both became lum~80 → indistinguishable; logmain.log
             // 2026-06-29). textContent is recursive, so a colored WRAPPER that
             // contains text is still dimmed (its text still needs the contrast).
             var elHasText = (el.textContent || '').replace(/\\u00a0/g, ' ').trim().length > 0;
             // Preserve DELIBERATE, SATURATED colors (score badges, chips, brand
             // buttons/accents) — dimming them to a fixed luminance collapses their
-            // hue and any color-coding (Scholar's score badges #C14600 vs #E57C4F
+            // hue and any color-coding (the digest's score badges #C14600 vs #E57C4F
             // both flattened to lum~80). Only LIGHT, LOW-SATURATION tinted fills
             // (section backgrounds) get dimmed, where the dim is really about
             // keeping light text legible. Text contrast on a preserved saturated
@@ -3102,7 +3102,7 @@ enum QuotedFallbackConfig {
     /// The run must be TRAILING: at most this many non-blank non-">" lines may
     /// follow it before the end of the message or a "-- " signature delimiter.
     /// A sign-off plus an undelimited signature is well under this; a digest that
-    /// merely EMBEDS a ">" excerpt (e.g. a Reddit post quoting a notice, followed
+    /// merely EMBEDS a ">" excerpt (e.g. a forum post quoting a notice, followed
     /// by more posts and the footer) is far over it and must NOT collapse.
     static let maxTrailingLines = 10
     /// A non-quoted line between two ">" runs counts as an inline ANSWER only
@@ -4051,7 +4051,7 @@ private let collapseICSJS = """
 /// rewrites remote `<img src/srcset>` → `data-tmsrc/data-tmsrcset` so the initial
 /// document has NO pending image loads — WebKit then paints the text/layout
 /// immediately instead of blocking the first compositor frame on dozens of remote
-/// fetches (the Vancouver Sun 2.7s empty-box; 28 pending images). This restores
+/// fetches (a newspaper newsletter's 2.7s empty box; 28 pending images). This restores
 /// the real URLs once the first paint has happened, so images stream in and the
 /// frame grows via the ResizeObserver. (We AUTO-load rather than block-with-banner
 /// — banner-blocking was smoke-tested 2026-06-17 and broke too many messages.)
@@ -5045,7 +5045,7 @@ function alignBodyLevelDisclosure(wrappers, leftInset, rightInset, maxCombinedIn
 /// At the device-width baseline (1 CSS px = 1 native pt), total inset is
 /// `padding + emailInset = max(16, emailInset)`:
 ///   • email with no inset (full-bleed)  → pad 16 → total 16  (unchanged)
-///   • email with 8px inset (Scholar)    → pad 8  → total 16  (absorbed)
+///   • email with 8px inset (a digest)   → pad 8  → total 16  (absorbed)
 ///   • email indented more than 16        → pad 0  → total = its own inset
 /// If fitViewportJS widens the layout viewport by scale `s < 1`, the CSS inset
 /// scales with the sender while native padding remains points; the visible sum
@@ -6371,7 +6371,7 @@ private let fitViewportJS: String = {
         }
         // Reveal AFTER a paint cycle. Setting opacity:1 synchronously at
         // layout-time shows the box before WebKit has rasterized the visible
-        // content — on a huge/complex doc (Vancouver Sun: 16003px Outlook
+        // content — on a huge/complex doc (a newspaper's 16003px Outlook
         // newsletter, revealed early via requestFit at readyState=interactive)
         // that is a visible "empty box at the right height, content paints in
         // later". A double rAF lands after the next compositor frame, so the
@@ -6518,7 +6518,7 @@ private let fitViewportJS: String = {
             // still-loading <img> has no reliable intrinsic size and, with
             // width:auto, can balloon far past its container — making the loop
             // widen for a PHANTOM overflow that vanishes the instant the image
-            // loads and img{max-width:100%} clamps it (Scholar Inbox header logo:
+            // loads and img{max-width:100%} clamps it (a research digest's header logo:
             // 43px phantom overflow → 0.33x shrink; logmain.log 2026-06-29).
             // Hide such images (display:none) so their — AND their inline <a>
             // wrapper's — bogus extent is excluded from the rightmost-edge scan,
@@ -6682,7 +6682,7 @@ private let fitViewportJS: String = {
             // Reveal AFTER a paint cycle, not synchronously. We reach here as
             // early as the first layout (requestFit), often at
             // readyState=interactive — opacity:1 right now shows the box before
-            // WebKit has painted the visible content of a big doc (Vancouver Sun
+            // WebKit has painted the visible content of a big doc (seen as
             // empty-then-appears). revealAfterPaint waits one compositor frame.
             revealAfterPaint();
             return false;
@@ -6764,8 +6764,8 @@ private let fitViewportJS: String = {
         // `img{max-width:100%}` can't clamp it) GROWS with whatever viewport we
         // set. The loop above then chases it pass after pass without ever
         // containing it, settling at a large targetWidth and rendering the WHOLE
-        // email at a tiny sub-0.5x scale — the "desktop size" shrink (Scholar
-        // Inbox digest: a 43px logo overflow at vw=288 ran 288→400→499→648→873
+        // email at a tiny sub-0.5x scale — the "desktop size" shrink (a research
+        // digest: a 43px logo overflow at vw=288 ran 288→400→499→648→873
         // and committed 0.33x; logmain.log 2026-06-29). The idempotency guard
         // then locks that scale even after the image loads and would fit.
         //
