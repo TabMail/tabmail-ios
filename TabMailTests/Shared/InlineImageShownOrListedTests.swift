@@ -324,7 +324,7 @@ struct InlineImageShownOrListedTests {
                                                       listedSections: stored.map(\.section)), expectShown: [])
     }
 
-    @Test("IMAP, main app: an unshown image of an attached email is listed inside that email")
+    @Test("IMAP: an unshown image of an attached email is listed inside that email, in both readers")
     func imapAttachedEmailImageStaysInItsEmail() async throws {
         var info = MessageInfo(sequenceNumber: SequenceNumber(1), subject: "Fwd")
         info.parts = [
@@ -333,14 +333,19 @@ struct InlineImageShownOrListedTests {
             MessagePart(sectionString: "2.1", contentType: "text/html", data: Data("<p>Forwarded</p>".utf8)),
             MessagePart(sectionString: "2.2", contentType: "image/png", disposition: "inline",
                         contentId: "<fwd@example.com>", data: Self.png),
+            MessagePart(sectionString: "2.3", contentType: "image/jpeg", disposition: "inline",
+                        filename: "photo.jpg", data: Self.png),
         ]
         let message = Message(header: info, parts: info.parts)
         let (files, inlineImages) = IMAPProvider.filesAndInlineImages(info: info, message: message)
         let (_, stored) = try await Self.mainAppRender(FullMessageInfo(
             header: Self.header("imap-fwd"), htmlBody: "<p>See below</p><p>Forwarded</p>", textBody: nil,
             attachments: files, inlineImages: inlineImages))
-        let image = try #require(stored.first { $0.section == "2.2" })
-        #expect(image.parentEmlSection == "2", "listed with the attached email it came in")
+        let nse = await IMAPFetchMapping.renderBody(info: info, message: message)
+        for section in ["2.2", "2.3"] {
+            #expect(stored.filter { $0.section == section }.map(\.parentEmlSection) == ["2"], "\(section), the app")
+            #expect(nse.attachments.filter { $0.section == section }.map(\.parentEmlSection) == ["2"], "\(section), the notification")
+        }
     }
 
     /// `[cid:…]` stands in the plain text many mail programs make from a page with pictures. Read from a made-up mail server.

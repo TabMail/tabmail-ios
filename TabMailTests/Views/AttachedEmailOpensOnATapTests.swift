@@ -287,6 +287,7 @@ struct AttachedEmailOpensOnATapTests {
                 #expect(isTaken, "\(HostedAccessibility.labels(in: window))")
                 let isBeside = await CanaryKit.waitUntil(3) { HostedAccessibility.labels(in: window).contains { label in inside.contains { label.contains($0) } } }
                 #expect(!isBeside, "beside it: \(HostedAccessibility.labels(in: window))")
+                #expect(Self.elements("inner.eml", in: window).count == 1, "once: \(HostedAccessibility.labels(in: window))")
             }
         }
     }
@@ -1197,9 +1198,7 @@ struct AttachedEmailOpensOnATapTests {
 
     /// The files the notification's reader found, as the app stores them.
     private static func files(_ body: RenderedBody) -> [AttachmentInfo] {
-        body.attachments.map {
-            AttachmentInfo(filename: $0.filename, contentType: $0.contentType, section: $0.section, size: $0.size, encoding: $0.encoding)
-        }
+        body.attachments.map(AttachmentInfo.init)
     }
 
     private static func base64(_ text: String) -> String {
