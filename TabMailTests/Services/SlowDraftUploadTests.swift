@@ -31,6 +31,8 @@ struct SlowDraftUploadTests {
             var made = 0, sent = 0
             var toPass = 0, toHold = 0, held = 0, isReleased = false, answersTo = true, asksToWait = false, keepsCopies = false, refusesListing = false
             var log: [String] = []
+            /// The message each Gmail draft holds now; every save gives it a new one.
+            var messages: [String: String] = [:]
         }
         let http = FakeHTTP.Scenario()
         private let state = Mutex(State())
@@ -185,11 +187,28 @@ struct SlowDraftUploadTests {
                     state.made += 1
                     let id = parts.count == 2 ? parts[1] : "c\(state.made)"
                     state.copies[id] = copy
+                    state.messages[id] = "m\(state.made)"
                     return "{\"id\":\"\(id)\",\"message\":{\"id\":\"m\(state.made)\"}}"
                 }
+            case ("GET", "drafts", 1):
+                let rows = state.withLock { $0.messages.map { "{\"id\":\"\($0.key)\",\"message\":{\"id\":\"\($0.value)\"}}" } }
+                return .json(raw: "{\"drafts\":[\(rows.joined(separator: ","))]}")
+            case ("GET", "drafts", 2):
+                guard let id = state.withLock({ $0.messages[parts[1]] }) else { return .json(raw: Self.gone, statusCode: 404) }
+                return .json(raw: "{\"message\":{\"id\":\"\(id)\"}}")
+            case ("GET", "messages", 2):
+                guard state.withLock({ $0.messages.values.contains(parts[1]) }) else { return .json(raw: Self.gone, statusCode: 404) }
+                note("read copy \(parts[1])")
+                return .json(raw: """
+                    {"id":"\(parts[1])","threadId":"t","internalDate":"\(Int(Date().timeIntervalSince1970 * 1000))","labelIds":["DRAFT"],"snippet":"",
+                    "payload":{"mimeType":"multipart/mixed","filename":"","headers":[{"name":"Subject","value":"Plan"},
+                    {"name":"To","value":"to@example.com"},{"name":"From","value":"user@example.com"}],"parts":[
+                    {"mimeType":"text/plain","filename":"","headers":[],"body":{"size":5,"data":"Rmlyc3Q"}},
+                    {"mimeType":"application/octet-stream","filename":"photo.bin","headers":[],"body":{"size":4,"data":"BwcHBw"}}]}}
+                    """)
             case ("DELETE", "drafts", 2):
                 note("delete \(parts[1])")
-                state.withLock { $0.copies[parts[1]] = nil }
+                state.withLock { ($0.copies[parts[1]], $0.messages[parts[1]]) = (nil, nil) }
                 return .status(204)
             case ("POST", "messages", 2) where parts[1] == "send":
                 state.withLock { $0.sent += 1 }
@@ -296,6 +315,18 @@ struct SlowDraftUploadTests {
             } == .applied)
             guard !forSend else { return }
             #expect(await AccountManager.shared.queueDraftSave(draftId: email.id, accountId: accountId) == .queued)
+        }
+
+        /// Sends the draft as its compose does, opened from its `entry` in Drafts or not, and waits until it is out.
+        func send(_ email: Email, _ words: String, entry: String? = nil) async throws {
+            try await save(email, words, forSend: true)
+            _ = try await AccountManager.persistQueuedSend(
+                draft: DraftMessage(to: ["to@example.com"], subject: "Plan", body: words, attachments: [email.photo]),
+                accountId: accountId, replyToHeaderId: nil, isForward: false, serverDraftId: try await row(email)?.serverDraftId,
+                serverDraftGmailMessageId: entry, draftId: email.id, instanceEpoch: email.cursor.newEpoch, holdsForUndo: false)
+            await AccountManager.shared.drainOutbox()
+            try await SlowDraftUploadTests.until("the email waits for no upload") { web.sent == 1 }
+            #expect(await OutboxDrainLatch.waitForClear())
         }
 
         /// A notification opens another email over this compose, which saves the words as it goes (#2326).
@@ -523,14 +554,7 @@ struct SlowDraftUploadTests {
             w.web.holdNext(1)
             try await w.save(email, "First words")
             try await w.roundWentOn()
-            try await w.save(email, "First words", forSend: true)
-            _ = try await AccountManager.persistQueuedSend(
-                draft: DraftMessage(to: ["to@example.com"], subject: "Plan", body: "First words", attachments: [email.photo]),
-                accountId: w.accountId, replyToHeaderId: nil, isForward: false, serverDraftId: nil,
-                draftId: email.id, instanceEpoch: email.cursor.newEpoch, holdsForUndo: false)
-            await AccountManager.shared.drainOutbox()
-            try await Self.until("the email waits for no upload") { w.web.sent == 1 }
-            #expect(await OutboxDrainLatch.waitForClear())
+            try await w.send(email, "First words")
             w.web.release()
             try await Self.until("no copy is left") { w.web.copies.isEmpty }
             try await w.settled()
@@ -560,6 +584,58 @@ struct SlowDraftUploadTests {
             #expect(w.web.copies.count == 1 && w.web.copies["c1"]?.files == 1, "the file is lost: \(w.web.log)")
             #expect(try await w.open("c1") == email.id)
             #expect(try await w.pool.read { try Draft.fetchCount($0) } == 1)
+        }
+    }
+
+    enum Next: String, CaseIterable, Sendable { case left, saved, sent, discarded }
+
+    @Test("Gmail: changed and saved again, the draft opens from the list while its newer words go up; what the user does then counts",
+          arguments: Next.allCases)
+    func opensWhileItsNewerWordsGoUp(_ next: Next) async throws {
+        try await withWorld(.gmail) { w in
+            let email = Email()
+            try await w.save(email, "First words")
+            try await w.settled()
+            let entry = try #require(try await w.listed().first)
+            #expect(try await w.open(entry) == email.id, "control: it opens once it is up")
+
+            w.web.holdNext(1)
+            try await w.save(email, "Second words")
+            try await w.roundWentOn()
+            let status = try await w.row(email)?.serverPushStatus
+            #expect(status == "pushing", "control: the newer words are on their way")
+            let shown = try #require(try await w.listed().first)
+            #expect(try await w.open(shown) == email.id, "it opens meanwhile")
+            let draft = try #require(try await w.row(email))
+            #expect(draft.body == "Second words", "with the newer words")
+            #expect(draft.instanceEpoch == email.cursor.newEpoch, "control: the opened compose goes on as the same one")
+
+            switch next {
+            case .left: break
+            case .saved: try await w.save(email, "Edited words")
+            case .sent: try await w.send(email, "Edited words", entry: shown)
+            case .discarded:
+                #expect(await ComposeDraftDiscard.run(
+                    .wholeDraft, draftId: email.id, epoch: email.cursor.newEpoch, readState: .loaded,
+                    isSavingDraft: false, isSending: false, agentSendFence: ComposeAgentSendFence()) == .dismiss)
+            }
+            try await w.round()
+            #expect(w.web.uploads == 2, "nothing else goes up beside the running upload")
+
+            w.web.release()
+            try await w.settled()
+            let copies = w.web.copies.values, listed = try await w.listed()
+            #expect(w.web.sent == (next == .sent ? 1 : 0))
+            guard next == .left || next == .saved else {
+                #expect(copies.isEmpty && listed.isEmpty, "\(w.web.log)")
+                return
+            }
+            let words = next == .saved ? "Edited words" : "Second words"
+            #expect(copies.count == 1 && copies.allSatisfy { $0.files == 1 && $0.words.contains(words) }, "\(w.web.log)")
+            #expect(listed.count == 1)
+            let after = try #require(listed.first)
+            #expect(try await w.open(after) == email.id, "and once they are up")
+            #expect(try await w.pool.read { try Draft.fetchCount($0) } == 1, "one draft")
         }
     }
 

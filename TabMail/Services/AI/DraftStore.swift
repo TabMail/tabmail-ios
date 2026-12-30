@@ -1242,9 +1242,7 @@ actor DraftStore {
     /// where a reset landed on a row whose send was already on the wire. This
     /// function is also still load-bearing after the entry re-admission, because it
     /// normalises rows no `.saveDraft` producer will ever visit (a producer already
-    /// retired by the pre-fix behaviour, or one annihilated some other way) —
-    /// `MailNavigationView`'s server-draft open path filters on
-    /// `["pushed", "dirty"]` and would otherwise skip them forever.
+    /// retired by the pre-fix behaviour, or one annihilated some other way).
     ///
     /// ⚠ THE MIRROR IMAGE, and it is worse than the bug: do NOT instead make
     /// `.notApplied` throw. That would requeue the four genuinely-stale cases forever

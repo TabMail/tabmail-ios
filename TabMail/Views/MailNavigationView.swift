@@ -1672,7 +1672,7 @@ enum ServerDraftComposeLoader {
             let matches = try Draft
                 .filter(Column("accountId") == account.id)
                 .filter(Column("serverDraftId") == resourceId)
-                .filter(["pushed", "dirty"].contains(Column("serverPushStatus")))
+                .filter(["pushed", "dirty", "pushing"].contains(Column("serverPushStatus")))
                 .limit(2)
                 .fetchAll(db)
             guard matches.count == 1,
