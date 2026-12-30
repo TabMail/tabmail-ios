@@ -67,7 +67,7 @@ struct ProactiveNotifySchedulingTests {
     func noDueDate() {
         let r = makeReminder(content: "no date", dueDate: nil, hash: "a")
         let result = ProactiveNotifyService.buildDueNotificationCandidates(
-            reminders: [r], advanceMinutes: 30, notifiedHashes: [], now: Date(), windowDays: 7
+            reminders: [r], advanceMinutes: 30, now: Date(), windowDays: 7
         )
         #expect(result.isEmpty)
     }
@@ -77,7 +77,7 @@ struct ProactiveNotifySchedulingTests {
         let tomorrow = Calendar.current.date(byAdding: .day, value: 1, to: Date())!
         let r = makeReminder(dueDate: dateString(tomorrow), dueTime: "14:00", hash: "b", enabled: false)
         let result = ProactiveNotifyService.buildDueNotificationCandidates(
-            reminders: [r], advanceMinutes: 30, notifiedHashes: [], now: Date(), windowDays: 7
+            reminders: [r], advanceMinutes: 30, now: Date(), windowDays: 7
         )
         #expect(result.isEmpty)
     }
@@ -90,7 +90,7 @@ struct ProactiveNotifySchedulingTests {
             source: "message", hash: "c", action: "forward"
         )
         let result = ProactiveNotifyService.buildDueNotificationCandidates(
-            reminders: [r], advanceMinutes: 30, notifiedHashes: [], now: Date(), windowDays: 7
+            reminders: [r], advanceMinutes: 30, now: Date(), windowDays: 7
         )
         #expect(result.isEmpty)
     }
@@ -103,19 +103,9 @@ struct ProactiveNotifySchedulingTests {
             source: "message", hash: "d", action: "reply", messageId: "msg1"
         )
         let result = ProactiveNotifyService.buildDueNotificationCandidates(
-            reminders: [r], advanceMinutes: 30, notifiedHashes: [], now: Date(), windowDays: 7
+            reminders: [r], advanceMinutes: 30, now: Date(), windowDays: 7
         )
         #expect(result.count == 1)
-    }
-
-    @Test("Excludes already-notified reminders")
-    func alreadyNotified() {
-        let tomorrow = Calendar.current.date(byAdding: .day, value: 1, to: Date())!
-        let r = makeReminder(dueDate: dateString(tomorrow), dueTime: "14:00", hash: "e")
-        let result = ProactiveNotifyService.buildDueNotificationCandidates(
-            reminders: [r], advanceMinutes: 30, notifiedHashes: ["e"], now: Date(), windowDays: 7
-        )
-        #expect(result.isEmpty)
     }
 
     @Test("Excludes past-due reminders")
@@ -123,7 +113,7 @@ struct ProactiveNotifySchedulingTests {
         let yesterday = Calendar.current.date(byAdding: .day, value: -1, to: Date())!
         let r = makeReminder(dueDate: dateString(yesterday), dueTime: "08:00", hash: "f")
         let result = ProactiveNotifyService.buildDueNotificationCandidates(
-            reminders: [r], advanceMinutes: 30, notifiedHashes: [], now: Date(), windowDays: 7
+            reminders: [r], advanceMinutes: 30, now: Date(), windowDays: 7
         )
         #expect(result.isEmpty)
     }
@@ -133,7 +123,7 @@ struct ProactiveNotifySchedulingTests {
         let farFuture = Calendar.current.date(byAdding: .day, value: 30, to: Date())!
         let r = makeReminder(dueDate: dateString(farFuture), dueTime: "10:00", hash: "g")
         let result = ProactiveNotifyService.buildDueNotificationCandidates(
-            reminders: [r], advanceMinutes: 30, notifiedHashes: [], now: Date(), windowDays: 7
+            reminders: [r], advanceMinutes: 30, now: Date(), windowDays: 7
         )
         #expect(result.isEmpty)
     }
@@ -143,7 +133,7 @@ struct ProactiveNotifySchedulingTests {
         let inThreeDays = Calendar.current.date(byAdding: .day, value: 3, to: Date())!
         let r = makeReminder(dueDate: dateString(inThreeDays), dueTime: "10:00", hash: "h")
         let result = ProactiveNotifyService.buildDueNotificationCandidates(
-            reminders: [r], advanceMinutes: 30, notifiedHashes: [], now: Date(), windowDays: 7
+            reminders: [r], advanceMinutes: 30, now: Date(), windowDays: 7
         )
         #expect(result.count == 1)
     }
@@ -158,7 +148,7 @@ struct ProactiveNotifySchedulingTests {
             hash: "i"
         )
         let result = ProactiveNotifyService.buildDueNotificationCandidates(
-            reminders: [r], advanceMinutes: 30, notifiedHashes: [], now: Date(), windowDays: 7
+            reminders: [r], advanceMinutes: 30, now: Date(), windowDays: 7
         )
         #expect(result.isEmpty)
     }
@@ -179,7 +169,7 @@ struct ProactiveNotifySchedulingTests {
         ]
 
         let result = ProactiveNotifyService.buildDueNotificationCandidates(
-            reminders: reminders, advanceMinutes: 0, notifiedHashes: [], now: Date(), windowDays: 7
+            reminders: reminders, advanceMinutes: 0, now: Date(), windowDays: 7
         )
         #expect(result.count == 3)
         guard result.count == 3 else { return }
@@ -202,7 +192,7 @@ struct ProactiveNotifySchedulingTests {
         }
 
         let result = ProactiveNotifyService.buildDueNotificationCandidates(
-            reminders: reminders, advanceMinutes: 0, notifiedHashes: [],
+            reminders: reminders, advanceMinutes: 0,
             now: Date(), windowDays: 365
         )
         #expect(result.count == ProactiveNotifyService.maxPendingNotifications)
@@ -220,7 +210,7 @@ struct ProactiveNotifySchedulingTests {
         }
 
         let result = ProactiveNotifyService.buildDueNotificationCandidates(
-            reminders: reminders, advanceMinutes: 0, notifiedHashes: [],
+            reminders: reminders, advanceMinutes: 0,
             now: Date(), windowDays: 365
         )
         guard result.count == 64 else { return }
@@ -241,7 +231,7 @@ struct ProactiveNotifySchedulingTests {
         }
 
         let result = ProactiveNotifyService.buildDueNotificationCandidates(
-            reminders: reminders, advanceMinutes: 0, notifiedHashes: [],
+            reminders: reminders, advanceMinutes: 0,
             now: Date(), windowDays: 365
         )
         #expect(result.count == 10)
@@ -255,7 +245,7 @@ struct ProactiveNotifySchedulingTests {
         let r = makeReminder(dueDate: dateString(tomorrow), dueTime: "14:00", hash: "adv")
 
         let result = ProactiveNotifyService.buildDueNotificationCandidates(
-            reminders: [r], advanceMinutes: 60, notifiedHashes: [], now: Date(), windowDays: 7
+            reminders: [r], advanceMinutes: 60, now: Date(), windowDays: 7
         )
         #expect(result.count == 1)
         guard result.count == 1 else { return }
@@ -287,7 +277,7 @@ struct ProactiveNotifySchedulingTests {
     @Test("Empty reminder list returns empty")
     func emptyInput() {
         let result = ProactiveNotifyService.buildDueNotificationCandidates(
-            reminders: [], advanceMinutes: 30, notifiedHashes: [], now: Date(), windowDays: 7
+            reminders: [], advanceMinutes: 30, now: Date(), windowDays: 7
         )
         #expect(result.isEmpty)
     }
@@ -309,11 +299,10 @@ struct ProactiveNotifySchedulingTests {
             makeReminder(content: "outside window", dueDate: dateString(farFuture), dueTime: "10:00", hash: "m5"),
             makeReminder(content: "valid reply", dueDate: dateString(tomorrow), dueTime: "16:00", source: "message", hash: "m6", action: "reply", messageId: "msg1"),
             makeReminder(content: "msg no reply", dueDate: dateString(tomorrow), dueTime: "16:00", source: "message", hash: "m7", action: "forward"),
-            makeReminder(content: "already notified", dueDate: dateString(tomorrow), dueTime: "14:00", hash: "m8"),
         ]
 
         let result = ProactiveNotifyService.buildDueNotificationCandidates(
-            reminders: reminders, advanceMinutes: 0, notifiedHashes: ["m8"],
+            reminders: reminders, advanceMinutes: 0,
             now: Date(), windowDays: 7
         )
         #expect(result.count == 2)

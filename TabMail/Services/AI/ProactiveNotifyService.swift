@@ -7,12 +7,12 @@ import GRDB
 import UserNotifications
 
 /// Proactive notification service — replicates TB's `proactiveCheckin.js`.
-/// Fires local notifications for reminders. Each reminder notifies at most once
-/// (dedup via ReachedOutStore with 48h TTL).
+/// Fires local notifications for reminders. A reminder is told when it is new, or once overdue, at most once
+/// (dedup via ReachedOutStore with 48h TTL), and shortly before it is due, whether it was told before or not.
 ///
-/// Flow: on reminder list change → loop over reminders → check validity → notify
-/// unnotified ones. Due-approaching reminders also get a scheduled
-/// `UNCalendarNotificationTrigger` so they fire even if the app isn't running.
+/// Flow: when the AI is done → loop over reminders → check validity → notify
+/// unnotified ones. On every reminder list change, the due-approaching ones get a scheduled
+/// `UNCalendarNotificationTrigger` so they fire even if the app isn't running (`planDueNotifications`).
 ///
 /// No LLM calls. Content is template-based string interpolation.
 /// ADR-IOS-008: AI processing MUST exactly replicate TB addon architecture.
@@ -39,6 +39,27 @@ actor ProactiveNotifyService {
     private var lastReachoutDate: Date?
     private var lastTTLRefreshDate: Date?
     private var debounceTask: Task<Void, Never>?
+
+    /// A due notice as iOS was given it.
+    private struct PlannedNotice: Equatable {
+        let fireDate: Date
+        let body: String
+        let info: NSDictionary
+    }
+
+    /// The due notices iOS holds, by identifier, as far as this process knows: nil before its first planning, and a nil
+    /// notice for one an earlier process planned. Only what iOS accepted is written here, so the next planning tries a
+    /// refused one again.
+    private var planned: [String: PlannedNotice?]?
+    /// Set while a planning waits for iOS, without a limit of its own: should iOS ever not answer, nothing more is planned
+    /// until the app starts anew, and what iOS holds by then stays planned.
+    private var isPlanning = false
+    private var planAgain = false
+
+    /// iOS takes a request here; a test puts a refusal in its place.
+    private var addRequest: @Sendable (UNNotificationRequest) async throws -> Void = {
+        try await UNUserNotificationCenter.current().add($0)
+    }
 
     private init() {
         if let ts = UserDefaults.standard.object(forKey: "proactive.last_reachout") as? Date {
@@ -81,7 +102,7 @@ actor ProactiveNotifyService {
         // Sync any notifications iOS delivered while we weren't running
         await syncDeliveredToStore()
 
-        let reminders = await ReminderBuilder.buildReminderList()
+        guard let reminders = await ReminderBuilder.readReminderList() else { return }
         let newHash = computeListHash(reminders)
 
         let hashChanged = newHash != reminderListHash
@@ -96,15 +117,12 @@ actor ProactiveNotifyService {
         // Prune expired entries (48h TTL) — only removes genuinely disappeared reminders
         ReachedOutStore.prune()
 
-        // Always reschedule due-approaching triggers when list changes
-        if hashChanged {
-            await scheduleDueApproachingNotifications(reminders)
-        }
+        await planDueNotifications()
 
         guard hashChanged else { return }
 
         // Loop over MESSAGE reminders only — KB reminders fire exclusively via
-        // scheduleDueApproachingNotifications (UNCalendarNotificationTrigger).
+        // planDueNotifications (UNCalendarNotificationTrigger).
         // Pre-fetch notified hashes once (avoids N full JSON decodes from UserDefaults)
         let messageHashes = reminders.filter { $0.source == "message" }.map(\.hash)
         let alreadyNotified = ReachedOutStore.notifiedHashes(from: messageHashes)
@@ -150,7 +168,7 @@ actor ProactiveNotifyService {
         if let last = lastTTLRefreshDate, Date().timeIntervalSince(last) < 60 {
             return
         }
-        let reminders = await ReminderBuilder.buildReminderList()
+        guard let reminders = await ReminderBuilder.readReminderList() else { return }
         let activeHashes = Set(reminders.map(\.hash))
         ReachedOutStore.refreshActive(hashes: activeHashes)
         lastTTLRefreshDate = Date()
@@ -170,14 +188,12 @@ actor ProactiveNotifyService {
     /// - Parameters:
     ///   - reminders: full reminder list
     ///   - advanceMinutes: fire this many minutes before due time
-    ///   - notifiedHashes: hashes already notified (from ReachedOutStore)
     ///   - now: current date (injectable for testing)
     ///   - windowDays: only include reminders within this many days
     /// - Returns: sorted array of (fireDate, reminder), capped at `maxPendingNotifications`
     static func buildDueNotificationCandidates(
         reminders: [Reminder],
         advanceMinutes: Int,
-        notifiedHashes: Set<String>,
         now: Date,
         windowDays: Int
     ) -> [(fireDate: Date, reminder: Reminder)] {
@@ -186,7 +202,6 @@ actor ProactiveNotifyService {
         for reminder in reminders {
             guard let dateTime = parseDueDateTimeStatic(reminder) else { continue }
             guard qualifiesForDueNotification(reminder, now: now, windowDays: windowDays) else { continue }
-            guard !notifiedHashes.contains(reminder.hash) else { continue }
 
             let fireDate = dateTime.addingTimeInterval(-Double(advanceMinutes) * 60)
             guard fireDate > now else { continue }
@@ -241,50 +256,86 @@ actor ProactiveNotifyService {
         FixedDateFormat.gregorianDay(str, timeZone: .current)
     }
 
-    /// Schedule `UNCalendarNotificationTrigger` for reminders with due dates.
-    /// Fires even if app is killed. Caps at 64 pending notifications (iOS limit).
-    /// Sorted by fire date — soonest reminders get priority.
-    private func scheduleDueApproachingNotifications(_ reminders: [Reminder]) async {
-        let center = UNUserNotificationCenter.current()
-
-        // Cancel all existing due-approaching pending notifications
-        let pending = await center.pendingNotificationRequests()
-        let dueIds = pending.filter { $0.identifier.hasPrefix("due_") }.map(\.identifier)
-        if !dueIds.isEmpty {
-            center.removePendingNotificationRequests(withIdentifiers: dueIds)
+    /// Brings the planned due notices in line with the kept reminder list and the settings. Called after every rebuild
+    /// of the list (`ReminderBuilder.invalidateCache`), after an AI run and after a change of the reminder settings.
+    /// One planning at a time: a call during one makes it look once more when it is done, so the newest state wins.
+    func planDueNotifications() async {
+        planAgain = true
+        guard !isPlanning else { return }
+        isPlanning = true
+        defer { isPlanning = false }
+        while planAgain {
+            planAgain = false
+            await updatePlannedNotices()
         }
+    }
 
-        let notifiedHashes = ReachedOutStore.notifiedHashes(
-            from: reminders.compactMap { $0.dueDate != nil ? $0.hash : nil }
-        )
-        let toSchedule = Self.buildDueNotificationCandidates(
-            reminders: reminders,
-            advanceMinutes: advanceMinutes,
-            notifiedHashes: notifiedHashes,
-            now: Date(),
-            windowDays: windowDays
-        )
+    /// One planning, with the settings as it reads them once: a change of theirs is the next planning's. Notices are
+    /// changed one by one: iOS replaces a request of the same identifier, and only the ones that are gone are removed, so
+    /// ending the app in between never leaves the others unplanned.
+    private func updatePlannedNotices() async {
+        let center = UNUserNotificationCenter.current()
+        if planned == nil {
+            let pending = await center.pendingNotificationRequests().map(\.identifier).filter { $0.hasPrefix("due_") }
+            planned = Dictionary(pending.map { ($0, nil) }, uniquingKeysWith: { first, _ in first })
+        }
+        var candidates: [(fireDate: Date, reminder: Reminder)] = []
+        if isEnabled {
+            // No list is kept: a newer one is being read, or its read failed. The next one that is kept ends in a planning.
+            guard let reminders = ReminderBuilder.keptUserReminders() else { return }
+            candidates = Self.buildDueNotificationCandidates(
+                reminders: reminders, advanceMinutes: advanceMinutes, now: Date(), windowDays: windowDays)
+        }
+        // Demo guard, see onInboxUpdated: the user's own notices stay as they are.
+        guard !DemoModeStore.isDemoActive else { return }
+
+        // Soonest first. Two reminders of the same words share a hash: the sooner one is planned.
+        var wanted: Set<String> = []
+        candidates.removeAll { !wanted.insert("due_\($0.reminder.hash)").inserted }
+        let gone = (planned ?? [:]).keys.filter { !wanted.contains($0) }
+        if !gone.isEmpty {
+            center.removePendingNotificationRequests(withIdentifiers: gone)
+            for identifier in gone { planned?.removeValue(forKey: identifier) }
+        }
+        var added = 0
+        defer {
+            if added > 0 || !gone.isEmpty {
+                BackgroundSyncLogger.logDebug("[ProactiveNotify] Due notices changed: \(added) planned, \(gone.count) removed")
+            }
+        }
 
         // The trigger matches these components in the phone's calendar, so they come
         // from the phone's calendar (an instant split, not a stored Gregorian day).
         let calendar = Calendar.current
-        for (fireDate, reminder) in toSchedule {
+        for (fireDate, reminder) in candidates {
+            let identifier = "due_\(reminder.hash)"
             let content = Self.dueContent(for: reminder, fallbackLabel: "Upcoming")
+            let notice = PlannedNotice(fireDate: fireDate, body: content.body, info: content.userInfo as NSDictionary)
+            guard planned?[identifier] != notice else { continue }
+            // The demo entered since this planning began: it adds nothing more.
+            guard !DemoModeStore.isDemoActive else { return }
             let components = calendar.dateComponents([.year, .month, .day, .hour, .minute], from: fireDate)
             let trigger = UNCalendarNotificationTrigger(dateMatching: components, repeats: false)
-            let request = UNNotificationRequest(identifier: "due_\(reminder.hash)", content: content, trigger: trigger)
-
             do {
-                try await center.add(request)
+                try await addRequest(UNNotificationRequest(identifier: identifier, content: content, trigger: trigger))
+                planned?[identifier] = notice
+                added += 1
             } catch {
                 BackgroundSyncLogger.logDebug("[ProactiveNotify] Failed to schedule due notification: \(error)")
+                // Without the person's permission every other one is refused too.
+                if (error as? UNError)?.code == .notificationsNotAllowed { return }
             }
         }
-
-        if !toSchedule.isEmpty {
-            BackgroundSyncLogger.logDebug("[ProactiveNotify] Scheduled \(toSchedule.count) due notifications (limit \(Self.maxPendingNotifications))")
-        }
     }
+
+    #if DEBUG
+    /// Forgets what a new process does not know. `add` stands in for iOS taking a request; nil is iOS itself.
+    func startAsNewProcessForTesting(add: (@Sendable (UNNotificationRequest) async throws -> Void)? = nil) {
+        reminderListHash = nil
+        planned = nil
+        addRequest = add ?? { try await UNUserNotificationCenter.current().add($0) }
+    }
+    #endif
 
     // MARK: - Foreground Return
 
@@ -298,7 +349,7 @@ actor ProactiveNotifyService {
 
         await syncDeliveredToStore()
 
-        let reminders = await ReminderBuilder.buildReminderList()
+        guard let reminders = await ReminderBuilder.readReminderList() else { return }
 
         // Refresh TTL for active reminders (same as onInboxUpdated)
         let activeHashes = Set(reminders.map(\.hash))

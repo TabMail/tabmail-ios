@@ -60,7 +60,7 @@ queues, optimistic UI, retries, reconciliation, Undo, Outbox, drafts, or notific
 | ADR-IOS-023 | Active; note 2026-11-16: the pill on an email shows its thread's chat (ADR-IOS-114) | Mobile-Native Chat UX (Exception to TB Parity) | [read in full](Companion/Decisions/Active/adr-ios-023.md) |
 | ADR-IOS-024 | Active confirmation contract; delivery amended by 053; 2026-12-23: `contacts_add`, `kb_add`, `kb_del` and turning web search on ask too, a reminder shows a chat line (`deliverNotice`) | Destructive Tool Confirmation with ToolDeclinedError | [read in full](Companion/Decisions/Active/adr-ios-024.md) |
 | ADR-IOS-025 | Active | Backfill Crawl Progress Must Not Use Date-Based Anchors From Unrelated Queries | [read in full](Companion/Decisions/Active/adr-ios-025.md) |
-| ADR-IOS-026 | Active | Proactive Local Notifications (Replicating TB's Nudge System) | [read in full](Companion/Decisions/Active/adr-ios-026.md) |
+| ADR-IOS-026 | Active; note 2026-12-30: due notices are planned after every reminder list rebuild and don't ask `ReachedOutStore`; a failed read gives no list (#2418, #2419) | Proactive Local Notifications (Replicating TB's Nudge System) | [read in full](Companion/Decisions/Active/adr-ios-026.md) |
 | ADR-IOS-027 | Active | Ever-Rolling FIFO Queues — Leave Only on Confirmed Success or Confirmed Stale | [read in full](Companion/Decisions/Active/adr-ios-027.md) |
 | ADR-IOS-026B | Superseded on v3 by the native-provider-id keying rule (D4); preserved for history | PendingOperation Uses Stable IDs (rfc822MessageId) | [read in full](Companion/Decisions/Superseded/adr-ios-026b.md) |
 | ADR-IOS-028 | Active | Background Execution Budget — Lightweight Refresh, Heavy Processing | [read in full](Companion/Decisions/Active/adr-ios-028.md) |

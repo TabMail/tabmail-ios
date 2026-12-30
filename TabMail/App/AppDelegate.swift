@@ -1046,9 +1046,9 @@ class AppDelegate: NSObject, UIApplicationDelegate {
         }
         // Build the database OFF the synchronous launch path, on EVERY launch
         // type. `didFinishLaunching` always runs — including cold BACKGROUND
-        // launches (silent push / BGTask / notification action) where the
-        // SwiftUI `WindowGroup` body (and its `.task`, the foreground trigger)
-        // never fires. Without this, those background handlers would touch a nil
+        // launches (silent push / BGTask / notification action), whose handlers
+        // don't wait for the SwiftUI `WindowGroup` body's `.task` (the foreground
+        // trigger). Without this, those background handlers would touch a nil
         // `AppDatabase.shared` (force-unwrapped in `dbPool`) → crash/hang.
         // Async so it doesn't refreeze launch (RC2 fix, the launch-hang fix); it's
         // idempotent with `body.task`'s `runIfNeeded`. NSE staging DB creation +
