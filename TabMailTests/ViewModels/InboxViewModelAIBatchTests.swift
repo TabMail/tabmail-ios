@@ -184,13 +184,15 @@ struct InboxViewModelAIBatchTests {
         let folderId = folder.id
         // The first read starts after its stamp and after the reset, while the
         // database still holds the shown email, so it reads the shown email: a
-        // stamp taken after the read would not see the reset.
-        InboxViewModel.afterStampBeforeAIBatchReadForTesting = {
+        // stamp taken after the read would not see the reset. Only this test's list
+        // counts: one left over from an earlier test reads the same id.
+        InboxViewModel.afterStampBeforeAIBatchReadForTesting = { reader in
+            guard reader === vm else { return }
             let read = reads.withLock { count -> Int in count += 1; return count }
             if read == 1 { FolderResetGeneration.recordReset(folderId: folderId) }
         }
-        InboxViewModel.afterAIBatchReadForTesting = {
-            guard reads.withLock({ $0 }) == 1 else { return }
+        InboxViewModel.afterAIBatchReadForTesting = { reader in
+            guard reader === vm, reads.withLock({ $0 }) == 1 else { return }
             // Then the resync re-seats a different email at the id and the
             // list's full reload shows it under the newer stamp.
             _ = try? await pool.write { db in

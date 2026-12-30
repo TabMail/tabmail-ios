@@ -52,9 +52,10 @@ final class InboxViewModel {
     /// Test-only interleaving seams around `flushAIBatch`'s by-id read: the
     /// first fires after its stamp is taken and before the read, the second
     /// after the read and before the apply, so a test can land a reset during
-    /// the read and pin that the stamp predates it.
-    static var afterStampBeforeAIBatchReadForTesting: (@MainActor () async -> Void)?
-    static var afterAIBatchReadForTesting: (@MainActor () async -> Void)?
+    /// the read and pin that the stamp predates it. They get the reading model,
+    /// so a test acts on its own list alone.
+    static var afterStampBeforeAIBatchReadForTesting: (@MainActor (InboxViewModel) async -> Void)?
+    static var afterAIBatchReadForTesting: (@MainActor (InboxViewModel) async -> Void)?
 
     #endif
 
@@ -774,7 +775,7 @@ final class InboxViewModel {
         // must not be applied under it.
         let readStamp = FolderResetGeneration.current()
         #if DEBUG
-        await Self.afterStampBeforeAIBatchReadForTesting?()
+        await Self.afterStampBeforeAIBatchReadForTesting?(self)
         #endif
         let freshHeaders: [String: MessageHeader] = (try? await AppDatabase.rawPool.read { db in
             var result: [String: MessageHeader] = [:]
@@ -786,7 +787,7 @@ final class InboxViewModel {
             return result
         }) ?? [:]
         #if DEBUG
-        await Self.afterAIBatchReadForTesting?()
+        await Self.afterAIBatchReadForTesting?(self)
         #endif
         // A reset landed during the read: read these ids again on the next tick
         // (the defer re-arms it). The stamp moves only on a reset, so this
