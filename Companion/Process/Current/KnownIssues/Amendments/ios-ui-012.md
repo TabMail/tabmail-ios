@@ -19,8 +19,8 @@ email missing from the inbox; new account; new folder; changed folder role; `Inb
 
 A reload reads the emails of the folders it knew when it began. If the folder observation hands the list a
 new folder during that read, the list shows the new folder's emails, and the reload then puts its older answer
-in their place. The next reload shows them again: new mail announced by a push or IDLE, or a return to the app or
-to the list.
+in their place. The next reload shows them again: new mail announced by a push or IDLE, the 5-minute check, or a
+return to the app or to the list.
 
 ## Why accepted, not fixed
 

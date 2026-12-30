@@ -1381,9 +1381,10 @@ struct SyncRunBannerEntryPointTests {
             }
             defer { NotificationCenter.default.removeObserver(observer) }
             let callsBefore = await world.providerA.callLog.count
-            // The connection check, the report and the reload all finish before
-            // the runner returns.
+            // The connection check and the report finish before the runner
+            // returns. A pass's reload would come just after it.
             await SyncScheduler(foreground: true).runSyncFollowUp(accountId: accountId)
+            try? await Task.sleep(for: .milliseconds(300))
             let calls = await Array(world.providerA.callLog.dropFirst(callsBefore))
             #expect(calls.isEmpty, "a follow-up with nothing owed reached the provider: \(calls)")
             #expect(state.lastSyncCompletedAt == completedBefore, "a follow-up with nothing owed reported a run")
@@ -1590,6 +1591,10 @@ struct SyncRunBannerEntryPointTests {
             #expect(reads == 1, "the next foreground follow-up did not read once: \(reads) reads")
             #expect(!wanted, "the next foreground follow-up left the flag set")
             #expect(advanced, "non-vacuity: the next foreground follow-up did not advance \"Updated\"")
+            // The pass asks for the reload without waiting for it. The wait after the first
+            // one leaves room for a second.
+            try await waitUntil { !events.snapshot.isEmpty }
+            try await Task.sleep(for: .milliseconds(300))
             #expect(events.snapshot == ["reload"], "non-vacuity: the next foreground follow-up did not reload the inbox once: \(events.snapshot)")
         } }
     }

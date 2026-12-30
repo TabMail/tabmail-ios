@@ -880,6 +880,12 @@ actor SyncEngine {
     private func foregroundPass(
         accountId: String, queue: ProviderWorkQueue, provider: any EmailProvider, deadline: Date?
     ) async throws -> ForegroundPassEnd {
+        // However the pass ends, the open inbox reloads (#2401): one that fails or finds no
+        // changes at its retry may have stored mail before. Not waited for, so the account's
+        // turn is never held for the main thread.
+        defer {
+            Task { @MainActor in NotificationCenter.default.post(name: .inboxDataDidChange, object: nil) }
+        }
         var readMail = false
         do {
             let hadChanges = try await readForeground(

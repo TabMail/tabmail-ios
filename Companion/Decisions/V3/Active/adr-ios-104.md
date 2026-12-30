@@ -192,7 +192,8 @@ account gets one follow-up stage 2.** The design, its reasons and its history ar
    however many triggers arrived, one stage 2 serves them and its read starts after each of them; it runs
    the full sync when it is due (the #1275 amendment). A follow-up whose flag an earlier stage 2 served
    does nothing and reports nothing. One that ran stands in for the trigger's own read, so it does that
-   read's side steps: it reloads the inbox after its read (`.inboxDataDidChange`), and after a read that
+   read's side steps: it reloads the inbox after its read (`.inboxDataDidChange`; since 2026-12-29 the pass
+   itself does, #2401, at the end of this ADR), and after a read that
    found changes it mirrors the delta cursors for the notification extension
    (`NSEDataBridge.mirrorLastHistoryIds`, as `SyncScheduler.backgroundPoll` does). When the turn becomes free with the flag still set (`handOverSyncPass`, the branch with
    no waiter), the engine asks again: that serves a flag set in the background, whose first ask started
@@ -548,3 +549,16 @@ stage 2; one that sets it later gets another.
   never keeps a sync from starting.
 
 Tests: `RefreshChangeReadTests`, section "A pull during the folder view's own sync".
+
+**Amended 2026-12-29 (tabmail-ios #2401): every foreground pass reloads the open inbox when it ends.** The reads
+after a push, an IDLE event and a return, and the follow-up, told the open list to reload. The 5-minute poll and a
+new account's first sync did not, so mail that only they stored stayed off the open inbox, although the limit accepted
+on 2026-12-22 above counts on the poll to show it. `SyncEngine.foregroundPass` now posts `.inboxDataDidChange` when it ends, however it
+ends: a pass that stores mail and then fails, or finds nothing at its retry, reports no changes. The post is a task of
+its own on the main actor, so the account's turn never waits for the list. The follow-up's own post is gone.
+- No trigger, gate, deadline, wait or query is new. The cost is one more reload of the open list per account and pass,
+  after its reads, folded with others within the list's 500 ms.
+- Rejected: a post at each caller (four places, and the next caller forgets it again), and a post only for a pass that
+  reports changes.
+
+Tests: `PassReloadsTheInboxTests`, `NewMailOfACheckShownTests`, `NewAccountFirstEmailsShownTests`.
