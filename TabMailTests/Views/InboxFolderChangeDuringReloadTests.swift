@@ -52,14 +52,17 @@ struct InboxFolderChangeDuringReloadTests {
             try Folder.filter(Column("accountId") == Self.account && Column("role") == FolderRole.inbox.rawValue).fetchOne(db)
         })
 
-        // The seam counts every reload diff from the start; it changes the sidebar's folders
-        // only once armed, after the delete, so the diff it acts in has read after the delete.
+        // The seam takes the list on the screen from the first diff, the appear's own, and looks at no other list: one left
+        // over from an earlier test hears the same notifications. It counts that list's reload diffs; it changes the
+        // sidebar's folders only once armed, after the delete, so the diff it acts in has read after the delete.
         let seam = Seam()
         let store = NavigationStore()
         InboxViewModel.beforeReloadDiffForTesting = { vm in
+            if seam.vm == nil { seam.vm = vm }
+            guard vm === seam.vm else { return }
             seam.diffs += 1
-            guard seam.armed, seam.vm == nil else { return }
-            seam.vm = vm
+            guard seam.armed, !seam.hasActed else { return }
+            seam.hasActed = true
             store.folders = []
         }
         store.folders = [folder]
@@ -95,16 +98,16 @@ struct InboxFolderChangeDuringReloadTests {
         let staying = Array(ids.prefix(3))
         // Wait for the appear's own reload diff, so no diff that read before the delete is still due.
         try await waitUntil { seam.diffs > 0 }
-        try #require(seam.diffs > 0, "control: the appear's reload reached its diff")
+        let vm = try #require(seam.vm, "control: the appear's reload reached its diff")
         _ = try await pool.write { db in try MessageHeader.deleteAll(db, keys: leaving) }
         let left = try await pool.read { db in try MessageHeader.filter(keys: leaving).fetchCount(db) }
         try #require(left == 0, "control: the three oldest rows left the database")
         seam.armed = true
         NotificationCenter.default.post(name: .inboxDataDidChange, object: nil,
                                         userInfo: [Notification.Name.inboxReloadImmediateKey: true])
-        func listed() -> [String] { seam.vm?.loadedMessages.map(\.id) ?? [] }
-        try await waitUntil { seam.vm != nil && listed() == staying }
-        let vm = try #require(seam.vm, "control: the reload reached its diff")
+        func listed() -> [String] { vm.loadedMessages.map(\.id) }
+        try await waitUntil { seam.hasActed && listed() == staying }
+        try #require(seam.hasActed, "control: the reload reached its diff")
         #expect(listed() == staying, "the diff is applied whole: the three newest rows, in order: \(listed())")
 
         // The database still holds the folder: the next reload keeps its rows, whatever the sidebar holds.
@@ -129,6 +132,8 @@ struct InboxFolderChangeDuringReloadTests {
         try await waitUntil { listed().contains(otherRow.id) }
         #expect(listed().contains(otherRow.id), "the new account's inbox reaches the unified inbox: \(listed())")
         #expect(Set(vm.folders.map(\.accountId)) == [Self.account, Self.otherAccount], "the list's folders gained the new account's inbox")
+        try await waitUntil { shown().contains(otherSubject) }
+        #expect(shown().contains(otherSubject), "the new account's email is on the screen: \(shown().prefix(600))")
         await AccountManager.shared.awaitWriteQueueDrain()
     }
 
@@ -136,6 +141,7 @@ struct InboxFolderChangeDuringReloadTests {
         var vm: InboxViewModel?
         var diffs = 0
         var armed = false
+        var hasActed = false
     }
 
     private static func insertMail(_ subject: String, messageId: String, account: String, date: Date, pool: DatabasePool) async throws -> String {
