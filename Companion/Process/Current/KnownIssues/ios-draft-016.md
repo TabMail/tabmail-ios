@@ -37,6 +37,10 @@
 > **Test entry point.** `AccountManagerQueueDrainTests.launchReconciliationReAdmitsAnOrphanedDraftPush`
 > keeps its name and every assertion, and now drives `AppDatabase(dbPool:)` instead of
 > `AccountManager.shared.reconcilePendingOperations()`.
+>
+> **The open path no longer skips such a row (2026-12-30, #2407).** The cell below says the server-draft
+> open path is "filtered on `["pushed", "dirty"]`". `ServerDraftComposeLoader.gmailOwner` now takes
+> `"pushing"` too, so a draft opens while its newer words go up. The launch sweep is unchanged.
 <!-- KNOWN-ISSUES-AMENDMENT-END -->
 # IOS-DRAFT-016
 
