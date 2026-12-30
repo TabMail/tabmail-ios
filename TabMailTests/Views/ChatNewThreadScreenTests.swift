@@ -64,6 +64,12 @@ struct ChatNewThreadScreenTests {
         var openedEmail = false
         /// A sheet of the list's own.
         var sheet = false
+        /// The chat as the mail root's own cover, as a link that starts the app opens it, not pushed;
+        /// set before the screen opens.
+        var inCover = false
+        var cover: ChatNewEmailCover?
+        /// A saved draft the mail root opens in a cover of its own, in the new email's place.
+        var draft = false
     }
 
     /// The mailbox list's navigation, reduced to the push: the chat is pushed once the root
@@ -78,7 +84,17 @@ struct ChatNewThreadScreenTests {
         var body: some View {
             if stage.shown {
                 Group {
-                    if stage.bringsBack { stack.modifier(ChatNewEmailReturnHost()) } else { stack }
+                    if stage.inCover {
+                        // In the mail root's order: its draft's cover, then the new email's over it.
+                        Color.clear
+                            .fullScreenCover(isPresented: $stage.draft) { Text(ChatNewThreadScreenTests.openedDraft) }
+                            .fullScreenCover(item: $stage.cover) { ChatNewEmailCoverView(cover: $0) }
+                            .onAppear {
+                                guard !stage.didPush else { return }
+                                stage.didPush = true
+                                stage.cover = ChatNewEmailCover(content: .chat(model))
+                            }
+                    } else if stage.bringsBack { stack.modifier(ChatNewEmailReturnHost()) } else { stack }
                 }
                 .environment(\.scenePhase, stage.phase)
                 .environment(\.hasTabMailSession, true)
@@ -108,12 +124,14 @@ struct ChatNewThreadScreenTests {
     }
 
     fileprivate static let openedEmail = "The email the user opened"
+    fileprivate static let openedDraft = "The draft the user opened"
 
     @MainActor
     private struct Screen {
         let controller: UIHostingController<AnyView>
         let stage: Stage
-        var view: UIView { controller.view }
+        /// Where the chat is: the window's root, or its cover.
+        var view: UIView { (stage.inCover ? controller.presentedViewController?.view : nil) ?? controller.view }
     }
 
     // MARK: - The screen's behaviour
@@ -1262,6 +1280,206 @@ struct ChatNewThreadScreenTests {
             try await Self.waitPastTheReturn()
             #expect(Self.topPresented(screen) == nil)
             #expect(try await row(fixture, model.draftId)?.body == "Lunch on Friday?", "control: it was saved")
+        }
+    }
+
+    // MARK: - Another draft opened in the new email's place (#2414)
+
+    /// The mail root opens a saved draft, which takes the new email's cover away, and the user closes it.
+    private static func openAndCloseADraft(_ screen: Screen) async throws {
+        #expect(screen.controller.presentedViewController != nil, "control: the new email is up")
+        screen.stage.draft = true
+        try await waitUntil { topPresented(screen).map { reads(openedDraft, in: $0.view) && fieldText(in: $0.view) == nil } == true }
+        let draft = try #require(topPresented(screen), "control: the draft is up")
+        #expect(reads(openedDraft, in: draft.view) && fieldText(in: draft.view) == nil, "control: the draft took the new email's place")
+        screen.stage.draft = false
+        try await waitUntil { !(topPresented(screen).map { reads(openedDraft, in: $0.view) } ?? false) }
+        try await settle()
+    }
+
+    /// The new email is up again with its field.
+    private static func isBack(_ screen: Screen) async throws {
+        try await waitUntil { screen.stage.inCover && screen.controller.presentedViewController != nil && fieldText(in: screen.view) != nil }
+        try await settle()
+        #expect(screen.controller.presentedViewController != nil && fieldText(in: screen.view) != nil, "control: the new email is back")
+    }
+
+    @Test("A new email another draft took the place of comes back with the words typed in it: typed on and left with Back, or left for the Home Screen as it is, its one draft holds them all",
+          arguments: [true, false])
+    func wordsComeBackAfterAnotherDraft(typesOn: Bool) async throws {
+        #expect(HostedAccessibility.isAvailable, "control: accessibility automation is available")
+        try await HostedAccessibility.withAutomation {
+            let fixture = try fixture()
+            defer { finish(fixture) }
+            let recorder = QueueRecorder()
+            let model = ChatNewThreadModel(account: fixture.account, queueDraftSave: { recorder.queue($0, $1) })
+            model.setPeople([ChatThread.Person(address: "maria@example.com", name: "Maria")])
+            try await withScreen(model, inCover: true) { screen in
+                #expect(ThreadChatTests.type("Lunch on Friday?", in: screen.view), "control: the field takes words")
+                try await Self.waitUntil { model.words == "Lunch on Friday?" }
+                try await Self.openAndCloseADraft(screen)
+                try await Self.isBack(screen)
+                #expect(Self.fieldText(in: screen.view) == "Lunch on Friday?", "the words are in the field")
+                #expect(model.words == "Lunch on Friday?")
+                #expect(try await row(fixture, model.draftId)?.body == "Lunch on Friday?", "control: they were saved")
+                if typesOn {
+                    let typed = (Self.fieldText(in: screen.view) ?? "") + " At noon."
+                    #expect(ThreadChatTests.type(typed, in: screen.view), "control: the field takes words")
+                    try await Self.waitUntil { model.words == typed }
+                    #expect(HostedAccessibility.activate(ChatNewThreadView.backId, in: screen.view), "Back takes a tap")
+                    try await Self.waitUntil { Self.topPresented(screen) == nil && !DraftSessionRegistry.shared.isActive(model.draftId) }
+                    #expect(Self.topPresented(screen) == nil, "Back closes it")
+                } else {
+                    screen.stage.phase = .background
+                    try await Self.settle()
+                }
+                #expect(try await row(fixture, model.draftId)?.body == (typesOn ? "Lunch on Friday? At noon." : "Lunch on Friday?"))
+                #expect(try await rowCount(fixture) == 1, "one draft")
+            }
+        }
+    }
+
+    @Test("What was changed since the last save comes back, not what was saved: the words, a person added and a file, in the same one draft")
+    func newestStateComesBackAfterAnotherDraft() async throws {
+        #expect(HostedAccessibility.isAvailable, "control: accessibility automation is available")
+        try await HostedAccessibility.withAutomation {
+            let fixture = try fixture()
+            defer { finish(fixture) }
+            let recorder = QueueRecorder()
+            let maria = ChatThread.Person(address: "maria@example.com", name: "Maria")
+            let model = ChatNewThreadModel(account: fixture.account, queueDraftSave: { recorder.queue($0, $1) })
+            model.setPeople([maria])
+            try await withScreen(model, inCover: true) { screen in
+                #expect(ThreadChatTests.type("Lunch on Friday?", in: screen.view), "control: the field takes words")
+                try await Self.waitUntil { model.words == "Lunch on Friday?" }
+                #expect(await model.saveIfNeeded() == .saved)
+                #expect(try await row(fixture, model.draftId)?.body == "Lunch on Friday?", "control: saved once")
+
+                #expect(ThreadChatTests.type("Lunch on Monday?", in: screen.view), "control: the field takes words")
+                model.setPeople([maria, ChatThread.Person(address: "sam@example.com", name: "Sam")])
+                let photo = Self.heldPhoto(Data([7]), on: model)
+                photo.release()
+                await photo.loading?.value
+                try await Self.openAndCloseADraft(screen)
+                try await Self.isBack(screen)
+                #expect(Self.fieldText(in: screen.view) == "Lunch on Monday?", "the newest words")
+                #expect(model.people.map(\.address) == ["maria@example.com", "sam@example.com"])
+                #expect(model.attachments.map(\.data) == [Data([7])])
+                let saved = try #require(try await row(fixture, model.draftId))
+                #expect(saved.body == "Lunch on Monday?" && saved.toArray.count == 2 && saved.attachmentsDirName != nil)
+                #expect(try await rowCount(fixture) == 1, "one draft")
+            }
+        }
+    }
+
+    @Test("The same draft opened from Drafts and saved meanwhile: closed as it came back, the new email leaves the newer words; typed in again, its words are the newest and are saved",
+          arguments: [true, false])
+    func newerSavedWordsStay(typesOn: Bool) async throws {
+        #expect(HostedAccessibility.isAvailable, "control: accessibility automation is available")
+        try await HostedAccessibility.withAutomation {
+            let fixture = try fixture()
+            defer { finish(fixture) }
+            let recorder = QueueRecorder()
+            let model = ChatNewThreadModel(account: fixture.account, queueDraftSave: { recorder.queue($0, $1) })
+            try await withScreen(model, inCover: true) { screen in
+                #expect(ThreadChatTests.type("Lunch on Friday?", in: screen.view), "control: the field takes words")
+                try await Self.waitUntil { model.words == "Lunch on Friday?" }
+                screen.stage.draft = true
+                try await Self.waitUntil { try await row(fixture, model.draftId) != nil }
+                let first = try #require(try await row(fixture, model.draftId), "control: the closing email was saved")
+                let other = await ChatNewThreadModel.reopened(first, account: fixture.account, queueDraftSave: { recorder.queue($0, $1) })
+                other.words = "Dinner on Saturday?"
+                #expect(await other.saveIfNeeded() == .saved, "control: saved from Drafts")
+                screen.stage.draft = false
+                try await Self.isBack(screen)
+                if typesOn {
+                    #expect(ThreadChatTests.type("Lunch on Monday?", in: screen.view), "control: the field takes words")
+                    try await Self.waitUntil { model.words == "Lunch on Monday?" }
+                }
+                #expect(HostedAccessibility.activate(ChatNewThreadView.backId, in: screen.view), "Back takes a tap")
+                try await Self.waitUntil { Self.topPresented(screen) == nil && !DraftSessionRegistry.shared.isActive(model.draftId) }
+                #expect(Self.topPresented(screen) == nil, "Back closes it")
+                #expect(try await row(fixture, model.draftId)?.body == (typesOn ? "Lunch on Monday?" : "Dinner on Saturday?"))
+                #expect(try await rowCount(fixture) == 1, "one draft")
+            }
+        }
+    }
+
+    enum Finished: CaseIterable { case sent, discarded }
+
+    /// The email came from a link that brought text, so it had words of its own to start with.
+    @Test("An email sent or discarded never comes back after another draft was opened over the chat: the next email it had gone on to does, to the same people, with the words typed for it",
+          arguments: Finished.allCases, [true, false])
+    func finishedEmailDoesNotComeBack(_ end: Finished, typesNext: Bool) async throws {
+        #expect(HostedAccessibility.isAvailable, "control: accessibility automation is available")
+        try await HostedAccessibility.withAutomation {
+            try await Self.withChatView(true) {
+                let link = MailtoRequest(to: ["maria@example.com"], subject: "Lunch", body: "Lunch on Friday?")
+                try await withCardSend(inCover: true, asking: link) { fixture, model, screen in
+                    let chat = try #require(screen.controller.presentedViewController, "control: the new email is up")
+                    try await Self.waitUntil { Self.fieldText(in: screen.view) == "Lunch on Friday?" }
+                    try await Self.settle()
+                    let hint = Self.labels(of: ChatNewThreadView.hintId, in: screen.view)
+                    #expect(HostedAccessibility.activate("chatSend", in: screen.view), "the field's Send takes a tap")
+                    switch end {
+                    case .sent: _ = try await Self.sendTheCard(screen: screen, over: chat, fixture: fixture)
+                    case .discarded: try await Self.closeTheCard(answering: "Discard", screen: screen, over: chat)
+                    }
+                    try await Self.waitUntil { Self.topPresented(screen) === chat && !DraftSessionRegistry.shared.isActive(model.draftId) }
+                    try await Self.settle()
+                    #expect(model.isDone && Self.topPresented(screen) === chat, "control: the chat went on to the next email")
+                    let next = typesNext ? "Dinner on Saturday?" : ""
+                    if typesNext {
+                        #expect(ThreadChatTests.type(next, in: screen.view), "control: the field takes words")
+                        try await Self.waitUntil { model.shown.words == next }
+                    }
+                    try await Self.openAndCloseADraft(screen)
+                    try await Self.isBack(screen)
+                    #expect(Self.fieldText(in: screen.view) == next, "the next email's words, never the finished one's")
+                    #expect(Self.labels(of: ChatNewThreadView.hintId, in: screen.view) == hint, "to the same people")
+                    #expect(DraftSessionRegistry.shared.isActive(model.shown.draftId) && !DraftSessionRegistry.shared.isActive(model.draftId),
+                            "the next email is the one open")
+
+                    #expect(HostedAccessibility.activate(ChatNewThreadView.backId, in: screen.view), "Back takes a tap")
+                    try await Self.waitUntil { Self.topPresented(screen) == nil && !DraftSessionRegistry.shared.isActive(model.shown.draftId) }
+                    #expect(Self.topPresented(screen) == nil, "Back closes it")
+                    #expect(try await fixture.pool.read { try OutboxMessage.fetchCount($0) } == (end == .sent ? 1 : 0), "one email is sent, or none")
+                    #expect(try await row(fixture, model.draftId) == nil, "the finished email is no draft again")
+                    #expect(try await row(fixture, model.shown.draftId)?.body == (typesNext ? next : nil), "the next email is saved when it has words")
+                }
+            }
+        }
+    }
+
+    @Test("A new email sent and then closed under another draft can still be undone: its compose reopens over the next email that came back")
+    func undoAfterAnotherDraft() async throws {
+        #expect(HostedAccessibility.isAvailable, "control: accessibility automation is available")
+        try await HostedAccessibility.withAutomation {
+            try await Self.withChatView(true) {
+                try await withCardSend(inCover: true) { fixture, model, screen in
+                    let service = PendingSendService.shared
+                    let chat = try #require(screen.controller.presentedViewController, "control: the new email is up")
+                    #expect(ThreadChatTests.type("Lunch on Friday?", in: screen.view), "control: the field takes words")
+                    try await Self.waitUntil { model.words == "Lunch on Friday?" }
+                    try await Self.settle()
+                    #expect(HostedAccessibility.activate("chatSend", in: screen.view), "the field's Send takes a tap")
+                    let sent = try await Self.sendTheCard(screen: screen, over: chat, fixture: fixture)
+                    try await Self.waitUntil { !DraftSessionRegistry.shared.isActive(model.draftId) }
+                    try await Self.openAndCloseADraft(screen)
+                    try await Self.isBack(screen)
+
+                    #expect(service.undoOwner(for: sent.id) == .bubble, "its Undo stays on the email's bubble, as after any chat that closed")
+                    // As the bubble's Undo asks (`ChatUnsentReply.undo`): the test holds the row, its notice may have ended.
+                    let draftId = try #require(sent.draftId), epoch = try #require(sent.instanceEpoch)
+                    service.undoAndReopen(PendingSendService.Pending(
+                        id: sent.id, draftId: draftId, instanceEpoch: epoch, toSummary: "",
+                        presentedAt: Date(), holdUntil: Date().addingTimeInterval(3600)))
+                    try await Self.waitUntil { Self.topPresented(screen) !== screen.controller.presentedViewController }
+                    let reopened = try #require(Self.topPresented(screen), "the compose reopens")
+                    #expect(HostedAccessibility.identifiers(in: reopened.view).contains(ComposeView.sendButtonId), "a compose")
+                    #expect(try await fixture.pool.read { try OutboxMessage.fetchCount($0) } == 0, "the send is cancelled")
+                }
+            }
         }
     }
 
@@ -2782,7 +3000,7 @@ struct ChatNewThreadScreenTests {
     private func withCardSend(
         counting statements: StatementCount? = nil,
         reopening makeDraft: (@MainActor (Fixture) async throws -> Draft)? = nil,
-        refusingSaves: Bool = false, bringsBack: Bool = false,
+        refusingSaves: Bool = false, bringsBack: Bool = false, inCover: Bool = false, asking request: MailtoRequest? = nil,
         _ body: @MainActor (Fixture, ChatNewThreadModel, Screen) async throws -> Void
     ) async throws {
         let fixture = try statements.map { try self.fixture(counting: $0) } ?? self.fixture()
@@ -2814,10 +3032,10 @@ struct ChatNewThreadScreenTests {
         } else if refusingSaves {
             model = ChatNewThreadModel(account: fixture.account, queueDraftSave: { _, _ in .refused })
         } else {
-            model = ChatNewThreadModel(account: fixture.account)
+            model = ChatNewThreadModel(account: fixture.account, request: request)
         }
         model.setPeople([ChatThread.Person(address: "maria@example.com", name: "Maria")])
-        try await withScreen(model, bringsBack: bringsBack) { screen in try await body(fixture, model, screen) }
+        try await withScreen(model, bringsBack: bringsBack, inCover: inCover) { screen in try await body(fixture, model, screen) }
     }
 
     /// Types `words` and sends them; the card with the email written opens over the chat, and its Send is tapped
@@ -2876,8 +3094,9 @@ struct ChatNewThreadScreenTests {
     }
 
     /// Closes the card once its email is written, and answers "Save Draft?" with `answer`.
-    private static func closeTheCard(answering answer: String, screen: Screen) async throws {
-        try await waitUntil { card(screen) != nil }
+    /// `chat`: the chat is itself presented, and stays up.
+    private static func closeTheCard(answering answer: String, screen: Screen, over chat: UIViewController? = nil) async throws {
+        try await waitUntil { card(screen) != nil && card(screen) !== chat }
         let card = try #require(card(screen), "the card opens over the chat")
         func written() -> Bool {
             HostedAccessibility.elements(under: card.view).contains {
@@ -4434,13 +4653,14 @@ struct ChatNewThreadScreenTests {
     /// `body`, then takes it down and waits for its close to finish, so nothing it saves reaches
     /// the database after the test's own.
     private func withScreen(
-        _ model: ChatNewThreadModel, bringsBack: Bool = false, _ body: @MainActor (Screen) async throws -> Void
+        _ model: ChatNewThreadModel, bringsBack: Bool = false, inCover: Bool = false, _ body: @MainActor (Screen) async throws -> Void
     ) async throws {
         let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let window = UIWindow(windowScene: scene)
         window.frame = CGRect(x: 0, y: 0, width: 393, height: 852)
         let stage = Stage()
         stage.bringsBack = bringsBack
+        stage.inCover = inCover
         let navigationStore = NavigationStore()
         navigationStore.accounts = model.account.map { [$0] } ?? []
         let controller = UIHostingController(rootView: AnyView(Navigation(stage: stage, model: model, navigationStore: navigationStore)))

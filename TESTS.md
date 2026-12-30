@@ -1648,6 +1648,19 @@ recording its own answer, and the wiring by source: RootView reads the choice on
 answered; screenshot mode settles it; the debug menu shows and resets it. Every key a test reads is
 seeded in its own suite (memory 006).
 
+## Chat view: a new email another draft took the place of
+
+`ChatNewThreadScreenTests`, on the real screens with the new email in the mail root's cover: a saved draft
+opens in its place and is closed again.
+- The words typed are in the field again. Typed on and left with Back, or left for the Home Screen as it is,
+  the one draft holds them all.
+- What was changed since the last save comes back, not what was saved: words, a person, a file.
+- The same draft saved elsewhere meanwhile keeps its newer words, unless something is typed again.
+- An email from a link that brought text, sent or discarded: the next email it had gone on to comes back, to the
+  same people, empty or with the words typed for it. One email is in the outbox (none after Discard), and the
+  finished one is no draft again.
+- Its Undo still cancels the send and reopens its compose.
+
 ## Chat view — the AI summaries notice
 
 `ChatAISummariesNoticeTests` pins the notice's rules without a view: the first-open flag

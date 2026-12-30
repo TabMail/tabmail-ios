@@ -170,7 +170,7 @@ struct ChatNewEmailField {
         }
     }
 
-    /// The words a reopened draft puts in the field as it appears; empty for a new email.
+    /// The words the field starts with (`ChatNewThreadModel.startWords`); empty for a new email nothing was typed in.
     let startWords: String
     /// This new email's own agent session, in memory only.
     let sessionKey: String

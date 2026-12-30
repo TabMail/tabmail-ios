@@ -370,6 +370,38 @@ struct ChatNewThreadTests {
         #expect(people.last?.name == "Me", "under the name picked")
     }
 
+    @Test("A chat opened again on a finished email shows the next one, also when that one is finished too, with the words last typed for it")
+    func finishedEmailsAreNeverShownAgain() {
+        let first = ChatNewThreadModel(
+            account: nil, request: MailtoRequest(to: ["maria@example.com"], body: "Dinner on Saturday?"),
+            queueDraftSave: { _, _ in .queued })
+        first.closed()
+        #expect(first.shown === first, "control: only closed, it is shown again")
+
+        // Its card sent it, and the chat was taken away before it had gone on to a next email.
+        first.isDone = true
+        let second = first.shown
+        #expect(second !== first)
+        #expect(first.shown === second, "asked again, it is the same next email")
+        #expect(second.draftId != first.draftId)
+        #expect(second.people.map(\.address) == ["maria@example.com"])
+        #expect(second.startWords.isEmpty && second.words.isEmpty && second.attachments.isEmpty)
+
+        second.words = "Lunch on Monday?"
+        second.addAttachment(DraftAttachment(filename: "menu.txt", mimeType: "text/plain", data: Data("menu".utf8)))
+        second.isDone = true
+        second.closed()
+        let third = first.shown
+        #expect(third !== first && third !== second, "the second one is finished too")
+        #expect(third.draftId != first.draftId && third.draftId != second.draftId)
+        #expect(third.people.map(\.address) == ["maria@example.com"])
+        #expect(third.startWords.isEmpty && third.words.isEmpty && third.attachments.isEmpty)
+
+        third.words = "Coffee on Tuesday?"
+        third.closed()
+        #expect(first.shown === third && third.startWords == "Coffee on Tuesday?", "not finished: its words are back")
+    }
+
     // MARK: - The field and the header
 
     @Test("A new email's field asks for the user's own message, as a thread's does")

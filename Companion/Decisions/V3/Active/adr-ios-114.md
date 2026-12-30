@@ -2911,7 +2911,15 @@ by `ChatSwipeTests.bubbleSwipeWiring` and `ChatReplyFieldTests.recipientsWiring`
      email back too, but not when a newer version of the draft won or the draft is gone
      (`ChatNewDraftSave.staleMessage`). A photo of an earlier closing whose save is refused while the
      email is already back brings it back once more after the user decided: accepted, no words are
-     lost. Its draft stays marked open until the user decides. Nothing
+     lost. Its draft stays marked open until the user decides. A saved draft the mail root opens takes a
+     new email's cover away and gives it back when it closes (2026-12-30, #2414). A field's words live only
+     as long as its screen, so the model keeps them as each screen closes (`ChatNewThreadModel.closed`)
+     and the next screen starts with them, whatever closed the one before; else the empty field's next words were saved
+     over the draft. An email that had already come back once closes itself instead; its words are in Drafts.
+     What presents the chat goes on holding the email it opened with after that one's
+     card sent, discarded or saved it: a screen opened on it shows the email the chat had gone on to
+     (`ChatNewThreadModel.shown`), with the words typed for it, so a sent email is never offered for
+     sending again. That is the next new email even where the chat was already the sent email's thread. Nothing
      more is stored: the words are lost if the app ends, or the mail root is replaced (the demo, a
      sign-out), before then. On a full iPhone (`ComposeDraftSave.isStorageFull`: the database or the attachments' files) the reason
      shown is that the storage is full and what to do, here, after Back and in compose; every other
