@@ -71,7 +71,7 @@ struct IMAPFetchMappingTests {
     private func listedSize(_ size: Int?, _ encoding: String?) -> Int {
         IMAPFetchMapping.fileRef(MessagePart(
             sectionString: "2", contentType: "application/pdf", disposition: "attachment", encoding: encoding,
-            filename: "a.pdf", size: size)).size
+            filename: "a.pdf", size: size), attachedEmails: []).size
     }
 
     @Test("A base64 file is listed at its size or up to 1% below, never above, whatever its line length",
@@ -573,7 +573,8 @@ struct IMAPFetchMappingTests {
     func contentIdPartClassification(_ shape: ContentIdShape) {
         var info = makeInfo()
         info.parts = shape.parts
-        let attachments = IMAPFetchMapping.extractAttachments(info: info, message: Message(header: info, parts: info.parts))
+        let attachments = IMAPFetchMapping.extractAttachments(
+            info: info, message: Message(header: info, parts: info.parts), attachedEmails: IMAPFetchMapping.attachedEmails(in: info.parts))
         #expect(attachments.map(\.filename) == shape.expectedFiles)
         #expect(IMAPFetchMapping.hasAttachments(from: info) == !shape.expectedFiles.isEmpty)
     }
@@ -635,7 +636,8 @@ struct IMAPFetchMappingTests {
     func signaturePartClassification(_ shape: SignatureShape) {
         var info = makeInfo()
         info.parts = shape.parts
-        let attachments = IMAPFetchMapping.extractAttachments(info: info, message: Message(header: info, parts: info.parts))
+        let attachments = IMAPFetchMapping.extractAttachments(
+            info: info, message: Message(header: info, parts: info.parts), attachedEmails: IMAPFetchMapping.attachedEmails(in: info.parts))
         #expect(attachments.map(\.filename) == shape.expectedFiles)
         #expect(IMAPFetchMapping.hasAttachments(from: info) == !shape.expectedFiles.isEmpty)
     }

@@ -230,15 +230,15 @@ struct AttachmentInfo: Sendable, Codable {
         self.filesListedOnOpen = filesListedOnOpen ? true : nil
     }
 
-    /// The files of an attached email read from its own bytes, which are the attachment at `section`. `encoding` is
-    /// that attachment's: a tap on one of them fetches it again.
+    init(_ ref: AttachmentRef) {
+        self.init(
+            filename: ref.filename, contentType: ref.contentType, section: ref.section, size: ref.size,
+            encoding: ref.encoding, parentEmlSection: ref.parentEmlSection)
+    }
+
+    /// `AttachmentRef.files(of:section:encoding:)`, as the app keeps them.
     static func files(of email: EmlParsing.Parsed, section: String, encoding: String?) -> [AttachmentInfo] {
-        email.nested.map {
-            AttachmentInfo(
-                filename: $0.filename, contentType: $0.contentType,
-                section: EmlParsing.nestedSection(parent: section, index: $0.index),
-                size: $0.size, encoding: encoding, parentEmlSection: section)
-        }
+        AttachmentRef.files(of: email, section: section, encoding: encoding).map(AttachmentInfo.init)
     }
 }
 
