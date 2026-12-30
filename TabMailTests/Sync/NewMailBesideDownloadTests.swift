@@ -25,7 +25,7 @@ struct NewMailBesideDownloadTests {
     /// The widest gap, in milliseconds, between the two starts.
     static let timingSpread = 12
     /// The part every listing asks for.
-    static let headers = "BODY.PEEK[HEADER]"
+    static let headers = "BODY.PEEK[HEADER"
     /// More emails than one listing covers: `ghost`, deleted on another device, is
     /// older than the listed ones, so only the check for deleted emails finds it.
     static let longInbox = Array(1...(SyncConfig.syncMessageLimit + 20))

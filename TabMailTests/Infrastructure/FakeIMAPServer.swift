@@ -272,6 +272,10 @@ final class FakeIMAPServer: @unchecked Sendable {
         var conflictingFetchRecordByMailbox: [String: (templateUID: Int, sequence: Int, uid: Int)] = [:]
         /// `ENABLE CONDSTORE` is answered with an empty `* ENABLED`.
         var ignoresEnableCondStore = false
+        /// `setLine(bytesPerSecond:roundTrip:)`: nil = no pace. `lineFreeAt`: when the bytes given to it are through.
+        var line: (bytesPerSecond: Double, roundTrip: TimeInterval)?
+        var lineFreeAt = Date.distantPast
+        var namedHeaderAnswer = NamedHeaderAnswer.asAsked
         /// Every `ENABLE CONDSTORE` by connection and every `SELECT … (CONDSTORE)`.
         var enableCondStoreCountByConnection: [Int32: Int] = [:]
         /// Every ENABLE a connection sent after a SELECT (refused, RFC 5161 §3.1).
@@ -2601,6 +2605,7 @@ final class FakeIMAPServer: @unchecked Sendable {
                     return state.stalls[key]?.removeFirst()
                 }
                 if let stallSeconds { usleep(UInt32(stallSeconds * 1_000_000)) }
+                if let roundTrip = withState({ $0.line?.roundTrip }) { usleep(UInt32(roundTrip * 1_000_000)) }
                 let upperCommand = recordedCommand.uppercased()
                 if let heldGate = claimHeldGate(where: { upperCommand.contains($0) }) {
                     waitAtHeldGate(heldGate)
@@ -2680,7 +2685,9 @@ final class FakeIMAPServer: @unchecked Sendable {
             guard let ptr = buf.baseAddress else { return }
             var sent = 0
             while sent < data.count {
-                let n = write(fd, ptr + sent, data.count - sent)
+                let piece = min(16_384, data.count - sent)
+                paceLine(piece)
+                let n = write(fd, ptr + sent, piece)
                 if n <= 0 { return }
                 sent += n
             }
@@ -3073,6 +3080,37 @@ final class FakeIMAPServer: @unchecked Sendable {
     /// its record at `sequence` with UID `uid`. Nil stops it.
     func setConflictingFetchRecord(templateUID: Int, sequence: Int, uid: Int, in mailbox: String) {
         withState { $0.conflictingFetchRecordByMailbox[mailbox] = (templateUID, sequence, uid) }
+    }
+    /// One line that every connection's answers share, as a phone's: its speed, and the wait before each answer. Nil ends it.
+    func setLine(bytesPerSecond: Double?, roundTrip: TimeInterval = 0) {
+        withState { $0.line = bytesPerSecond.map { ($0, roundTrip) } }
+    }
+    /// Waits until `bytes` more are through the line.
+    private func paceLine(_ bytes: Int) {
+        let free = withState { state -> Date? in
+            guard let line = state.line else { return nil }
+            state.lineFreeAt = max(Date(), state.lineFreeAt).addingTimeInterval(Double(bytes) / line.bytesPerSecond)
+            return state.lineFreeAt
+        }
+        if let wait = free?.timeIntervalSinceNow, wait > 0 { usleep(UInt32(wait * 1_000_000)) }
+    }
+    /// How a request for named header lines (`HEADER.FIELDS`) is answered: with the lines asked for, with none of them,
+    /// or with NIL.
+    enum NamedHeaderAnswer: String, CaseIterable, Sendable { case asAsked, noLine, null }
+    func setNamedHeaderAnswer(_ answer: NamedHeaderAnswer) {
+        withState { $0.namedHeaderAnswer = answer }
+    }
+    /// The lines of `headerData` whose names are in `names` (uppercase), with their folds, and the blank line after them
+    /// (RFC 3501 6.4.5).
+    static func namedHeaderLines(_ names: Set<String>, in headerData: Data) -> String {
+        var kept = "", keeps = false
+        for line in String(decoding: headerData, as: UTF8.self).components(separatedBy: "\r\n") where !line.isEmpty {
+            if !line.hasPrefix(" "), !line.hasPrefix("\t") {
+                keeps = names.contains(line.prefix { $0 != ":" }.trimmingCharacters(in: .whitespaces).uppercased())
+            }
+            if keeps { kept += line + "\r\n" }
+        }
+        return kept + "\r\n"
     }
     func setIgnoresEnableCondStore(_ on: Bool) {
         withState { $0.ignoresEnableCondStore = on }
@@ -3985,6 +4023,13 @@ final class FakeIMAPServer: @unchecked Sendable {
             if itemsStr.contains("BODY[HEADER]") || itemsStr.contains("BODY.PEEK[HEADER]") {
                 let headerStr = String(data: msg.headerData, encoding: .utf8) ?? ""
                 fetchItems.append("BODY[HEADER] {\(msg.headerData.count)}\r\n\(headerStr)")
+            }
+            if let open = itemsStr.range(of: "BODY.PEEK[HEADER.FIELDS ("), let close = itemsStr[open.upperBound...].firstIndex(of: ")") {
+                let asked = String(itemsStr[open.upperBound..<close])
+                let names = Set(asked.replacingOccurrences(of: "\"", with: "").split(separator: " ").map(String.init))
+                let answer = withState { $0.namedHeaderAnswer }
+                let lines = Self.namedHeaderLines(answer == .asAsked ? names : [], in: msg.headerData)
+                fetchItems.append("BODY[HEADER.FIELDS (\(asked))] " + (answer == .null ? "NIL" : "{\(lines.utf8.count)}\r\n\(lines)"))
             }
             if itemsStr.contains("BODY[TEXT]") || itemsStr.contains("BODY.PEEK[TEXT]") {
                 let bodyStr = String(data: msg.body, encoding: .utf8) ?? ""

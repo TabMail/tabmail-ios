@@ -38,8 +38,8 @@ extension IMAPProvider {
     /// intent explicit rather than dependent on that reachability argument.
     ///
     /// ⚠ **No `options:` parameter, deliberately.** This inherits
-    /// `FetchMessageInfoOptions.default` (envelope + internalDate + flags +
-    /// bodyStructure + fullHeader), which is heavier than the envelope-only fetch
+    /// `headerReadForms` (envelope + internalDate + flags + bodyStructure +
+    /// `headerLines`), which is heavier than the envelope-only fetch
     /// this seam actually needs. For <10 UIDs, once per folder per upgrade, that is
     /// negligible — and adding an `options:` parameter means editing
     /// `IMAPProvider.swift`, which this file exists to avoid. If the payload ever

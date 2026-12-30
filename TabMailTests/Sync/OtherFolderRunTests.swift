@@ -1130,7 +1130,7 @@ struct OtherFolderIMAPTests {
                 w.server.setMessages(w.server.messages(in: path) + [UnusualStructureReadTests.message(uid, .thirdForm)], in: path)
             }
             let asked = OtherFolderShared<[String]>([])
-            let headers = "BODY.PEEK[HEADER]"
+            let headers = "BODY.PEEK[HEADER"
             await w.watchSlices { folderIds in
                 guard asked.get.isEmpty, folderIds.count == Self.others.count else { return }
                 asked.set(folderIds.map { w.path(ofId: $0) })
