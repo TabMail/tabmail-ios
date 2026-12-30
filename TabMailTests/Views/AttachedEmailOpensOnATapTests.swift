@@ -191,16 +191,22 @@ struct AttachedEmailOpensOnATapTests {
         let read = try #require(await NSEIMAPConnection.fetchFromPlainTextTestServer(
             accountId: accountId, host: "127.0.0.1", port: port, username: "testuser", password: "testpass",
             rfc822MessageId: "<outer@example.com>"))
+        return try await takenOver(read.metadata, read.body, accountId: accountId, kind: .imap)
+    }
+
+    private static func takenOver(
+        _ metadata: NSEMessageMetadata, _ rendered: RenderedBody, accountId: String, kind: AccountProvider
+    ) async throws -> (html: String?, files: [AttachmentInfo]) {
         let (pool, directory, previous) = try FolderEpochTestFixture.makeAppDB()
-        _ = try FolderEpochTestFixture.makeAccount(id: accountId, provider: .imap, pool: pool)
+        _ = try FolderEpochTestFixture.makeAccount(id: accountId, provider: kind, pool: pool)
         try FolderEpochTestFixture.insertFolder(accountId: accountId, path: "INBOX", role: .inbox, pool: pool)
         let path = directory.appendingPathComponent("nse_staging.sqlite").path
         #expect(AppDatabase.createNSEStagingDB(atPath: path))
         let staging = try #require(NSEStagingDB.open(path: path))
         defer { InstalledTestDatabaseLifetime.finish(previous: previous, pool: pool, queues: [staging], directory: directory) }
         NSEStagingDB.stageHeader(
-            db: staging, accountId: accountId, accountEmail: "\(accountId)@example.com", provider: "imap", message: read.metadata, historyId: nil)
-        #expect(NSEStagingDB.stageBody(db: staging, accountId: accountId, message: read.metadata, renderedBody: read.body))
+            db: staging, accountId: accountId, accountEmail: "\(accountId)@example.com", provider: kind.rawValue, message: metadata, historyId: nil)
+        #expect(NSEStagingDB.stageBody(db: staging, accountId: accountId, message: metadata, renderedBody: rendered))
         await NSEDataBridge.mergeNSEStagingData(stagingPathOverride: path)
         let (header, body, shown) = try await pool.read { db in
             let header = try MessageHeader.fetchOne(db)
@@ -262,14 +268,21 @@ struct AttachedEmailOpensOnATapTests {
         try await withIMAP(pushed: pushed, part: email.part, header: email.header, body: email.body, bodies: email.bodies) { html, files, provider in
             #expect(files.filter { $0.parentEmlSection == nil }.map(\.filename) == ["inner.eml"])
             #expect(files.filter { $0.parentEmlSection == "2" }.map(\.filename).sorted() == email.inside)
-            try await withRows(html: html, files: files, id: "5", kind: .imap, provider: provider) { window, controller in
-                _ = await CanaryKit.waitUntil(3) { !Self.elements("inner.eml", in: window).isEmpty }
-                for name in email.inside { #expect(Self.elements(name, in: window).isEmpty, "\(name) is not the email's own") }
-                let opened = await Self.press("inner.eml", in: window, of: controller)
-                #expect(opened.showsTheEmail, "opened: \(opened)")
-                _ = await CanaryKit.waitUntil(5) { !Self.elements(email.inside[0], in: window).isEmpty }
-                for name in email.inside { #expect(Self.elements(name, in: window).count == 1, "\(name) in the sheet") }
-            }
+            try await expectInItsSheetAlone(email.inside, html: html, files: files, id: "5", kind: .imap, provider: provider)
+        }
+    }
+
+    /// The files inside `inner.eml` have no row beside its own, and one each in its sheet.
+    private func expectInItsSheetAlone(
+        _ inside: [String], html: String?, files: [AttachmentInfo], id: String, kind: AccountProvider, provider: any EmailProvider
+    ) async throws {
+        try await withRows(html: html, files: files, id: id, kind: kind, provider: provider) { window, controller in
+            _ = await CanaryKit.waitUntil(3) { !Self.elements("inner.eml", in: window).isEmpty }
+            for name in inside { #expect(Self.elements(name, in: window).isEmpty, "\(name) is not the email's own") }
+            let opened = await Self.press("inner.eml", in: window, of: controller)
+            #expect(opened.showsTheEmail, "opened: \(opened)")
+            _ = await CanaryKit.waitUntil(5) { !Self.elements(inside[0], in: window).isEmpty }
+            for name in inside { #expect(Self.elements(name, in: window).count == 1, "\(name) in the sheet") }
         }
     }
 
@@ -278,17 +291,23 @@ struct AttachedEmailOpensOnATapTests {
     func forwardAfterANotification(kind: Attached) async throws {
         let email = Self.attached(kind)
         try await withIMAP(pushed: true, part: email.part, header: email.header, body: email.body, bodies: email.bodies) { html, files, provider in
-            try await withScreen(html: html, files: files, id: "5", kind: .imap, provider: provider, showing: { email, account in
-                AnyView(NavigationStack { ComposeView(replyTo: email, account: account, isForward: true) }
-                    .environment(NavigationStore()).environment(\.hasTabMailSession, true))
-            }) { window, _ in
-                let inside = email.inside
-                let isTaken = await CanaryKit.waitUntil(10) { HostedAccessibility.labels(in: window).contains { $0.contains("inner.eml") } }
-                #expect(isTaken, "\(HostedAccessibility.labels(in: window))")
-                let isBeside = await CanaryKit.waitUntil(3) { HostedAccessibility.labels(in: window).contains { label in inside.contains { label.contains($0) } } }
-                #expect(!isBeside, "beside it: \(HostedAccessibility.labels(in: window))")
-                #expect(Self.elements("inner.eml", in: window).count == 1, "once: \(HostedAccessibility.labels(in: window))")
-            }
+            try await expectForwardedOnce(email.inside, html: html, files: files, id: "5", kind: .imap, provider: provider)
+        }
+    }
+
+    /// Forward takes `inner.eml` along once, and none of the files inside beside it.
+    private func expectForwardedOnce(
+        _ inside: [String], html: String?, files: [AttachmentInfo], id: String, kind: AccountProvider, provider: any EmailProvider
+    ) async throws {
+        try await withScreen(html: html, files: files, id: id, kind: kind, provider: provider, showing: { email, account in
+            AnyView(NavigationStack { ComposeView(replyTo: email, account: account, isForward: true) }
+                .environment(NavigationStore()).environment(\.hasTabMailSession, true))
+        }) { window, _ in
+            let isTaken = await CanaryKit.waitUntil(10) { HostedAccessibility.labels(in: window).contains { $0.contains("inner.eml") } }
+            #expect(isTaken, "\(HostedAccessibility.labels(in: window))")
+            let isBeside = await CanaryKit.waitUntil(3) { HostedAccessibility.labels(in: window).contains { label in inside.contains { label.contains($0) } } }
+            #expect(!isBeside, "beside it: \(HostedAccessibility.labels(in: window))")
+            #expect(Self.elements("inner.eml", in: window).count == 1, "once: \(HostedAccessibility.labels(in: window))")
         }
     }
 
@@ -628,6 +647,107 @@ struct AttachedEmailOpensOnATapTests {
             "image in att-second", "one.pdf in the email", "two.pdf in att-second"])
     }
 
+    /// What an email on Gmail carries, with the list of its files that both readers make of it.
+    nonisolated enum Carried: CaseIterable {
+        case file, emailInside, emailInsideWithoutAnId, withoutAnId, pictures, signed
+
+        var listed: [String] {
+            switch self {
+            case .file: ["inner.eml in the email", "inside.pdf in att-inner", "own.pdf in the email"]
+            case .emailInside: ["deep.pdf in att-deeper", "deeper.eml in att-inner", "inner.eml in the email", "inside.pdf in att-inner"]
+            case .emailInsideWithoutAnId: ["deep.pdf in att-inner", "inner.eml in the email"]
+            case .withoutAnId: ["inside.pdf in the email"]
+            case .pictures: ["image in att-inner", "inner.eml in the email", "logo.png in att-inner", "named@example.com in att-inner", "own.png in the email"]
+            case .signed: ["inner.eml in the email", "inside.pdf in att-inner"]
+            }
+        }
+    }
+
+    private static func carried(_ kind: Carried) throws -> [[String: Any]] {
+        func email(_ inside: [[String: Any]], id: String? = "att-inner") -> [String: Any] {
+            attachedGmail("1", name: id == nil ? "" : "inner.eml", id: id, text: inner, inside: inside)
+        }
+        func picture(_ name: String, contentId: String?, id: String) -> [String: Any] {
+            ["mimeType": "image/png", "filename": name, "body": ["size": 4, "attachmentId": id] as [String: Any],
+             "headers": contentId.map { [["name": "Content-ID", "value": "<\($0)>"]] } ?? []]
+        }
+        let inside = file("inside.pdf", id: "att-inside"), deep = file("deep.pdf", id: "att-deep")
+        switch kind {
+        case .file: return [email([inside]), file("own.pdf", id: "att-own")]
+        case .emailInside:
+            return [email([attachedGmail("1.1", name: "deeper.eml", id: "att-deeper", text: deeper, inside: [deep]), inside])]
+        case .emailInsideWithoutAnId: return [email([attachedGmail("1.1", name: "", id: nil, text: deeper, inside: [deep])])]
+        case .withoutAnId: return [email([inside], id: nil)]
+        case .pictures:
+            return [email([picture("logo.png", contentId: "logo@example.com", id: "att-logo"),
+                           picture("", contentId: "named@example.com", id: "att-named"), picture("", contentId: nil, id: "att-image")]),
+                    picture("own.png", contentId: "own@example.com", id: "att-own")]
+        case .signed:
+            var attached = email([inside])
+            let content = try #require(attached["parts"] as? [[String: Any]])
+            attached["parts"] = [["mimeType": "multipart/signed", "filename": "", "headers": [[String: String]](), "body": ["size": 0],
+                                  "parts": content + [file("smime.p7s", id: "att-signature")]] as [String: Any]]
+            return [attached]
+        }
+    }
+
+    /// An email on Gmail that carries `parts`, read by the app itself or, `pushed`, taken over after its notification.
+    private func withGmail<T: Sendable>(
+        _ parts: [[String: Any]], pushed: Bool, _ check: @MainActor (String?, [AttachmentInfo], GmailProvider) async throws -> T
+    ) async throws -> T {
+        let http = FakeHTTP.Scenario()
+        defer { http.close() }
+        http.register(path: "/messages/g1/attachments/att-inner", response: .json(raw: try Self.gmailBytesOfTheAttachedEmail()))
+        http.register(path: "/messages/g1/attachments/", response: .json(raw: try Self.json(["size": 4, "data": Self.base64("file")])))
+        http.register(path: "/messages/g1", response: .json(raw: try Self.gmailMessage(parts)))
+        let provider = GmailProvider(userEmail: "test@example.com", accessToken: { _ in "token" }, session: http.session)
+        let html: String?, files: [AttachmentInfo]
+        if pushed {
+            let accountId = "pushed-\(UUID().uuidString)"
+            let store = ProviderCredentialStore.shared
+            _ = try store.install(accountId: accountId, tokens: .init(
+                accessToken: "synthetic-access", refreshToken: "synthetic-refresh", expiresAt: Date().addingTimeInterval(3_600)))
+            defer { try? store.remove(accountId: accountId) }
+            let (metadata, body) = await AuthedHTTP.$sessionOverride.withValue(http.session) {
+                (await GmailNSEClient.fetchSingleMessage(messageId: "g1", accessToken: "", refreshToken: nil, accountId: accountId),
+                 await GmailNSEClient.fetchRenderedBody(
+                    messageId: "g1", folderPath: "INBOX", accessToken: "", refreshToken: nil, accountId: accountId))
+            }
+            (html, files) = try await Self.takenOver(
+                #require(metadata), #require(body), accountId: accountId, kind: .gmail)
+        } else {
+            (html, files) = try await stored(provider.fetchMessage(id: "g1", folder: "INBOX"))
+        }
+        return try await check(html, files, provider)
+    }
+
+    @Test("On Gmail, the app and its notification list the same files, each with the attached email it is inside (#2416)",
+          arguments: Carried.allCases)
+    func gmailListsTheSameFiles(kind: Carried) async throws {
+        // Only the app lists an attached email that Gmail gives neither a name nor an attachment id.
+        func read(pushed: Bool) async throws -> [AttachmentInfo] {
+            try await withGmail(Self.carried(kind), pushed: pushed) { _, files, _ in files.filter { $0.filename != "attached-email.eml" } }
+        }
+        let own = try await read(pushed: false), pushed = try await read(pushed: true)
+        #expect(own.map { "\($0.filename) in \($0.parentEmlSection ?? "the email")" }.sorted() == kind.listed)
+        #expect(Self.described(pushed) == Self.described(own), "one list, whoever read the email")
+    }
+
+    @Test("On Gmail, the files inside an attached email are listed in its sheet alone, also after a notification (#2416)",
+          arguments: [false, true])
+    func gmailFilesInsideAreTheAttachedEmailsOwn(pushed: Bool) async throws {
+        try await withGmail(Self.carried(.file), pushed: pushed) { html, files, provider in
+            try await expectInItsSheetAlone(["inside.pdf"], html: html, files: files, id: "g1", kind: .gmail, provider: provider)
+        }
+    }
+
+    @Test("On Gmail, Forward takes an attached email along once after a notification, without the files inside beside it (#2416)")
+    func gmailForwardAfterANotification() async throws {
+        try await withGmail(Self.carried(.file), pushed: true) { html, files, provider in
+            try await expectForwardedOnce(["inside.pdf"], html: html, files: files, id: "g1", kind: .gmail, provider: provider)
+        }
+    }
+
     /// Forward can't fetch such an email, so its alert names each; the files inside come along by themselves.
     @Test("On Gmail, Forward names each attached email without an attachment id as not carried over and carries the files inside")
     func gmailForwardNamesEach() async throws {
@@ -696,19 +816,25 @@ struct AttachedEmailOpensOnATapTests {
         return try json([
             "id": "g1", "threadId": "g1", "internalDate": "1700000000000", "labelIds": ["INBOX"], "snippet": "",
             "payload": ["mimeType": "multipart/mixed", "filename": "", "body": ["size": 0],
-                        "headers": [["name": "Subject", "value": "Outer"], ["name": "From", "value": "outer@example.com"]],
+                        "headers": [["name": "Subject", "value": "Outer"], ["name": "From", "value": "outer@example.com"],
+                                    ["name": "Message-ID", "value": "<outer@example.com>"]],
                         "parts": [ownText] + attached] as [String: Any]])
+    }
+
+    /// Gmail's answer to a download of an attached email that has `inside.pdf` in it.
+    private static func gmailBytesOfTheAttachedEmail() throws -> String {
+        let raw = "From: Sam <sam@example.com>\r\nSubject: Inner\r\nDate: Wed, 01 Oct 2025 12:00:00 +0000\r\n"
+            + "Content-Type: multipart/mixed; boundary=\"in\"\r\n\r\n--in\r\nContent-Type: text/html; charset=utf-8\r\n\r\n<p>\(inner)</p>\r\n"
+            + "--in\r\nContent-Type: application/pdf; name=\"inside.pdf\"\r\nContent-Disposition: attachment; filename=\"inside.pdf\"\r\n"
+            + "Content-Transfer-Encoding: base64\r\n\r\nUERG\r\n--in--\r\n"
+        return try json(["size": raw.utf8.count, "data": base64(raw)])
     }
 
     @Test("The files inside an attached email read from its bytes are listed in its sheet")
     func filesInsideTheDownloadedEmail() async throws {
         let http = FakeHTTP.Scenario()
         defer { http.close() }
-        let raw = "From: Sam <sam@example.com>\r\nSubject: Inner\r\nDate: Wed, 01 Oct 2025 12:00:00 +0000\r\n"
-            + "Content-Type: multipart/mixed; boundary=\"in\"\r\n\r\n--in\r\nContent-Type: text/html; charset=utf-8\r\n\r\n<p>\(Self.inner)</p>\r\n"
-            + "--in\r\nContent-Type: application/pdf; name=\"inside.pdf\"\r\nContent-Disposition: attachment; filename=\"inside.pdf\"\r\n"
-            + "Content-Transfer-Encoding: base64\r\n\r\nUERG\r\n--in--\r\n"
-        http.register(path: "/messages/g1/attachments/", response: .json(raw: try Self.json(["size": raw.utf8.count, "data": Self.base64(raw)])))
+        http.register(path: "/messages/g1/attachments/", response: .json(raw: try Self.gmailBytesOfTheAttachedEmail()))
         http.register(path: "/messages/g1", response: .json(raw: try Self.gmailMessage(name: "inner.eml", attachmentId: "att-inner")))
         let provider = GmailProvider(userEmail: "test@example.com", accessToken: { _ in "token" }, session: http.session)
         let row = AttachmentInfo(filename: "inner.eml", contentType: "message/rfc822", section: "att-inner", size: 200, encoding: nil)
