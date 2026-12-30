@@ -311,7 +311,10 @@ extension AccountManager {
 
     /// Download a single attachment's data.
     /// On connection error, reconnects the provider and retries once (handles stale IMAP after device sleep).
-    func fetchAttachment(for message: MessageHeader, section: String, encoding: String?) async throws -> Data {
+    /// `files` is the email's file list that `section` was taken from (`findingFileAgain`).
+    func fetchAttachment(
+        for message: MessageHeader, section: String, among files: [AttachmentInfo], encoding: String?
+    ) async throws -> Data {
         // 🚨 C3 — THE SAME ADDRESS HAZARD THE BODY GATE CLOSES, IN THE SIBLING READER.
         // The fetch below addresses the wire by `(message.folderPath, message.messageId)`.
         // `optimisticMoveToFolder` rewrites `folderPath` to the destination while leaving
@@ -327,9 +330,51 @@ extension AccountManager {
         guard await !attachmentFetchIsBlockedByPendingAddress(for: message) else {
             throw ProviderError.addressPendingMove(message.id)
         }
-        return try await fetchAttachment(
-            accountId: message.accountId, messageId: message.messageId,
-            folderPath: message.folderPath, section: section, encoding: encoding)
+        return try await findingFileAgain(section, among: files, of: message) {
+            try await self.fetchAttachment(
+                accountId: message.accountId, messageId: message.messageId,
+                folderPath: message.folderPath, section: $0, encoding: encoding)
+        }
+    }
+
+    /// Asks for the file at `section`. When the server answers that it isn't there, the email's files are listed once
+    /// more and the same file is asked for under the section it has now: a move can give an email's files new ones,
+    /// while `files`, the list the caller took `section` from, keeps those it was read with. Nothing is stored.
+    private func findingFileAgain<T: Sendable>(
+        _ section: String, among files: [AttachmentInfo], of message: MessageHeader, _ ask: (String) async throws -> T
+    ) async throws -> T {
+        do {
+            return try await ask(section)
+        } catch let notThere where ProviderMemberAbsence.isAuthoritative(notThere) {
+            let messageId = message.messageId, folderPath = message.folderPath
+            let read = try await withProviderForAttachedEmail(of: message) {
+                try await $0.fetchMessage(id: messageId, folder: folderPath)
+            }
+            let listed = read.attachments + read.inlineImages.compactMap(\.file)
+            guard let now = Self.section(ofFileAt: section, in: files, now: listed), now != section else { throw notThere }
+            return try await ask(now)
+        }
+    }
+
+    /// The section that the file at `section` of `before` has in `now`, a later list of the same email's files: the
+    /// file of the same name, type and size, and the same place among several such. `nil` when their number changed.
+    /// A file inside an attached email is found through that email's own file, whose bytes hold it.
+    nonisolated static func section(ofFileAt section: String, in before: [AttachmentInfo], now: [AttachmentInfo]) -> String? {
+        guard let file = before.first(where: { $0.section == section && $0.parentEmlSection == nil }) else {
+            guard let inside = EmlParsing.parseNestedSection(section),
+                  let parent = Self.section(ofFileAt: inside.parent, in: before, now: now) else { return nil }
+            return EmlParsing.nestedSection(parent: parent, index: inside.index)
+        }
+        // A file the server names no type for is listed without one by the notification, and as this by the app.
+        func type(_ file: AttachmentInfo) -> String { file.contentType.isEmpty ? "application/octet-stream" : file.contentType }
+        func alike(_ files: [AttachmentInfo]) -> [String] {
+            files.filter {
+                $0.parentEmlSection == nil && $0.filename == file.filename && type($0) == type(file) && $0.size == file.size
+            }.map(\.section)
+        }
+        let then = alike(before), later = alike(now)
+        guard then.count == later.count, let place = then.firstIndex(of: section) else { return nil }
+        return later[place]
     }
 
     /// The files inside the attached email at `section` of `message`, for an
@@ -338,22 +383,30 @@ extension AccountManager {
     /// full, so the caller shows the failure; opening the email again retries.
     /// Same address check as `fetchAttachment(for:)`: the list belongs to the
     /// message at `(folderPath, messageId)`.
-    func fetchAttachedEmailAttachments(for message: MessageHeader, section: String) async throws -> [AttachmentInfo] {
+    func fetchAttachedEmailAttachments(
+        for message: MessageHeader, section: String, among files: [AttachmentInfo]
+    ) async throws -> [AttachmentInfo] {
         let messageId = message.messageId
-        return try await withProviderForAttachedEmail(of: message) {
-            try await $0.fetchAttachedEmailAttachments(messageId: messageId, section: section)
+        return try await findingFileAgain(section, among: files, of: message) { section in
+            try await self.withProviderForAttachedEmail(of: message) {
+                try await $0.fetchAttachedEmailAttachments(messageId: messageId, section: section)
+            }
         }
     }
 
     /// The attached email at `section` of `message`, for one whose text isn't in the stored email; called when the
     /// user opens it. Its bytes come as any attachment's do, unless the provider has another way to it.
-    func fetchAttachedEmail(for message: MessageHeader, section: String, encoding: String?) async throws -> AttachedEmail {
+    func fetchAttachedEmail(
+        for message: MessageHeader, section: String, among files: [AttachmentInfo], encoding: String?
+    ) async throws -> AttachedEmail {
         let messageId = message.messageId
-        let read = try await withProviderForAttachedEmail(of: message) {
-            try await $0.fetchAttachedEmail(messageId: messageId, section: section)
+        let read = try await findingFileAgain(section, among: files, of: message) { section in
+            try await self.withProviderForAttachedEmail(of: message) {
+                try await $0.fetchAttachedEmail(messageId: messageId, section: section)
+            }
         }
         if let read { return read }
-        return .bytes(try await fetchAttachment(for: message, section: section, encoding: encoding))
+        return .bytes(try await fetchAttachment(for: message, section: section, among: files, encoding: encoding))
     }
 
     private func withProviderForAttachedEmail<T: Sendable>(

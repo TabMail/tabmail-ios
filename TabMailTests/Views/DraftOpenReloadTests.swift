@@ -1610,7 +1610,7 @@ struct DraftOpenReloadTests {
                 provider = ExchangeProvider(userEmail: "owner@example.com", accessToken: { _ in "token" }, session: http.session)
             }
             try await withRegisteredProvider(provider) {
-                let data = try await AccountManager.shared.fetchAttachment(for: header, section: "a1", encoding: nil)
+                let data = try await AccountManager.shared.fetchAttachment(for: header, section: "a1", among: [], encoding: nil)
                 #expect(data == bytes)
                 #expect(http.recordedCalls().contains { $0.url.contains("/messages/m7/attachments/a1") },
                         "the read must address the header's own message")

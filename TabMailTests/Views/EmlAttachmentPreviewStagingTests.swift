@@ -124,6 +124,7 @@ struct EmlAttachmentPreviewStagingTests {
             filename: "forwarded.eml",
             nestedAttachments: [attachment],
             parentMessage: parentMessage(),
+            emailFiles: [],
             onDismiss: {}
         )
 
@@ -175,6 +176,7 @@ struct EmlAttachmentPreviewStagingTests {
             filename: "forwarded.eml",
             nestedAttachments: [attachment],
             parentMessage: parentMessage(),
+            emailFiles: [],
             onDismiss: {}
         )
 

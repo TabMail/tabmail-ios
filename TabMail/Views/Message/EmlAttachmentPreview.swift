@@ -32,6 +32,8 @@ struct EmlAttachmentPreview: View {
     /// when they are `nestedAttachments`.
     let listFiles: (() async throws -> [AttachmentInfo])?
     let parentMessage: MessageHeader
+    /// The files of `parentMessage`: the attached email is one of them.
+    let emailFiles: [AttachmentInfo]
     let onDismiss: () -> Void
 
     /// What listing the files on open produced.
@@ -63,6 +65,7 @@ struct EmlAttachmentPreview: View {
         nestedAttachments: [AttachmentInfo] = [],
         listFiles: (() async throws -> [AttachmentInfo])? = nil,
         parentMessage: MessageHeader,
+        emailFiles: [AttachmentInfo],
         onDismiss: @escaping () -> Void
     ) {
         self.html = html
@@ -70,6 +73,7 @@ struct EmlAttachmentPreview: View {
         self.nestedAttachments = nestedAttachments
         self.listFiles = listFiles
         self.parentMessage = parentMessage
+        self.emailFiles = emailFiles
         self.onDismiss = onDismiss
         self.metadata = EmailFilter.parseEmlSectionMetadata(html: html, filename: filename)
     }
@@ -277,13 +281,13 @@ struct EmlAttachmentPreview: View {
         downloadingSection = attachment.section
         error = nil
         Task {
-            await downloadAndPreview(attachment) { part in
-                try await manager.fetchAttachment(
-                    for: parentMessage, section: part.section, encoding: part.encoding
-                )
-            }
+            await downloadAndPreview(attachment, fetch: fetchFile)
             downloadingSection = nil
         }
+    }
+
+    func fetchFile(_ file: AttachmentInfo) async throws -> Data {
+        try await manager.fetchAttachment(for: parentMessage, section: file.section, among: emailFiles, encoding: file.encoding)
     }
 
     /// Fetch → disk → preview, with the fetch supplied by the caller.
@@ -330,9 +334,7 @@ struct EmlAttachmentPreview: View {
             downloadedFiles[attachment.section] = fileURL
             previewURL = fileURL
         } catch {
-            self.error = SyncEngine.isConnectionError(error)
-                ? "Download failed. Check your connection and try again."
-                : "Download failed: \(error.localizedDescription)"
+            self.error = AttachmentListView.downloadFailure(error)
             if DebugModeManager.isLoggingEnabled() {
                 // `error` can carry a server- or sender-supplied path, and `print`
                 // is a line-oriented sink: see `DebugModeManager.escapedForLogLine`.
