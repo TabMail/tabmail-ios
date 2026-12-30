@@ -28,6 +28,13 @@ and a sync cannot match it to Gmail's copy:
 - in the chat view, once the placeholder is gone, a follow-up typed in the field writes nothing until the chat is
   opened again.
 
+## If Gmail's Sent list is late (#1568)
+
+If Gmail's Sent list doesn't have a just-sent email yet, its row can be missing until the next sync. The listing that
+follows a send removes a row the list does not hold, and a row under Gmail's own id has no protection of its own
+(`SyncConfig.sentPlaceholderProtectionSeconds` covers the placeholder). The next listing that has the email writes the
+row again, and its text is fetched again. This has not been seen on Gmail.
+
 ## When it happens
 
 Only on Gmail, and only when the one read right after a send that worked fails (a dropped connection, a Gmail

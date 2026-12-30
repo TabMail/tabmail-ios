@@ -1691,13 +1691,53 @@ struct OptimisticSentProductionProbeTests {
         return info
     }
 
+    /// Sends `claimed` and returns once the Sent listing that a finished send
+    /// starts in the background has ended, so a test reads the rows that listing
+    /// left. A provider that names the send's copy must list it too
+    /// (`setSentCopy`): the listing removes a row the server does not hold.
     private func send(_ claimed: OutboxMessage, messageId: String, accountId: String, provider: MockEmailProvider) async {
         await TestProviderRegistry.withRegisteredProvider(
             accountId: accountId, provider: provider
         ) {
             await AccountManager.shared.sendClaimedOutboxMessageForTesting(
                 claimed, messageId: messageId)
+            // A send that is not finished, or has no Sent folder, starts no listing.
+            let startsListing = (try? await AppDatabase.dbPool.read { db in
+                let outbox = try OutboxMessage.fetchOne(db, key: claimed.id)
+                let folder = try Folder.fetchOne(db, key: "\(accountId):Sent")
+                return outbox == nil && folder != nil
+            }) ?? false
+            guard startsListing else { return }
+            #expect(await sentListingEnded(accountId: accountId, provider: provider),
+                    "the Sent listing after the send reached the provider and ended")
         }
+    }
+
+    private static let settleAttempts = 500
+    private static let settleInterval = Duration.milliseconds(10)
+
+    /// True once the Sent listing after a send has begun (its call reached the
+    /// provider) and ended. It runs inside the account's sync turn, so taking
+    /// that turn once after the call returns only when its write has committed.
+    private func sentListingEnded(accountId: String, provider: MockEmailProvider) async -> Bool {
+        for _ in 0..<Self.settleAttempts {
+            if await provider.callLog.contains(where: { $0.hasPrefix("fetchMessages(folder:Sent,") }) {
+                await AccountManager.shared.syncEngine.oneSyncAtATime(accountId: accountId) {}
+                return true
+            }
+            try? await Task.sleep(for: Self.settleInterval)
+        }
+        return false
+    }
+
+    /// The provider names `copy` in its answer to the send, reads it by its id,
+    /// and lists it in Sent.
+    private func setSentCopy(
+        _ copy: MessageHeaderInfo, answerThreadId: String?, on provider: MockEmailProvider
+    ) async {
+        await provider.setSendResult(SentCopyIdentity(providerMessageId: copy.messageId, threadId: answerThreadId))
+        await provider.setFetchMessageHeadersResult([copy])
+        await provider.setFetchMessagesResult([copy])
     }
 
     @Test("a sent forward starts its own thread even when its subject reads as an ordinary email (forward split)")
@@ -1753,8 +1793,7 @@ struct OptimisticSentProductionProbeTests {
             accountId: accountId, id: "gm-named", threadId: "thread-named",
             date: copyDate, providerDate: internalDate)
         let provider = MockEmailProvider()
-        await provider.setSendResult(SentCopyIdentity(providerMessageId: "gm-named", threadId: "thread-named"))
-        await provider.setFetchMessageHeadersResult([listed])
+        await setSentCopy(listed, answerThreadId: "thread-named", on: provider)
         let stampedAtRead = Mutex<[Bool]>([])
         let pool = fixture.pool
         let outboxId = claimed.id
@@ -1778,10 +1817,9 @@ struct OptimisticSentProductionProbeTests {
                 "the provider's own Message-ID, which recipients' copies carry")
         #expect(afterSend.headers[0].providerDate == internalDate, "the provider's order date, as the sync stores it")
         #expect(afterSend.headers[0].date == copyDate, "the copy's own date, not the device's clock")
-        #expect(afterSend.bodyIds == [rowId])
+        #expect(afterSend.bodyIds == [rowId], "the Sent listing after the send names the copy: the row keeps its text")
 
-        // The first sync after the send: the Sent listing names the copy.
-        await provider.setFetchMessagesResult([listed])
+        // A later sync: its Sent listing names the copy too.
         let folder = try await fixture.pool.read { db in try Folder.fetchOne(db, key: "\(accountId):Sent") }
         guard let folder else {
             Issue.record("the Sent folder is missing")
@@ -1825,11 +1863,11 @@ struct OptimisticSentProductionProbeTests {
             pool: fixture.pool, accountId: accountId,
             outboxId: "outbox-sentcopy-thread-\(source.rawValue)", messageId: messageId)
         let provider = MockEmailProvider()
-        await provider.setSendResult(SentCopyIdentity(
-            providerMessageId: "gm-thread", threadId: source == .sendOnly ? "thread-copy" : nil))
-        await provider.setFetchMessageHeadersResult([Self.listedCopy(
-            accountId: accountId, id: "gm-thread", threadId: source == .readOnly ? "thread-copy" : nil,
-            providerDate: Self.providerOrderDate())])
+        await setSentCopy(
+            Self.listedCopy(
+                accountId: accountId, id: "gm-thread", threadId: source == .readOnly ? "thread-copy" : nil,
+                providerDate: Self.providerOrderDate()),
+            answerThreadId: source == .sendOnly ? "thread-copy" : nil, on: provider)
 
         await send(claimed, messageId: messageId, accountId: accountId, provider: provider)
 
@@ -1909,9 +1947,10 @@ struct OptimisticSentProductionProbeTests {
             pool: fixture.pool, accountId: accountId,
             outboxId: "outbox-sentcopy-sync-first", messageId: messageId)
         let provider = MockEmailProvider()
-        await provider.setSendResult(SentCopyIdentity(providerMessageId: "gm-first", threadId: "thread-first"))
-        await provider.setFetchMessageHeadersResult([Self.listedCopy(
-            accountId: accountId, id: "gm-first", threadId: "thread-first", providerDate: Self.providerOrderDate())])
+        await setSentCopy(
+            Self.listedCopy(
+                accountId: accountId, id: "gm-first", threadId: "thread-first", providerDate: Self.providerOrderDate()),
+            answerThreadId: "thread-first", on: provider)
         let logURL = FileManager.default.temporaryDirectory
             .appendingPathComponent("sentcopy_sync_first_\(UUID().uuidString).log")
         AppLogStore.fileURLOverride.withLock { $0 = logURL }
@@ -1972,9 +2011,9 @@ struct OptimisticSentProductionProbeTests {
             attachments: [DraftAttachment(filename: "report.txt", mimeType: "text/plain", data: Data("report".utf8))])
         defer { removeAttachments(of: claimed) }
         let provider = MockEmailProvider()
-        await provider.setSendResult(SentCopyIdentity(providerMessageId: "gm-first", threadId: nil))
-        await provider.setFetchMessageHeadersResult([Self.listedCopy(
-            accountId: accountId, id: "gm-first", threadId: nil, providerDate: Self.providerOrderDate())])
+        await setSentCopy(
+            Self.listedCopy(accountId: accountId, id: "gm-first", threadId: nil, providerDate: Self.providerOrderDate()),
+            answerThreadId: nil, on: provider)
 
         await send(claimed, messageId: messageId, accountId: accountId, provider: provider)
 
@@ -2005,9 +2044,10 @@ struct OptimisticSentProductionProbeTests {
         defer { removeAttachments(of: claimed) }
         let provider = MockEmailProvider()
         if named {
-            await provider.setSendResult(SentCopyIdentity(providerMessageId: "gm-attached", threadId: nil))
-            await provider.setFetchMessageHeadersResult([Self.listedCopy(
-                accountId: accountId, id: "gm-attached", threadId: nil, providerDate: Self.providerOrderDate())])
+            await setSentCopy(
+                Self.listedCopy(
+                    accountId: accountId, id: "gm-attached", threadId: nil, providerDate: Self.providerOrderDate()),
+                answerThreadId: nil, on: provider)
         }
 
         await send(claimed, messageId: messageId, accountId: accountId, provider: provider)
@@ -2163,13 +2203,11 @@ struct OptimisticSentProductionProbeTests {
             pool: fixture.pool, accountId: accountId,
             outboxId: "outbox-perf012-idempotent", messageId: messageId)
         let provider = MockEmailProvider()
+        await provider.setFetchMessagesResult([Self.listedCopy(
+            accountId: accountId, id: "server-copy", threadId: nil,
+            rfc822: EmailFilter.normalizeMessageId(messageId), providerDate: Self.providerOrderDate())])
 
-        await TestProviderRegistry.withRegisteredProvider(
-            accountId: accountId, provider: provider
-        ) {
-            await AccountManager.shared.sendClaimedOutboxMessageForTesting(
-                claimed, messageId: messageId)
-        }
+        await send(claimed, messageId: messageId, accountId: accountId, provider: provider)
 
         #expect(await provider.sentDrafts.count == 1)
         #expect(await provider.appendedToSent.count == 1)
@@ -2198,12 +2236,7 @@ struct OptimisticSentProductionProbeTests {
         }
         let provider = MockEmailProvider()
 
-        await TestProviderRegistry.withRegisteredProvider(
-            accountId: accountId, provider: provider
-        ) {
-            await AccountManager.shared.sendClaimedOutboxMessageForTesting(
-                claimed, messageId: messageId)
-        }
+        await send(claimed, messageId: messageId, accountId: accountId, provider: provider)
 
         #expect(await provider.sentDrafts.count == 1,
                 "the provider send completed before the local RFC probe failed")
@@ -2263,9 +2296,10 @@ struct OptimisticSentProductionProbeTests {
             pool: fixture.pool, accountId: accountId, outboxId: "outbox-filed-\(copyRead)", messageId: messageId)
         let provider = MockEmailProvider()
         if copyRead {
-            await provider.setSendResult(SentCopyIdentity(providerMessageId: "gm-filed", threadId: nil))
-            await provider.setFetchMessageHeadersResult([Self.listedCopy(
-                accountId: accountId, id: "gm-filed", threadId: nil, providerDate: Self.providerOrderDate())])
+            await setSentCopy(
+                Self.listedCopy(
+                    accountId: accountId, id: "gm-filed", threadId: nil, providerDate: Self.providerOrderDate()),
+                answerThreadId: nil, on: provider)
         }
 
         let posted = await filings(of: claimed.id, pool: fixture.pool) {
