@@ -280,7 +280,7 @@ extension SyncEngine {
                 // inside THIS write transaction, so `existing` is not a stale snapshot.
                 //
                 // T4.S6b — the header-existence term. This site is the FIRST stamper on
-                // an upgrade for a UIDPLUS server: it runs before any per-folder SELECT,
+                // an upgrade where STATUS reports the epoch: it runs before any per-folder SELECT,
                 // so gating only `runSyncMessages` would leave it stamping every folder
                 // by assertion. It cannot route through `bootstrapFolderUidValidity`
                 // (which carries the term in its statement) because it sets the field on
@@ -1517,8 +1517,8 @@ extension SyncEngine {
         // (`IMAPProvider.selectMailboxTracked`) and hands back the UIDVALIDITY
         // that same `Mailbox.Selection` reported, so nothing can get between the
         // two. `OK [UIDVALIDITY n]` is core IMAP4rev1, NOT a UIDPLUS extension —
-        // so on a non-UIDPLUS server, where the STATUS-sourced writes T1.2 added
-        // see nil forever, this is the epoch source that still answers. (The
+        // so on a server whose STATUS leaves it out, where the STATUS-sourced writes
+        // T1.2 added see nil, this is the epoch source that still answers. (The
         // deletion-reconcile walk's own SELECT is the other one, but it only runs
         // on a count mismatch, so it is not a backstop.) nil for every non-IMAP
         // provider (protocol default), and nil — never a previous SELECT's
@@ -1643,8 +1643,8 @@ extension SyncEngine {
             // fetch above, as its own conditional statement inside this SAME
             // transaction (`lastKnownUidValidity IS NULL` evaluated by SQLite at
             // write time — see `SyncEngine.bootstrapFolderUidValidity`, whose doc
-            // comment enumerates all three writers of this column). On a
-            // non-UIDPLUS server this is the write that reaches a folder the
+            // comment enumerates all three writers of this column). Where
+            // STATUS leaves it out this is the write that reaches a folder the
             // deletion-reconcile walk has never visited — the walk's own bootstrap
             // is the only other one that can, and it needs a count mismatch to run.
             // It is BOOTSTRAP-ONLY and it is not part of the merge: it can only

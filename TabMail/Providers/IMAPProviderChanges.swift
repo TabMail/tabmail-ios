@@ -932,14 +932,8 @@ extension IMAPProvider {
             await hook()
         }
         #endif
-        while changeLaneBusy {
-            await withCheckedContinuation { changeLaneWaiters.append($0) }
-        }
-        changeLaneBusy = true
-        defer {
-            changeLaneBusy = false
-            if !changeLaneWaiters.isEmpty { changeLaneWaiters.removeFirst().resume() }
-        }
+        await takeChangeLane()
+        defer { releaseChangeLane() }
 
         let (server, mode) = try await changeSession(passGeneration)
         do {
@@ -952,23 +946,85 @@ extension IMAPProvider {
         }
     }
 
+    private func takeChangeLane() async {
+        while changeLaneBusy {
+            await withCheckedContinuation { changeLaneWaiters.append($0) }
+        }
+        changeLaneBusy = true
+    }
+
+    private func releaseChangeLane() {
+        changeLaneBusy = false
+        if !changeLaneWaiters.isEmpty { changeLaneWaiters.removeFirst().resume() }
+    }
+
+    /// Runs `read` on the open change connection while the folder's own connection
+    /// is held, or being opened, by a download or another read (#2374). nil means the
+    /// caller reads on the folder's own connection, as with no change connection: that
+    /// one is free, no session is open that may do it, or the session's connection
+    /// turns out to be lost, before or during `read`. `read` only asks, so asking
+    /// again is safe. Never opens a connection.
+    ///
+    /// The session negotiated no CONDSTORE: a folder listed here stores the
+    /// HIGHESTMODSEQ its STATUS reported before (`SyncEngine.countersToStore`).
+    /// It is left with no mailbox selected: `observe` asks a selected folder with
+    /// SELECT, whose answer here may carry no HIGHESTMODSEQ, and a flag changed
+    /// elsewhere would go unseen. A session that cannot be left that way is
+    /// dropped; what `read` answered still counts. The connection never reconnects
+    /// inside a command, so an answer always belongs to `read`'s own SELECT.
+    func besideDownload<T>(in folder: String, _ read: (IMAPServer) async throws -> T) async throws -> T? {
+        guard folderInUse.contains(folder) || folderCreating.contains(folder),
+              changeServer != nil, changeSessionReadsBeside else { return nil }
+        let startedIn = generation
+        await takeChangeLane()
+        defer { releaseChangeLane() }
+        let answering = changeSessionReadsBeside ? await answeringChangeServer() : nil
+        try Task.checkCancellation()
+        guard generation == startedIn else { throw ProviderError.notConnected }
+        guard let server = answering else { return nil }
+
+        changeSelectedPath = nil
+        let answer: Result<T, any Error>
+        do {
+            answer = .success(try await read(server))
+        } catch {
+            if Self.changeConnectionLost(after: error) {
+                dropChangeServer(server)
+                guard generation == startedIn, !Task.isCancelled else { throw Self.providerError(from: error) }
+                return nil
+            }
+            answer = .failure(error)
+        }
+        do {
+            try await withTimeout(seconds: SyncConfig.changeReadRequestTimeoutSeconds) { try await server.unselectMailbox() }
+            changeServerLastUsed = Date()
+        } catch {
+            dropChangeServer(server)
+        }
+        return try answer.get()
+    }
+
+    /// The open change session, asked first whether it still answers when it was idle
+    /// for long; one that does not is dropped. nil = none.
+    private func answeringChangeServer() async -> IMAPServer? {
+        guard let server = changeServer else { return nil }
+        guard Self.shouldCheckConnectionLiveness(lastUsed: changeServerLastUsed, now: Date()) else { return server }
+        do {
+            try await withTimeout(seconds: SyncConfig.changeReadRequestTimeoutSeconds) {
+                _ = try await server.noop()
+            }
+            return changeServer === server ? server : nil
+        } catch {
+            dropChangeServer(server)
+            return nil
+        }
+    }
+
     /// The live change session, or a new one, for a pass that started in
     /// `passGeneration`.
     private func changeSession(_ passGeneration: Int) async throws -> (IMAPServer, IMAPChangeMode?) {
         guard generation == passGeneration else { throw ProviderError.notConnected }
-        if let server = changeServer {
-            guard Self.shouldCheckConnectionLiveness(lastUsed: changeServerLastUsed, now: Date()) else {
-                return (server, changeMode)
-            }
-            do {
-                try await withTimeout(seconds: SyncConfig.changeReadRequestTimeoutSeconds) {
-                    _ = try await server.noop()
-                }
-                if changeServer === server { return (server, changeMode) }
-            } catch {
-                dropChangeServer(server)
-            }
-        }
+        if let server = await answeringChangeServer() { return (server, changeMode) }
         // A change session dropped while its connection still answers has its
         // LOGOUT answered before a new one logs in. One whose connection is already
         // closed (a timed-out NOOP here aborts it) ends at once, and the session
@@ -984,12 +1040,14 @@ extension IMAPProvider {
         defer { if changeOpening?.generation == passGeneration { changeOpening = nil } }
         let fresh = try await createChangeServer(openingIn: passGeneration)
         var mode: IMAPChangeMode?
+        let names: [String]
         do {
             guard generation == passGeneration else { throw ProviderError.notConnected }
             let advertised = try await withTimeout(seconds: SyncConfig.changeReadRequestTimeoutSeconds) {
                 try await fresh.fetchCapabilities()
             }
-            let plan = IMAPChangeMode.plan(advertised: advertised.filter { $0.value == nil }.map(\.name))
+            names = advertised.filter { $0.value == nil }.map(\.name)
+            let plan = IMAPChangeMode.plan(advertised: names)
             if case .decided(let decided) = plan {
                 mode = decided
             } else {
@@ -1015,6 +1073,7 @@ extension IMAPProvider {
         }
         changeServer = fresh
         changeMode = mode
+        changeSessionReadsBeside = mode == nil && Self.advertises("UNSELECT", in: names)
         changeSelectedPath = nil
         changeServerLastUsed = Date()
         if DebugModeManager.isLoggingEnabled() {

@@ -119,10 +119,9 @@ struct Folder: Codable, FetchableRecord, PersistableRecord, Identifiable, Hashab
     /// `SyncEngine.bootstrapCrawledFolderUidValidity` for the full retraction.
     ///
     /// The SELECT source is not redundant
-    /// with STATUS: SwiftMail asks for the `UIDVALIDITY` STATUS attribute only on a
-    /// UIDPLUS server, whereas `OK [UIDVALIDITY n]` on SELECT is core IMAP4rev1 —
-    /// so without it a non-UIDPLUS account would leave every folder here nil
-    /// forever. An observation that DIFFERS is a turnover, and advancing this column
+    /// with STATUS: SwiftMail asks every server's STATUS for `UIDVALIDITY`, but an
+    /// answer may leave it out, and only some paths ask; `OK [UIDVALIDITY n]` on
+    /// SELECT is core IMAP4rev1. An observation that DIFFERS is a turnover, and advancing this column
     /// without first purging the rows that belong to the old epoch silently disarms
     /// the guard above and turns the walk into a mass-deleter. `0` is "the server did
     /// not report a value" and is never stored (`SyncEngine.knownUidValidity`).

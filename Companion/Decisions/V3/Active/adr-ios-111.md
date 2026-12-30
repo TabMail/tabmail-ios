@@ -2158,3 +2158,37 @@ falls under the same accepted limit. Gmail reads one history for the whole accou
 - **Tests:** `UnaskedFolderReadTests`.
 
 Keywords: notAsked, readNoFolder, unasked folder, every folder failed, noTime, read budget, retry at once, #2205.
+
+## Amendment 2026-12-30: an untracked folder is listed, and checked for deleted emails, beside a download (#2374)
+
+**Problem.** A folder the app cannot track is listed on its own connection, which a download of its texts holds for a
+whole batch of emails. New mail in that folder waited for it, with the account's turn held.
+
+**Rule.** While the folder's own connection is held or being opened (`folderInUse`, `folderCreating`), two reads of a pass
+use the change connection instead (`IMAPProvider.besideDownload`): the folder's listing (`listFolderWindow`) and the check
+for deleted emails (`presentIds`, whose only caller is the count walk of ADR-IOS-051). Every other read waits as before.
+
+- A session idle for longer than `imapPoolLivenessCheckSeconds` is asked first whether it still answers, as before
+  every other reuse (one NOOP, at most `changeReadRequestTimeoutSeconds`). Where it does not, or the connection is lost
+  during the read, the session is dropped and the read goes to the folder's own connection, as before
+  this rule. A cancelled read, or one whose connections were torn down meanwhile, ends instead.
+- Only on a session that is already open, that tracks no folder (`changeMode` nil) and whose server offers UNSELECT
+  (`changeSessionReadsBeside`). Otherwise, and with no download running, nothing changes. No connection is opened for it.
+- The choice and the claim of the folder's connection are one step of the actor, so a download that starts right after the
+  choice waits for the listing, never the other way round.
+- The read ends with UNSELECT. `observe` asks a selected folder with SELECT, and such a server may answer it without
+  HIGHESTMODSEQ: a read mark set elsewhere would go unseen. If UNSELECT fails, the session is dropped; a finished answer counts.
+- What the check may delete is decided as before, by the epoch of the search's own SELECT and by the ids it asked for.
+  The session never reconnects inside a command, so an answer always belongs to that SELECT.
+- `lastObservedUidValidity` is written there too. Its one reader, the older-mail walk, stops when it differs and also judges
+  each batch it loads by the epoch of that batch's own SELECT.
+
+**Trade-off.** The listing and the changes of other folders take turns on one connection meanwhile. A listing there is
+a SELECT, a FETCH and an UNSELECT, and only while that folder's own connection is taken.
+
+- **Rejected:** a connection of its own for listings (one more per account, against the server's limit); a priority or a
+  time limit for the download (the turn and the queue would change for every provider).
+- **Tests:** `NewMailBesideDownloadTests`.
+
+Keywords: besideDownload, changeSessionReadsBeside, UNSELECT, listFolderWindow, presentIds, untracked folder, new mail
+waits, download, folder connection, #2374.
