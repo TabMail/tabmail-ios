@@ -577,6 +577,22 @@ same AI result, kept as long as the email itself is shown.
      scroll records the members' unread state itself (`noteMembers`) before choosing where to land:
      SwiftUI runs the thread-loaded and members changes in either order, and the screen tests caught
      the chat opening at the bottom with the Unread line missing.
+     **Amended 2026-12-30 (#2410): an email that joins the open chat is read once the user can see the
+     chat.** The emails there at the opening are marked read as before. One that joins later was marked
+     read at once too, also while the app was in the background or the chat lay under a reply, a card, a
+     share sheet, the assistant's panel or another email: the badge fell and nobody had seen it. It is
+     now noted (`noteMembers`, `noteCopies`: the read mark and the Unread line) only while the chat is on
+     screen, its panel is closed, the app is active (it has one window) and nothing is presented
+     over it (`canBeSeen`), else at the first moment all of that holds, by its read state then. The chat
+     shows it all the while, summary included. Closed before that, it stays unread. A tip
+     leaves the chat in sight and doesn't count; a share sheet, a file's preview, an alert, the app
+     switcher and Control Center do. Nor does the calendar's import page count: it stays presented,
+     unseen, after its question is done, and iOS doesn't say when that is, so an email that comes while
+     the question itself is up is marked read too. What is
+     presented is asked of UIKit (`PresentedOverScreen.isInSight`, ADR-IOS-030's 2026-12-27 amendment),
+     and only while an email waits; the same unseen view that tells the pill of the end tells the chat,
+     so there is no timer and no list of the chat's sheets. No query, no stored value, no change to the
+     sync. Tests: `NewEmailSeenTests`.
    - Deleted with the old rule: `ChatSummaryWindow`, the visible-set tracking, the 300 ms
      `summaryAskSettle`, the landing hold (`ChatLanding`, `landingPasses`) and the request numbering
      (`chatRequestNumber`), with their tests.

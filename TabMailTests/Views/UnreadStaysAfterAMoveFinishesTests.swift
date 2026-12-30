@@ -210,7 +210,9 @@ struct UnreadStaysAfterAMoveFinishesTests {
             let window = UIWindow(windowScene: scene)
             window.frame = CGRect(x: 0, y: 0, width: 393, height: 852)
             let controller = UIHostingController(rootView: NavigationStack { screen }
-                .environment(NavigationStore()))
+                .environment(NavigationStore())
+                // Outside the app's own scene it is `.background`, where a new email waits to be marked read.
+                .environment(\.scenePhase, .active))
             window.rootViewController = controller
             window.makeKeyAndVisible()
             defer {

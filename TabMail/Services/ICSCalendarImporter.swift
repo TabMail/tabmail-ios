@@ -238,13 +238,18 @@ enum ICSCalendarImporter {
     /// Whether an ICS import Safari sheet is currently presented.
     static var isActive: Bool { activeSafari != nil }
 
+    /// Whether `presented` is the import page. It is known by its delegate, one object that every import page
+    /// has and that never goes, so a page the importer no longer holds counts too. The Safari page iOS shows
+    /// for a sign-in does not.
+    @MainActor static func isImportPage(_ presented: UIViewController) -> Bool {
+        (presented as? SFSafariViewController)?.delegate === SafariDelegate.shared
+    }
+
     /// What a compose card that could open now has to wait for: `presented`, or what stands over it when it
     /// is the import page. The page alone is closed: iOS does not say when its question is done, and the
-    /// page stays, unseen, after it. It is known by its delegate, one object that every import page has and
-    /// that never goes, so a page the importer no longer holds makes way too. The Safari page iOS shows for
-    /// a sign-in does not.
+    /// page stays, unseen, after it.
     @MainActor static func makeWay(_ presented: UIViewController) -> UIViewController {
-        guard let page = presented as? SFSafariViewController, page.delegate === SafariDelegate.shared else { return presented }
+        guard isImportPage(presented) else { return presented }
         if let over = presented.presentedViewController { return makeWay(over) }
         presented.dismiss(animated: false)
         return presented

@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import SwiftUI
+import TipKit
 import UIKit
 
 /// Whether anything is presented over the screen a pill stands on, asked of UIKit at the moment the
@@ -16,9 +17,15 @@ import UIKit
 /// Something there: the card stays in the queue, and a view put into that presentation's container
 /// offers the queue again when it leaves its window. It never takes a card itself. A file's preview
 /// offers the queue itself as it ends (`AttachmentQuickLook`).
-@MainActor
+///
+/// An open chat asks the same question before it marks a new email read (`isInSight`), and is told by the
+/// same view when what was in the way has gone (`goneCount`).
+@MainActor @Observable
 final class PresentedOverScreen {
-    fileprivate(set) weak var anchor: UIView?
+    @ObservationIgnored fileprivate(set) weak var anchor: UIView?
+    /// Moves when what `isInSight` found over the screen may have gone: ask again. Never moves unless it was asked and
+    /// said no.
+    fileprivate(set) var goneCount = 0
 
     /// False while something is over the screen, or the pill is not in its screen yet; each of the two
     /// offers the queue again when it ends. Whether the screen itself shows is its host's word
@@ -33,6 +40,23 @@ final class PresentedOverScreen {
         guard let over = screen.presentedViewController else { return true }
         ClosingProbe.watch(ICSCalendarImporter.makeWay(over))
         return false
+    }
+
+    /// Whether the user can see the screen: nothing is over it but a tip or the calendar's import page, which
+    /// both leave it in sight; the page stays, unseen, after its question is done.
+    /// It closes nothing. Not in sight: `goneCount` moves when that may have changed.
+    func isInSight() -> Bool {
+        guard let anchor, let screen = Self.controller(of: anchor) else { return NextFrameOffer.tellLater(self) }
+        guard !AttachmentQuickLook.isShowing else { return NextFrameOffer.tellLater(self) }
+        var next = screen.presentedViewController
+        while let over = next {
+            guard over is TipUIPopoverViewController || ICSCalendarImporter.isImportPage(over) else {
+                ClosingProbe.watch(over)
+                return NextFrameOffer.tellLater(self)
+            }
+            next = over.presentedViewController
+        }
+        return true
     }
 
     private static func controller(of view: UIView) -> UIViewController? {
@@ -72,6 +96,14 @@ final class PresentedOverScreen {
 @MainActor
 final class NextFrameOffer {
     private static var isRequested = false
+    /// The screens told on the next offer (`PresentedOverScreen.isInSight`). Each is told once and asks again itself.
+    private static let waiting = NSHashTable<PresentedOverScreen>.weakObjects()
+
+    /// Always false: the screen is not in sight.
+    fileprivate static func tellLater(_ screen: PresentedOverScreen) -> Bool {
+        waiting.add(screen)
+        return false
+    }
 
     static func request() {
         guard !isRequested else { return }
@@ -84,6 +116,9 @@ final class NextFrameOffer {
         link.invalidate()
         Self.isRequested = false
         AgentToolRouter.shared.offerQueuedCompose()
+        let screens = Self.waiting.allObjects
+        Self.waiting.removeAllObjects()
+        for screen in screens { screen.goneCount += 1 }
     }
 }
 
