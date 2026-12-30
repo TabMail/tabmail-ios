@@ -156,11 +156,12 @@ struct AttachedEmailOpensOnATapTests {
         }
     }
 
+    /// `pushed`: the email came with its notification, else the app read it itself. `own`: the email's own page.
     private func withIMAP<T: Sendable>(
-        ownIsPlain: Bool = false, part: String, header: String, body: String, bodies: [String: Data],
+        pushed: Bool = false, ownIsPlain: Bool = false, own: String? = nil, part: String, header: String, body: String, bodies: [String: Data],
         _ check: @MainActor (String?, [AttachmentInfo], IMAPProvider) async throws -> T
     ) async throws -> T {
-        let (type, top) = ownIsPlain ? ("plain", Self.plainOuter) : ("html", "<p>\(Self.outer)</p>")
+        let (type, top) = ownIsPlain ? ("plain", Self.plainOuter) : ("html", own ?? "<p>\(Self.outer)</p>")
         let head = "From: Outer <outer@example.com>\r\nTo: Ana <ana@example.com>\r\nSubject: Outer\r\n"
             + "Date: Thu, 02 Oct 2025 01:50:00 +0000\r\nMessage-ID: <outer@example.com>\r\n"
             + "Content-Type: multipart/mixed; boundary=\"b\"\r\n\r\n"
@@ -177,10 +178,149 @@ struct AttachedEmailOpensOnATapTests {
         let provider = IMAPProvider(host: "127.0.0.1", port: server.port, username: "testuser", password: "testpass",
                                     smtpHost: "127.0.0.1", smtpPort: 587, useTLS: false)
         try await provider.connect()
-        let (html, files) = try await stored(provider.fetchMessage(id: "5", folder: "INBOX"))
+        let (html, files) = pushed
+            ? try await Self.takenOver(port: server.port) : try await stored(provider.fetchMessage(id: "5", folder: "INBOX"))
         let result = try await check(html, files, provider)
         try? await provider.disconnect()
         return result
+    }
+
+    /// The email as the app has it after its notification: the extension reads and stages it, the app takes it over.
+    private static func takenOver(port: Int) async throws -> (html: String?, files: [AttachmentInfo]) {
+        let accountId = "pushed-\(UUID().uuidString)"
+        let read = try #require(await NSEIMAPConnection.fetchFromPlainTextTestServer(
+            accountId: accountId, host: "127.0.0.1", port: port, username: "testuser", password: "testpass",
+            rfc822MessageId: "<outer@example.com>"))
+        let (pool, directory, previous) = try FolderEpochTestFixture.makeAppDB()
+        _ = try FolderEpochTestFixture.makeAccount(id: accountId, provider: .imap, pool: pool)
+        try FolderEpochTestFixture.insertFolder(accountId: accountId, path: "INBOX", role: .inbox, pool: pool)
+        let path = directory.appendingPathComponent("nse_staging.sqlite").path
+        #expect(AppDatabase.createNSEStagingDB(atPath: path))
+        let staging = try #require(NSEStagingDB.open(path: path))
+        defer { InstalledTestDatabaseLifetime.finish(previous: previous, pool: pool, queues: [staging], directory: directory) }
+        NSEStagingDB.stageHeader(
+            db: staging, accountId: accountId, accountEmail: "\(accountId)@example.com", provider: "imap", message: read.metadata, historyId: nil)
+        #expect(NSEStagingDB.stageBody(db: staging, accountId: accountId, message: read.metadata, renderedBody: read.body))
+        await NSEDataBridge.mergeNSEStagingData(stagingPathOverride: path)
+        let (header, body, shown) = try await pool.read { db in
+            let header = try MessageHeader.fetchOne(db)
+            return (header, try MessageBody.fetchOne(db), try header.flatMap { try ChatExtras.storedValue(db, headerId: $0.id) })
+        }
+        let email = try #require(header), text = try #require(body)
+        #expect(email.hasAttachments, "the paperclip")
+        let chips = try #require(shown.flatMap(ChatExtras.decoded))
+        #expect((chips.chips ?? []).count + (chips.moreAttachments ?? 0) == text.attachments.count { $0.parentEmlSection == nil }, "the chat's count")
+        return (text.htmlContent, text.attachments)
+    }
+
+    /// How an email is attached on a mail server account: as an uploaded file, or as an email the server reads itself.
+    nonisolated enum Attached: CaseIterable { case file, email }
+
+    /// An attached email with files inside, as `withIMAP` takes it. Its page names no picture: a notification's text with a
+    /// picture of an uploaded `.eml` in it isn't taken over, the app reads that email itself.
+    private static func attached(_ kind: Attached) -> (part: String, header: String, body: String, bodies: [String: Data], inside: [String]) {
+        let page = "<p>\(inner)</p>", pdf = Data("inside.pdf".utf8).base64EncodedString(), png = Data("logo.png".utf8).base64EncodedString()
+        let raw = "From: Sam <sam@example.com>\r\nSubject: Inner\r\nDate: Wed, 01 Oct 2025 12:00:00 +0000\r\n"
+            + "Content-Type: multipart/mixed; boundary=\"in\"\r\n\r\n--in\r\nContent-Type: text/html; charset=utf-8\r\n\r\n\(page)\r\n"
+            + "--in\r\nContent-Type: application/pdf; name=\"inside.pdf\"\r\nContent-Disposition: attachment; filename=\"inside.pdf\"\r\n"
+            + "Content-Transfer-Encoding: base64\r\n\r\n\(pdf)\r\n"
+            + "--in\r\nContent-Type: image/png; name=\"logo.png\"\r\nContent-Disposition: inline; filename=\"logo.png\"\r\n"
+            + "Content-ID: <unused@example.com>\r\nContent-Transfer-Encoding: base64\r\n\r\n\(png)\r\n--in--\r\n"
+        let inside = ["inside.pdf", "logo.png"]
+        if kind == .file {
+            let wire = Data(raw.utf8).base64EncodedString()
+            return ("(\"APPLICATION\" \"OCTET-STREAM\" (\"NAME\" \"inner.eml\") NIL NIL \"BASE64\" \(wire.utf8.count) NIL "
+                        + "(\"attachment\" (\"filename\" \"inner.eml\")))",
+                    "Content-Type: application/octet-stream; name=\"inner.eml\"\r\nContent-Transfer-Encoding: base64",
+                    wire, ["2": Data(wire.utf8)], inside)
+        }
+        let person = "((\"Sam\" NIL \"sam\" \"example.com\"))"
+        let part = "(\"MESSAGE\" \"RFC822\" (\"NAME\" \"inner.eml\") NIL NIL \"7BIT\" \(raw.utf8.count) "
+            + "(\"Wed, 01 Oct 2025 12:00:00 +0000\" \"Inner\" \(person) \(person) \(person) NIL NIL NIL NIL NIL) "
+            + "((\"TEXT\" \"HTML\" (\"CHARSET\" \"UTF-8\") NIL NIL \"7BIT\" \(page.utf8.count) 1)"
+            + "(\"APPLICATION\" \"PDF\" (\"NAME\" \"inside.pdf\") NIL NIL \"BASE64\" \(pdf.utf8.count) NIL (\"attachment\" (\"filename\" \"inside.pdf\")))"
+            + "(\"IMAGE\" \"PNG\" (\"NAME\" \"logo.png\") \"<unused@example.com>\" NIL \"BASE64\" \(png.utf8.count) NIL "
+            + "(\"inline\" (\"filename\" \"logo.png\"))) \"MIXED\") 20)"
+        return (part, "Content-Type: message/rfc822; name=\"inner.eml\"", raw,
+                ["2": Data(raw.utf8), "2.1": Data(page.utf8), "2.2": Data(pdf.utf8), "2.3": Data(png.utf8)], inside)
+    }
+
+    private static func described(_ files: [AttachmentInfo]) -> [String] {
+        files.map { "\($0.filename) \($0.contentType) \($0.section) \($0.size) \($0.encoding ?? "none") in \($0.parentEmlSection ?? "the email")" }.sorted()
+    }
+
+    @Test("On IMAP, the files inside an attached email are listed in its sheet alone, also after a notification (#2413)",
+          arguments: Attached.allCases, [false, true])
+    func filesInsideAreTheAttachedEmailsOwn(kind: Attached, pushed: Bool) async throws {
+        let email = Self.attached(kind)
+        func read(pushed: Bool) async throws -> [String] {
+            try await withIMAP(pushed: pushed, part: email.part, header: email.header, body: email.body, bodies: email.bodies) { _, files, _ in
+                Self.described(files)
+            }
+        }
+        if pushed { #expect(try await read(pushed: true) == read(pushed: false), "one list, whoever read the email") }
+        try await withIMAP(pushed: pushed, part: email.part, header: email.header, body: email.body, bodies: email.bodies) { html, files, provider in
+            #expect(files.filter { $0.parentEmlSection == nil }.map(\.filename) == ["inner.eml"])
+            #expect(files.filter { $0.parentEmlSection == "2" }.map(\.filename).sorted() == email.inside)
+            try await withRows(html: html, files: files, id: "5", kind: .imap, provider: provider) { window, controller in
+                _ = await CanaryKit.waitUntil(3) { !Self.elements("inner.eml", in: window).isEmpty }
+                for name in email.inside { #expect(Self.elements(name, in: window).isEmpty, "\(name) is not the email's own") }
+                let opened = await Self.press("inner.eml", in: window, of: controller)
+                #expect(opened.showsTheEmail, "opened: \(opened)")
+                _ = await CanaryKit.waitUntil(5) { !Self.elements(email.inside[0], in: window).isEmpty }
+                for name in email.inside { #expect(Self.elements(name, in: window).count == 1, "\(name) in the sheet") }
+            }
+        }
+    }
+
+    @Test("On IMAP, Forward takes an attached email along once after a notification, without the files inside beside it (#2413)",
+          arguments: Attached.allCases)
+    func forwardAfterANotification(kind: Attached) async throws {
+        let email = Self.attached(kind)
+        try await withIMAP(pushed: true, part: email.part, header: email.header, body: email.body, bodies: email.bodies) { html, files, provider in
+            try await withScreen(html: html, files: files, id: "5", kind: .imap, provider: provider, showing: { email, account in
+                AnyView(NavigationStack { ComposeView(replyTo: email, account: account, isForward: true) }
+                    .environment(NavigationStore()).environment(\.hasTabMailSession, true))
+            }) { window, _ in
+                let inside = email.inside
+                let isTaken = await CanaryKit.waitUntil(10) { HostedAccessibility.labels(in: window).contains { $0.contains("inner.eml") } }
+                #expect(isTaken, "\(HostedAccessibility.labels(in: window))")
+                let isBeside = await CanaryKit.waitUntil(3) { HostedAccessibility.labels(in: window).contains { label in inside.contains { label.contains($0) } } }
+                #expect(!isBeside, "beside it: \(HostedAccessibility.labels(in: window))")
+            }
+        }
+    }
+
+    /// Pictures of the same names stand in the email and in the attached one. The email's page shows its `logo.png`.
+    @Test("On IMAP, a picture of the email itself stays its own beside one of the same name inside an attached email (#2413)",
+          arguments: [false, true])
+    func picturesOfTheSameName(pushed: Bool) async throws {
+        func picture(_ name: String, _ id: String) -> String {
+            "(\"IMAGE\" \"PNG\" (\"NAME\" \"\(name)\") \"<\(id)@example.com>\" NIL \"BASE64\" 4 NIL (\"inline\" (\"filename\" \"\(name)\")))"
+        }
+        func written(_ name: String, _ id: String) -> String {
+            "Content-Type: image/png; name=\"\(name)\"\r\nContent-Disposition: inline; filename=\"\(name)\"\r\n"
+                + "Content-ID: <\(id)@example.com>\r\nContent-Transfer-Encoding: base64"
+        }
+        let page = "<p>\(Self.inner)</p>", bytes = "UERG", person = "((\"Sam\" NIL \"sam\" \"example.com\"))"
+        let raw = "From: Sam <sam@example.com>\r\nSubject: Inner\r\nDate: Wed, 01 Oct 2025 12:00:00 +0000\r\n"
+            + "Content-Type: multipart/mixed; boundary=\"in\"\r\n\r\n--in\r\nContent-Type: text/html; charset=utf-8\r\n\r\n\(page)\r\n"
+            + "--in\r\n\(written("logo.png", "inner1"))\r\n\r\n\(bytes)\r\n--in\r\n\(written("photo.png", "inner2"))\r\n\r\n\(bytes)\r\n--in--\r\n"
+        let part = picture("logo.png", "own1") + picture("photo.png", "own2")
+            + "(\"MESSAGE\" \"RFC822\" (\"NAME\" \"inner.eml\") NIL NIL \"7BIT\" \(raw.utf8.count) "
+            + "(\"Wed, 01 Oct 2025 12:00:00 +0000\" \"Inner\" \(person) \(person) \(person) NIL NIL NIL NIL NIL) "
+            + "((\"TEXT\" \"HTML\" (\"CHARSET\" \"UTF-8\") NIL NIL \"7BIT\" \(page.utf8.count) 1)"
+            + "\(picture("logo.png", "inner1"))\(picture("photo.png", "inner2")) \"MIXED\") 20)"
+        try await withIMAP(
+            pushed: pushed, own: "<p>\(Self.outer)</p><img src=\"cid:own1@example.com\">", part: part, header: written("logo.png", "own1"),
+            body: "\(bytes)\r\n--b\r\n\(written("photo.png", "own2"))\r\n\r\n\(bytes)\r\n"
+                + "--b\r\nContent-Type: message/rfc822; name=\"inner.eml\"\r\n\r\n\(raw)",
+            bodies: ["2": Data(bytes.utf8), "3": Data(bytes.utf8), "4": Data(raw.utf8), "4.1": Data(page.utf8),
+                     "4.2": Data(bytes.utf8), "4.3": Data(bytes.utf8)]
+        ) { _, files, _ in
+            #expect(files.map { "\($0.filename) \($0.section) in \($0.parentEmlSection ?? "the email")" }.sorted() == [
+                "inner.eml 4 in the email", "logo.png 4.2 in 4", "photo.png 3 in the email", "photo.png 4.3 in 4"])
+        }
     }
 
     // MARK: - The email that carries it
