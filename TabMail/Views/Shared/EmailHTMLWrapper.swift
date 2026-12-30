@@ -283,10 +283,9 @@ enum EmailHTMLWrapper {
         // remote-tracking vector, same as remote images. Matches the <link> in
         // <head>, <body>, or revealed inside an mso conditional comment, both
         // attribute orderings. `<style>` blocks are NOT touched.
-        let stylesheetLinkPattern = #"<link\b[^>]*\brel\s*=\s*["']?stylesheet[^>]*>"#
-        content = content.replacingOccurrences(
-            of: stylesheetLinkPattern, with: "", options: [.regularExpression, .caseInsensitive]
-        )
+        content = replacingMatches(
+            of: pattern(#"(<link\b(?=[^>]*\brel[\s]*=[\s]*["']?stylesheet)[^>]*>)|<link\b[^>]*"#), in: content
+        ) { _ in "" }
         timing?.mark("wrap.stylesheet-links.done")
 
         // Defer REMOTE <img> loading so it doesn't block the first paint. WebKit
@@ -304,18 +303,13 @@ enum EmailHTMLWrapper {
         // (NOTE: we deliberately AUTO-load, not block-with-banner — block-with-banner
         // was smoke-tested 2026-06-17 and broke too many messages; deferred load
         // keeps every message rendering normally, just text-first.)
-        let imgSrcDouble = #"(<img\b[^>]*?)\ssrc(\s*=\s*)"(https?://[^"]*)""#
-        let imgSrcSingle = #"(<img\b[^>]*?)\ssrc(\s*=\s*)'(https?://[^']*)'"#
-        let imgSrcsetDouble = #"(<img\b[^>]*?)\ssrcset(\s*=\s*)"([^"]*https?://[^"]*)""#
-        let imgSrcsetSingle = #"(<img\b[^>]*?)\ssrcset(\s*=\s*)'([^']*https?://[^']*)'"#
-        let imgOpts: NSString.CompareOptions = [.regularExpression, .caseInsensitive]
-        content = content.replacingOccurrences(of: imgSrcDouble, with: "$1 data-tmsrc$2\"$3\"", options: imgOpts)
+        content = deferringRemoteImages("src", quote: "\"", in: content)
         timing?.mark("wrap.image-src-double.done")
-        content = content.replacingOccurrences(of: imgSrcSingle, with: "$1 data-tmsrc$2'$3'", options: imgOpts)
+        content = deferringRemoteImages("src", quote: "'", in: content)
         timing?.mark("wrap.image-src-single.done")
-        content = content.replacingOccurrences(of: imgSrcsetDouble, with: "$1 data-tmsrcset$2\"$3\"", options: imgOpts)
+        content = deferringRemoteImages("srcset", quote: "\"", in: content)
         timing?.mark("wrap.image-srcset-double.done")
-        content = content.replacingOccurrences(of: imgSrcsetSingle, with: "$1 data-tmsrcset$2'$3'", options: imgOpts)
+        content = deferringRemoteImages("srcset", quote: "'", in: content)
         timing?.mark("wrap.image-srcset-single.done")
 
         let viewModeCSS: String
@@ -656,6 +650,53 @@ enum EmailHTMLWrapper {
         return out
     }
 
+    /// A pattern written in this file.
+    private static func pattern(
+        _ pattern: String, options: NSRegularExpression.Options = .caseInsensitive
+    ) -> NSRegularExpression {
+        try! NSRegularExpression(pattern: pattern, options: options)
+    }
+
+    /// Replaces the matches of `regex` that have a first group. A match without one stays as it is.
+    /// `replacement` gets the text of each group, the whole match first.
+    private static func replacingMatches(
+        of regex: NSRegularExpression, in text: String, with replacement: ([String]) -> String
+    ) -> String {
+        let source = text as NSString
+        var result = "", end = 0
+        for match in regex.matches(in: text, range: NSRange(location: 0, length: source.length))
+        where match.range(at: 1).location != NSNotFound {
+            result += source.substring(with: NSRange(location: end, length: match.range.location - end))
+            result += replacement((0..<match.numberOfRanges).map { source.substring(with: match.range(at: $0)) })
+            end = match.range.upperBound
+        }
+        return end == 0 ? text : result + source.substring(from: end)
+    }
+
+    /// Renames `attribute` (`src` or `srcset`) of an `<img>` to `data-tm…` where it holds an http(s) address.
+    private static func deferringRemoteImages(_ attribute: String, quote: String, in html: String) -> String {
+        // A `srcset` can hold a local address before a remote one.
+        let address = attribute == "srcset" ? "(?>[^\(quote)]*?https?://)" : "https?://"
+        let regex = pattern(
+            #"(<img\b[^>]*?)\s\#(attribute)([\s]*=[\s]*\#(quote)\#(address)[^\#(quote)]*\#(quote))|<img\b[^>]*"#
+        )
+        return replacingMatches(of: regex, in: html) {
+            "\($0[1]) data-tm\(attribute)\($0[2])"
+        }
+    }
+
+    /// Where `text` first matches, read letter by letter, like the searches for the end tags: a letter beside a tag can
+    /// join its `<` or `>` to one character, and it is a tag all the same.
+    private static func firstRange(of expression: String, in text: String) -> Range<String.Index>? {
+        pattern(expression).firstMatch(in: text, range: NSRange(text.startIndex..., in: text))
+            .flatMap { Range($0.range, in: text) }
+    }
+
+    /// The first tag of that name, from its `<` to its `>`; nil when no `>` follows it.
+    private static func firstTag(_ name: String, in text: String) -> Range<String.Index>? {
+        firstRange(of: "<\(name)[^>]*>?", in: text).flatMap { text[$0].unicodeScalars.last == ">" ? $0 : nil }
+    }
+
     /// Unwrap a full HTML document into content suitable for embedding inside our wrapper.
     /// Converts `<html>` and `<body>` tags to `<div>` (preserving inline styles),
     /// removes `<head>` while keeping `<style>` blocks, and strips orphaned `<meta>` tags.
@@ -669,17 +710,17 @@ enum EmailHTMLWrapper {
         var result = html
 
         // Remove <!DOCTYPE ...>
-        if let range = result.range(of: #"<!DOCTYPE[^>]*>"#, options: [.regularExpression, .caseInsensitive]) {
+        if let range = firstTag("!DOCTYPE", in: result) {
             if isDbg { BackgroundSyncLogger.logDebug("[HTMLDebug] unwrap: removing DOCTYPE, len before=\(result.count)") }
             result.removeSubrange(range)
             if isDbg { BackgroundSyncLogger.logDebug("[HTMLDebug] unwrap: after DOCTYPE removal, len=\(result.count)") }
         }
 
         // Convert <html ...> → <div ...> to preserve inline styles (e.g. Outlook's <html style="padding:0;...">)
-        if let range = result.range(of: #"<html\b"#, options: [.regularExpression, .caseInsensitive]) {
+        if let range = firstRange(of: #"<html\b"#, in: result) {
             result.replaceSubrange(range, with: "<div")
         }
-        if let range = result.range(of: "</html>", options: [.caseInsensitive, .backwards]) {
+        if let range = result.range(of: "</html>", options: [.caseInsensitive, .literal, .backwards]) {
             result.replaceSubrange(range, with: "</div>")
         }
 
@@ -695,16 +736,17 @@ enum EmailHTMLWrapper {
         // A reversed `Range` is an uncatchable precondition failure, and the
         // sender chooses this HTML (`wrapHTML` routes any body starting with
         // `<!doctype`/`<html` here), so it must not be reachable.
-        if let headStart = result.range(of: #"<head[^>]*>"#, options: [.regularExpression, .caseInsensitive]),
+        if let headStart = firstTag("head", in: result),
            let headEnd = result.range(of: "</head>",
-                                      options: .caseInsensitive,
+                                      options: [.caseInsensitive, .literal],
                                       range: headStart.upperBound..<result.endIndex) {
             let headContent = String(result[headStart.upperBound..<headEnd.lowerBound])
             if isDbg { BackgroundSyncLogger.logDebug("[HTMLDebug] unwrap: <head> found, headContent len=\(headContent.count)") }
             var styles = ""
-            if let styleRegex = try? NSRegularExpression(pattern: #"<style[^>]*>[\s\S]*?</style>"#, options: .caseInsensitive) {
+            if let styleRegex = try? NSRegularExpression(pattern: #"(<style[^>]*>[\s\S]*?</style>)|<style[\s\S]*"#, options: .caseInsensitive) {
                 let nsString = headContent as NSString
                 let matches = styleRegex.matches(in: headContent, range: NSRange(location: 0, length: nsString.length))
+                    .filter { $0.range(at: 1).location != NSNotFound }
                 styles = matches.map { nsString.substring(with: $0.range) }.joined(separator: "\n")
                 if isDbg { BackgroundSyncLogger.logDebug("[HTMLDebug] unwrap: extracted \(matches.count) <style> blocks from <head>, total styles len=\(styles.count)") }
             }
@@ -717,12 +759,12 @@ enum EmailHTMLWrapper {
         }
 
         // Remove orphaned <meta> tags (our wrapper provides viewport + CSP)
-        result = result.replacingOccurrences(of: #"<meta[^>]*/?>"#, with: "", options: .regularExpression)
+        result = replacingMatches(of: pattern(#"(<meta[^>]*>)|<meta[^>]*"#, options: []), in: result) { _ in "" }
 
         // Convert <body ...> → <div class="tm-email-body" ...> to preserve inline styles.
         // The tm-email-body class lets CSS `body` selectors be redirected here
         // (via neutralizeCSSRules) without leaking into our wrapper's <body>.
-        if let bodyTagRange = result.range(of: #"<body\b[^>]*>"#, options: [.regularExpression, .caseInsensitive]) {
+        if let bodyTagRange = firstTag(#"body\b"#, in: result) {
             var bodyTag = String(result[bodyTagRange])
             if isDbg { BackgroundSyncLogger.logDebug("[HTMLDebug] unwrap: converting <body> → <div>, bodyTagLen=\(bodyTag.count)") }
             bodyTag = bodyTag.replacingOccurrences(of: #"<body\b"#, with: "<div", options: [.regularExpression, .caseInsensitive])
@@ -733,7 +775,7 @@ enum EmailHTMLWrapper {
             }
             result.replaceSubrange(bodyTagRange, with: bodyTag)
         }
-        if let range = result.range(of: "</body>", options: [.caseInsensitive, .backwards]) {
+        if let range = result.range(of: "</body>", options: [.caseInsensitive, .literal, .backwards]) {
             result.replaceSubrange(range, with: "</div>")
         }
 
@@ -755,26 +797,17 @@ enum EmailHTMLWrapper {
     /// Mixed selectors: `"html, .hello { ... }"` → `".hello { ... }"`.
     private static func neutralizeRootSelectors(_ styles: String) -> String {
         // Process each <style> block's inner CSS separately
-        guard let styleBlockRegex = try? NSRegularExpression(
-            pattern: #"(<style[^>]*>)([\s\S]*?)(</style>)"#, options: .caseInsensitive
-        ) else { return styles }
-
-        let nsStyles = styles as NSString
-        var result = styles
-        let blockMatches = styleBlockRegex.matches(in: styles, range: NSRange(location: 0, length: nsStyles.length))
-
-        for blockMatch in blockMatches.reversed() {
-            guard blockMatch.numberOfRanges >= 4 else { continue }
-            let cssRange = blockMatch.range(at: 2)
-            let cssContent = nsStyles.substring(with: cssRange)
-            let cleaned = neutralizeCSSRules(cssContent)
-            if cleaned != cssContent {
-                let swiftRange = Range(cssRange, in: result)!
-                result.replaceSubrange(swiftRange, with: cleaned)
-            }
+        replacingMatches(of: pattern(#"(<style[^>]*>)([\s\S]*?)(</style>)|<style[\s\S]*"#), in: styles) {
+            $0[1] + neutralizeCSSRules($0[2]) + $0[3]
         }
-        return result
     }
+
+    /// A CSS rule: its selectors, then its braces. It starts right behind a brace or at the start, never inside its
+    /// selectors. Made once.
+    private static let cssRuleRegex = pattern(
+        #"(?<![^{}])([^{}]+)(\{[^}]*\})|(?<![^{}])[^{}]+\{[\s\S]*"#
+    )
+    private static let rootRegex = pattern(#"^(:root|html|body)$"#)
 
     /// Process raw CSS text (without `<style>` tags) to remove rules targeting html/body/:root.
     private static func neutralizeCSSRules(_ css: String) -> String {
@@ -783,23 +816,9 @@ enum EmailHTMLWrapper {
         let css = css
             .replacingOccurrences(of: "<!--", with: "")
             .replacingOccurrences(of: "-->", with: "")
-        guard let ruleRegex = try? NSRegularExpression(
-            pattern: #"([^{}]+)\{([^}]*)\}"#, options: []
-        ) else { return css }
 
-        let nsCSS = css as NSString
-        var result = css
-        let rootPattern = #"^(:root|html|body)$"#
-        let rootRegex = try! NSRegularExpression(pattern: rootPattern, options: .caseInsensitive)
-
-        let ruleMatches = ruleRegex.matches(in: css, range: NSRange(location: 0, length: nsCSS.length))
-        for match in ruleMatches.reversed() {
-            guard match.numberOfRanges >= 3 else { continue }
-            let selectorRange = match.range(at: 1)
-            let bodyRange = match.range(at: 2)
-            let fullRange = match.range
-
-            let selectorText = nsCSS.substring(with: selectorRange)
+        return replacingMatches(of: cssRuleRegex, in: css) { rule in
+            let selectorText = rule[1]
             let selectors = selectorText.components(separatedBy: ",").map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
 
             // Redirect body → .tm-email-body (the converted <body> div) instead of removing.
@@ -817,20 +836,15 @@ enum EmailHTMLWrapper {
 
             if filtered.isEmpty {
                 if isDbg {
-                    BackgroundSyncLogger.logDebug("[HTMLDebug] neutralizeCSSRules: REMOVING rule selectorLen=\(selectorText.count) bodyLen=\(bodyRange.length)")
+                    BackgroundSyncLogger.logDebug("[HTMLDebug] neutralizeCSSRules: REMOVING rule selectorLen=\(selectorText.count) bodyLen=\(rule[2].count - 2)")
                 }
-                let swiftRange = Range(fullRange, in: result)!
-                result.replaceSubrange(swiftRange, with: "")
-            } else if filtered != selectors.map({ $0.trimmingCharacters(in: .whitespacesAndNewlines) }) {
-                if isDbg {
-                    let original = selectors.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-                    BackgroundSyncLogger.logDebug("[HTMLDebug] neutralizeCSSRules: REMAPPING selectors from=\(original) to=\(filtered)")
-                }
-                let newSelector = filtered.joined(separator: ", ")
-                let swiftRange = Range(selectorRange, in: result)!
-                result.replaceSubrange(swiftRange, with: newSelector)
+                return ""
             }
+            guard filtered != selectors else { return rule[0] }
+            if isDbg {
+                BackgroundSyncLogger.logDebug("[HTMLDebug] neutralizeCSSRules: REMAPPING selectors from=\(selectors) to=\(filtered)")
+            }
+            return filtered.joined(separator: ", ") + rule[2]
         }
-        return result
     }
 }

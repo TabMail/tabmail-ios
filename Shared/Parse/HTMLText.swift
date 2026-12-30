@@ -85,6 +85,38 @@ enum HTMLText {
         return kinds
     }()
 
+    /// What an implied end tag looks for among the open elements. An element's groups are looked up once, when it is
+    /// opened.
+    struct ElementGroups: OptionSet {
+        let rawValue: UInt16
+        static let listItem = ElementGroups(rawValue: 1)
+        static let definitionItem = ElementGroups(rawValue: 2)
+        static let paragraph = ElementGroups(rawValue: 4)
+        static let cell = ElementGroups(rawValue: 8)
+        static let row = ElementGroups(rawValue: 16)
+        static let rowGroup = ElementGroups(rawValue: 32)
+        static let listItemScope = ElementGroups(rawValue: 64)
+        static let paragraphScope = ElementGroups(rawValue: 128)
+        static let tableScope = ElementGroups(rawValue: 256)
+    }
+
+    static let elementGroups: [String: ElementGroups] = {
+        var groups: [String: ElementGroups] = [:]
+        func add(_ names: Set<String>, _ group: ElementGroups) {
+            for name in names { groups[name, default: []].insert(group) }
+        }
+        add(["li"], .listItem)
+        add(["dd", "dt"], .definitionItem)
+        add(["p"], .paragraph)
+        add(["td", "th"], .cell)
+        add(["tr"], .row)
+        add(["tbody", "thead", "tfoot"], .rowGroup)
+        add(listItemScope, .listItemScope)
+        add(paragraphScope, .paragraphScope)
+        add(tableScope, .tableScope)
+        return groups
+    }()
+
     /// The start tags that end an open `<p>` without its end tag, as HTML parses them.
     static let closesParagraph: Set<String> = [
         "address", "article", "aside", "blockquote", "center", "details", "dialog", "dir", "div", "dl",
@@ -99,12 +131,10 @@ enum HTMLText {
     /// The start tags that end an open table cell, row or row group without its end
     /// tag, as HTML parses them, each with the elements it ends: the outermost open one
     /// within the table, and everything inside it.
-    static let closesTablePart: [String: Set<String>] = {
-        let cells: Set<String> = ["td", "th"]
-        let rows = cells.union(["tr"])
-        let groups = rows.union(["tbody", "thead", "tfoot"])
-        return ["td": cells, "th": cells, "tr": rows, "tbody": groups, "thead": groups, "tfoot": groups]
-    }()
+    static let closesTablePart: [String: ElementGroups] = [
+        "td": .cell, "th": .cell, "tr": [.cell, .row],
+        "tbody": [.cell, .row, .rowGroup], "thead": [.cell, .row, .rowGroup], "tfoot": [.cell, .row, .rowGroup],
+    ]
     /// The elements an implied table cell, row or row group end does not reach past.
     static let tableScope: Set<String> = ["html", "table", "template"]
     /// The elements an implied `<li>`, `<dd>` or `<dt>` end does not reach past: HTML's
@@ -413,6 +443,7 @@ private struct Writer {
 
 private struct OpenElement {
     let name: String
+    let groups: HTMLText.ElementGroups
     let hidden: Bool
     let whiteSpace: HTMLTextStyle.WhiteSpace
     let marginBottom: Bool
@@ -614,18 +645,20 @@ private struct Scanner {
         if name == "body", let head = stack.lastIndex(where: { $0.name == "head" }) { pop(to: head) }
         if kind.contains(.rawText) { return rawText(name) }
         // A list item, or a block in a paragraph, ends the one open without its end tag.
-        let items: Set<String>? = name == "li" ? ["li"] : name == "dd" || name == "dt" ? ["dd", "dt"] : nil
-        if let items, let open = openElement(items, within: HTMLText.listItemScope) { close(at: open) }
-        if HTMLText.closesParagraph.contains(name), let open = openElement(["p"], within: HTMLText.paragraphScope) {
+        let groups = HTMLText.elementGroups[name] ?? []
+        let items = groups.intersection([.listItem, .definitionItem])
+        if !items.isEmpty, let open = openElement(items, within: .listItemScope) { close(at: open) }
+        if HTMLText.closesParagraph.contains(name), let open = openElement(.paragraph, within: .paragraphScope) {
             close(at: open)
         }
-        if let parts = HTMLText.closesTablePart[name], let open = outermostOpenElement(parts, within: HTMLText.tableScope) {
+        if let parts = HTMLText.closesTablePart[name], let open = outermostOpenElement(parts, within: .tableScope) {
             close(at: open)
         }
         let parentHidden = hidden
         let style = parentHidden ? HTMLTextStyle() : self.style(name, attributes: attributes)
         let element = OpenElement(
             name: name,
+            groups: groups,
             hidden: parentHidden || style.hidden == true,
             whiteSpace: keepingSpacing ? style.whiteSpace ?? whiteSpace : .collapse,
             marginBottom: keepingSpacing && style.marginBottom == true
@@ -668,21 +701,21 @@ private struct Scanner {
         if !element.hidden { boundary(element.name, HTMLText.elementKinds[element.name] ?? [], margin: element.marginBottom) }
     }
 
-    /// The innermost open element named in `names`, unless an element in `scope` is inside it.
-    private func openElement(_ names: Set<String>, within scope: Set<String>) -> Int? {
+    /// The innermost open element of `wanted`, unless an element of `scope` is inside it.
+    private func openElement(_ wanted: HTMLText.ElementGroups, within scope: HTMLText.ElementGroups) -> Int? {
         for k in stack.indices.reversed() {
-            if names.contains(stack[k].name) { return k }
-            if scope.contains(stack[k].name) { return nil }
+            if !stack[k].groups.isDisjoint(with: wanted) { return k }
+            if !stack[k].groups.isDisjoint(with: scope) { return nil }
         }
         return nil
     }
 
-    /// The outermost open element named in `names` inside the innermost element in `scope`.
-    private func outermostOpenElement(_ names: Set<String>, within scope: Set<String>) -> Int? {
+    /// The outermost open element of `wanted` inside the innermost element of `scope`.
+    private func outermostOpenElement(_ wanted: HTMLText.ElementGroups, within scope: HTMLText.ElementGroups) -> Int? {
         var outermost: Int?
         for k in stack.indices.reversed() {
-            if scope.contains(stack[k].name) { break }
-            if names.contains(stack[k].name) { outermost = k }
+            if !stack[k].groups.isDisjoint(with: scope) { break }
+            if !stack[k].groups.isDisjoint(with: wanted) { outermost = k }
         }
         return outermost
     }

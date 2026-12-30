@@ -53,4 +53,62 @@ struct WordPieceTokenizerTests {
         // Rest should be padding
         #expect(attentionMask[2] == 0)
     }
+
+    @Test("Known words get the model's own numbers")
+    func knownNumbers() throws {
+        let tokenizer = try #require(WordPieceTokenizer())
+        #expect(Array(tokenizer.tokenize("Hello world").inputIds.prefix(5)) == [101, 7592, 2088, 102, 0])
+    }
+
+    /// Lowercased words, a punctuation mark being a word of its own.
+    private static let texts: [(String, [String])] = [
+        ("an ordinary sentence", "thanks for the notes on tuesday ' s budget meeting , see you at 10 : 30 !".components(separatedBy: " ")),
+        ("the vocabulary's longest entry, alone, continued and within a word",
+         ["telecommunications", "telecommunicationsx", "xtelecommunications", "interdisciplinary"]),
+        ("other scripts, accents and signs", ["café", "straße", "привет", "ありがとう", "สวัสดี", "한국어", "Ωmega", "漢", "字", "👋", "👩‍💻ok"].map { $0.lowercased() }),
+        ("letters with several accents, at a word's start and within it",
+         ["a" + String(repeating: "\u{301}", count: 20) + "bout", "re" + String(repeating: "\u{301}", count: 20) + "ad", "cafe\u{301}"]),
+        ("a word of 300 letters", ["see", String(repeating: "conversation", count: 25), "below"]),
+        ("more words than places", Array(repeating: "budget", count: 300)),
+        ("a long word that takes the last places", Array(repeating: "budget", count: 240) + [String(repeating: "xq", count: 60), "end"]),
+        ("exactly as many words as places", Array(repeating: "budget", count: 254)),
+    ]
+
+    @Test("Every word is cut into its longest known pieces, up to the last place", arguments: texts.indices)
+    func longestPieces(_ index: Int) throws {
+        let (name, words) = Self.texts[index]
+        let tokenizer = try #require(WordPieceTokenizer())
+        let places = SearchConfig.maxTokens - 2
+        let pieces = Array(words.flatMap { Self.pieces(of: $0, tokenizer) }.prefix(places))
+        let expected = [tokenizer.clsTokenId] + pieces + [tokenizer.sepTokenId]
+        let padding = SearchConfig.maxTokens - expected.count
+
+        let (inputIds, attentionMask) = tokenizer.tokenize(words.joined(separator: " "))
+
+        #expect(inputIds == (expected + Array(repeating: tokenizer.padTokenId, count: padding)).map(Int32.init), "\(name)")
+        #expect(attentionMask == Array(repeating: 1, count: expected.count) + Array(repeating: 0, count: padding), "\(name)")
+    }
+
+    @Test("Control characters are dropped, and nothing else with them",
+          arguments: [("\u{7}bud\u{1F}get\u{7F} meeting", "budget meeting"), ("cafe\u{7}\u{301}", "cafe\u{301}")])
+    func controlCharacters(_ written: String, _ plain: String) throws {
+        let tokenizer = try #require(WordPieceTokenizer())
+        let got = tokenizer.tokenize(written)
+        let expected = tokenizer.tokenize(plain)
+        #expect(got.inputIds == expected.inputIds)
+        #expect(got.attentionMask == expected.attentionMask)
+    }
+
+    /// The app's rule, word by word: the longest entry that begins the rest, or one unknown character.
+    private static func pieces(of word: String, _ tokenizer: WordPieceTokenizer) -> [Int] {
+        var ids: [Int] = []
+        var rest = Array(word)
+        while !rest.isEmpty {
+            let mark = ids.isEmpty ? "" : "##"
+            let length = (1...rest.count).last { tokenizer.vocab[mark + String(rest.prefix($0))] != nil }
+            ids.append(length.flatMap { tokenizer.vocab[mark + String(rest.prefix($0))] } ?? tokenizer.unkTokenId)
+            rest.removeFirst(length ?? 1)
+        }
+        return ids
+    }
 }

@@ -35,10 +35,9 @@ struct NamedHeaderLinesTests {
 
     static func identity(_ uid: Int) -> String { "missing-by-uid-\(uid)@example.com" }
 
-    static func email(_ uid: Int, _ writing: Writing = .plain) -> FakeIMAPServer.Message {
+    static func email(_ uid: Int, _ writing: Writing = .plain, date: String = TestFixtureDate.rfc2822(daysFromAnchor: -3)) -> FakeIMAPServer.Message {
         let odd = writing == .oddLinesAlone, bare = odd || writing == .bareEnvelope
         let fold = odd || writing == .folded ? "\r\n\t" : " "
-        let date = TestFixtureDate.rfc2822(daysFromAnchor: -3)
         let lines: [(String, String)] = [
             ("Received", "from relay.example.com by mail.example.com; \(date)"),
             ("From", "Ann Sender <ann@example.com>"),
@@ -57,7 +56,7 @@ struct NamedHeaderLinesTests {
         func one(_ name: String, _ local: String) -> String { "(\"\(name)\" NIL \"\(local)\" \"example.com\")" }
         let sender = "(\(one("Ann Sender", "ann")))"
         let envelope = bare ? "(NIL NIL NIL NIL NIL NIL NIL NIL NIL NIL)"
-            : "(\"\(date)\" \"missing plans for \(uid)\" \(sender) \(sender) (\(one("Team", "team"))) "
+            : "(\"\(date.replacingOccurrences(of: "\r\n\t", with: " "))\" \"missing plans for \(uid)\" \(sender) \(sender) (\(one("Team", "team"))) "
                 + "(\(one("Bo Reader", "bo"))\(one("Cy Reader", "cy"))) (\(one("Di Copy", "di"))) NIL "
                 + "\"<second@example.com>\" \"<\(identity(uid))>\")"
         return FakeIMAPServer.Message(
@@ -235,6 +234,39 @@ struct NamedHeaderLinesTests {
         try await Self.withEmail("odd-\(writing.rawValue)", email) { w in
             let read = try await Self.read(email, by: .newMail, w)
             #expect(read == Fields(expected: 11))
+        }
+    }
+
+    /// How an email writes its Date.
+    enum DateForm: String, CaseIterable, Sendable {
+        case number, comment, foldedComment, zoneName
+
+        /// `number` ends in a zone of digits, `+0000`.
+        func written(_ number: String) -> String {
+            switch self {
+            case .number: number
+            case .comment: number + " (UTC)"
+            case .foldedComment: number + "\r\n\t(UTC)"
+            case .zoneName: number.replacingOccurrences(of: "+0000", with: "GMT")
+            }
+        }
+    }
+
+    @Test("Without an arrival date the row takes the email's own Date, from the envelope or from the line alone",
+          arguments: DateForm.allCases, [Writing.plain, .bareEnvelope, .oddLinesAlone])
+    @MainActor
+    func ownDate(_ form: DateForm, _ writing: Writing) async throws {
+        let number = TestFixtureDate.rfc2822(daysFromAnchor: -3)
+        try #require(number.hasSuffix("+0000"), "setup: \(number)")
+        let sent = Date(timeIntervalSince1970: TestFixtureDate.daysFromAnchor(-3).timeIntervalSince1970.rounded(.down))
+        let email = Self.email(11, writing, date: form.written(number))
+        try await Self.withEmail("date-\(form.rawValue)-\(writing.rawValue)", email) { w in
+            w.server.suppressFetchInternalDate(in: Shared.path, uids: [11])
+            let start = w.server.recordedCommands().count
+            try await w.foregroundSync()
+            #expect(Self.headerReads(since: start, w).allSatisfy { Self.namesAsked($0) != nil }, "setup: the lines alone were asked for")
+            let row = try #require(try Reads.rows(Shared.path, w).first { $0.messageId == "11" })
+            #expect(row.date == sent)
         }
     }
 

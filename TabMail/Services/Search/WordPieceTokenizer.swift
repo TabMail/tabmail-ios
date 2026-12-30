@@ -15,6 +15,10 @@ final class WordPieceTokenizer {
     let sepTokenId: Int
     let padTokenId: Int
     private let maxTokens: Int
+    /// Code points in the vocabulary's longest entry when decomposed, without its "##".
+    private let longestPiece: Int
+    /// Places between [CLS] and [SEP].
+    private var maxContentTokens: Int { maxTokens - 2 }
 
     init?(resourceName: String = "tokenizer", maxTokens: Int = SearchConfig.maxTokens) {
         self.maxTokens = maxTokens
@@ -28,6 +32,9 @@ final class WordPieceTokenizer {
         }
 
         self.vocab = vocabDict
+        self.longestPiece = vocabDict.keys.map {
+            $0.decomposedStringWithCanonicalMapping.unicodeScalars.count - ($0.hasPrefix("##") ? 2 : 0)
+        }.max() ?? 0
         var reverse = [Int: String]()
         for (token, id) in vocabDict {
             reverse[id] = token
@@ -46,7 +53,6 @@ final class WordPieceTokenizer {
         let wordPieceIds = wordPieceTokenize(text)
 
         // Truncate to fit [CLS] ... [SEP] within maxTokens
-        let maxContentTokens = maxTokens - 2
         let truncated = Array(wordPieceIds.prefix(maxContentTokens))
 
         var inputIds = [Int32](repeating: Int32(padTokenId), count: maxTokens)
@@ -64,14 +70,15 @@ final class WordPieceTokenizer {
         return (inputIds, attentionMask)
     }
 
-    /// WordPiece tokenization: split text into subword pieces.
+    /// WordPiece tokenization: split text into subword pieces, until every place has one.
     private func wordPieceTokenize(_ text: String) -> [Int] {
         let words = basicTokenize(text)
         var ids: [Int] = []
 
         for word in words {
-            let subIds = wordPieceForWord(word)
-            ids.append(contentsOf: subIds)
+            let free = maxContentTokens - ids.count
+            guard free > 0 else { break }
+            ids.append(contentsOf: wordPieceForWord(word, limit: free))
         }
 
         return ids
@@ -95,7 +102,7 @@ final class WordPieceTokenizer {
                     current = ""
                 }
                 tokens.append(String(ch))
-            } else if ch.isASCII && ch.asciiValue.map({ $0 < 32 || $0 == 127 }) == true {
+            } else if let first = ch.unicodeScalars.first?.value, first < 32 || first == 127 {
                 // Skip control characters
             } else {
                 current.append(ch)
@@ -108,17 +115,18 @@ final class WordPieceTokenizer {
         return tokens
     }
 
-    /// WordPiece for a single word: greedy longest-match.
-    private func wordPieceForWord(_ word: String) -> [Int] {
+    /// WordPiece for a single word: greedy longest-match, at most `limit` pieces.
+    /// No piece has more code points than the vocabulary's longest entry, so none with more is looked up.
+    private func wordPieceForWord(_ word: String, limit: Int) -> [Int] {
         if word.isEmpty { return [] }
 
         var ids: [Int] = []
         var start = word.startIndex
         let end = word.endIndex
 
-        while start < end {
+        while start < end, ids.count < limit {
             var found = false
-            var subEnd = end
+            var subEnd = word.index(start, offsetBy: longestPiece, limitedBy: end) ?? end
 
             while subEnd > start {
                 var substr: String
@@ -128,7 +136,7 @@ final class WordPieceTokenizer {
                     substr = "##" + String(word[start..<subEnd])
                 }
 
-                if let id = vocab[substr] {
+                if word[start..<subEnd].unicodeScalars.count <= longestPiece, let id = vocab[substr] {
                     ids.append(id)
                     start = subEnd
                     found = true
