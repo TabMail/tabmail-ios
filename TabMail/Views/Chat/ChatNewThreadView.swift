@@ -121,7 +121,7 @@ struct ChatNewThreadView: View {
     @Environment(\.scenePhase) private var scenePhase
 
     init(model: ChatNewThreadModel) {
-        _model = State(initialValue: model)
+        _model = State(initialValue: model.shown)
     }
 
     /// A compose card the agent asked for, with a draft of its own for a new email
@@ -617,8 +617,7 @@ struct ChatNewThreadView: View {
     /// in a draft and agent session of its own. Returns the email it was.
     private func goOnAsNextEmail() -> ChatNewThreadModel {
         let previous = model
-        let next = ChatNewThreadModel(after: previous)
-        previous.letGo()
+        let next = previous.goOn()
         model = next
         DraftSessionRegistry.shared.register(next.draftId)
         ChatPillState.shared.endSession(for: previous.sessionKey)
@@ -840,7 +839,7 @@ struct ChatNewThreadView: View {
         guard isOpen else { return }
         isOpen = false
         let model = model
-        model.isLeft = true
+        model.closed()
         let saves = !leavesWithoutSaving
         // Only now: the inbox can't show the page while it still takes this chat off its stack.
         if leavingOpensAccount, isLeaving || leavesWithoutSaving { AccountLine.tapped(in: accountLineTapsBelow) }

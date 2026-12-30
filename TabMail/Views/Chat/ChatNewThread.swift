@@ -265,7 +265,8 @@ final class ChatNewThreadModel: Hashable {
     /// This chat's own agent session, in memory only (`ChatPillState`); the screen ends it as it
     /// closes (`ChatPillState.endSession`).
     let sessionKey = ChatNewEmailField.newSessionKey()
-    /// The words a reopened draft or a `mailto:` link's body puts in the field; empty otherwise.
+    /// The words the field starts with: a reopened draft's, a `mailto:` link's body, or those it held
+    /// when the screen last closed (`closed`); empty otherwise.
     @ObservationIgnored private(set) var startWords: String
     /// The subject, Cc and Bcc the email keeps that the chat does not edit (`ChatNewDraft.Carried`).
     let carried: ChatNewDraft.Carried
@@ -291,6 +292,8 @@ final class ChatNewThreadModel: Hashable {
     @ObservationIgnored var isLeft = false
     /// Its card sent, discarded or saved the email: it never comes back (`ChatNewEmailReturnHost`).
     @ObservationIgnored var isDone = false
+    /// The new email the chat went on to after this one (`goOn`).
+    @ObservationIgnored private var next: ChatNewThreadModel?
     /// Why the save was refused as the chat closed, for the screen the email comes back on.
     @ObservationIgnored var closingRefusal: String?
     /// It came back on a cover: a screen it was only covered on closes when shown again, so the email
@@ -632,13 +635,32 @@ final class ChatNewThreadModel: Hashable {
         return late == .refused(ChatNewDraftSave.staleMessage) ? .saved : late
     }
 
-    /// The save was refused as the chat closed: the screen it comes back on starts with the words the
-    /// field held, and says why.
+    /// The screen closed, and its field with it: a screen the email is shown on again starts with the
+    /// words that field held, so an empty one never saves over them (#2414).
+    func closed() {
+        isLeft = true
+        startWords = words
+    }
+
+    /// The save was refused as the chat closed: the screen it comes back on says why.
     func comeBack(saying refusal: String) {
         hasComeBack = true
-        startWords = words
         closingRefusal = refusal
     }
+
+    /// The next new email to the same people (`init(after:)`), the same one each time it is asked for.
+    func goOn() -> ChatNewThreadModel {
+        if let next { return next }
+        let next = ChatNewThreadModel(after: self)
+        letGo()
+        self.next = next
+        return next
+    }
+
+    /// The email a screen opened on this one shows: what presents it still holds this one after its
+    /// card sent, discarded or saved it, and the chat had gone on to the next (#2414). Not while its own
+    /// screen is still up: SwiftUI makes a screen's value again at any redraw, and that must change nothing.
+    var shown: ChatNewThreadModel { isDone && isLeft ? goOn().shown : self }
 
     /// The email was sent, discarded or left without saving: a save still waiting for a photo no
     /// longer writes it.
