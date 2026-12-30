@@ -3972,7 +3972,7 @@ struct ComposeView: View {
                 var succeeded = false
                 do {
                     let data = try await AccountManager.shared.fetchAttachment(
-                        for: reply, section: att.section, encoding: att.encoding
+                        for: reply, section: att.section, among: atts, encoding: att.encoding
                     )
                     // Left out meanwhile (`leaveOutLoadingAttachments`): it no longer joins.
                     guard self.attachmentCarryGate.isLoading(id) else { return }

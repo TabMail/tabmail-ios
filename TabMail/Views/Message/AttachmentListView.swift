@@ -182,7 +182,8 @@ struct AttachmentListView: View {
                 filename: preview.filename,
                 nestedAttachments: preview.nestedAttachments,
                 listFiles: preview.listFiles,
-                parentMessage: message
+                parentMessage: message,
+                emailFiles: attachments
             ) {
                 emlPreview = nil
             }
@@ -239,13 +240,13 @@ struct AttachmentListView: View {
     ) {
         PreviewFreezeGate.shared.begin()
         let listed = attachments.filter { $0.parentEmlSection == attachment.section }
-        let manager = manager, message = message
+        let manager = manager, message = message, files = attachments
         emlPreview = EmlPreviewState(
             html: html,
             filename: attachment.filename,
             nestedAttachments: listed.isEmpty ? ownFiles : listed,
             listFiles: Self.filesLister(section: attachment.section, onOpen: filesListedOnOpen) { section in
-                try await manager.fetchAttachedEmailAttachments(for: message, section: section)
+                try await manager.fetchAttachedEmailAttachments(for: message, section: section, among: files)
             }
         )
     }
@@ -269,7 +270,7 @@ struct AttachmentListView: View {
         Task {
             do {
                 switch try await manager.fetchAttachedEmail(
-                    for: message, section: attachment.section, encoding: attachment.encoding) {
+                    for: message, section: attachment.section, among: attachments, encoding: attachment.encoding) {
                 case .marker(let html, let filesListedOnOpen):
                     downloadingSection = nil
                     guard isShown else { return }
@@ -294,8 +295,11 @@ struct AttachmentListView: View {
         }
     }
 
-    private static func downloadFailure(_ error: any Error) -> String {
-        SyncEngine.isConnectionError(error)
+    static let fileNotThereMessage = "This file wasn't found on the server. If the email was just moved, go back to the message list and open it again."
+
+    static func downloadFailure(_ error: any Error) -> String {
+        if ProviderMemberAbsence.isAuthoritative(error) { return fileNotThereMessage }
+        return SyncEngine.isConnectionError(error)
             ? "Download failed. Check your connection and try again." : "Download failed: \(error.localizedDescription)"
     }
 
@@ -379,7 +383,8 @@ struct AttachmentListView: View {
         error = nil
         Task {
             do {
-                let data = try await manager.fetchAttachment(for: message, section: attachment.section, encoding: attachment.encoding)
+                let data = try await manager.fetchAttachment(
+                    for: message, section: attachment.section, among: attachments, encoding: attachment.encoding)
                 if ICSCalendarImporter.allowsAddToCalendar(data) {
                     ICSCalendarImporter.presentCalendarImport(icsData: data)
                 } else {
@@ -470,7 +475,8 @@ struct AttachmentListView: View {
                     BodyAssetStore.bumpMessageAccess(contentKey: ContentKey(rawValue: message.id))
                     data = try Data(contentsOf: storedURL)
                 } else {
-                    data = try await manager.fetchAttachment(for: message, section: attachment.section, encoding: attachment.encoding)
+                    data = try await manager.fetchAttachment(
+                        for: message, section: attachment.section, among: attachments, encoding: attachment.encoding)
                     if DebugModeManager.isLoggingEnabled() {
                         BackgroundSyncLogger.logDebug("[Attachment] Downloaded \(data.count) bytes for \(DebugModeManager.escapedForLogLine(attachment.filename))")
                     }

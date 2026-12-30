@@ -164,7 +164,7 @@ struct EmailHeightAfterTurnTests {
             case .emailScreen:
                 AnyView(NavigationStack { MessageDetailView(messageId: email.id) }.environment(NavigationStore()).environment(\.hasTabMailSession, true))
             case .chatCard: AnyView(ChatCardHost(email: email))
-            case .attachedEmailSheet: AnyView(EmlAttachmentPreview(html: html, filename: "attached.eml", nestedAttachments: [], listFiles: nil, parentMessage: email, onDismiss: {}))
+            case .attachedEmailSheet: AnyView(EmlAttachmentPreview(html: html, filename: "attached.eml", nestedAttachments: [], listFiles: nil, parentMessage: email, emailFiles: [], onDismiss: {}))
             case .composeQuote:
                 AnyView(NavigationStack { ComposeView(replyTo: email, account: account) }.environment(NavigationStore()).environment(\.hasTabMailSession, true))
             }

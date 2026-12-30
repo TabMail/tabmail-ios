@@ -758,6 +758,75 @@ struct AttachedEmailOpensOnATapTests {
         #expect(again, "the second tap opens it")
     }
 
+    nonisolated enum AfterAMove: CaseIterable { case file, calendarFile, attachedEmail, filesOfAnAttachedEmail, uploadedEmail, fromTheNotification }
+
+    /// A move gives an Outlook email's files new ids; the stored list keeps the old ones.
+    @Test("On Outlook, a tap on any kind of file opens it after the email was moved", arguments: AfterAMove.allCases)
+    func outlookAfterAMove(kind: AfterAMove) async throws {
+        let http = FakeHTTP.Scenario()
+        defer { http.close() }
+        let provider = ExchangeProvider(userEmail: "test@example.com", accessToken: { _ in "token" }, session: http.session)
+        func register(_ name: String, _ type: String?, _ text: String) throws {
+            let file: [String: Any] = [
+                "@odata.type": "#microsoft.graph.fileAttachment", "id": "att1", "name": name, "size": text.utf8.count, "isInline": false,
+                "contentType": type ?? NSNull()]
+            try Self.registerOutlook(http, attachment: file, answer: Self.json(
+                file.merging(["contentBytes": Data(text.utf8).base64EncodedString()]) { given, _ in given }))
+        }
+        switch kind {
+        case .file: try register("report.txt", "text/plain", "Report")
+        case .fromTheNotification: try register("report.txt", nil, "Report")
+        case .calendarFile:
+            try register("answer.ics", "text/calendar", "BEGIN:VCALENDAR\r\nMETHOD:REPLY\r\nBEGIN:VEVENT\r\nUID:u1\r\n"
+                + "DTSTART:20251002T100000Z\r\nSUMMARY:Lunch\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n")
+        case .attachedEmail: try Self.registerOutlook(http, type: nil, readable: false)
+        case .filesOfAnAttachedEmail: try Self.registerOutlook(http, type: nil, readable: true, fileInside: "inside.pdf")
+        case .uploadedEmail: try register("inner.eml", "application/octet-stream", EveryFileEmlFixture.message(text: Self.inner))
+        }
+        var (html, listed) = try await stored(provider.fetchMessage(id: "o1", folder: "INBOX"))
+        if kind == .fromTheNotification {
+            let authed = AuthedHTTP(auth: AccountAuthSource(accountId: "acc1") { _ in "token" }, retry: .graph,
+                                    logLabel: "AttachedEmail", session: http.session)
+            let (_, pushed) = try await GraphAPI.messageFull(http: authed, id: "o1")
+            (html, listed) = (pushed.htmlContent, Self.files(pushed))
+            #expect(listed.map(\.contentType) == [""], "control: the notification names no type")
+        }
+        if kind == .attachedEmail { try Self.registerOutlook(http, type: nil, readable: true) }
+        func old(_ section: String) -> String { section.replacingOccurrences(of: "att1", with: "old1") }
+        let files = listed.map {
+            AttachmentInfo(filename: $0.filename, contentType: $0.contentType, section: old($0.section), size: $0.size, encoding: $0.encoding,
+                           parentEmlSection: $0.parentEmlSection.map(old), filesListedOnOpen: $0.filesListedOnOpen == true)
+        }
+        #expect(!files.isEmpty && files.allSatisfy { $0.section.contains("old1") }, "control: the list is the one from before the move")
+        http.register(path: "/messages/o1/attachments/old1", response: .graphNotFound())
+        let row = try #require(files.first).filename
+        try await withRows(html: html.map(old), files: files, id: "o1", kind: .outlook, provider: provider) { window, controller in
+            switch kind {
+            case .file, .fromTheNotification: #expect(await Self.press(row, in: window, of: controller) == .file)
+            case .calendarFile:
+                for row in Self.elements(row, in: window).prefix(1) { _ = row.accessibilityActivate() }
+                let isRead = await CanaryKit.waitUntil(10) { HostedAccessibility.labels(in: window).contains("No new event to add.") }
+                #expect(isRead, "\(HostedAccessibility.labels(in: window))")
+            case .attachedEmail: #expect(await Self.press(row, in: window, of: controller).showsTheEmail)
+            case .filesOfAnAttachedEmail:
+                #expect(await Self.press(row, in: window, of: controller).showsTheEmail)
+                let isListed = await CanaryKit.waitUntil(5) { HostedAccessibility.labels(in: window).contains { $0.contains("inside.pdf") } }
+                #expect(isListed, "in the sheet: \(HostedAccessibility.labels(in: window))")
+            case .uploadedEmail:
+                #expect(await Self.press(row, in: window, of: controller).showsTheEmail)
+                for name in EveryFileEmlFixture.names { #expect(Self.elements(name, in: window).count == 1, "\(name)") }
+            }
+        }
+    }
+
+    /// Its rows answer only to a touch, so `OutlookFileAfterMoveTests` asks for the files as the sheet does.
+    @Test("The sheet of an attached email gets the email's whole file list")
+    func sheetGetsTheEmailsFiles() throws {
+        let source = try String(contentsOf: URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .appendingPathComponent("../../TabMail/Views/Message/AttachmentListView.swift").standardizedFileURL, encoding: .utf8)
+        #expect(source.contains("parentMessage: message,\n                emailFiles: attachments\n"))
+    }
+
     @Test("On Outlook, an attached email with a slash in its name opens")
     func outlookSlashInName() async throws {
         let http = FakeHTTP.Scenario()
@@ -970,7 +1039,7 @@ struct AttachedEmailOpensOnATapTests {
     }
 
     private static func error(in window: UIWindow) -> String? {
-        HostedAccessibility.labels(in: window).first { $0.hasPrefix("Download failed") }
+        HostedAccessibility.labels(in: window).first { $0.hasPrefix("Download failed") || $0 == AttachmentListView.fileNotThereMessage }
     }
 
     private static func webView(in view: UIView) -> WKWebView? {

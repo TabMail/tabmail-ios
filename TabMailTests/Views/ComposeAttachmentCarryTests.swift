@@ -351,6 +351,8 @@ struct ComposeAttachmentCarryTests {
             before: "/// The single capture boundary shared by send and explicit save.", in: composeSource())
         let flat = body.split(whereSeparator: \.isWhitespace).joined(separator: " ")
         #expect(flat.contains("let ids = attachmentCarryGate.begin(atts.map { .file($0.filename) }) for (id, att) in zip(ids, atts) {"))
+        // Each is asked for with the whole list it is from, which finds it again after a move (#2398).
+        #expect(flat.contains("fetchAttachment( for: reply, section: att.section, among: atts, encoding: att.encoding )"))
         let left = "guard self.attachmentCarryGate.isLoading(id) else { return }"
         #expect(flat.contains("// Left out meanwhile (`leaveOutLoadingAttachments`): it no longer joins. \(left) let draftAtt = DraftAttachment("))
         #expect(flat.contains("} catch { \(left)"))

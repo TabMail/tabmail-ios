@@ -757,9 +757,9 @@ struct BodyAddressGateTests {
     func attachedEmailFileListIsRefusedMidMove(opening: Bool) async throws {
         func read(_ header: MessageHeader) async throws {
             if opening {
-                _ = try await AccountManager.shared.fetchAttachedEmail(for: header, section: "att", encoding: nil)
+                _ = try await AccountManager.shared.fetchAttachedEmail(for: header, section: "att", among: [], encoding: nil)
             } else {
-                _ = try await AccountManager.shared.fetchAttachedEmailAttachments(for: header, section: "att")
+                _ = try await AccountManager.shared.fetchAttachedEmailAttachments(for: header, section: "att", among: [])
             }
         }
         let accountId = "gate-attached-email-files-\(opening)"

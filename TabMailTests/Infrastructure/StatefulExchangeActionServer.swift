@@ -77,6 +77,8 @@ final class StatefulExchangeActionServer: @unchecked Sendable {
         var extendedProperties: [String: String] = [:]
         /// Graph's `hasAttachments`; kept across a move.
         var hasAttachments = false
+        /// The email's HTML; nil = a plain text body. Kept across a move.
+        var htmlBody: String? = nil
         /// The Graph conversation the message is filed in; nil = its own
         /// (`conversation-<Message-ID>`). A forward and the email it forwards
         /// share one on Outlook.
@@ -827,7 +829,8 @@ final class StatefulExchangeActionServer: @unchecked Sendable {
                 categories: prior.categories,
                 lastVerb: prior.lastVerb,
                 extendedProperties: prior.extendedProperties,
-                hasAttachments: prior.hasAttachments
+                hasAttachments: prior.hasAttachments,
+                htmlBody: prior.htmlBody
             )
             model.messagesByProviderId[movedId] = next
             model.delta.log(folderId: prior.folderId, messageId: providerId, kind: .removed)
@@ -972,7 +975,7 @@ final class StatefulExchangeActionServer: @unchecked Sendable {
             "conversationId": message.conversationId ?? "conversation-\(message.rfc822MessageId)",
             "categories": message.categories,
             "bodyPreview": "",
-            "body": ["contentType": "text", "content": "Stateful draft body"],
+            "body": ["contentType": message.htmlBody == nil ? "text" : "html", "content": message.htmlBody ?? "Stateful draft body"],
             "parentFolderId": message.folderId,
         ]
     }

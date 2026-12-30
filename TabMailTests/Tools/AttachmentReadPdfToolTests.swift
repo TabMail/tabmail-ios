@@ -58,6 +58,8 @@ struct AttachmentReadPdfToolTests {
     /// Records which attachment sections were downloaded and serves bytes per section.
     final class FakeServer: Sendable {
         let fetched = Mutex<[String]>([])
+        /// The file list each download was given.
+        let fetchedAmong = Mutex<[[String]]>([])
         /// The folder of the message row each download was given.
         let fetchedFolders = Mutex<[String]>([])
         let bodyLoads = Mutex(0)
@@ -70,8 +72,9 @@ struct AttachmentReadPdfToolTests {
         }
 
         var fetcher: AttachmentReadPdfTool.AttachmentFetcher {
-            { [self] header, attachment in
+            { [self] header, attachment, files in
                 fetched.withLock { $0.append(attachment.section) }
+                fetchedAmong.withLock { $0.append(files.map(\.section)) }
                 fetchedFolders.withLock { $0.append(header.folderId) }
                 if failing { throw ProviderError.notConnected }
                 return bytes[attachment.section] ?? Data()
@@ -225,6 +228,7 @@ struct AttachmentReadPdfToolTests {
         #expect(!result.contains("next_start_page"))
         #expect(!result.contains("note:"))
         #expect(server.fetched.withLock { $0 } == ["3"])
+        #expect(server.fetchedAmong.withLock { $0.first?.contains("3") == true && ($0.first?.count ?? 0) > 1 }, "with the email's whole list")
     }
 
     @Test("A string unique_id and a single-page range read one page")
@@ -314,6 +318,16 @@ struct AttachmentReadPdfToolTests {
         #expect(named.contains("attachment: b.pdf"))
         #expect(named.contains("Bravo document"))
         #expect(server.fetched.withLock { $0 } == ["3"])
+        #expect(server.fetchedAmong.withLock { $0.first?.contains("3") == true && ($0.first?.count ?? 0) > 1 }, "with the email's whole list")
+    }
+
+    @Test("The app's own fetch is asked for a file among the email's whole list")
+    func fetchesAmongTheWholeList() throws {
+        let root = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let source = try String(
+            contentsOf: root.appendingPathComponent("TabMail/Services/AI/Tools/AttachmentReadPdfTool.swift"), encoding: .utf8)
+        #expect(source.contains("for: header, section: attachment.section, among: files, encoding: attachment.encoding)"))
     }
 
     @Test("Attachment choice errors match TB")

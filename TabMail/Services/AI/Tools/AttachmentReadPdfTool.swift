@@ -29,7 +29,8 @@ struct AttachmentReadPdfTool: AgentTool, Sendable {
         static let hostTeardownGrace: Duration = .seconds(5)
     }
 
-    typealias AttachmentFetcher = @Sendable (MessageHeader, AttachmentInfo) async throws -> Data
+    /// The email, the file to fetch and the email's file list it was chosen from.
+    typealias AttachmentFetcher = @Sendable (MessageHeader, AttachmentInfo, [AttachmentInfo]) async throws -> Data
     typealias BodyLoader = @Sendable (MessageHeader) async throws -> Void
 
     private let ctx: ToolContext
@@ -44,9 +45,9 @@ struct AttachmentReadPdfTool: AgentTool, Sendable {
         limits: PDFTextExtractor.Limits? = nil
     ) {
         self.ctx = context ?? ToolContext()
-        self.fetchAttachment = fetchAttachment ?? { header, attachment in
+        self.fetchAttachment = fetchAttachment ?? { header, attachment, files in
             try await AccountManager.shared.fetchAttachment(
-                for: header, section: attachment.section, encoding: attachment.encoding)
+                for: header, section: attachment.section, among: files, encoding: attachment.encoding)
         }
         self.loadBody = loadBody ?? { header in
             try await AccountManager.shared.fetchBody(for: header)
@@ -163,7 +164,7 @@ struct AttachmentReadPdfTool: AgentTool, Sendable {
 
         let data: Data
         do {
-            data = try await fetchAttachment(header, attachment)
+            data = try await fetchAttachment(header, attachment, body.attachments)
         } catch {
             BackgroundSyncLogger.logDebug("[AttachmentReadPdfTool] Download failed for \(realId.prefix(30)) section=\(DebugModeManager.escapedForLogLine(attachment.section)): \(DebugModeManager.escapedForLogLine(String(describing: error)))")
             return await failed("could not download the attachment")
