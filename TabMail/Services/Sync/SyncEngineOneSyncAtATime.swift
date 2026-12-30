@@ -25,8 +25,8 @@ import Synchronization
 //   `SyncScheduler.poll()` (`syncOrFollowUp`), by the follow-up below
 //   (`followUpPass`) or by Settings, a new account and the epoch rebuild
 //   (`sync(account:)`): a quick sync, then the full sync when
-//   `lastFullSyncAt` says it is due or the read needs a listing. Only the
-//   foreground starts it:
+//   `lastFullSyncAt` says it is due or the read needs a listing. When it ends,
+//   however it ends, the open inbox reloads (#2401). Only the foreground starts it:
 //   opening the app, the 5-minute poll timer (stopped when the app leaves the
 //   foreground), adding an account and the account screen in Settings. The one
 //   exception is the one-time v1.7.1 epoch rebuild, which runs once per install
@@ -70,8 +70,8 @@ import Synchronization
 //   covers anything else.
 // - On a launch the follow-up waits for the first paint, as the poll does. It
 //   stands in for the trigger's own read, so after a read that found changes it
-//   also mirrors the delta cursors for the notification extension, and it
-//   reloads the inbox once it read. Fast Sync does not hold it back, as it never
+//   also mirrors the delta cursors for the notification extension.
+//   Fast Sync does not hold it back, as it never
 //   held back the trigger's own read (v1.11.2), so during Fast Sync the
 //   follow-up reads between two catch-up slices. The poll and its stage 2
 //   for every account (#1313, #1314) still skip their reads during Fast Sync.

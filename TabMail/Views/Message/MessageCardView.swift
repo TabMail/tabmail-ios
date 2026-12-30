@@ -114,7 +114,7 @@ struct MessageCardView: View {
     /// Buffer/flush state for the user-label reload while a QuickLook / `.eml`
     /// attachment preview is on screen (see `PreviewGatedReload` /
     /// `PreviewFreezeGate`). Deferring the reload keeps `.inboxDataDidChange`
-    /// (one per background sync poll) from re-rendering this card — which hosts
+    /// (one per sync pass) from re-rendering this card — which hosts
     /// the preview from inside the List row — and blinking the preview.
     /// Coalesces a burst of sync notifications into one refresh on release.
     @State private var labelReload = PreviewGatedReload()
@@ -218,8 +218,8 @@ struct MessageCardView: View {
             // This card hosts the QuickLook / `.eml` attachment preview from
             // inside the List row (`AttachmentListView`). Any re-render while a
             // preview is on screen churns the preview's UIKit bridge → visible
-            // blink/reload. `.inboxDataDidChange` fires on every background sync
-            // cycle (SyncScheduler), so re-running `loadUserLabels()` mid-preview
+            // blink/reload. `.inboxDataDidChange` fires on every sync
+            // pass, so re-running `loadUserLabels()` mid-preview
             // is the leak. Buffer it and replay on release — mirrors
             // `MessageDetailViewModel`'s handling of `.messageDataDidChange`.
             if labelReload.request(isFrozen: PreviewFreezeGate.shared.isFrozen) {

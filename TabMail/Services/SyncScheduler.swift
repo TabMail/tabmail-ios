@@ -1246,10 +1246,9 @@ final class SyncScheduler {
     /// stands in for the trigger's own read (in the foreground only, and for
     /// every folder, the stage 2), so it keeps that read's Fast Sync eligibility
     /// and side steps: it waits for the first paint, as the opening's reads do (the
-    /// startup budget); when it read, the inbox reloads, as after a push's own
-    /// read (`backgroundPoll`: the trigger's reload came before this read), and
-    /// when it found changes the notification extension's cursors are mirrored
-    /// again.
+    /// startup budget), and when it found changes the notification extension's
+    /// cursors are mirrored again. The pass itself reloads the inbox when it ends
+    /// (`SyncEngine.foregroundPass`).
     func runSyncFollowUp(accountId: String) async {
         guard followUpMayStart else {
             BackgroundSyncLogger.logDebug("[SyncFollowUp] \(accountId.prefix(8)): no stage 2 now, the flag waits")
@@ -1264,7 +1263,6 @@ final class SyncScheduler {
         BackgroundSyncLogger.logDebug("[SyncFollowUp] \(accountId.prefix(8)): stage 2")
         guard let result = await manager.followUpRun(account, mayStart: { self.followUpMayStart }) else { return }
         if result.hadChanges { NSEDataBridge.mirrorLastHistoryIds() }
-        NotificationCenter.default.post(name: .inboxDataDidChange, object: nil)
     }
 
     /// Stage 2 for every account, for a trigger that found the work it would
