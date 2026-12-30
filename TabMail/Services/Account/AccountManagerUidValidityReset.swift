@@ -447,8 +447,7 @@ extension AccountManager {
     }
 
     /// Non-refusing fresh UIDVALIDITY observation. Primary path is STATUS (no
-    /// SELECT). A server that omits UIDVALIDITY from STATUS — SwiftMail only asks
-    /// for that attribute on a UIDPLUS server — falls back to a SELECT
+    /// SELECT). A server that omits UIDVALIDITY from its STATUS answer falls back to a SELECT
     /// (`getUidNextWithEpoch`, side-effect-free beyond the SELECT itself), whose
     /// returned epoch IS the fresh observation. v3's `selectMailboxTracked` carries
     /// no refusal, so unlike the reference this fallback cannot throw

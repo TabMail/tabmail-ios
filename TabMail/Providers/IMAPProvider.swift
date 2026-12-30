@@ -19,7 +19,7 @@ struct IMAPFolderStatus: Sendable {
     /// UIDVALIDITY — MODSEQ (and UIDs) are only comparable within one UIDVALIDITY
     /// epoch. A change means the mailbox was recreated: callers MUST force a full
     /// sync and reset any cached modseq, never trust a lower/equal value. nil when
-    /// not reported (no UIDPLUS).
+    /// not reported.
     let uidValidity: Int?
 }
 
@@ -268,12 +268,9 @@ actor IMAPProvider: EmailProvider, MessageExistenceProbe {
     /// is recorded AS — never whether the caller's work proceeds.
     ///
     /// Why SELECT and not STATUS: `OK [UIDVALIDITY n]` is core IMAP4rev1
-    /// (RFC 3501 §6.3.1), whereas SwiftMail asks for the `UIDVALIDITY` STATUS
-    /// attribute only when the server advertises UIDPLUS
-    /// (`IMAPServer+Mailbox.swift`'s `mailboxStatus`: `if capabilities
-    /// .contains(.uidPlus) { attributes.append(.uidValidity) }`). So on a
-    /// non-UIDPLUS server the STATUS-sourced writes added by T1.2 observe nil
-    /// forever, and this is the path that still yields an epoch.
+    /// (RFC 3501 §6.3.1). SwiftMail asks every server's STATUS for `UIDVALIDITY`
+    /// too, but where the answer leaves it out the STATUS-sourced writes added by
+    /// T1.2 observe nil, and this is the path that still yields an epoch.
     ///
     /// **The `0` branch CLEARS; it must not merely skip the write.**
     /// `Mailbox.Selection.uidValidity` is non-optional only because SwiftMail
@@ -454,7 +451,8 @@ actor IMAPProvider: EmailProvider, MessageExistenceProbe {
     //    stands; only the "term does not exist" reading of it is wrong.
     //  * The reference names `move`/`moveToTrash`/`closeMailbox`/
     //    `unselectMailbox` nowhere in this contract and neither does v3 —
-    //    `IMAPProvider` calls none of them on the SwiftMail server, and COPY /
+    //    `IMAPProvider` calls none of them on a pooled connection
+    //    (`besideDownload` unselects the change connection), and COPY /
     //    APPEND do not change the selected mailbox, so no lane's "the pinned
     //    connection is SELECTed on its own folder" premise has a second writer.
     //
@@ -823,9 +821,9 @@ actor IMAPProvider: EmailProvider, MessageExistenceProbe {
     /// Folder → last used timestamp (for LRU eviction).
     private var folderLastUsed: [String: Date] = [:]
     /// Folders whose pinned connection is currently in use by an operation.
-    private var folderInUse: Set<String> = []
+    private(set) var folderInUse: Set<String> = []
     /// Folders currently being created (prevents duplicate creation from actor reentrancy).
-    private var folderCreating: Set<String> = []
+    private(set) var folderCreating: Set<String> = []
     /// Per-folder waiter queues — callers waiting for a busy or creating folder connection.
     private var folderWaiters: [String: [CheckedContinuation<Void, Error>]] = [:]
 
@@ -933,7 +931,7 @@ actor IMAPProvider: EmailProvider, MessageExistenceProbe {
     /// session that ends mid-pass fails the rest of the pass instead of carrying
     /// on in a new session without QRESYNC or a selection. Counted in the
     /// connection budget only while it is open, like IDLE, and evicted first
-    /// when a slot is needed, but only between passes
+    /// when a slot is needed, but only while nobody uses it
     /// (`evictChangeConnectionIfIdle`). Written only by `withChangeConnection`,
     /// `dropChangeServer`, `evictChangeConnectionIfIdle`, `disconnect()` and
     /// `markDirty()`.
@@ -941,6 +939,10 @@ actor IMAPProvider: EmailProvider, MessageExistenceProbe {
     /// How `changeServer`'s session reads changes, decided once when it opened
     /// (`IMAPChangeMode.decide`); nil = it cannot, every folder is untracked.
     var changeMode: IMAPChangeMode?
+    /// Whether `changeServer`'s session may read a folder beside a download
+    /// (`besideDownload`), decided once when it opened: it tracks no folder and can
+    /// leave a mailbox without removing anything (UNSELECT, RFC 3691).
+    var changeSessionReadsBeside = false
     #if DEBUG
     /// Test seam: `SyncConfig.imapChangeRemovalCheckWindow` for this provider.
     var removalCheckWindowForTesting: Int?
@@ -955,7 +957,8 @@ actor IMAPProvider: EmailProvider, MessageExistenceProbe {
     /// teardown closes it at once (`closeChangeOpening`), so no session goes on
     /// logging in or opening for a pass a teardown has ended.
     var changeOpening: (server: IMAPServer, generation: Int)?
-    /// One pass at a time uses the change connection.
+    /// One user at a time has the change connection: a pass, or one read of
+    /// `besideDownload`.
     var changeLaneBusy = false
     var changeLaneWaiters: [CheckedContinuation<Void, Never>] = []
     /// Where the next pass starts among the non-inbox folders, so a tight budget
@@ -979,7 +982,7 @@ actor IMAPProvider: EmailProvider, MessageExistenceProbe {
     /// Server-declared connection limit. Folder connections capped at limit - 2
     /// (reserve 1 for action, 1 for IDLE), and one less while the change reader's
     /// connection is open. The IDLE and change-reader slots are evictable when
-    /// scarce (the change reader's first, and only between passes).
+    /// scarce (the change reader's first, and only while nobody uses it).
     private var serverConnectionLimit: Int?
     /// Connections reserved from server limit (action + IDLE). The change
     /// reader's connection counts only while it is open (`maxFolderConnections`).
@@ -1545,7 +1548,7 @@ actor IMAPProvider: EmailProvider, MessageExistenceProbe {
         // own LOGIN (`awaitEvictionLogouts`).
         var evictionLogouts: [Task<Void, Never>] = []
         while folderServers.count >= maxFolderConnections {
-            // Eviction order: the change reader's connection between passes,
+            // Eviction order: the change reader's connection while nobody uses it,
             // then the least recently used folder connection, then IDLE.
             guard evictChangeConnectionIfIdle(&evictionLogouts) || evictLRUFolder(&evictionLogouts)
                 || evictIdleConnection(&evictionLogouts) else {
@@ -3926,8 +3929,8 @@ actor IMAPProvider: EmailProvider, MessageExistenceProbe {
         return true
     }
 
-    /// Evict the change reader's connection to free a server slot, only between
-    /// passes (never while a pass holds or is opening it), adding its logout to
+    /// Evict the change reader's connection to free a server slot, never while a
+    /// pass, or a read beside a download, holds or is opening it, adding its logout to
     /// `logouts`. The next pass opens a new session. Returns true if it was evicted.
     func evictChangeConnectionIfIdle(_ logouts: inout [Task<Void, Never>]) -> Bool {
         guard let server = changeServer, !changeLaneBusy else { return false }
@@ -4333,165 +4336,178 @@ actor IMAPProvider: EmailProvider, MessageExistenceProbe {
         }
     }
 
+    /// Lists on the folder's own connection, or on the open change connection
+    /// while a download holds or opens that one (`besideDownload`).
     private func listFolderWindow(
         folder: String, limit: Int, form: FetchMessageInfoOptions
     ) async throws -> (messages: [MessageHeaderInfo], observedEpoch: UInt32?, coverage: FetchCoverage) {
-        try await withFolderConnection(folder: folder) { server in
-            // T1.2b: the SYNC path's own SELECT. `SyncEngine.runSyncMessages`
-            // reaches the server through here (`provider.fetchMessages`), and that
-            // is the shared core of both the full-sync per-folder pass and the
-            // on-navigate `syncFolderMessages`. Recording the epoch here is what
-            // makes it readable for a folder the deletion-reconcile walk has never
-            // visited, and on a non-UIDPLUS server, where the STATUS-sourced writes
-            // see nothing. Not universal: a folder whose CONDSTORE HIGHESTMODSEQ is
-            // unchanged is skipped before `runSyncMessages` (`shouldSkipFolderFetch`)
-            // and observes nothing from this path on that cycle.
-            // The listing's own HIGHESTMODSEQ needs CONDSTORE on its connection
-            // (RFC 7162 §3.1.2.1), decided when its session opened. The listing
-            // SELECT itself always carries `(CONDSTORE)` when the server accepts
-            // it: a SELECT parameter is an enabling command on every session, so
-            // a session the connection opened again inside a command (after an
-            // acknowledged ENABLE on the earlier one) still gets MODSEQ.
-            var condStore = folderListingCondStore[ObjectIdentifier(server)] ?? .off
-            let selection: Mailbox.Selection
+        let beside = try await besideDownload(in: folder) { server in
+            try await listFolderWindow(folder: folder, limit: limit, form: form, on: server, reconnectsAfter: false)
+        }
+        if let beside { return beside }
+        return try await withFolderConnection(folder: folder) { server in
+            try await listFolderWindow(folder: folder, limit: limit, form: form, on: server, reconnectsAfter: true)
+        }
+    }
+
+    /// `reconnectsAfter`: whether the connection may reconnect inside a command
+    /// again once the listing is done (the change connection never does).
+    private func listFolderWindow(
+        folder: String, limit: Int, form: FetchMessageInfoOptions, on server: IMAPServer, reconnectsAfter: Bool
+    ) async throws -> (messages: [MessageHeaderInfo], observedEpoch: UInt32?, coverage: FetchCoverage) {
+        // T1.2b: the SYNC path's own SELECT. `SyncEngine.runSyncMessages`
+        // reaches the server through here (`provider.fetchMessages`), and that
+        // is the shared core of both the full-sync per-folder pass and the
+        // on-navigate `syncFolderMessages`. Recording the epoch here is what
+        // makes it readable for a folder the deletion-reconcile walk has never
+        // visited, and on a server whose STATUS leaves it out. Not universal: a folder whose CONDSTORE HIGHESTMODSEQ is
+        // unchanged is skipped before `runSyncMessages` (`shouldSkipFolderFetch`)
+        // and observes nothing from this path on that cycle.
+        // The listing's own HIGHESTMODSEQ needs CONDSTORE on its connection
+        // (RFC 7162 §3.1.2.1), decided when its session opened. The listing
+        // SELECT itself always carries `(CONDSTORE)` when the server accepts
+        // it: a SELECT parameter is an enabling command on every session, so
+        // a session the connection opened again inside a command (after an
+        // acknowledged ENABLE on the earlier one) still gets MODSEQ.
+        var condStore = folderListingCondStore[ObjectIdentifier(server)] ?? .off
+        let selection: Mailbox.Selection
+        do {
             do {
-                do {
-                    selection = try await selectMailboxTracked(
-                        server, folder: folder, enablingCondStore: condStore != .off)
-                } catch let error as IMAPError where condStore != .off && Self.isCondStoreSelectRefusal(error) {
-                    // The server refused the `(CONDSTORE)` SELECT, or the client would
-                    // not send it to a session that no longer advertises CONDSTORE (a
-                    // reopened transport). No ENABLE here: RFC 5161 §3.1 allows it only
-                    // before a session selects, and this one has; CONDSTORE is decided
-                    // when a connection opens (`negotiateListingCondStore`), before its
-                    // first SELECT. This connection lists without it from now on: no
-                    // MODSEQ is stored, and the next connection decides afresh.
-                    condStore = .off
-                    setListingCondStore(.off, for: server)
-                    selection = try await selectMailboxTracked(server, folder: folder, enablingCondStore: false)
-                }
-            } catch IMAPError.selectFailed {
-                // The server refused the listing's own SELECT: not listable this
-                // pass, a typed answer at the provider boundary (#755). Typed here,
-                // at the SELECT, so no later command's failure reads as a refusal.
-                throw ProviderFolderNotListable()
+                selection = try await selectMailboxTracked(
+                    server, folder: folder, enablingCondStore: condStore != .off)
+            } catch let error as IMAPError where condStore != .off && Self.isCondStoreSelectRefusal(error) {
+                // The server refused the `(CONDSTORE)` SELECT, or the client would
+                // not send it to a session that no longer advertises CONDSTORE (a
+                // reopened transport). No ENABLE here: RFC 5161 §3.1 allows it only
+                // before a session selects, and this one has; CONDSTORE is decided
+                // when a connection opens (`negotiateListingCondStore`), before its
+                // first SELECT. This connection lists without it from now on: no
+                // MODSEQ is stored, and the next connection decides afresh.
+                condStore = .off
+                setListingCondStore(.off, for: server)
+                selection = try await selectMailboxTracked(server, folder: folder, enablingCondStore: false)
             }
-            // The proof (the confirming FETCH or SEARCH) counts only in the
-            // session whose SELECT it confirms: from here the connection never
-            // reconnects inside a command, so a session lost between the SELECT
-            // and its proof fails the listing as a lost connection (unproven,
-            // retried whole on a fresh SELECT) instead of proving a selection in a
-            // new session against this one's count, epoch and UIDNEXT (#755).
-            await server.setReconnectsInsideCommands(false)
-            let proved: Result<(messages: [MessageHeaderInfo], observedEpoch: UInt32?, coverage: FetchCoverage), any Error>
-            do {
-                proved = .success(try await { () async throws -> (messages: [MessageHeaderInfo], observedEpoch: UInt32?, coverage: FetchCoverage) in
-                    let observed = selection.uidValidity.value
-                    let observedEpoch: UInt32? = observed != 0 ? observed : nil
-                    // An EXISTS no UID or sequence number can carry (above UInt32.max) is
-                    // checked before any sequence range is built from it: the listing
-                    // proves nothing (#755).
-                    if selection.messageCountReported, selection.reportedMessageCount == nil {
-                        if DebugModeManager.isLoggingEnabled() { BackgroundSyncLogger.logDebug("[IMAP] \(folder): SELECT sent an EXISTS out of range — not listable, nothing removed") }
+        } catch IMAPError.selectFailed {
+            // The server refused the listing's own SELECT: not listable this
+            // pass, a typed answer at the provider boundary (#755). Typed here,
+            // at the SELECT, so no later command's failure reads as a refusal.
+            throw ProviderFolderNotListable()
+        }
+        // The proof (the confirming FETCH or SEARCH) counts only in the
+        // session whose SELECT it confirms: from here the connection never
+        // reconnects inside a command, so a session lost between the SELECT
+        // and its proof fails the listing as a lost connection (unproven,
+        // retried whole on a fresh SELECT) instead of proving a selection in a
+        // new session against this one's count, epoch and UIDNEXT (#755).
+        await server.setReconnectsInsideCommands(false)
+        let proved: Result<(messages: [MessageHeaderInfo], observedEpoch: UInt32?, coverage: FetchCoverage), any Error>
+        do {
+            proved = .success(try await { () async throws -> (messages: [MessageHeaderInfo], observedEpoch: UInt32?, coverage: FetchCoverage) in
+                let observed = selection.uidValidity.value
+                let observedEpoch: UInt32? = observed != 0 ? observed : nil
+                // An EXISTS no UID or sequence number can carry (above UInt32.max) is
+                // checked before any sequence range is built from it: the listing
+                // proves nothing (#755).
+                if selection.messageCountReported, selection.reportedMessageCount == nil {
+                    if DebugModeManager.isLoggingEnabled() { BackgroundSyncLogger.logDebug("[IMAP] \(folder): SELECT sent an EXISTS out of range — not listable, nothing removed") }
+                    return ([], observedEpoch, .selectionNotListable)
+                }
+                // A count of 0 never removes a held row on its own (#755). A 0 with NO
+                // `EXISTS` (a non-compliant server left it out; RFC 3501 requires it)
+                // is no knowledge at all: the coverage is unproven and authorizes no
+                // stale deletion. An explicit `EXISTS 0` empties the folder only once
+                // a `UID SEARCH ALL` on this same selection also finds nothing, so an
+                // emptied folder's rows are still swept. A SEARCH that finds UIDs
+                // contradicts the count: the listing of this folder fails (nothing
+                // removed, nothing listed as done) and is retried next pass, as is one
+                // whose SEARCH is refused (`ProviderListingUnconfirmed`). A SEARCH
+                // lost with its connection stays a connection error.
+                guard selection.messageCount > 0 else {
+                    guard selection.messageCountReported else {
+                        if DebugModeManager.isLoggingEnabled() { BackgroundSyncLogger.logDebug("[IMAP] \(folder): SELECT sent no EXISTS — not listable, nothing removed") }
                         return ([], observedEpoch, .selectionNotListable)
                     }
-                    // A count of 0 never removes a held row on its own (#755). A 0 with NO
-                    // `EXISTS` (a non-compliant server left it out; RFC 3501 requires it)
-                    // is no knowledge at all: the coverage is unproven and authorizes no
-                    // stale deletion. An explicit `EXISTS 0` empties the folder only once
-                    // a `UID SEARCH ALL` on this same selection also finds nothing, so an
-                    // emptied folder's rows are still swept. A SEARCH that finds UIDs
-                    // contradicts the count: the listing of this folder fails (nothing
-                    // removed, nothing listed as done) and is retried next pass, as is one
-                    // whose SEARCH is refused (`ProviderListingUnconfirmed`). A SEARCH
-                    // lost with its connection stays a connection error.
-                    guard selection.messageCount > 0 else {
-                        guard selection.messageCountReported else {
-                            if DebugModeManager.isLoggingEnabled() { BackgroundSyncLogger.logDebug("[IMAP] \(folder): SELECT sent no EXISTS — not listable, nothing removed") }
-                            return ([], observedEpoch, .selectionNotListable)
-                        }
-                        let found: ExtendedSearchResult<UID>
-                        do {
-                            found = try await server.extendedSearch(criteria: [.all])
-                        } catch IMAPError.commandFailed(let reason), IMAPError.searchCharsetNotSupported(_, let reason) {
-                            // The server answered the SEARCH with a refusal. SwiftMail has no
-                            // "refused" kind: its search handler reports every NO/BAD as one of
-                            // exactly these two cases (`IMAPError.searchRejected` types a
-                            // [BADCHARSET] code on its own), while a lost connection arrives as
-                            // other errors (`connectionFailed`, `IMAPConnectionAbortedError`,
-                            // `timeout`, cancellation, NIO), which propagate unchanged.
-                            if DebugModeManager.isLoggingEnabled() { BackgroundSyncLogger.logDebug("[IMAP] \(folder): SELECT sent EXISTS 0 and UID SEARCH ALL was refused — listing fails, nothing removed") }
-                            throw ProviderListingUnconfirmed(folder: folder, refusal: reason)
-                        }
-                        let listedEmpty: Bool
-                        do { listedEmpty = try found.listed(within: .anyUID).isEmpty } catch is ExtendedSearchUnlisted {
-                            if DebugModeManager.isLoggingEnabled() { BackgroundSyncLogger.logDebug("[IMAP] \(folder): SELECT sent EXISTS 0 and UID SEARCH ALL listed no matches — listing fails, nothing removed") }
-                            throw ProviderListingUnconfirmed(folder: folder, refusal: nil)
-                        }
-                        guard listedEmpty else {
-                            if DebugModeManager.isLoggingEnabled() { BackgroundSyncLogger.logDebug("[IMAP] \(folder): SELECT sent EXISTS 0 but UID SEARCH ALL found messages — listing fails, nothing removed") }
-                            throw ProviderListingUnconfirmed(folder: folder, refusal: nil)
-                        }
-                        return ([], observedEpoch,
-                                FetchCoverage(serverRecordCount: 0, spansEntireFolder: true, unmaterialisedIds: [],
-                                              counters: Self.listingCounters(selection, count: 0, condStore: condStore)))
-                    }
-
-                    // No representable range over a non-empty mailbox: we asked nothing,
-                    // so we proved nothing.
-                    guard let range = selection.latest(limit) else { return ([], observedEpoch, .unproven) }
-
+                    let found: ExtendedSearchResult<UID>
                     do {
-                        let lower = max(1, selection.messageCount - limit + 1)
-                        // Only the requested window's records are the listing; the
-                        // proof, the rows and the sweep bounds all read this one set.
-                        let infos = Self.inWindow(
-                            try await messageInfos(range, form: form, server: server), from: lower, through: selection.messageCount)
-                        guard Self.windowRecordsAreConsistent(infos) else {
-                            // Conflicting records: nothing from this answer is listed or
-                            // swept; the folder is listed again next pass.
-                            if DebugModeManager.isLoggingEnabled() { BackgroundSyncLogger.logDebug("[IMAP] \(folder): FETCH records conflict (repeated sequence number or UIDs out of order) — listing proves nothing") }
-                            return ([], observedEpoch, .unproven)
-                        }
-                        if infos.count < limit && infos.count < selection.messageCount {
-                            if DebugModeManager.isLoggingEnabled() { BackgroundSyncLogger.logDebug("[IMAP-FETCH-GAP] \(folder): fetchMessages requested \(limit) (msgCount=\(selection.messageCount)), got \(infos.count)") }
-                        }
-                        // compactMap: mapMessageInfo returns nil for unparseable messages (treated as fetch failure)
-                        let mapped = infos.compactMap { self.mapMessageInfo($0) }.sorted { $0.date > $1.date }
-                        // COVERAGE is measured on `infos` and `selection.messageCount` —
-                        // the two things the SERVER said — never on `mapped`. See
-                        // `IMAPProvider.coverage(rawRecordCount:serverMessageCount:limit:unmaterialisedIds:)`.
-                        // The proof counts the requested window's messages that were
-                        // answered, each once: a repeated or unsolicited FETCH response
-                        // never stands in for a message that went unanswered (#755).
-                        let answered = Self.answeredInWindow(infos, from: lower, through: selection.messageCount)
-                        var coverage = Self.coverage(
-                            rawRecordCount: answered,
-                            serverMessageCount: selection.messageCount,
-                            limit: limit,
-                            unmaterialisedIds: Self.unmaterialisedIds(raw: infos, mapped: mapped))
-                        // A count the mailbox cannot hold is no count: nothing is written.
-                        coverage.counters = selection.reportedMessageCount.map { Self.listingCounters(selection, count: $0, condStore: condStore) }
-                        return (mapped, observedEpoch, coverage)
-                    } catch {
-                        let msg = "\(error)"
-                        // A message expunged between SELECT and this FETCH leaves the window's top
-                        // sequence number invalid: Dovecot says "Invalid messageset", iCloud
-                        // "Invalid message number". Either way the listing proves nothing this pass.
-                        if msg.contains("Invalid messageset") || msg.contains("invalid messageset")
-                            || msg.contains("Invalid message number") || msg.contains("invalid message number") {
-                            if DebugModeManager.isLoggingEnabled() { BackgroundSyncLogger.logDebug("[IMAP] Invalid messageset for \(folder) (messageCount=\(selection.messageCount)) — skipping") }
-                            return ([], observedEpoch, .unproven)
-                        }
-                        throw error
+                        found = try await server.extendedSearch(criteria: [.all])
+                    } catch IMAPError.commandFailed(let reason), IMAPError.searchCharsetNotSupported(_, let reason) {
+                        // The server answered the SEARCH with a refusal. SwiftMail has no
+                        // "refused" kind: its search handler reports every NO/BAD as one of
+                        // exactly these two cases (`IMAPError.searchRejected` types a
+                        // [BADCHARSET] code on its own), while a lost connection arrives as
+                        // other errors (`connectionFailed`, `IMAPConnectionAbortedError`,
+                        // `timeout`, cancellation, NIO), which propagate unchanged.
+                        if DebugModeManager.isLoggingEnabled() { BackgroundSyncLogger.logDebug("[IMAP] \(folder): SELECT sent EXISTS 0 and UID SEARCH ALL was refused — listing fails, nothing removed") }
+                        throw ProviderListingUnconfirmed(folder: folder, refusal: reason)
                     }
-                }())
-            } catch {
-                proved = .failure(error)
-            }
-            await server.setReconnectsInsideCommands(true)
-            return try proved.get()
+                    let listedEmpty: Bool
+                    do { listedEmpty = try found.listed(within: .anyUID).isEmpty } catch is ExtendedSearchUnlisted {
+                        if DebugModeManager.isLoggingEnabled() { BackgroundSyncLogger.logDebug("[IMAP] \(folder): SELECT sent EXISTS 0 and UID SEARCH ALL listed no matches — listing fails, nothing removed") }
+                        throw ProviderListingUnconfirmed(folder: folder, refusal: nil)
+                    }
+                    guard listedEmpty else {
+                        if DebugModeManager.isLoggingEnabled() { BackgroundSyncLogger.logDebug("[IMAP] \(folder): SELECT sent EXISTS 0 but UID SEARCH ALL found messages — listing fails, nothing removed") }
+                        throw ProviderListingUnconfirmed(folder: folder, refusal: nil)
+                    }
+                    return ([], observedEpoch,
+                            FetchCoverage(serverRecordCount: 0, spansEntireFolder: true, unmaterialisedIds: [],
+                                          counters: Self.listingCounters(selection, count: 0, condStore: condStore)))
+                }
+
+                // No representable range over a non-empty mailbox: we asked nothing,
+                // so we proved nothing.
+                guard let range = selection.latest(limit) else { return ([], observedEpoch, .unproven) }
+
+                do {
+                    let lower = max(1, selection.messageCount - limit + 1)
+                    // Only the requested window's records are the listing; the
+                    // proof, the rows and the sweep bounds all read this one set.
+                    let infos = Self.inWindow(
+                        try await messageInfos(range, form: form, server: server), from: lower, through: selection.messageCount)
+                    guard Self.windowRecordsAreConsistent(infos) else {
+                        // Conflicting records: nothing from this answer is listed or
+                        // swept; the folder is listed again next pass.
+                        if DebugModeManager.isLoggingEnabled() { BackgroundSyncLogger.logDebug("[IMAP] \(folder): FETCH records conflict (repeated sequence number or UIDs out of order) — listing proves nothing") }
+                        return ([], observedEpoch, .unproven)
+                    }
+                    if infos.count < limit && infos.count < selection.messageCount {
+                        if DebugModeManager.isLoggingEnabled() { BackgroundSyncLogger.logDebug("[IMAP-FETCH-GAP] \(folder): fetchMessages requested \(limit) (msgCount=\(selection.messageCount)), got \(infos.count)") }
+                    }
+                    // compactMap: mapMessageInfo returns nil for unparseable messages (treated as fetch failure)
+                    let mapped = infos.compactMap { self.mapMessageInfo($0) }.sorted { $0.date > $1.date }
+                    // COVERAGE is measured on `infos` and `selection.messageCount` —
+                    // the two things the SERVER said — never on `mapped`. See
+                    // `IMAPProvider.coverage(rawRecordCount:serverMessageCount:limit:unmaterialisedIds:)`.
+                    // The proof counts the requested window's messages that were
+                    // answered, each once: a repeated or unsolicited FETCH response
+                    // never stands in for a message that went unanswered (#755).
+                    let answered = Self.answeredInWindow(infos, from: lower, through: selection.messageCount)
+                    var coverage = Self.coverage(
+                        rawRecordCount: answered,
+                        serverMessageCount: selection.messageCount,
+                        limit: limit,
+                        unmaterialisedIds: Self.unmaterialisedIds(raw: infos, mapped: mapped))
+                    // A count the mailbox cannot hold is no count: nothing is written.
+                    coverage.counters = selection.reportedMessageCount.map { Self.listingCounters(selection, count: $0, condStore: condStore) }
+                    return (mapped, observedEpoch, coverage)
+                } catch {
+                    let msg = "\(error)"
+                    // A message expunged between SELECT and this FETCH leaves the window's top
+                    // sequence number invalid: Dovecot says "Invalid messageset", iCloud
+                    // "Invalid message number". Either way the listing proves nothing this pass.
+                    if msg.contains("Invalid messageset") || msg.contains("invalid messageset")
+                        || msg.contains("Invalid message number") || msg.contains("invalid message number") {
+                        if DebugModeManager.isLoggingEnabled() { BackgroundSyncLogger.logDebug("[IMAP] Invalid messageset for \(folder) (messageCount=\(selection.messageCount)) — skipping") }
+                        return ([], observedEpoch, .unproven)
+                    }
+                    throw error
+                }
+            }())
+        } catch {
+            proved = .failure(error)
         }
+        if reconnectsAfter { await server.setReconnectsInsideCommands(true) }
+        return try proved.get()
     }
 
     // MARK: - Messages of an unusual structure (#1008)
@@ -7688,8 +7704,16 @@ actor IMAPProvider: EmailProvider, MessageExistenceProbe {
     }
 
     /// `EmailProvider.presentIds(folder:uids:)`: `searchExistingUIDs`' answer.
+    /// Only the check for deleted messages asks this, inside the account's turn,
+    /// so it does not wait for a download either (`besideDownload`).
     func presentIds(folder: String, uids: [UInt32]) async throws -> UIDExistenceResult? {
-        try await searchExistingUIDs(folder: folder, uids: uids)
+        guard !uids.isEmpty else { return UIDExistenceResult(found: [], uidValidity: 0) }
+        try Task.checkCancellation()
+        let beside = try await besideDownload(in: folder) { server in
+            try await searchExistingUIDs(folder: folder, uids: uids, matching: .all, on: server)
+        }
+        if let beside { return beside }
+        return try await searchExistingUIDs(folder: folder, uids: uids)
     }
 
     /// Check which of an EXPLICIT set of UIDs still exist in a folder via
@@ -7708,24 +7732,30 @@ actor IMAPProvider: EmailProvider, MessageExistenceProbe {
         try Task.checkCancellation()
 
         return try await withFolderConnection(folder: folder) { server in
-            // T5.3 PORT — `v2final:…:IMAPProvider.searchExistingUIDs(folder:uids:)`
-            // tracks this SELECT. The epoch this call RETURNS is still the one
-            // bound to this very `Mailbox.Selection` (below) — the mirror write is
-            // additive and no consumer of `UIDExistenceResult` reads the mirror.
-            let selection = try await selectMailboxTracked(server, folder: folder)
-            var searchSet = UIDSet()
-            for uid in uids { searchSet.insert(UID(uid)) }
-            let extResult: ExtendedSearchResult<UID> = try await server.extendedSearch(
-                identifierSet: searchSet, criteria: [criterion]
-            )
-            // Membership of each requested UID, never an expansion of the
-            // answer; an answer naming a UID outside the request proves nothing.
-            let listed = try extResult.listed(within: searchSet)
-            return UIDExistenceResult(
-                found: Set(uids.filter { listed.contains(UID($0)) }),
-                uidValidity: selection.uidValidity.value
-            )
+            try await searchExistingUIDs(folder: folder, uids: uids, matching: criterion, on: server)
         }
+    }
+
+    private func searchExistingUIDs(
+        folder: String, uids: [UInt32], matching criterion: SearchCriteria, on server: IMAPServer
+    ) async throws -> UIDExistenceResult {
+        // T5.3 PORT — `v2final:…:IMAPProvider.searchExistingUIDs(folder:uids:)`
+        // tracks this SELECT. The epoch this call RETURNS is still the one
+        // bound to this very `Mailbox.Selection` (below) — the mirror write is
+        // additive and no consumer of `UIDExistenceResult` reads the mirror.
+        let selection = try await selectMailboxTracked(server, folder: folder)
+        var searchSet = UIDSet()
+        for uid in uids { searchSet.insert(UID(uid)) }
+        let extResult: ExtendedSearchResult<UID> = try await server.extendedSearch(
+            identifierSet: searchSet, criteria: [criterion]
+        )
+        // Membership of each requested UID, never an expansion of the
+        // answer; an answer naming a UID outside the request proves nothing.
+        let listed = try extResult.listed(within: searchSet)
+        return UIDExistenceResult(
+            found: Set(uids.filter { listed.contains(UID($0)) }),
+            uidValidity: selection.uidValidity.value
+        )
     }
 
     /// The catch-up listing's one wire request for a UID range (ADR-IOS-107):

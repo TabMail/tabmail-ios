@@ -67,8 +67,8 @@ struct FolderInfo: Sendable {
     /// IMAP UIDVALIDITY — the folder's UID-numbering epoch (RFC 3501 §2.3.1.1).
     /// Carried on the folder-list path so the full sync can make the epoch
     /// DURABLE (`Folder.lastKnownUidValidity`); the delta path already gets it
-    /// from `IMAPFolderStatus`. nil when the server didn't report it (no
-    /// UIDPLUS) and for every non-IMAP provider — nil means UNKNOWN, never
+    /// from `IMAPFolderStatus`. nil when the server didn't report it
+    /// and for every non-IMAP provider — nil means UNKNOWN, never
     /// "unchanged", so callers must not synthesise a value from it.
     let uidValidity: Int?
     /// The server reported the folder's message count (IMAP: STATUS MESSAGES).

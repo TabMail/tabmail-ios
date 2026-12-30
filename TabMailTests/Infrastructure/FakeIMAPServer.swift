@@ -2920,6 +2920,11 @@ final class FakeIMAPServer: @unchecked Sendable {
                 }
             }
             return "\(tag) OK EXPUNGE completed\r\n"
+        case "UNSELECT":
+            // RFC 3691: leaves the selected mailbox and removes nothing.
+            guard capabilities.contains("UNSELECT"), selectedMailbox != nil else { return "\(tag) BAD UNSELECT not possible\r\n" }
+            selectedMailbox = nil
+            return "\(tag) OK UNSELECT completed\r\n"
         case "NOOP":
             // A NOOP brings this connection's cached STATUS view up to date.
             withState { _ = $0.staleStatusByFd.removeValue(forKey: fd) }

@@ -12,6 +12,7 @@ it now reads:
 Added after the line beginning "---":
 
 - **Phase 2's count (2026-11-18, #755, ADR-IOS-111 amendment "one writer of folder counters"):** the server count phase 2 compares against is only the count reported by the folder's own window listing in the same pass, never a STATUS count. A folder not listed in the pass, or whose listing proved no count, gets no phase 2 that pass; an unfinished phase 2 keeps the folder's listing due.
+- **Phase 2 beside a download (2026-12-30, #2374, ADR-IOS-111 amendment of that date):** while a download holds an untracked folder's own connection, the walk's search runs on the change connection. What it may delete is decided as before.
 <!-- COMPANION-CURRENT-NOTE-END -->
 
 ## ADR-IOS-051: Evidence-Triggered IMAP External-Deletion Reconcile (VANISHED + Count-Mismatch UID Walk)
