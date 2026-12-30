@@ -96,12 +96,12 @@ struct SyncSchedulerResumeRecoveryTests {
 @Suite("ActiveAIQueue.logId message discrimination")
 struct ActiveAIQueueLogIdTests {
 
-    private static let account = "4F6C94FE-EACD-467F-A967-BD6D2E7674D4"
+    private static let account = "12345678-1111-4222-8333-444444444444"
 
     @Test("Distinct messages in the SAME account get distinct log ids")
     func distinctMessagesSameAccountDiffer() {
-        let a = ActiveAIQueue.logId("\(Self.account):INBOX:0100019f17bfe021-50b07790@email.amazonses.com")
-        let b = ActiveAIQueue.logId("\(Self.account):INBOX:19f17a90d7ed26fe")
+        let a = ActiveAIQueue.logId("\(Self.account):INBOX:0123456789abcdef-01234567@inbox-1.example.com")
+        let b = ActiveAIQueue.logId("\(Self.account):INBOX:1000000000000001")
         #expect(a != b)
     }
 
@@ -118,7 +118,7 @@ struct ActiveAIQueueLogIdTests {
     @Test("logId carries both the account head and the message tail")
     func logIdContainsAccountAndMessage() {
         let out = ActiveAIQueue.logId("\(Self.account):INBOX:uniqueMessageTail123")
-        #expect(out.contains("4F6C94FE"))             // account head, for context
+        #expect(out.contains("12345678"))             // account head, for context
         #expect(out.contains("uniqueMessageTail123"))  // message tail, the discriminator
     }
 

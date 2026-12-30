@@ -170,7 +170,7 @@ struct NSEStagingFolderPathTests {
         defer { TestDatabaseTeardown.retire(queue: db, directory: directory) }
         try runStagingSchemaWithV3(db)
 
-        let graphFolder = "AQMkADAwATE2MTQwLTk2YTQtNjViMy0wMAItMDAKAC4AAAMD"
+        let graphFolder = "AQMkADAwATEyMzQ1LTY3ODktYWJjZC0wMAItMDAKAC4AAAMD"
         try db.write { db in
             try db.execute(sql: """
                 INSERT INTO nse_processed_message

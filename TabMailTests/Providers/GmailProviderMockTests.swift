@@ -361,7 +361,7 @@ struct GmailProviderMockTests {
 
     // MARK: - Test 4: single-part attachment-only message (DMARC report)
 
-    /// Regression: a DMARC aggregate report from Google arrives as a SINGLE-PART
+    /// Regression: a DMARC aggregate report arrives as a SINGLE-PART
     /// message — the whole payload IS one `application/zip` (no `parts`, no text
     /// body). The attachment lives on the top-level `payload` node, not inside
     /// `payload.parts`. Before the fix, `fetchMessage` only walked `payload.parts`,
@@ -376,7 +376,7 @@ struct GmailProviderMockTests {
 
         let messageId = "msg-dmarc"
         let zipAttId = "dmarc-zip-att-id"
-        let zipFilename = "google.com!example.com!1700000000!1700086400.zip"
+        let zipFilename = "example.net!example.com!1700000000!1700086400.zip"
 
         // Top-level payload IS the zip — note there is NO "parts" key.
         let messageJSON = """
@@ -388,8 +388,8 @@ struct GmailProviderMockTests {
             "mimeType": "application/zip",
             "filename": "\(zipFilename)",
             "headers": [
-              {"name": "Subject", "value": "Report domain: example.com Submitter: google.com"},
-              {"name": "From", "value": "noreply-dmarc-support@google.com"},
+              {"name": "Subject", "value": "Report domain: example.com Submitter: example.net"},
+              {"name": "From", "value": "noreply-dmarc-reports@example.net"},
               {"name": "Date", "value": "Wed, 2 Oct 2025 01:50:00 +0000"},
               {"name": "Content-Disposition", "value": "attachment; filename=\\"\(zipFilename)\\""}
             ],

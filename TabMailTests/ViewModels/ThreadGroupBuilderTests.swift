@@ -208,8 +208,8 @@ struct ThreadGroupBuilderTests {
     @Test("Gmail messages with same computedThreadId grouped even without header chain")
     func gmailComputedThreadId() {
         // Gmail: computedThreadId = native threadId, no inReplyTo/references needed
-        let s1 = makeSnapshot(messageId: "m1", date: baseDate, computedThreadId: "19d25dc45aff7666")
-        let s2 = makeSnapshot(messageId: "m2", date: baseDate.addingTimeInterval(60), computedThreadId: "19d25dc45aff7666")
+        let s1 = makeSnapshot(messageId: "m1", date: baseDate, computedThreadId: "0123456789abcdef")
+        let s2 = makeSnapshot(messageId: "m2", date: baseDate.addingTimeInterval(60), computedThreadId: "0123456789abcdef")
         let result = ThreadGroupBuilder.buildDisplayGroups(from: [s1, s2])
         #expect(result.count == 1)
         #expect(result[0].memberCount == 2)

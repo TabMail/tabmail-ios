@@ -175,13 +175,13 @@ struct GraphParseTests {
         let json: [String: Any] = [
             "id": "AQMk-msg",
             "receivedDateTime": "2023-11-14T22:13:20Z",
-            "parentFolderId": "AQMkADAwATE2MTQwLTk2YTQtNjViMy0wMAItMDAKAC4AAAMD",
+            "parentFolderId": "AQMkADAwATEyMzQ1LTY3ODktYWJjZC0wMAItMDAKAC4AAAMD",
         ]
         let m = GraphParse.parseMessage(json, selection: GraphAPI.metadataSelection)
         // Must match exactly what main-app sync uses for `MessageHeader.folderPath`.
         // NSE depends on this to construct a composite id that sync will hit
         // via its existing-row lookup.
-        #expect(m?.folderPath == "AQMkADAwATE2MTQwLTk2YTQtNjViMy0wMAItMDAKAC4AAAMD")
+        #expect(m?.folderPath == "AQMkADAwATEyMzQ1LTY3ODktYWJjZC0wMAItMDAKAC4AAAMD")
     }
 
     @Test("parseMessage returns folderPath=nil when parentFolderId is missing (regression guard)")
@@ -233,7 +233,7 @@ struct GraphParseTests {
     func driftDetectorSilentWhenRequestedAndPresent() {
         #expect(
             GraphParse.parentFolderIdDriftDetected(
-                parentFolderId: "AQMkADAwATE2MTQwLTk2YTQtNjViMy0wMAItMDAKAC4AAAMD",
+                parentFolderId: "AQMkADAwATEyMzQ1LTY3ODktYWJjZC0wMAItMDAKAC4AAAMD",
                 selection: GraphAPI.metadataSelection) == false)
     }
 

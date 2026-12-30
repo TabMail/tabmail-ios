@@ -51,13 +51,13 @@ struct ContentKeyByteIdentityTests {
         let header = makeHeader(
             accountId: "acct-gmail",
             folderPath: "INBOX",
-            providerMessageId: "18f2c9a4b7d13e55",
+            providerMessageId: "0123456789abcdef",
             rfc822MessageId: "CAB=abc123@mail.example.com"
         )
         let key = ContentKey.forHeader(
             accountId: "acct-gmail",
             folderPath: "INBOX",
-            providerMessageId: "18f2c9a4b7d13e55",
+            providerMessageId: "0123456789abcdef",
             rfc822MessageId: "CAB=abc123@mail.example.com",
             space: .stableProviderId
         )
@@ -68,7 +68,7 @@ struct ContentKeyByteIdentityTests {
     func outlookStableProviderIdMatchesHeaderId() {
         // Graph parentFolderIds are long, opaque, and contain '=' — they must be
         // embedded verbatim, exactly as `MessageIdentity.headerId` does.
-        let graphFolder = "AQMkADAwATE2MTQwLTk2YTQtNjViMy0wMAItMDAKAC4AAAA="
+        let graphFolder = "AQMkADAwATEyMzQ1LTY3ODktYWJjZC0wMAItMDAKAC4AAAA="
         let header = makeHeader(
             accountId: "acct-outlook",
             folderPath: graphFolder,
