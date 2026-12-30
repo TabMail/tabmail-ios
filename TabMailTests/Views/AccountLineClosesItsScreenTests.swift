@@ -296,7 +296,7 @@ struct AccountLineClosesItsScreenTests {
 
     /// An email opened in the inbox's own Search. A sheet the inbox doesn't know of won't do: the inbox would take
     /// a tapped address under it.
-    private static func emailInSearch(_ screen: Screen) async throws -> UIViewController {
+    static func emailInSearch(_ screen: Screen) async throws -> UIViewController {
         #expect(HostedAccessibility.activate(labelled: "Search", in: screen.view), "control: Search takes a tap: \(screen.labels)")
         try await screen.wait { top(screen) != nil }
         try await ThreadChatTests.settle()

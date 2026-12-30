@@ -1,3 +1,11 @@
+<!-- COMPANION-CURRENT-NOTE-BEGIN -->
+> **Current note (2026-12-30): stopping the queues at a return is not always 1 to 5 ms.** `cancelAllInFlightQueues`
+> waits for the batch a queue is working on. Measured on a phone over 608 returns: 8 ms in the median, 9 of 10 under
+> 100 ms, two over 500 ms (2.1 s with no search queue busy, 4.0 s with one busy). A search queue embeds up to 50 emails
+> in one loop that doesn't look whether it was told to stop; an email takes 83 ms in the median for new mail and 40 ms
+> for older mail on a phone (`EmbeddingService` runs on the CPU only). Left as it is, since it is that rare. Should
+> somebody meet it: let the loop look after each email whether it was told to stop, so a return waits for one email at most.
+<!-- COMPANION-CURRENT-NOTE-END -->
 
 ### `syncStartup` Budget Discipline (v50/v51 lesson)
 - **`syncStartup` is the shared entry point** for FG return, BGAppRefresh, silent push, and BGProcessing. Any blocking work before the `syncTask` spawns is paid by ALL four paths.

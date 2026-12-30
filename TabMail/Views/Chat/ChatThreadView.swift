@@ -91,6 +91,10 @@ struct ChatThreadView: View {
     @State private var unreadAtOpen: Set<String> = []
     @State private var seenIds: Set<String> = []
     @State private var didInitialScroll = false
+    /// The app's phase: it has one window (`Info.plist`).
+    @Environment(\.scenePhase) private var scenePhase
+    /// What is presented over the chat, asked of UIKit (`canBeSeen`).
+    @State private var presentedOver = PresentedOverScreen()
     /// The chat's own `onAppear` to `onDisappear`, which decides whether it is on screen only for a
     /// host with no navigation slot (search, reminders, a plain stack), where those calls are
     /// exact.
@@ -496,6 +500,7 @@ struct ChatThreadView: View {
             if shown { viewModel.isViewVisible = true } else { leftScreen() }
         }
         .onChange(of: isAnyPresentation) { _, active in viewModel.hasActivePresentation = active }
+        .background(ChatSight(isInFront: isInFront, presentedOver: presentedOver) { noteJoined() })
         // However the panel closes, its opening's mark goes with it (`ChatReplyField.listensOnOpen`),
         // so a later opening that is not the user's never listens.
         .onChange(of: chatExpanded) { _, open in if !open { panelOpenedByUser = false } }
@@ -944,6 +949,7 @@ struct ChatThreadView: View {
     /// loads, as the shown copy is read: in another folder or account, it is the same email. Each
     /// by its own row (ADR-IOS-068 D4). Copies place no Unread line and ask for no summary.
     private func noteCopies() {
+        guard mayNote(viewModel.threadCopies) else { return }
         for copy in viewModel.threadCopies where seenIds.insert(copy.id).inserted {
             viewModel.markReadAsShown(copy)
         }
@@ -1050,7 +1056,11 @@ struct ChatThreadView: View {
     /// ids, which restarts the summary observation (`followSummaries`): its first value asks for the
     /// newest emails, the joining one first. A draft that joins is not one of the chat's emails and
     /// is never asked for.
+    ///
+    /// One that joins the chat after its open landed is noted only once the user can see the chat
+    /// (`canBeSeen`); until then it is shown as any other, unread. The open itself notes at once.
     private func noteMembers() {
+        guard mayNote(members) else { return }
         for member in members where seenIds.insert(member.id).inserted {
             if !member.isRead { unreadAtOpen.insert(member.id) }
             if member.id == viewModel.message?.id {
@@ -1062,6 +1072,24 @@ struct ChatThreadView: View {
             }
         }
     }
+
+    /// The emails that joined while the chat could not be seen, now that it may be.
+    private func noteJoined() {
+        noteMembers()
+        noteCopies()
+    }
+
+    /// Whether `emails` may be noted now. Asks `canBeSeen` only for one that has joined the open chat.
+    private func mayNote(_ emails: [MessageHeader]) -> Bool {
+        guard didInitialScroll, emails.contains(where: { !seenIds.contains($0.id) }) else { return true }
+        return canBeSeen
+    }
+
+    /// The chat is on screen, its assistant's panel is closed, and the app is in front.
+    private var isInFront: Bool { isOnScreen && !chatExpanded && scenePhase == .active }
+
+    /// The user can see the chat: it is in front, with nothing over it.
+    private var canBeSeen: Bool { isInFront && presentedOver.isInSight() }
 
     /// `knowsReplyAudience(hasLoadedThread:contextLoaded:accountsRead:)` for this chat now.
     private var knowsReplyAudience: Bool {
@@ -1085,6 +1113,7 @@ struct ChatThreadView: View {
         // members change in either order: record their unread state first, or the Unread line can
         // be missing and the chat opens at the bottom.
         noteMembers()
+        noteCopies()
         didInitialScroll = true
         screenGate.landed = true
         #if DEBUG
@@ -1962,5 +1991,18 @@ enum ChatRowVisibility {
         let visible = viewport.intersection(CGRect(origin: .zero, size: proxy.size))
         return isShown(visibleHeight: visible.isNull ? 0 : visible.height,
                        rowHeight: proxy.size.height, viewportHeight: viewport.height)
+    }
+}
+
+/// Behind the chat, draws nothing: says when the user may see the chat again, for the emails that joined meanwhile.
+private struct ChatSight: View {
+    let isInFront: Bool
+    let presentedOver: PresentedOverScreen
+    let mayBeSeen: () -> Void
+
+    var body: some View {
+        PresentedOverScreenAnchor(presentedOver: presentedOver)
+            .onChange(of: isInFront) { _, now in if now { mayBeSeen() } }
+            .onChange(of: presentedOver.goneCount) { _, _ in mayBeSeen() }
     }
 }
