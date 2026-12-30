@@ -785,6 +785,12 @@ actor BackfillBodyQueue {
                     ) { group in
                         for item in items {
                             if let fullMessage = fetched[item.messageId] {
+                                if fullMessage.partsUnread {
+                                    // Read again alone, as after a batch that was too large: that read decides.
+                                    if capturedResetGeneration == self.resetGeneration { self.isolationPending.insert(item.headerId) }
+                                    self.batchItemDone(item: item, shouldRetry: true)
+                                    continue
+                                }
                                 group.addTask {
                                     let processorItem = BodyFetchProcessor.Item(
                                         headerId: item.headerId, accountId: item.accountId,

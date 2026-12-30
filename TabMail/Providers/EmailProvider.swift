@@ -289,6 +289,9 @@ struct FullMessageInfo: Sendable {
     var draftSavedAt: Date? = nil
     /// A plain text of the email's own did not arrive with this read (`IMAPFetchMapping.isMissingOwnPlainText`).
     var textMissing = false
+    /// The email's parts couldn't be read (`IMAPProvider.bodyInfos`): it is not one without a text. Only a read of several
+    /// emails says so here, so that the others go on; the read of one email throws `ProviderStructureUnreadable`.
+    var partsUnread = false
 
     init(header: MessageHeaderInfo, htmlBody: String?, textBody: String?, attachments: [AttachmentInfo] = [], inlineImages: [InlineImage] = [], icsData: Data? = nil, attachmentData: [String: Data]? = nil) {
         self.header = header
@@ -1326,6 +1329,7 @@ struct ProviderFolderNotListable: Error, CustomStringConvertible {
 /// Also an email whose text Gmail doesn't give, though it has just answered the
 /// email itself (#2323), or a part missing from a mail server's answer (`missing`): that is no connection's fault, and
 /// not named as one. Such a part may come when it is asked for again, on the same connection.
+/// Also an email whose parts a mail server listed in words the client can't read (#2397).
 struct ProviderStructureUnreadable: Error, CustomStringConvertible {
     let underlying: any Error
     /// What was missing from a mail server's answer, when that is the cause. A later read may get it, so the body queues

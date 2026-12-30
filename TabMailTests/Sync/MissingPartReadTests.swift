@@ -20,12 +20,14 @@ struct MissingPartReadTests {
     enum Reader: String, CaseIterable, Sendable { case newMail, olderMail }
 
     /// One of them. `stop` is what the return of the app does to it.
-    private struct Queue {
+    struct Queue {
         let enqueue: ([MessageHeader]) async -> Void
         let stop: () async -> Void
         let hasDownloadsLeft: () async -> Bool
         let setAside: () async -> Int
         let renumbered: (_ accountId: String, _ folderPath: String) async -> Void
+        /// Takes what the database still offers, and waits for what the queue writes about an email.
+        let refill: () async -> Void, written: () async -> Void
 
         init(_ reader: Reader) {
             switch reader {
@@ -36,6 +38,8 @@ struct MissingPartReadTests {
                 hasDownloadsLeft = { await queue.hasDownloadsLeft }
                 setAside = { await queue.setAsideUntilReturn.count }
                 renumbered = { await queue.clearOversizedDeferred(accountId: $0, folderPath: $1) }
+                refill = { await queue.repopulateFromDatabase() }
+                written = { await queue.awaitDurableWritesForTesting() }
             case .olderMail:
                 let queue = BackfillBodyQueue()
                 enqueue = { headers in
@@ -48,6 +52,8 @@ struct MissingPartReadTests {
                 hasDownloadsLeft = { await queue.hasDownloadsLeft }
                 setAside = { await queue.setAsideUntilReturn.count }
                 renumbered = { await queue.clearOversizedDeferred(accountId: $0, folderPath: $1) }
+                refill = { await queue.repopulateFromDatabase() }
+                written = { await queue.awaitDurableWritesForTesting() }
             }
         }
     }

@@ -463,9 +463,13 @@ final class FakeIMAPServer: @unchecked Sendable {
         /// messages, the FETCH over a range covering all N returns fewer than N.
         /// Empty for every pre-existing test.
         var fetchRecordSuppressedByMailbox: [String: Set<Int>] = [:]
+        /// The mailboxes in which such a UID's flags are sent, and nothing else of it.
+        var flagsForSuppressedRecords: Set<String> = []
         /// `injectUnsolicitedFetch(in:uid:flags:)`: one extra untagged FETCH
         /// (UID and FLAGS) sent with the next FETCH in the mailbox, whatever it asked.
         var unsolicitedFetchByMailbox: [String: [Int: [String]]] = [:]
+        /// The same, sent after the answers that were asked for.
+        var unsolicitedFetchAfterByMailbox: [String: [Int: [String]]] = [:]
         /// `holdListingFetches(in:overRecords:)`: per mailbox, the record count
         /// above which a flags-only FETCH is held.
         var listingHoldByMailbox: [String: Int] = [:]
@@ -1823,16 +1827,25 @@ final class FakeIMAPServer: @unchecked Sendable {
     /// sometimes returns fewer records than the requested range holds. It is the
     /// second, independent way to make a full window LOOK short, and unlike a parse
     /// failure it leaves the client with no id for the missing message at all.
-    func suppressFetchRecord(in mailbox: String, uids: Set<Int>) {
-        withState { $0.fetchRecordSuppressedByMailbox[mailbox] = uids }
+    /// `flagsInstead`: each FETCH reports the UID's flags in place of the record.
+    func suppressFetchRecord(in mailbox: String, uids: Set<Int>, flagsInstead: Bool = false) {
+        withState {
+            $0.fetchRecordSuppressedByMailbox[mailbox] = uids
+            if flagsInstead { $0.flagsForSuppressedRecords.insert(mailbox) } else { $0.flagsForSuppressedRecords.remove(mailbox) }
+        }
     }
 
     /// Test seam: with the next FETCH in this mailbox, whatever UIDs it asks for,
     /// also send `* n FETCH (UID uid FLAGS (flags))` for `uid` (a message the
     /// mailbox holds): the unsolicited flag update another client's change causes,
     /// which RFC 9051 §7 lets a server send at any time. Consumed by one FETCH.
-    func injectUnsolicitedFetch(in mailbox: String, uid: Int, flags: [String]) {
-        withState { $0.unsolicitedFetchByMailbox[mailbox, default: [:]][uid] = flags }
+    /// `afterAnswers`: behind the answers to that FETCH, not in front of them.
+    func injectUnsolicitedFetch(in mailbox: String, uid: Int, flags: [String], afterAnswers: Bool = false) {
+        withState {
+            if afterAnswers { $0.unsolicitedFetchAfterByMailbox[mailbox, default: [:]][uid] = flags } else {
+                $0.unsolicitedFetchByMailbox[mailbox, default: [:]][uid] = flags
+            }
+        }
     }
 
     /// Test seam: a link too slow for large listings. Every flags-only FETCH (no
@@ -2653,8 +2666,16 @@ final class FakeIMAPServer: @unchecked Sendable {
         closeClientFd(fd)
     }
 
+    /// Bytes to be sent as they are, also where they aren't UTF-8: each stands in the text as one private-use character
+    /// (U+F700 + byte), which `sendLine` turns back.
+    static func rawBytes(_ bytes: [UInt8]) -> String {
+        String(String.UnicodeScalarView(bytes.compactMap { Unicode.Scalar(0xF700 + UInt32($0)) }))
+    }
+
     private func sendLine(fd: Int32, _ text: String) {
-        let data = Data(text.utf8)
+        let data = text.unicodeScalars.contains { (0xF700...0xF7FF).contains($0.value) }
+            ? Data(text.unicodeScalars.flatMap { (0xF700...0xF7FF).contains($0.value) ? [UInt8($0.value - 0xF700)] : Array(String($0).utf8) })
+            : Data(text.utf8)
         data.withUnsafeBytes { buf in
             guard let ptr = buf.baseAddress else { return }
             var sent = 0
@@ -3872,8 +3893,10 @@ final class FakeIMAPServer: @unchecked Sendable {
                 uidSuppressed: state.fetchUidSuppressedByMailbox[mailbox] ?? [],
                 internalDateSuppressed: state.fetchInternalDateSuppressedByMailbox[mailbox] ?? [],
                 recordSuppressed: state.fetchRecordSuppressedByMailbox[mailbox] ?? [],
+                flagsForSuppressed: state.flagsForSuppressedRecords.contains(mailbox),
                 conflicting: state.conflictingFetchRecordByMailbox[mailbox],
                 unsolicited: state.unsolicitedFetchByMailbox.removeValue(forKey: mailbox) ?? [:],
+                unsolicitedAfter: state.unsolicitedFetchAfterByMailbox.removeValue(forKey: mailbox) ?? [:],
                 envelopeInReplyTo: state.envelopeCarriesInReplyTo
             )
         }
@@ -3896,16 +3919,22 @@ final class FakeIMAPServer: @unchecked Sendable {
             }
         }
         var response = ""
-        for (uid, flags) in snapshot.unsolicited.sorted(by: { $0.key < $1.key }) {
-            guard let index = snapshot.messages.firstIndex(where: { $0.uid == uid }) else { continue }
-            response += "* \(index + 1) FETCH (UID \(uid) FLAGS (\(flags.joined(separator: " "))))\r\n"
+        func addUnsolicited(_ updates: [Int: [String]]) {
+            for (uid, flags) in updates.sorted(by: { $0.key < $1.key }) {
+                guard let index = snapshot.messages.firstIndex(where: { $0.uid == uid }) else { continue }
+                response += "* \(index + 1) FETCH (UID \(uid) FLAGS (\(flags.joined(separator: " "))))\r\n"
+            }
         }
+        addUnsolicited(snapshot.unsolicited)
 
         for msg in matched {
             // `suppressFetchRecord(in:uids:)` — the SHORT FETCH. The message stays
             // in the mailbox (so SELECT still counts it in EXISTS) but no record
             // for it reaches the client.
-            if snapshot.recordSuppressed.contains(msg.uid) { continue }
+            if snapshot.recordSuppressed.contains(msg.uid) {
+                if snapshot.flagsForSuppressed { addUnsolicited([msg.uid: ["\\Seen"]]) }
+                continue
+            }
             if let changedSince, (modSeqs[msg.uid] ?? 0) <= changedSince { continue }
             let seqnum = (snapshot.messages.firstIndex(where: { $0.uid == msg.uid }) ?? 0) + 1
             var fetchItems: [String] = []
@@ -3986,6 +4015,7 @@ final class FakeIMAPServer: @unchecked Sendable {
                 response += "* \(conflict.sequence) FETCH (\(copied.joined(separator: " ")))\r\n"
             }
         }
+        addUnsolicited(snapshot.unsolicitedAfter)
 
         response += "\(tag) OK \(uidMode ? "UID " : "")FETCH completed\r\n"
         return response

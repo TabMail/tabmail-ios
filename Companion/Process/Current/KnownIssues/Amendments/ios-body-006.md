@@ -21,6 +21,8 @@ unsatisfiable for the account.
 
 Since #2323 the same mark also sets aside a Gmail email whose text Gmail doesn't give (404, 410 or no readable content),
 though it has just answered the email itself: no size and no connection is involved there.
+Since #2397 it also sets aside an email of a mail server account whose parts are described in words the client can't read
+(ADR-IOS-111, amendment 2026-12-29): the same answer comes each time.
 
 The stop-gap records the observation durably in `messageHeader.bodyMetadataOversized` and refuses
 the row at the fetch funnel. This record collects what that costs.

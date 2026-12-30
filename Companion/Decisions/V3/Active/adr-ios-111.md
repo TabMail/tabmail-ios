@@ -2106,6 +2106,34 @@ a moved email start the count again.
 Keywords: setAsideUntilReturn, everyPart, aPart, fetchFailed, hasDroppedTopLevelHTMLSection, missing part,
 isolationPending, retryExhaustedThisDrain, BODY.PEEK, set aside.
 
+## Amendment 2026-12-29: an email whose parts the client can't list is not an empty email
+
+**Problem.** The client reads the description of a part as UTF-8 only, and so its Content-ID, its Content-Location and
+the Message-ID of an attached email. When a sender wrote one in an older character set and the server passes it on as it
+is, the library gives the email without any part and without an error. The app read no text from it, and after three such
+reads recorded the email as empty, described it as having no content and suggested deleting it.
+
+**Rule.** Every email has at least one part, so one that comes without any was not read (`IMAPProvider.bodyInfos`). Read
+with others, it is marked (`FullMessageInfo.partsUnread`) and the queue reads it again alone (`isolationPending`); the
+others go on. Read alone, by a queue, a tap or the list's preview, it is a `ProviderStructureUnreadable` without
+`missing`: an answer the app can't take, the same each time, which gets the lasting mark `bodyMetadataOversized`. So
+nothing in the background asks for it again, the sync reads as finished (IOS-BODY-006, item 2), and opening it says that
+it can't be loaded. Retry and a pull ask the server, and a good answer ends the mark.
+
+**No mark without a complete answer.** An answer that only reports changed flags has no parts and no arrival date: it is left out,
+beside the real answer or without it. A missing answer and a lost connection keep their ways, and so does a missing part.
+
+**Why not set aside until the app returns**, as for a missing part: the text never comes, so the sync would never read as
+finished, and each return would ask again.
+
+**Limits.** The text itself is not shown: that needs a library that reads such words. An email recorded as empty before
+this rule stays recorded so.
+
+- **Tests:** `PartDescriptionTests`.
+
+Keywords: bodyInfos, partsUnread, no parts, invalid BODYSTRUCTURE, Content-Description, Content-ID, Content-Location,
+UTF-8, Latin-1, Shift_JIS, GBK, noContentSummary, bodyEmptyConfirmed, bodyMetadataOversized, isolationPending.
+
 ## Amendment 2026-12-25: an Outlook folder the pass never asked is not a read (#2205)
 
 **Problem.** An Outlook pass whose time ended before it had asked every folder counted the unasked ones as read. With
