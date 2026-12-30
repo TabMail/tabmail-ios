@@ -133,7 +133,12 @@ struct NewMailBesideDownloadTests {
         }
     }
 
-    enum Ended: String, CaseIterable, Sendable { case tornDown, cancelled, cancelledWhileAsking }
+    enum Ended: String, CaseIterable, Sendable {
+        case tornDown, tornDownWhileAsking, cancelled, cancelledWhileAsking
+        /// The idle connection is still being asked whether it answers.
+        var isWhileAsking: Bool { self == .tornDownWhileAsking || self == .cancelledWhileAsking }
+        var isTornDown: Bool { self == .tornDown || self == .tornDownWhileAsking }
+    }
 
     @Test("A pull that is cancelled, or whose connections are torn down, ends then: it does not start again on the folder's own connection", arguments: Ended.allCases)
     func endedPullDoesNotStartAgain(_ ended: Ended) async throws {
@@ -144,8 +149,8 @@ struct NewMailBesideDownloadTests {
             async let download = try? provider.fetchTextBodies(ids: ["1"], folder: E.path)
             try #require(await Self.eventually { w.server.isHoldingCommand(containing: Self.textPart) }, "precondition: the download is running")
 
-            let held = ended == .cancelledWhileAsking ? "NOOP" : Self.headers
-            if ended == .cancelledWhileAsking { await w.provider.setChangeServerLastUsedForTesting(.distantPast) }
+            let held = ended.isWhileAsking ? "NOOP" : Self.headers
+            if ended.isWhileAsking { await w.provider.setChangeServerLastUsedForTesting(.distantPast) }
             Self.deliver(4, w)
             w.server.holdNextCommand(containing: held)
             defer { w.server.releaseHeldCommand(containing: held) }
@@ -156,7 +161,7 @@ struct NewMailBesideDownloadTests {
             }
             #expect(await Self.eventually { w.server.isHoldingCommand(containing: held) }, "precondition: the pull reads")
             let start = w.server.recordedCommands().count
-            if ended == .tornDown {
+            if ended.isTornDown {
                 let server = await provider.changeServer
                 await provider.markDirty()
                 try? await server?.disconnect()
