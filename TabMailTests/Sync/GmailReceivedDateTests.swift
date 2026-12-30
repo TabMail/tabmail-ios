@@ -71,6 +71,15 @@ struct ReceivedHeaderDateTests {
         #expect(EmailDateParsing.receivedHeaderDate("from a by b; \(rfc) (zone \\) comment; still comment)") == stamp)
     }
 
+    @Test("a letter or bracket with a combining mark is one character: a comment may hold it, and it closes none")
+    func combiningMarks() {
+        let stamp = wholeSeconds(Date())
+        let rfc = rfc2822(stamp)
+        #expect(EmailDateParsing.receivedHeaderDate("from a (cafe\u{301}; b) by c; \(rfc) (e\u{301}te\u{301})") == stamp)
+        #expect(EmailDateParsing.receivedHeaderDate("from a by b; \(rfc) (x)\u{301}; y)") == stamp)
+        #expect(EmailDateParsing.receivedHeaderDate("from a by b; \(rfc) e\u{301}") == nil)
+    }
+
     @Test("seconds are optional in RFC 5322 date-time")
     func optionalSeconds() {
         let minute = Date(timeIntervalSince1970: floor(Date().timeIntervalSince1970 / 60) * 60)

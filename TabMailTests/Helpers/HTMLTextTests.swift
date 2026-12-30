@@ -387,6 +387,11 @@ struct HTMLTextTests {
         // An element in between keeps the outer one open.
         ("<p>a</p><style>.x{display:none}</style><p class=x>hidden<object><div>inner</div></object></p><p>b</p>", "a\n\nb", "a\nhidden\ninner\nb"),
         ("<style>.x{display:none}</style><ul><li class=x>hidden<ul><li>inner</ul></ul><p>b</p>", "b", "hidden\ninner\nb"),
+        ("<style>.x{display:none}</style><p class=x>hidden<button><div>inner</div></button></p><p>b</p>", "b", "hidden\ninner\nb"),
+        // A list item ends no definition, and the other way round.
+        ("<style>.x{display:none}</style><dl><dd class=x>hidden<dt>shown</dl>", "shown", "hidden shown"),
+        ("<style>.x{display:none}</style><dl><dd class=x>hidden<li>still hidden</dl>", "", "hidden\nstill hidden"),
+        ("<style>.x{display:none}</style><ul><li class=x>hidden<dd>still hidden</ul>", "", "hidden still hidden"),
     ])
     func impliedEnds(html: String, draft expectedDraft: String, collapsed expectedCollapsed: String) {
         #expect(draft(html) == expectedDraft)
@@ -492,10 +497,29 @@ struct HTMLTextTests {
         ("<style>.x{display:none}</style><table><tr><th class=x>hidden<td>shown</table>", "shown", "hidden shown"),
         // A nested table's cells end only its own: the outer hidden cell stays open around it.
         ("<style>.x{display:none}</style><table><tr><td class=x><table><tr><td>inner<td>inner</table>hidden<td>shown</table>", "shown", "inner inner\nhidden shown"),
+        ("<style>.x{display:none}</style><table><thead class=x><tr><th>hidden<tfoot><tr><td>shown</table>", "shown", "hidden\nshown"),
+        ("<table><tr><td>a<template><td>b</template>c<td>d</table>", "a c d", "a c d"),
     ])
     func impliedTableEnds(html: String, draft expectedDraft: String, collapsed expectedCollapsed: String) {
         #expect(draft(html) == expectedDraft)
         #expect(collapsed(html) == expectedCollapsed)
+    }
+
+    /// Short made-up pages with end tags left out or out of place, and what they read as.
+    @Test("An odd page reads the same as ever", arguments: [
+        ("<tr>one<tbody>two", "one\ntwo"), ("<tr>one<thead>two", "one\ntwo"), ("<tr>one<tfoot>two", "one\ntwo"),
+        ("<dt><p>one<dt>two", "one two"), ("<dd style=\"display:none\"><dt>one", "one"), ("<dt style=\"display:none\"><dd>one", "one"),
+        ("<dd style=\"display:none\"><li>one", ""), ("<li style=\"display:none\"><dd>one", ""), ("<li>one<dt>two", "one two"),
+        ("<td><template><th>one", ""), ("<td><template><tr>one", ""), ("<th><template><td>one", ""),
+        ("<p>one<td><div>two", "one\ntwo"), ("<p>one<button><div>two", "one\ntwo"), ("<p><th>one<dl>two", "one two"),
+        ("<tfoot style=\"display:none\"><tr><td>one<tbody><tr><td>two", "two"), ("<td style=\"display:none\">one<tr>two", "two"),
+        ("<td style=\"display:none\">one<tbody>two", "two"), ("<td style=\"display:none\">one<thead>two", "two"),
+        ("<td style=\"display:none\">one<tfoot>two", "two"), ("<tbody style=\"display:none\">one<thead>two", "two"),
+        ("<p style=\"display:none\">one<tr><div>two", "two"),
+    ])
+    func oddPages(html: String, expected: String) {
+        #expect(draft(html) == expected)
+        #expect(collapsed(html) == expected)
     }
 
     @Test("A draft keeps a cell's visible sibling when a hidden cell's end tag is left out", arguments: ["td", "th"])

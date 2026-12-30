@@ -32,16 +32,16 @@ enum EmailDateParsing {
         var lastTopLevelSemicolon: String.Index? = nil
         var index = raw.startIndex
         while index < raw.endIndex {
-            let ch = raw[index]
+            let ch = raw[index], sign = sign(ch)
             if escaped {
                 escaped = false
-            } else if ch == "\\" {
+            } else if sign == "\\" {
                 escaped = true
-            } else if ch == "(" {
+            } else if sign == "(" {
                 depth += 1
-            } else if ch == ")" {
+            } else if sign == ")" {
                 depth = max(0, depth - 1)
-            } else if ch == ";" && depth == 0 {
+            } else if sign == ";" && depth == 0 {
                 lastTopLevelSemicolon = index
             }
             index = raw.index(after: index)
@@ -53,14 +53,14 @@ enum EmailDateParsing {
         escaped = false
         index = raw.index(after: semicolon)
         while index < raw.endIndex {
-            let ch = raw[index]
+            let ch = raw[index], sign = sign(ch)
             if escaped {
                 escaped = false
-            } else if ch == "\\" {
+            } else if sign == "\\" {
                 escaped = true
-            } else if ch == "(" {
+            } else if sign == "(" {
                 depth += 1
-            } else if ch == ")" {
+            } else if sign == ")" {
                 depth = max(0, depth - 1)
             } else if depth == 0 {
                 tail.append(ch)
@@ -73,6 +73,11 @@ enum EmailDateParsing {
         normalizeObsoleteYear(&tokens)
         guard !tokens.isEmpty else { return nil }
         return RFC5322Parse.parseRFC5322Date(tokens.joined(separator: " "))
+    }
+
+    /// `ch`, or nil for a character of several scalars, which is none of the signs a header is read by.
+    private static func sign(_ ch: Character) -> Character? {
+        ch.unicodeScalars.count == 1 ? ch : nil
     }
 
     /// RFC 5322 §4.3 `obs-year`: a two-digit year is 1900-based when ≥ 50 and

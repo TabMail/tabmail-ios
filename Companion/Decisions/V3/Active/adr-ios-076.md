@@ -555,8 +555,8 @@ reasonable edit goes wrong:
 > ⚠️ **The behaviour delta of that replacement is NOT confined to "images that were never armed",
 > which is how `1051ecbf6` scoped it, and it is not confined to settling either.** That scoping is
 > right about SETTLING and too narrow for COUNTING. `EmailHTMLWrapper.wrapHTML` rewrites `src` and
-> `srcset` INDEPENDENTLY (`imgSrcDouble`/`imgSrcSingle` match only `src="https?://…"`, while
-> `imgSrcsetDouble`/`imgSrcsetSingle` match any `srcset` containing `https?://`), so
+> `srcset` INDEPENDENTLY (`deferringRemoteImages` matches `src` only as `src="https?://…"`, in either
+> kind of quotes, but any `srcset` containing `https?://`), so
 > `<img src="cid:…" srcset="https://…">` keeps a live `cid:` src AND gains `data-tmsrcset` — it is
 > armed, and `isRemote` is true. Which terminal state it records is a RACE between the local `cid:`
 > fetch and the remote srcset candidate `swap()` assigns. If the cid wins, the first-terminal rule
