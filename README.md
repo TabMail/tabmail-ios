@@ -18,9 +18,9 @@ SwiftUI app built for iOS 26 with Swift 6 strict concurrency.
 
 ## See it in action
 
-https://github.com/user-attachments/assets/79c13db9-d4c6-4802-8634-3ab1f4ce63a4
+https://github.com/user-attachments/assets/675977b1-5abf-40e7-808e-696b6e28386f
 
-Can't see the video? [Watch it on YouTube](https://youtube.com/shorts/Jy6vMbTQx0Y).
+Can't see the video? [Watch it on YouTube](https://youtu.be/SUwx3SokD1c).
 
 [Explore TabMail](https://tabmail.ai)
 
