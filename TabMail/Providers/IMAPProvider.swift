@@ -4529,6 +4529,19 @@ actor IMAPProvider: EmailProvider, MessageExistenceProbe {
         }
     }
 
+    /// `messageInfos` for a body read, without the answers that only report an email's changed flags: those have no parts
+    /// and no arrival date. (The library may put the email's own header lines on such an answer, so its `date` proves
+    /// nothing.) An email still without parts had a structure the client can't read, which the library passes on as none:
+    /// every email has at least one part, so it is never one without a text.
+    private func bodyInfos(_ uids: [UID], form: FetchMessageInfoOptions, server: IMAPServer) async throws -> [MessageInfo] {
+        let infos = try await messageInfos(UIDSet(uids), form: form, server: server).filter { !$0.parts.isEmpty || $0.internalDate != nil }
+        // Read alone, such an email is an error: the queues, a tap and the list's preview set it aside for good.
+        if uids.count == 1, let info = infos.first(where: { $0.uid == uids[0] }), info.parts.isEmpty {
+            throw ProviderStructureUnreadable(underlying: NSError(domain: "IMAPProvider.NoPartListed", code: 1))
+        }
+        return infos
+    }
+
     func fetchMessage(id: String, folder: String) async throws -> FullMessageInfo {
         try await readingUnusualStructures(Self.bodyReadForms) { form in
             try await withActionConnection(folder: folder) { server in
@@ -4554,7 +4567,7 @@ actor IMAPProvider: EmailProvider, MessageExistenceProbe {
         let uids = results.toArray()
         guard let uid = uids.first else { throw ProviderError.messageNotFound }
 
-        let info = try await messageInfos(UIDSet(uid), form: form, server: server).first
+        let info = try await bodyInfos([uid], form: form, server: server).first { $0.uid == uid }
         guard let info else { throw ProviderError.messageNotFound }
 
         let message = try await server.fetchMessage(from: info)
@@ -4747,9 +4760,7 @@ actor IMAPProvider: EmailProvider, MessageExistenceProbe {
 
             // 2. Bulk BODYSTRUCTURE for all UIDs — we already get parts from this
             let tStruct = CFAbsoluteTimeGetCurrent()
-            var uidSet = UIDSet()
-            for (_, uid) in uidPairs { uidSet.insert(UID(uid)) }
-            let infos = try await messageInfos(uidSet, form: form, server: server)
+            let infos = try await bodyInfos(uidPairs.map { UID($0.uid) }, form: form, server: server)
             let structMs = Int((CFAbsoluteTimeGetCurrent() - tStruct) * 1000)
             if DebugModeManager.isLoggingEnabled() { BackgroundSyncLogger.logDebug("[IMAP] fetchMessagesBatch BODYSTRUCTURE: \(infos.count)/\(uidPairs.count) returned in \(structMs)ms") }
 
@@ -4830,6 +4841,7 @@ actor IMAPProvider: EmailProvider, MessageExistenceProbe {
                     continue
                 }
                 fullInfo.textMissing = IMAPFetchMapping.isMissingOwnPlainText(message: message)
+                fullInfo.partsUnread = entry.info.parts.isEmpty
                 // Data-integrity guard (CLAUDE.md rule #1 — never cache unfetched content).
                 // A top-level text/html section listed in BODYSTRUCTURE was NOT returned
                 // by the pipelined fetch (its section is absent from `fetchedBySection`) —
