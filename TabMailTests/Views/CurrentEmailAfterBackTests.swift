@@ -75,27 +75,114 @@ struct CurrentEmailAfterBackTests {
 
     // MARK: - The finger's part
 
-    /// Ann's email opened from the inbox, Ben's under it opened and scrolled into view.
+    /// Ann's email opened from the inbox, Ben's under it opened and scrolled into view. No inbox list of
+    /// it is left at the end: a list that lives on answers the signals of the tests after this one.
     private static func readingBen(_ body: @MainActor (Screen) async throws -> Void) async throws {
+        let lists = InboxLists()
+        InboxViewModel.beforeReloadDiffForTesting = { lists.note($0) }
+        defer { InboxViewModel.beforeReloadDiffForTesting = nil }
+        // A list an earlier test left answers this one, and is not counted here.
+        NotificationCenter.default.post(name: .inboxDataDidChange, object: nil,
+                                        userInfo: [Notification.Name.inboxReloadImmediateKey: true])
+        try await ThreadChatTests.settle()
+        lists.leaveOutThoseSoFar()
+        try await mounted(lists, body)
+        try await ThreadChatTests.wait { lists.alive.isEmpty }
+        let (seen, alive, screenIsGone) = (lists.seen, lists.alive, lists.screen == nil)
+        #expect(seen > 0, "control: the inbox list was seen")
+        #expect(alive.isEmpty, "\(alive.count) of \(seen) inbox lists live on after their screen; the screen is gone: \(screenIsGone)")
+    }
+
+    private static func mounted(_ lists: InboxLists, _ body: @MainActor (Screen) async throws -> Void) async throws {
         try await SignalNotLostTests().shown { _ in MailNavigationView().environment(StoreKitManager()) } body: { screen in
-            UserDefaults.standard.set(false, forKey: ChatViewConfig.enabledKey)
-            try await conversation(screen)
-            try await LinkedEmailBackTests.openRow("Ann Example", screen) { current(screen) == ["Ann"] }
-            try #require(current(screen) == ["Ann"], "control: the conversation is open at Ann's: \(screen.labels)")
-            try await ThreadChatTests.settle()
-            try await expand("Ben", screen)
-            let shownList = try #require(list(screen), "control: the conversation's list")
-            var offset = shownList.contentOffset.y
-            for _ in 0..<40 where current(screen) != ["Ben"] {
-                offset = min(offset + 120, shownList.contentSize.height + shownList.adjustedContentInset.bottom - shownList.bounds.height)
-                shownList.setContentOffset(CGPoint(x: 0, y: offset), animated: false)
-                try await Task.sleep(for: .milliseconds(150))
+            lists.screen = screen.window.rootViewController
+            let cardsBefore = AgentToolRouter.shared.composePresentationCount
+            do {
+                try await read(screen, body)
+            } catch {
+                await close(screen, cardsBefore: cardsBefore)
+                throw error
             }
-            try #require(current(screen) == ["Ben"], "control: Ben's email is in view: \(current(screen)), \(screen.labels)")
-            try await ThreadChatTests.settle()
-            try await body(screen)
-            await AccountManager.shared.awaitWriteQueueDrain()
+            await close(screen, cardsBefore: cardsBefore)
         }
+    }
+
+    private static func read(_ screen: Screen, _ body: @MainActor (Screen) async throws -> Void) async throws {
+        UserDefaults.standard.set(false, forKey: ChatViewConfig.enabledKey)
+        try await conversation(screen)
+        try await LinkedEmailBackTests.openRow("Ann Example", screen) { current(screen) == ["Ann"] }
+        try #require(current(screen) == ["Ann"], "control: the conversation is open at Ann's: \(screen.labels)")
+        try await ThreadChatTests.settle()
+        try await expand("Ben", screen)
+        try await scrollToBen(screen)
+        try await ThreadChatTests.settle()
+        try await body(screen)
+    }
+
+    /// Scrolls until Ben's email is the current one with both emails at their full height. While a page
+    /// still loads its card is short: Ben's is then the current one without any scroll, until Ann's grows
+    /// and fills the screen. Its own function, so that nothing holds the conversation's list any longer.
+    private static func scrollToBen(_ screen: Screen) async throws {
+        let shownList = try #require(list(screen), "control: the conversation's list")
+        var height: CGFloat = 0
+        var steadyChecks = 0
+        for _ in 0..<200 where steadyChecks < 8 {
+            let isSteady = shownList.contentSize.height == height && height > 2 * loadedHeight
+            height = shownList.contentSize.height
+            if current(screen) != ["Ben"] {
+                steadyChecks = 0
+                let end = height + shownList.adjustedContentInset.bottom - shownList.bounds.height
+                shownList.setContentOffset(CGPoint(x: 0, y: min(shownList.contentOffset.y + 120, end)), animated: false)
+            } else {
+                steadyChecks = isSteady ? steadyChecks + 1 : 0
+            }
+            try await Task.sleep(for: .milliseconds(150))
+        }
+        try #require(steadyChecks == 8 && current(screen) == ["Ben"],
+                     "control: Ben's email is in view, both at full height: \(current(screen)), \(height), \(screen.labels)")
+    }
+    /// Less than an email of `lines` lines takes once its page has loaded, and far more than before.
+    private static let loadedHeight = CGFloat(lines * 40)
+
+    /// Ends what a case opened, each step once the one before it has ended: the keyboard, the reply
+    /// card, the pages over the inbox, the app's screen and its writes; then the Undo it left.
+    private static func close(_ screen: Screen, cardsBefore: Int) async {
+        let window = screen.window
+        window.endEditing(true)
+        if window.rootViewController?.presentedViewController != nil {
+            window.rootViewController?.dismiss(animated: false)
+            try? await ThreadChatTests.wait { window.rootViewController?.presentedViewController == nil }
+            try? await ThreadChatTests.wait { AgentToolRouter.shared.composePresentationCount == cardsBefore }
+        }
+        // The opened email was archived: its page leaves by itself, and the inbox takes its row out. A
+        // screen that ends in the middle of that is kept alive for good, its inbox list with it.
+        if current(screen).isEmpty { try? await Task.sleep(for: .seconds(2)) }
+        for _ in 0..<3 where !current(screen).isEmpty { try? await LinkedEmailBackTests.back(screen) }
+        window.rootViewController = UIViewController()
+        window.layoutIfNeeded()
+        await AccountManager.shared.awaitWriteQueueDrain()
+        UndoService.shared.dismissAll()
+    }
+
+    /// The inbox lists that reloaded, held weakly.
+    @MainActor
+    private final class InboxLists {
+        private struct Seen {
+            weak var list: InboxViewModel?
+            let tag: String
+        }
+        private var all: [Seen] = []
+        private var earlier: Set<String> = []
+        /// The app's screen the lists are on.
+        weak var screen: UIViewController?
+
+        func note(_ list: InboxViewModel) {
+            guard !all.contains(where: { $0.tag == list.instanceTag }) else { return }
+            all.append(Seen(list: list, tag: list.instanceTag))
+        }
+        func leaveOutThoseSoFar() { earlier = Set(all.map(\.tag)) }
+        var seen: Int { all.filter { !earlier.contains($0.tag) }.count }
+        var alive: [String] { all.filter { $0.list != nil && !earlier.contains($0.tag) }.map(\.tag) }
     }
 
     /// Opens the collapsed card of `name`, bringing it into view first.
@@ -103,11 +190,7 @@ struct CurrentEmailAfterBackTests {
         let shownList = try #require(list(screen), "control: the conversation's list")
         for _ in 0..<40 {
             let card = HostedAccessibility.elements(under: shownList).first { $0.accessibilityLabel == "\(name) Example" }
-            if let card, card.accessibilityActivate() {
-                // The opened card takes its height.
-                try await Task.sleep(for: .seconds(2))
-                return
-            }
+            if let card, card.accessibilityActivate() { return }
             let end = shownList.contentSize.height + shownList.adjustedContentInset.bottom - shownList.bounds.height
             shownList.setContentOffset(CGPoint(x: 0, y: min(shownList.contentOffset.y + 200, end)), animated: false)
             try await Task.sleep(for: .milliseconds(200))
@@ -171,6 +254,7 @@ struct CurrentEmailAfterBackTests {
         }
         var offered: [String] = []
         for button in buttons(LinkedEmailBackTests.page(screen)) where button.bounds.size == barButton {
+            let layers = screen.window.subviews.count
             button.performPrimaryAction()
             try await ThreadChatTests.wait { button.menu.map { !actions($0).isEmpty } == true }
             let items = button.menu.map(actions) ?? []
@@ -178,6 +262,7 @@ struct CurrentEmailAfterBackTests {
             let item = items.first { $0.title == title }
             button.contextMenuInteraction?.dismissMenu()
             try await Task.sleep(for: .seconds(1))
+            try await ThreadChatTests.wait { screen.window.subviews.count <= layers }
             if let item {
                 item.performWithSender(button, target: nil)
                 try await ThreadChatTests.settle()
