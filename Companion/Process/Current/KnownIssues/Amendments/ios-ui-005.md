@@ -295,8 +295,8 @@ on it must first establish a consumer that actually suffers from the absence.
 attached email's sheet all read the field, so after a notification the files inside an attached email stood as the
 email's own. `AttachmentRef.parentEmlSection` now exists: an optional key of the staged `attachmentsJSON`, the one
 `AttachmentInfo` reads, not written when `nil`, so no column and no migration. `IMAPFetchMapping.fileRef` and
-`AttachmentRef.files(of:section:encoding:)` set it for both readers. A list stored without it stays as it is. Gmail's
-notification reader (`GmailParse.extractAttachmentRefs`) doesn't set it yet: #2416. A text with a picture the
+`AttachmentRef.files(of:section:encoding:)` set it for both readers. A list stored without it stays as it is. On Gmail,
+`GmailParse.parentOfFiles` gives both readers the attached email a file belongs to (#2416). A text with a picture the
 extension could not show is not taken over (`hasUnresolvedCIDs`), so there the app's own list is the only one.
 
 ### 5. Rejected cheap non-fix — last-match-wins

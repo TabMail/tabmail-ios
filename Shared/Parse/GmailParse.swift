@@ -204,14 +204,14 @@ enum GmailParse {
     /// names such a part on IMAP), else "image", fetched by its attachment id.
     /// nil when Gmail returned its bytes in the message itself, with no
     /// attachment id to fetch it by later.
-    static func inlineImageFile(part: [String: Any], contentId: String?) -> AttachmentRef? {
+    static func inlineImageFile(part: [String: Any], contentId: String?, parentEmlSection: String?) -> AttachmentRef? {
         let body = part["body"] as? [String: Any]
         guard let attachmentId = body?["attachmentId"] as? String, !attachmentId.isEmpty else { return nil }
         let filename = part["filename"] as? String ?? ""
         return AttachmentRef(
             filename: !filename.isEmpty ? filename : (contentId ?? "image"),
             contentType: (part["mimeType"] as? String ?? "").lowercased(),
-            section: attachmentId, size: body?["size"] as? Int ?? 0, encoding: nil)
+            section: attachmentId, size: body?["size"] as? Int ?? 0, encoding: nil, parentEmlSection: parentEmlSection)
     }
 
     /// Image parts with no Content-ID and no filename: the body can never show
@@ -220,7 +220,7 @@ enum GmailParse {
     static func extractUnnamedImageFiles(from json: [String: Any]) -> [AttachmentRef] {
         guard let payload = json["payload"] as? [String: Any] else { return [] }
         var out: [AttachmentRef] = []
-        walkParts(payload) { part in
+        walkParts(payload) { part, parent in
             let mime = (part["mimeType"] as? String ?? "").lowercased()
             guard mime.hasPrefix("image/"), (part["filename"] as? String ?? "").isEmpty else { return }
             let headers = part["headers"] as? [[String: Any]] ?? []
@@ -228,7 +228,7 @@ enum GmailParse {
                 ($0["name"] as? String)?.lowercased() == "content-id"
                     && !(($0["value"] as? String) ?? "").trimmingCharacters(in: CharacterSet(charactersIn: "<> \t\r\n")).isEmpty
             }
-            guard !hasContentId, let file = inlineImageFile(part: part, contentId: nil) else { return }
+            guard !hasContentId, let file = inlineImageFile(part: part, contentId: nil, parentEmlSection: parent) else { return }
             out.append(file)
         }
         return out
@@ -237,7 +237,7 @@ enum GmailParse {
     static func extractInlineImageRefs(from json: [String: Any]) -> [InlineImageRefMeta] {
         guard let payload = json["payload"] as? [String: Any] else { return [] }
         var out: [InlineImageRefMeta] = []
-        walkParts(payload) { part in
+        walkParts(payload) { part, parent in
             let mime = (part["mimeType"] as? String ?? "").lowercased()
             guard mime.hasPrefix("image/") else { return }
             let headers = part["headers"] as? [[String: Any]] ?? []
@@ -254,7 +254,7 @@ enum GmailParse {
                 contentType: mime,
                 inlineBase64URL: body?["data"] as? String,
                 attachmentId: body?["attachmentId"] as? String,
-                file: inlineImageFile(part: part, contentId: contentId)
+                file: inlineImageFile(part: part, contentId: contentId, parentEmlSection: parent)
             ))
         }
         return out
@@ -269,11 +269,12 @@ enum GmailParse {
     }
 
     /// Enumerate attachment references from a Gmail payload JSON.
-    /// Section = part's Gmail attachmentId (for later attachment fetch) or partId.
+    /// Section = part's Gmail attachmentId (for later attachment fetch) or partId. Each file inside an attached email is
+    /// marked with that email (`parentOfFiles`), as the app's own reader marks it.
     static func extractAttachmentRefs(from json: [String: Any]) -> [AttachmentRef] {
         guard let payload = json["payload"] as? [String: Any] else { return [] }
         var out: [AttachmentRef] = []
-        walkParts(payload) { part in
+        walkParts(payload) { part, parent in
             let filename = part["filename"] as? String ?? ""
             let mime = (part["mimeType"] as? String ?? "").lowercased()
             let body = part["body"] as? [String: Any]
@@ -283,7 +284,7 @@ enum GmailParse {
             guard !filename.isEmpty || mime.contains("text/calendar") else { return }
             out.append(AttachmentRef(
                 filename: filename, contentType: mime,
-                section: attId, size: size, encoding: nil
+                section: attId, size: size, encoding: nil, parentEmlSection: parent
             ))
         }
         return out
@@ -298,7 +299,7 @@ enum GmailParse {
     /// aggressive — we keep the original filename-or-calendar rule.
     private static func hasAttachments(_ payload: [String: Any]) -> Bool {
         var found = false
-        walkParts(payload) { part in
+        walkParts(payload) { part, _ in
             if found { return }
             let filename = part["filename"] as? String ?? ""
             let mime = (part["mimeType"] as? String ?? "").lowercased()
@@ -348,12 +349,24 @@ enum GmailParse {
         return hasUnnamedText || (disposition ?? "").trimmingCharacters(in: .whitespaces).lowercased().hasPrefix("attachment")
     }
 
-    private static func walkParts(_ part: [String: Any], visit: ([String: Any]) -> Void) {
-        visit(part)
+    /// The attached email that the files inside a part are listed in: the part itself when it is one that can be downloaded,
+    /// else `parent`, the one around it. The files of one that can't be downloaded are listed where it stands, so a forward
+    /// still carries them. Both Gmail readers use it.
+    static func parentOfFiles(mimeType: String?, attachmentId: String?, under parent: String?) -> String? {
+        guard (mimeType ?? "").lowercased().hasPrefix("message/rfc822"), let attachmentId, !attachmentId.isEmpty else { return parent }
+        return attachmentId
+    }
+
+    /// Visits `part` and every part inside it, each with the attached email its files are listed in (`parentOfFiles`).
+    private static func walkParts(_ part: [String: Any], parent: String? = nil, visit: ([String: Any], String?) -> Void) {
+        visit(part, parent)
         if let parts = part["parts"] as? [[String: Any]] {
-            let signed = isSignedBody(part["mimeType"] as? String)
+            let mimeType = part["mimeType"] as? String
+            let signed = isSignedBody(mimeType)
+            let inside = parentOfFiles(
+                mimeType: mimeType, attachmentId: (part["body"] as? [String: Any])?["attachmentId"] as? String, under: parent)
             for (index, p) in parts.enumerated() where !(signed && index == signatureIndex) {
-                walkParts(p, visit: visit)
+                walkParts(p, parent: inside, visit: visit)
             }
         }
     }
