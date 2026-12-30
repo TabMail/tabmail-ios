@@ -85,7 +85,7 @@ reads an expected-command-prefix + canned-response pair file per test.
 | Spec | Section | Use |
 |---|---|---|
 | [RFC 3501](https://www.rfc-editor.org/rfc/rfc3501) | §6.3.1 SELECT | fixture sets untagged OK responses (EXISTS, RECENT, UIDVALIDITY, UIDNEXT, FLAGS, PERMANENTFLAGS) |
-| RFC 3501 | §6.4.5 FETCH | FETCH BODYSTRUCTURE, BODY.PEEK[], BODY.PEEK[HEADER], BODY.PEEK[N] |
+| RFC 3501 | §6.4.5 FETCH | FETCH BODYSTRUCTURE, BODY.PEEK[], BODY.PEEK[HEADER], BODY.PEEK[HEADER.FIELDS (...)], BODY.PEEK[N] |
 | RFC 3501 | §7.4.2 FETCH response | BODYSTRUCTURE ABNF, BODY[section] response |
 | RFC 3501 | §6.4.8 UID | UID FETCH, UID COPY, UID STORE — sequence-set argument holds UIDs instead of sequence numbers |
 | RFC 3501 | §6.3.11 APPEND | fixture for OutboxMessage append → Sent folder |
@@ -112,6 +112,7 @@ This nested envelope + body recursion is what our marker emission depends on: wh
 - Section specifiers:
   - `BODY.PEEK[]` — full message.
   - `BODY.PEEK[HEADER]` — RFC 2822 headers only.
+  - `BODY.PEEK[HEADER.FIELDS (...)]` — the named header lines, with their folds.
   - `BODY.PEEK[N]` — the Nth MIME part (1-based, dotted for nesting: `2`, `2.1`, `2.2`).
   - `BODY.PEEK[N.MIME]` — MIME headers of the Nth part.
   - `BODY.PEEK[N.TEXT]` — body text of the Nth part (no headers).

@@ -79,7 +79,7 @@ struct UnusualStructureReadTests {
 
     /// The header reads sent since `start`, by the form they asked for.
     static func headerReads(since start: Int, _ w: World) -> [String] {
-        w.server.recordedCommands().dropFirst(start).filter { $0.contains("BODY.PEEK[HEADER]") }
+        w.server.recordedCommands().dropFirst(start).filter { $0.contains("BODY.PEEK[HEADER") }
     }
 
     /// Every message of the group is read once, whichever form it took.
@@ -194,15 +194,16 @@ struct UnusualStructureReadTests {
         }
     }
 
-    /// Together the fifty are larger than the client's buffer, which bounds one
-    /// unfinished line, never a whole answer: their size alone asks nothing twice.
+    /// Together the headers of the fifty are larger than the client's buffer, which
+    /// bounds one unfinished line, never a whole answer: their size alone asks nothing
+    /// twice. Only the smaller forms ask for them whole.
     @Test("Fifty messages with 100 KB headers are read within the change read's time, and asked for once per form needed",
           arguments: [Form.ordinary] + Form.smaller)
     @MainActor
     func largeGroup(_ form: Form) async throws {
         let held = Array(1...10), large = Array(11...60), behind = Array(61...66)
         try await Shared.withWorld("smaller-large-\(form.rawValue)", server: held, local: held, tracked: true) { w in
-            #expect(large.count * 100_000 > IMAPFetchMapping.responseBufferLimit, "setup: the answer is larger than the client's buffer")
+            #expect(large.count * 100_000 > IMAPFetchMapping.responseBufferLimit, "setup: the whole headers are larger than the client's buffer")
             Self.deliver(large.map { Self.message($0, form, padding: 100_000) } + behind.map { Shared.message($0) }, w)
             let commands = w.server.recordedCommands().count
             let start = Date()
@@ -228,7 +229,7 @@ struct UnusualStructureReadTests {
             await AccountManager.shared.clearRecentlyCompletedForTesting()
             _ = try? await w.engine.performChangePass(account: try w.account(), provider: w.provider)
             try w.expectHeldExactly(held + [11], "the folder after")
-            let reads = w.server.recordedCommandsWithMailbox().dropFirst(start).filter { $0.command.contains("BODY.PEEK[HEADER]") }
+            let reads = w.server.recordedCommandsWithMailbox().dropFirst(start).filter { $0.command.contains("BODY.PEEK[HEADER") }
             #expect(reads.filter { $0.mailbox == "INBOX" }.count == Form.noForm.requests, "setup: the Inbox is read first, in every form")
             let after = reads.filter { $0.mailbox == Shared.path }.map(\.command)
             #expect(after.count == 1 && after.allSatisfy { $0.contains("ENVELOPE") && $0.contains("BODYSTRUCTURE") }, "\(after)")

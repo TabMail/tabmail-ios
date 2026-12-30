@@ -2045,8 +2045,8 @@ streamed, so its content is never refused.
 overflow on the header FETCH, never a lost connection, a server's NO or a timeout), the same group is asked again
 on a fresh session in the next form of `IMAPProvider.headerReadForms`:
 
-1. everything, as before;
-2. without the envelope: SwiftMail fills its fields from the raw header section;
+1. everything the app stores (of the header the lines it uses, amendment 2026-12-30);
+2. without the envelope: SwiftMail fills its fields from the raw header section, asked for whole;
 3. without the body structure too: the row's attachment mark stays unset.
 
 An answer refused in the last form fails as before. The group is never split by this rule: it costs at most two more
@@ -2192,3 +2192,30 @@ a SELECT, a FETCH and an UNSELECT, and only while that folder's own connection i
 
 Keywords: besideDownload, changeSessionReadsBeside, UNSELECT, listFolderWindow, presentIds, untracked folder, new mail
 waits, download, folder connection, #2374.
+
+## Amendment 2026-12-30: a header read asks only for the header lines the app uses
+
+**Rule.** The first form of `IMAPProvider.headerReadForms` asks for each message's envelope, body structure, flags and
+arrival date as before, and of its header only for `IMAPProvider.headerLines`: From, To, Cc, Bcc, Reply-To, Subject,
+Date, Message-ID, In-Reply-To and References. It used to ask for the whole header. No stored field comes from another
+line, and the shorter answer lets new mail arrive sooner on a slow connection. A new field that is read from a header
+line needs its line in that list; `NamedHeaderLinesTests` pins the exact request.
+
+**Where.** `messageInfos` sends the lines, so every read that uses it has them: the change read, the newest-window
+listing, the older-mail check and walk, scrolling, server search, the sample that checks a folder's UIDVALIDITY (it
+compares Message-ID), and the header part of opening an email and of the body batch (their texts are requests of their
+own, unchanged). The two smaller forms (2026-12-23) keep the whole header,
+because the envelope is what they do without. Reads with a request of their own keep it too: looking an email up by its
+Message-ID, a draft's read and delete, and the text-only batch.
+
+**Unchanged.** The number of requests, their time limits, triggers, turns, the folder's bookmark and what is stored.
+
+**A server that answers the lines in its own way.** Names in any case and folded lines are read as before. A line that
+is missing leaves the envelope's value. A server that answers none of the lines leaves only References empty, which the
+envelope doesn't carry, also on a stored row when its email is read again; none is known. A server that refuses the
+request fails the read as before: nothing is stored, and the folder keeps its bookmark.
+
+- **Rejected:** no header lines at all: the envelope has no References.
+- **Tests:** `NamedHeaderLinesTests`, `UnusualStructureReadTests`.
+
+Keywords: headerLines, headerReadForms, messageInfos, headerFields, HEADER.FIELDS, whole header, References, slow connection.

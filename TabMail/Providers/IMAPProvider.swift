@@ -4512,12 +4512,18 @@ actor IMAPProvider: EmailProvider, MessageExistenceProbe {
 
     // MARK: - Messages of an unusual structure (#1008)
 
-    /// What a header read asks for, in order: everything; without the envelope,
-    /// whose fields SwiftMail then takes from the raw header section; without the
-    /// body structure too, which leaves the row's attachment mark unset.
+    /// The header lines a header read asks for: every line a stored field comes from. The app uses no other, and the
+    /// shorter answer arrives sooner on a slow connection. A new field read from a header line needs its line here.
+    nonisolated static let headerLines = [
+        "From", "To", "Cc", "Bcc", "Reply-To", "Subject", "Date", "Message-ID", "In-Reply-To", "References",
+    ]
+    /// What a header read asks for, in order: everything the app stores, with `headerLines`
+    /// alone of the header; without the envelope, whose fields SwiftMail then takes
+    /// from the raw header section, asked for whole; without the body structure too,
+    /// which leaves the row's attachment mark unset.
     /// The raw header section is streamed, so its content is never refused.
     nonisolated static let headerReadForms: [FetchMessageInfoOptions] = [
-        .default, [.internalDate, .flags, .bodyStructure, .fullHeader], [.internalDate, .flags, .fullHeader],
+        [.envelope, .internalDate, .flags, .bodyStructure], [.internalDate, .flags, .bodyStructure, .fullHeader], [.internalDate, .flags, .fullHeader],
     ]
     /// A body read needs the structure: the forms that have it.
     nonisolated static let bodyReadForms = Array(headerReadForms.prefix(2))
@@ -4535,12 +4541,12 @@ actor IMAPProvider: EmailProvider, MessageExistenceProbe {
         return try await read(forms[forms.count - 1])
     }
 
-    /// One header FETCH of `form`; an answer the parser refuses is
-    /// `ProviderStructureUnreadable`.
+    /// One header FETCH of `form`, with `headerLines` where it doesn't ask for the
+    /// whole header; an answer the parser refuses is `ProviderStructureUnreadable`.
     func messageInfos<T: MessageIdentifier>(
         _ messages: MessageIdentifierSet<T>, form: FetchMessageInfoOptions, server: IMAPServer
     ) async throws -> [MessageInfo] {
-        do { return try await server.fetchMessageInfosBulk(using: messages, options: form) } catch where ProviderStructureUnreadable.refusedByParser(error) {
+        do { return try await server.fetchMessageInfosBulk(using: messages, options: form, headerFields: Self.headerLines) } catch where ProviderStructureUnreadable.refusedByParser(error) {
             throw ProviderStructureUnreadable(underlying: error)
         }
     }
