@@ -668,6 +668,8 @@ extension AccountManager {
             throw error
         }
         EmailFilter.invalidateUserEmailCache()
+        // Its emails' reminders went with it: the list is read anew, and their planned notices go (#2418).
+        ReminderBuilder.invalidateCache()
         // The delete committed, the account's chat words with it: the store forgets them too (ADR-IOS-117).
         await ChatFieldWords.shared.forgetAccount(acctId)
         AssistantAsksFirst.forget(accountId: acctId)

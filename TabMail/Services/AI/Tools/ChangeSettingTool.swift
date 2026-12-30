@@ -148,6 +148,8 @@ struct ChangeSettingTool: AgentTool, Sendable {
             ])
         }
 
+        // The settings here include those the due notices are planned by.
+        Task { await ProactiveNotifyService.shared.planDueNotifications() }
         return resultJSON
     }
 }

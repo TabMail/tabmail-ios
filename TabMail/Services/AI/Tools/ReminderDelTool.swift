@@ -111,7 +111,9 @@ struct ReminderDelTool: AgentTool, Sendable {
     /// Matches TB's email-reminder fallback path in `reminder_del.js`.
     private func handleMessageReminderDeletion(text: String, wanted: String, since started: UUID,
                                                invocation: ToolInvocation) async throws -> String {
-        let allReminders = await ReminderBuilder.buildReminderList(includeDisabled: false)
+        guard let allReminders = await ReminderBuilder.readReminderList() else {
+            return #"{"error": "could not read the reminders; try again"}"#
+        }
         let messageMatches = allReminders.filter {
             $0.source == "message" && PatchApplierUtils.comparable($0.shownContent).contains(wanted)
         }

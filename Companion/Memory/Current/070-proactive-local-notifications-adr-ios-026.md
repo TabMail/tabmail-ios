@@ -1,3 +1,11 @@
+<!-- COMPANION-CURRENT-NOTE-BEGIN -->
+> **Current note (2026-12-30, #2418, #2419).** Trigger 2 no longer asks `ReachedOutStore`, whose key is the reminder's hash
+> alone, and is planned after every rebuild of the reminder list (`ReminderBuilder.invalidateCache` ->
+> `ProactiveNotifyService.planDueNotifications`), after an AI run and after a change of the reminder settings, one
+> notice at a time and only on a difference. A failed read gives no list and changes nothing. In the unit-test host the
+> rebuild is off; a test of it sets `ReminderRebuildPolicy.rebuildsForTesting` and starts with
+> `startAsNewProcessForTesting()`. Rules and accepted limits: the note in ADR-IOS-026.
+<!-- COMPANION-CURRENT-NOTE-END -->
 
 ### Proactive Local Notifications (ADR-IOS-026)
 - **Port of TB's `proactiveCheckin.js`** — two deterministic triggers, no LLM calls

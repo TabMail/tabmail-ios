@@ -613,6 +613,9 @@ struct TabMailSettingsView: View {
             if windowDays != newWindowDays { windowDays = newWindowDays }
             if advanceMinutes != newAdvanceMin { advanceMinutes = newAdvanceMin }
         }
+        .onChange(of: [proactiveEnabled ? 1 : 0, windowDays, advanceMinutes]) {
+            Task { await ProactiveNotifyService.shared.planDueNotifications() }
+        }
         .onAppear { maybeScrollToAIProvider(proxy) }
         } // ScrollViewReader
     }

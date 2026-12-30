@@ -54,14 +54,30 @@ enum ReminderBuilder {
 
     // MARK: - List Cache
 
-    /// Cached full reminder list (includeDisabled=true). Nil means cache miss.
-    private static let cachedList = Mutex<[Reminder]?>(nil)
+    /// The full reminder list (includeDisabled=true) as last read. Nil means cache miss.
+    private struct CachedList {
+        var reminders: [Reminder]?
+        var isDemo = false
+        /// Counts the invalidations: a build that saw an older count read before the change and is not kept.
+        var invalidations = 0
+    }
 
-    /// Invalidate all reminder caches (parser + list). Proactively rebuilds in background.
+    private static let cachedList = Mutex(CachedList())
+
+    /// The user's reminders if the list is kept. Nil while a newer one is being read, after a failed read, and for a demo's list.
+    static func keptUserReminders() -> [Reminder]? {
+        cachedList.withLock { $0.isDemo ? nil : $0.reminders }
+    }
+
+    /// Invalidate all reminder caches (parser + list). Proactively rebuilds in background, then plans the due notices
+    /// from the new list: every change of the reminders comes through here.
     /// Safe to call from any thread/actor — only does Mutex.withLock (O(1)) + Task creation.
     static func invalidateCache() {
         KBReminderParser.invalidateCache()
-        cachedList.withLock { $0 = nil }
+        cachedList.withLock {
+            $0.reminders = nil
+            $0.invalidations += 1
+        }
         // DETACHED on purpose: this is a background cache refresh, so it must NOT
         // inherit the caller's context — priority, actor, or (critically) the
         // `@TaskLocal` DisabledRemindersStore test-defaults override. A plain `Task{}`
@@ -71,9 +87,12 @@ enum ReminderBuilder {
         // reads the real `.standard` store, matching production (where the override is
         // always nil) and no longer racing/clobbering an isolated test store.
         #if DEBUG
-        guard ReminderRebuildPolicy.hostDecision == .proactive else { return }
+        guard ReminderRebuildPolicy.hostDecision == .proactive || ReminderRebuildPolicy.rebuildsForTesting.withLock({ $0 }) else { return }
         #endif
-        Task.detached { _ = await buildReminderList(includeDisabled: true) }
+        Task.detached {
+            _ = await readReminderList(includeDisabled: true)
+            await ProactiveNotifyService.shared.planDueNotifications()
+        }
     }
 
     private static let didSetupInvalidation = Mutex(false)
@@ -108,17 +127,30 @@ enum ReminderBuilder {
     /// Returns cached result if available; rebuilds on cache miss.
     /// Matches TB's `buildReminderList()`.
     static func buildReminderList(includeDisabled: Bool = false) async -> [Reminder] {
-        if let cached = cachedList.withLock({ $0 }) {
+        await readReminderList(includeDisabled: includeDisabled) ?? []
+    }
+
+    /// `buildReminderList`, with nil when the emails could not be read (#2419). A failed read says nothing about the
+    /// reminders: it is not kept, cleans up nothing, and a caller that acts on a missing reminder does nothing.
+    static func readReminderList(includeDisabled: Bool = false) async -> [Reminder]? {
+        let (cached, invalidations) = cachedList.withLock { ($0.reminders, $0.invalidations) }
+        if let cached {
             return includeDisabled ? cached : cached.filter(\.enabled)
         }
 
-        let (result, started) = await performBuild()
-        // DS-DEMO: a list built across a demo switch is of the mode it started in; it is not kept.
-        cachedList.withLock { if ChangeCounter.device.current == started { $0 = result } }
+        guard let (result, isDemo) = await performBuild() else { return nil }
+        // A list read before the latest change is not kept, however late it finishes: that change's own build is. A demo
+        // switch invalidates too (DS-DEMO), so a list built across one is not kept either.
+        cachedList.withLock {
+            guard $0.invalidations == invalidations else { return }
+            $0.reminders = result
+            $0.isDemo = isDemo
+        }
         return includeDisabled ? result : result.filter(\.enabled)
     }
 
-    /// The full build — GRDB query, KB parse, hashing, sort, GC. Called only on cache miss.
+    /// The full build — GRDB query, KB parse, hashing, sort, GC. Called only on cache miss. Nil, with nothing
+    /// written, when the emails could not be read.
     ///
     /// Demo isolation (ADR-IOS-038): while demo mode is active, message
     /// reminders are scoped to the demo account and KB reminders come
@@ -130,7 +162,7 @@ enum ReminderBuilder {
     /// A build awaits between its start and its writes (DS-DEMO): it takes the change counter and the mode as
     /// one snapshot (`DisabledRemindersStore.modeSnapshot`), and every write it makes (the migrated hash,
     /// first-launch suppression, GC) carries that counter, so a demo switch in between refuses them.
-    private static func performBuild() async -> (reminders: [Reminder], started: UUID) {
+    private static func performBuild() async -> (reminders: [Reminder], isDemo: Bool)? {
         BackgroundSyncLogger.logDebug("[ReminderBuilder] Building complete reminder list...")
 
         let (started, demoActive) = DisabledRemindersStore.modeSnapshot()
@@ -139,7 +171,7 @@ enum ReminderBuilder {
         // (PromptStore demo overlay): in demo it returns the demo KB, so
         // reminders the demo agent adds via reminder_add DO show as cards,
         // while the user's real KB reminders never do.
-        let messageReminders = await collectMessageReminders(demoActive: demoActive)
+        guard let messageReminders = await collectMessageReminders(demoActive: demoActive) else { return nil }
         // Stored AI text: a reminder is shown, and its disabled hash keyed, on the decoded text, so a reminder
         // reads and keys the same whether its line was stored plain or encoded.
         let kb = PromptStore.kbTextSnapshot()
@@ -169,14 +201,12 @@ enum ReminderBuilder {
         let taggedMessageReminders = messageReminders.map { r -> Reminder in
             let hash = DisabledRemindersStore.hashReminder(source: "message", content: r.content, uniqueId: r.uniqueId, rfc822MessageId: r.rfc822MessageId)
 
-            // Migrate old platform-specific hash → new shared hash
+            // Migrate old platform-specific hash → new shared hash, once: the old entry stays, the new one has its own state.
             if let rfc822 = r.rfc822MessageId, !rfc822.isEmpty, let uid = r.uniqueId {
                 let oldHash = "m:\(uid)"
-                if oldHash != hash && disabledHashes.contains(oldHash) {
-                    let oldEntry = DisabledRemindersStore.getDisabledMap()[oldHash]
-                    let isDisabled = !(oldEntry?.enabled ?? true)
-                    DisabledRemindersStore.setEnabled(hash: hash, enabled: !isDisabled, since: started)
-                    if isDisabled { disabledHashes.insert(hash) }
+                if oldHash != hash, disabledHashes.contains(oldHash), DisabledRemindersStore.getDisabledMap()[hash] == nil {
+                    DisabledRemindersStore.setEnabled(hash: hash, enabled: false, since: started)
+                    disabledHashes.insert(hash)
                     BackgroundSyncLogger.logDebug("[ReminderBuilder] Migrated disabled hash: \(oldHash) → \(hash)")
                 }
             }
@@ -259,7 +289,7 @@ enum ReminderBuilder {
             BackgroundSyncLogger.logDebug("[ReminderBuilder] Built reminder list: \(allReminders.count) total (\(messageCount) message + \(kbCount) KB, \(disabledCount) disabled)")
         }
 
-        return (allReminders, started)
+        return (allReminders, demoActive)
     }
 
     // MARK: - Format for System Prompt
@@ -460,7 +490,8 @@ enum ReminderBuilder {
     /// normal mode excludes them (a stray demo row must never remind the user).
     /// This is an extra AND predicate on the existing reminder query, not a new
     /// scan — the accountId filter applies to rows the query already reads.
-    private static func collectMessageReminders(demoActive: Bool) async -> [MessageReminderRaw] {
+    /// Nil when the read failed; a cancelled task's read fails too.
+    private static func collectMessageReminders(demoActive: Bool) async -> [MessageReminderRaw]? {
         do {
             let messages: [MessageHeader] = try await AppDatabase.dbPool.read { db in
                 let accountScope = demoActive
@@ -500,7 +531,7 @@ enum ReminderBuilder {
             return reminders
         } catch {
             BackgroundSyncLogger.logDebug("[ReminderBuilder] Error collecting message reminders: \(error)")
-            return []
+            return nil
         }
     }
 }
@@ -526,5 +557,8 @@ enum ReminderRebuildPolicy {
     /// Resolve once: invalidation is posted from many hot paths and must not
     /// rebuild `ProcessInfo.environment` for each cache clear.
     static let hostDecision = decision(environment: ProcessInfo.processInfo.environment)
+
+    /// Set by a test of the warm-up itself, which then runs in the unit-test host as in the app.
+    static let rebuildsForTesting = Mutex(false)
 }
 #endif
