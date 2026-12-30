@@ -48,7 +48,7 @@ struct HTMLTextTests {
         #expect(collapsed(html) == expected)
     }
 
-    /// Measured on 1,278 real HTML bodies (owner's mail, 2026-10-24): all 9,033
+    /// Measured on 1,278 HTML bodies (2026-10-24): all 9,033
     /// joiners were filler beside spaces or split digits, none joined two letters.
     @Test("A joiner anywhere else is dropped, so filler and split digits read as text", arguments: [
         ("<div>Starts at 1&zwnj;1&zwj;:&zwj;59 tomorrow</div>", "Starts at 11:59 tomorrow"),

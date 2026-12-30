@@ -22,7 +22,7 @@ struct MessageIdentityTests {
     @Test("headerId keeps Outlook Graph folder IDs intact (no double-accountId)")
     func headerIdWithGraphFolderPath() {
         // Outlook's parentFolderId is opaque + long; it must not be re-wrapped.
-        let graphFolder = "AQMkADAwATE2MTQwLTk2YTQtNjViMy0wMAItMDAKAC4AAAMDNjEovScBQ45d1u-N6VF6AQBsEuKMUAqnSoipbS5grLZLAAACAQwAAAA="
+        let graphFolder = "AQMkADAwATEyMzQ1LTY3ODktYWJjZC0wMAItMDAKAC4AAAMDAAcOFRwjKjE4P0ZNVFtiaXB3foWMk5qhqK-2vcTL0tngAAACAQwAAAA="
         let id = MessageIdentity.headerId(accountId: "acct-o", folderPath: graphFolder, messageId: "msg-outlook")
         #expect(id == "acct-o:\(graphFolder):msg-outlook")
     }
@@ -156,8 +156,8 @@ struct MessageIdentityContentKeyTests {
     @Test(".stableProviderId keys byte-identically to headerId — Gmail/Graph keys must not move")
     func stableProviderIdIsByteIdenticalToHeaderId() {
         let providerIds = [
-            "18f2c9a4b7d1e003",                                     // Gmail-shaped hex id
-            "AAMkADAwATE2MTQwLTk2YTQtNjViMy0wMAItMDAKABAA-w==",     // Graph-shaped opaque id
+            "0123456789abcdef",                                     // Gmail-shaped hex id
+            "AAMkADAwATEyMzQ1LTY3ODktYWJjZC0wMAItMDAKABAA-w==",     // Graph-shaped opaque id
             "77"                                                    // an IMAP UID
         ]
         for pid in providerIds {

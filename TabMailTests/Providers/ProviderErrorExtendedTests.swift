@@ -49,7 +49,7 @@ struct ProviderErrorExtendedTests {
 
     @Test("isSyntheticPlaceholderId matches sent- and draft- prefixes")
     func syntheticPrefixesMatch() {
-        #expect(isSyntheticPlaceholderId("sent-55A163A7-9B07-4086-AECD-C49351C97924"))
+        #expect(isSyntheticPlaceholderId("sent-12345678-1111-4222-8333-444444444444"))
         #expect(isSyntheticPlaceholderId("draft-deadbeef"))
     }
 
@@ -57,7 +57,7 @@ struct ProviderErrorExtendedTests {
     func realIdsDoNotMatch() {
         // Gmail uses hex thread ids, IMAP uses numeric UIDs, Exchange uses base64-ish
         // immutable ids. None should match the synthetic prefix shape.
-        #expect(!isSyntheticPlaceholderId("19dea75bb00e913d"))
+        #expect(!isSyntheticPlaceholderId("0123456789abcdef"))
         #expect(!isSyntheticPlaceholderId("18055"))
         #expect(!isSyntheticPlaceholderId("AAMkADAw…ABKQ=="))
         #expect(!isSyntheticPlaceholderId(""))
@@ -83,7 +83,7 @@ struct ProviderErrorExtendedTests {
 
         await #expect(throws: ProviderError.self) {
             _ = try await mock.fetchMessagesBatch(
-                ids: ["sent-55A163A7-9B07-4086-AECD-C49351C97924"],
+                ids: ["sent-12345678-1111-4222-8333-444444444444"],
                 folder: "Sent"
             )
         }
@@ -105,7 +105,7 @@ struct ProviderErrorExtendedTests {
 
         await #expect(throws: ProviderError.self) {
             _ = try await mock.fetchMessagesBatch(
-                ids: ["19dea75bb00e913d", "draft-abc-def", "another-real-id"],
+                ids: ["0123456789abcdef", "draft-abc-def", "another-real-id"],
                 folder: "Drafts"
             )
         }

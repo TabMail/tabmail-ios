@@ -858,7 +858,7 @@ struct EmailFilterExtractPlainTextGuardTests {
 
     @Test("Returns genuine plain text with angle brackets verbatim")
     func keepsPlainTextWithAngleBrackets() {
-        let body = "Kwang <user@example.com> wrote:\nUse List<String> when x < 10."
+        let body = "Alice <user@example.com> wrote:\nUse List<String> when x < 10."
         let result = EmailFilter.extractPlainText(htmlBody: nil, textBody: body)
         #expect(result == body)
     }

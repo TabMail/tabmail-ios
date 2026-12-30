@@ -85,19 +85,19 @@ struct ExtractPillsTests {
         #expect(text == "\u{E000}0\u{E001} and again \u{E000}1\u{E001}")
     }
 
-    @Test("Label with nested [bracketed tag] is extracted (Korean banking subjects)")
+    @Test("Label with nested [bracketed tag] is extracted (Korean subjects)")
     func pillWithNestedBracketsInLabel() {
-        // Real-world case from logmain.log: subject `[NH농협카드]표준 …` produces
+        // A subject with a tag of its own, such as `[AB예시카드]표준 …`, produces
         // a label that contains an inner `]`. The original `[^\]]+` regex stopped
         // at the first inner `]` and missed the pill — the link survived as a
         // tappable system URL ("Absorbed stray tabmail://" log line).
-        let input = "Re: [📧 [NH농협카드]표준 전자금융거래 기본 약관 개정 안내](tabmail://email/504) info"
+        let input = "Re: [📧 [AB예시카드]표준 예시상품이용 기본 약관 개정 안내](tabmail://email/504) info"
         let (text, pills) = MarkdownChatText.extractPills(input)
         #expect(pills.count == 1)
         guard pills.count == 1 else { return }
         #expect(pills[0].numericId == 504)
         #expect(pills[0].type == "email")
-        #expect(pills[0].label == "📧 [NH농협카드]표준 전자금융거래 기본 약관 개정 안내")
+        #expect(pills[0].label == "📧 [AB예시카드]표준 예시상품이용 기본 약관 개정 안내")
         #expect(text == "Re: \u{E000}0\u{E001} info")
         #expect(!text.contains("tabmail://"))
     }
@@ -212,7 +212,7 @@ struct SplitAtSentinelsTests {
         // must hand the same label back as a .pill run. The original ASCII brackets
         // survive into the rendered chip — that's the visible-text guarantee that
         // motivated the scanner over source-side sanitization.
-        let input = "Re: [📧 [NH농협카드]표준 약관](tabmail://email/77) info"
+        let input = "Re: [📧 [AB예시카드]표준 약관](tabmail://email/77) info"
         let (sentinelText, pills) = MarkdownChatText.extractPills(input)
         #expect(pills.count == 1)
         guard pills.count == 1 else { return }
@@ -223,7 +223,7 @@ struct SplitAtSentinelsTests {
         if case .text(let a) = runs[0] { #expect(String(a.characters) == "Re: ") } else { Issue.record("Run 0 was not .text") }
         if case .pill(let p) = runs[1] {
             #expect(p.numericId == 77)
-            #expect(p.label == "📧 [NH농협카드]표준 약관")
+            #expect(p.label == "📧 [AB예시카드]표준 약관")
         } else { Issue.record("Run 1 was not .pill") }
         if case .text(let a) = runs[2] { #expect(String(a.characters) == " info") } else { Issue.record("Run 2 was not .text") }
     }
@@ -333,7 +333,7 @@ struct SentinelPipelineTests {
 
     // MARK: - Nested-bracket labels in every block context
     //
-    // Real-world labels (Korean/JP banking subjects, IETF tags like `[draft-ietf-…]`)
+    // Labels in real use (Korean/JP subjects, IETF tags like `[draft-ietf-…]`)
     // commonly embed `[…]` pairs. The original `[^\]]+` regex stopped at the first
     // inner `]` and silently dropped these pills in every block branch. The scanner
     // now walks backward to find the matching opener; these tests pin that behavior
@@ -341,11 +341,11 @@ struct SentinelPipelineTests {
 
     @Test("Nested-bracket pill in list item survives pipeline")
     func nestedBracketPillInListItemSurvivesPipeline() {
-        let input = "- [📧 [NH농협카드]표준 약관](tabmail://email/433) — open this first"
+        let input = "- [📧 [AB예시카드]표준 약관](tabmail://email/433) — open this first"
         let (sentinelText, pills) = MarkdownChatText.extractPills(input)
         #expect(pills.count == 1)
         guard pills.count == 1 else { return }
-        #expect(pills[0].label == "📧 [NH농협카드]표준 약관")
+        #expect(pills[0].label == "📧 [AB예시카드]표준 약관")
 
         let lines = MarkdownChatText.parseIntoLines(sentinelText)
         #expect(lines.count == 1)
@@ -360,11 +360,11 @@ struct SentinelPipelineTests {
 
     @Test("Nested-bracket pill in blockquote survives pipeline")
     func nestedBracketPillInBlockquoteSurvivesPipeline() {
-        let input = "> Quoted: [📧 [NH농협카드]표준 약관](tabmail://email/77)"
+        let input = "> Quoted: [📧 [AB예시카드]표준 약관](tabmail://email/77)"
         let (sentinelText, pills) = MarkdownChatText.extractPills(input)
         #expect(pills.count == 1)
         guard pills.count == 1 else { return }
-        #expect(pills[0].label == "📧 [NH농협카드]표준 약관")
+        #expect(pills[0].label == "📧 [AB예시카드]표준 약관")
 
         let lines = MarkdownChatText.parseIntoLines(sentinelText)
         #expect(lines.count == 1)
@@ -379,11 +379,11 @@ struct SentinelPipelineTests {
 
     @Test("Nested-bracket pill in header survives pipeline")
     func nestedBracketPillInHeaderSurvivesPipeline() {
-        let input = "## Topic: [📧 [NH농협카드]표준 약관](tabmail://email/9)"
+        let input = "## Topic: [📧 [AB예시카드]표준 약관](tabmail://email/9)"
         let (sentinelText, pills) = MarkdownChatText.extractPills(input)
         #expect(pills.count == 1)
         guard pills.count == 1 else { return }
-        #expect(pills[0].label == "📧 [NH농협카드]표준 약관")
+        #expect(pills[0].label == "📧 [AB예시카드]표준 약관")
 
         let lines = MarkdownChatText.parseIntoLines(sentinelText)
         #expect(lines.count == 1)
@@ -399,11 +399,11 @@ struct SentinelPipelineTests {
 
     @Test("Nested-bracket pill in table cell survives pipeline")
     func nestedBracketPillInTableCellSurvivesPipeline() {
-        let input = "| Subject | Link |\n|---|---|\n| Q3 Plan | [📧 [NH농협카드]표준 약관](tabmail://email/8) |"
+        let input = "| Subject | Link |\n|---|---|\n| Q3 Plan | [📧 [AB예시카드]표준 약관](tabmail://email/8) |"
         let (sentinelText, pills) = MarkdownChatText.extractPills(input)
         #expect(pills.count == 1)
         guard pills.count == 1 else { return }
-        #expect(pills[0].label == "📧 [NH농협카드]표준 약관")
+        #expect(pills[0].label == "📧 [AB예시카드]표준 약관")
 
         let lines = MarkdownChatText.parseIntoLines(sentinelText)
         #expect(lines.count == 1)

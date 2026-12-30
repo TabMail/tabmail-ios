@@ -295,7 +295,7 @@ struct EmailRenderPipelineTests {
         // a 515px centered table at vw=288 walks 402→459→487→501, exhausts
         // MAX_PASSES still clipped, and the not-converged end state can trip
         // the runaway guard into reverting a fixed-width email to 1.0x
-        // (FleetOptics delivery template, logmain.log 2026-07-04). The
+        // (a delivery template, logmain.log 2026-07-04). The
         // culprit's own width is the exact one-pass viewport for centered
         // content; for left-anchored content width <= rect.right so the max()
         // is a no-op.
@@ -311,7 +311,7 @@ struct EmailRenderPipelineTests {
     func postImageWidthRecheckPolicy() {
         let js = _postImageWidthRecheckJS
         // fit() measures with the deferred images HIDDEN (phantom-overflow fix),
-        // so an image-driven width (FleetOptics: centered 515px table, 12 remote
+        // so an image-driven width (a delivery template: centered 515px table, 12 remote
         // imgs) under-widens and then clips forever once the images load — the
         // idempotency guard blocks fit re-entry. This script re-measures once
         // the LAST deferred/in-flight image settles and asks Swift for a re-fit
@@ -2545,7 +2545,7 @@ struct EmailRenderPipelineTests {
     @Test("EmailHTMLWrapper defers remote <img> src so they don't block first paint")
     func wrapperDefersRemoteImages() {
         // WebKit holds the first paint until readyState=complete, which waits on
-        // every pending remote image; the Vancouver Sun newsletter's 28 remote
+        // every pending remote image; a large newsletter's 28 remote
         // images blocked paint for ~2.7s. Rewriting remote src → data-tmsrc means
         // the initial document has no pending image loads → instant paint; the real
         // URLs are auto-swapped back after first paint (deferredImageLoadJS).

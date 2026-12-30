@@ -321,7 +321,7 @@ struct IsValidEmailAddressTests {
 
     @Test("International domain passes")
     func internationalDomain() {
-        #expect(isValidEmailAddress("user@münchen.de"))
+        #expect(isValidEmailAddress("user@bücher.example"))
     }
 
     /// What reply-all offers, the send path must accept: both read the address
@@ -334,7 +334,7 @@ struct IsValidEmailAddressTests {
 
     @Test("Every address valid here is one the send path's parser accepts (SMTP RCPT validation is stricter)")
     func validMeansSendable() throws {
-        for address in ["user@example.com", "user+tag@example.com", "user@münchen.de", "taro.@example.com"] {
+        for address in ["user@example.com", "user+tag@example.com", "user@bücher.example", "taro.@example.com"] {
             #expect(isValidEmailAddress(address))
             let sendable = try OutgoingRecipients.sendableRecipients([address])
             #expect(sendable.count == 1)
