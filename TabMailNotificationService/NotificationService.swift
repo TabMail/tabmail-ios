@@ -347,6 +347,22 @@ final class NotificationService: UNNotificationServiceExtension {
         }
     }
 
+    /// What every banner of the extension is built from. `summaryBlurb` and `reminderContent` are the AI's texts,
+    /// decoded: each address in them is shown as the email has it (`EmailFilter.exactAddresses`). What is staged and
+    /// what is sent keep the texts as answered.
+    private static func banner(
+        for msg: NSEMessageMetadata, summaryBlurb: String? = nil, actionTag: String? = nil,
+        reminderContent: String? = nil, dueDate: String? = nil, dueTime: String? = nil
+    ) -> EmailNotificationBuilder.Signal {
+        EmailNotificationBuilder.Signal(
+            senderName: msg.senderName, senderEmail: msg.senderEmail, subject: msg.subject,
+            summaryBlurb: summaryBlurb.map { EmailFilter.exactAddresses($0, inMarkdownLinks: false) },
+            actionTag: actionTag,
+            reminderContent: reminderContent.map { EmailFilter.exactAddresses($0, inMarkdownLinks: false) },
+            dueDate: dueDate, dueTime: dueTime
+        )
+    }
+
     // MARK: - Main Processing
 
     private static func process(
@@ -577,7 +593,7 @@ final class NotificationService: UNNotificationServiceExtension {
         // handler can deliver this (sender + subject, no summary yet) instead
         // of the bare "New Email" fallback if they fire before step 6a.
         partialHolder.set(
-            EmailNotificationBuilder.Signal(senderName: msg.senderName, senderEmail: msg.senderEmail, subject: msg.subject),
+            banner(for: msg),
             accountId: accountId, messageId: msg.messageId,
             rfc822MessageId: msg.rfc822MessageId, observedUidValidity: msg.observedUidValidity
         )
@@ -668,10 +684,8 @@ final class NotificationService: UNNotificationServiceExtension {
             NSELog.step("NSE step5.5: PEER cache HIT — skipping AI calls")
             let active = EmailNotificationBuilder.fill(
                 c,
-                signal: EmailNotificationBuilder.Signal(
-                    senderName: msg.senderName,
-                    senderEmail: msg.senderEmail,
-                    subject: msg.subject,
+                signal: banner(
+                    for: msg,
                     summaryBlurb: peerHit.shown(peerHit.summaryBlurb),
                     actionTag: peerHit.actionTag,
                     reminderContent: peerHit.shown(peerHit.reminderContent),
@@ -722,10 +736,8 @@ final class NotificationService: UNNotificationServiceExtension {
             // empty body when AI was never completed for this cached entry).
             EmailNotificationBuilder.fill(
                 c,
-                signal: EmailNotificationBuilder.Signal(
-                    senderName: msg.senderName,
-                    senderEmail: msg.senderEmail,
-                    subject: msg.subject,
+                signal: banner(
+                    for: msg,
                     summaryBlurb: cached.summaryBlurb,
                     actionTag: cached.actionTag,
                     reminderContent: cached.reminderContent,
@@ -946,9 +958,8 @@ final class NotificationService: UNNotificationServiceExtension {
                 // the vote hasn't returned yet. A watchdog/timeout firing from
                 // here on delivers the real summary instead of a bare banner.
                 partialHolder.set(
-                    EmailNotificationBuilder.Signal(
-                        senderName: msg.senderName, senderEmail: msg.senderEmail, subject: msg.subject,
-                        summaryBlurb: summaryBlurb, reminderContent: reminderContent,
+                    banner(
+                        for: msg, summaryBlurb: summaryBlurb, reminderContent: reminderContent,
                         dueDate: reminderDate, dueTime: reminderTime
                     ),
                     accountId: accountId, messageId: msg.messageId,
@@ -1013,10 +1024,8 @@ final class NotificationService: UNNotificationServiceExtension {
         // notified=false so the main app can upgrade if a later AI pass
         // re-classifies the message as a reply.
         let aiDone = summaryBlurb != nil && actionTag != nil
-        let signal = EmailNotificationBuilder.Signal(
-            senderName: msg.senderName,
-            senderEmail: msg.senderEmail,
-            subject: msg.subject,
+        let signal = banner(
+            for: msg,
             summaryBlurb: summaryBlurb,
             actionTag: actionTag,
             reminderContent: reminderContent,

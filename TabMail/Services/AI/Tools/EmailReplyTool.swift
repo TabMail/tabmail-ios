@@ -108,7 +108,7 @@ struct EmailReplyTool: AgentTool, Sendable {
 
         let explicitBody: String?
         if case .string(let s) = arguments["body"], !s.isEmpty {
-            explicitBody = s
+            explicitBody = EmailFilter.exactAddresses(s, inMarkdownLinks: true)
         } else {
             explicitBody = nil
         }

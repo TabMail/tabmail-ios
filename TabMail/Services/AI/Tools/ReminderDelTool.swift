@@ -115,7 +115,7 @@ struct ReminderDelTool: AgentTool, Sendable {
             return #"{"error": "could not read the reminders; try again"}"#
         }
         let messageMatches = allReminders.filter {
-            $0.source == "message" && PatchApplierUtils.comparable($0.shownContent).contains(wanted)
+            $0.source == "message" && PatchApplierUtils.comparable($0.decodedContent).contains(wanted)
         }
         /// A match as the model reads it: its stored text, its own ids carried.
         func given(_ reminder: Reminder) throws -> String {

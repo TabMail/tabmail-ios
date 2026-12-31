@@ -184,14 +184,14 @@ struct RecipientDelta: Sendable {
 struct InlineEditResult: Sendable {
     let response: String?  // Conversational description of edits (`response`)
     let subject: String?   // Updated subject (`subject`)
-    let body: String?      // Updated body (`body`)
+    var body: String?      // Updated body (`body`)
     /// Delta for the To field. `nil` when `add_to` and `remove_to` are both empty, meaning the
     /// field is left untouched. Non-nil = the LLM intentionally expressed a change.
     let toDelta: RecipientDelta?
     let ccDelta: RecipientDelta?
     let bccDelta: RecipientDelta?
     /// The email as a short text message (`text_message`): what the chat's AI Suggestion shows.
-    let textMessage: String?
+    var textMessage: String?
     /// A one-line alternative message in the user's voice (`change_command`), shown in the chat
     /// view as the line under the AI Suggestion (`ChatAlternativeLink`).
     let changeCommand: String?
@@ -366,6 +366,9 @@ extension AIService {
             BackgroundSyncLogger.logDebug("[AIService] \(label): response is not the compose edit JSON (\(text.count) chars)")
             throw InlineEditFailure(message: "The edit could not be read. Please try again.")
         }
+        // `stored` stays as answered: its reader makes the addresses exact.
+        result.body = result.body.map { EmailFilter.exactAddresses($0, inMarkdownLinks: true) }
+        result.textMessage = result.textMessage.map { EmailFilter.exactAddresses($0, inMarkdownLinks: false) }
         result.stored = stored
         if DebugModeManager.isLoggingEnabled() {
             let toDesc = result.toDelta.map { "+\($0.adds.recipients.count)/-\($0.removes.count)\($0.clearsField ? "*" : "")" } ?? "nil"

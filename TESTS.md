@@ -165,6 +165,21 @@ one inside another, beside pairs with backslashes, in brackets, two on a line; w
 bracket, as before), that a list row shows its words and an event's notes link the whole address, that the address stays whole
 and unchanged on its way to the AI and back, and that the reading time grows with the length.
 
+## A link the AI takes over from an email
+
+`ExactAddressTests` pins `EmailFilter.exactAddresses` on addresses with and without brackets, semicolons and the
+signs marked in a link's words, each written by the app's own reader first, as a link's address and as its words:
+exact on their own, unchanged in a whole Markdown link in a bubble, exact in one an email sends unless the link would not
+read back whole then (its words and its address each on their own); an address that holds `&amp;` itself keeps it; text
+outside an address stays. `ExactAddressInAITextsTests` checks each
+way an AI text reaches a bubble or an email: a prepared reply from the email's HTML to the line the (fake) mail
+server receives (also where the email shows the address itself), Recompute, from the model and from another device,
+an edit of a suggestion (a link with brackets in its address read back whole, the stored suggestion found and replaced), the
+closed field's email, the chat's compose, reply and forward tools, and a summary's bubble. Words a person typed
+arrive as typed, in the email and its bubble. `ReminderStoredTextTests` checks an email's reminder, its notices and
+`reminder_del` with such an address; `NSESummaryTextMessageCarryTests` and `NSEAICacheProbeAnswerTests` check the
+notification extension's banner (a push through the whole extension: a fresh, a staged and a peer's summary).
+
 ## Repeating events — copies keep the series' properties
 
 A this-and-following edit splits a series into the capped series and a new part, and a CalDAV

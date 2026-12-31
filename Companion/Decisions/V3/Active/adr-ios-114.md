@@ -2382,7 +2382,8 @@ by `ChatSwipeTests.bubbleSwipeWiring` and `ChatReplyFieldTests.recipientsWiring`
     - **One value.** The AI Suggestion is one value, `ReplyResult` (body, text version, change command).
       Every reader takes it from one accessor on the header and the on-device AI cache.
     - **One writer.** Every writer goes through one function that states the value it expects to replace
-      and writes only if the row still holds exactly that value. The write runs inside the identity-guarded
+      and writes only if the row still holds exactly that value, both read as shown, with a copied address exact
+      (memory 125). The write runs inside the identity-guarded
       header write, updates the on-device AI cache in the same transaction, and goes through the app's
       prioritized writer.
     - **What the writer prevents.** Automatic producers expect the value they read (empty, or the filtered

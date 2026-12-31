@@ -78,6 +78,63 @@ struct ReminderStoredTextTests {
         }
     }
 
+    /// The AI wrote the reminder with an address it read in an email, a backslash before each bracket.
+    @Test("An email's reminder shows the email's own address; reminder_del finds it by the words the model read")
+    func anAddressIsShownExact() async throws {
+        try await withReminder(gap: #" at https://en.example.org/wiki/Name_\(city\) "#) { tag, defaults in
+            let exact = "Pay 482913 at https://en.example.org/wiki/Name_(city) for \(tag)"
+            let reminders = await DisabledRemindersStore.withTestDefaults(defaults) {
+                Task { await ReminderBuilder.buildReminderList(includeDisabled: true) }
+            }.value
+            let reminder = try #require(reminders.first { $0.content.hasSuffix(tag) })
+            #expect(reminder.shownContent == exact)
+            #expect(ProactiveNotifyService.dueContent(for: reminder, fallbackLabel: "Today").body.hasSuffix(": " + exact), "its notice")
+
+            let sink = CardAnswerSink(accept: false)
+            let output = try await DisabledRemindersStore.withTestDefaults(defaults) {
+                Task { try await PrivacyToolHarness.output(
+                    of: ReminderDelTool(), arguments: ["text": .string(#"Name_\(city\) for "# + tag)], sink: sink) }
+            }.value
+            #expect(output.contains("snoozed"), "\(output)")
+            #expect(sink.notices == ["Reminder turned off: " + exact])
+        }
+    }
+
+    private nonisolated static func reminder(_ content: String, source: String) -> Reminder {
+        Reminder(type: "reminder", content: content, dueDate: nil, dueTime: nil, source: source, hash: "h", enabled: true,
+                 action: nil, messageId: nil, uniqueId: nil, subject: nil, from: nil, instruction: nil, scheduleDays: nil,
+                 scheduleDate: nil, scheduleTime: nil, timezone: nil, rawLine: nil, values: .empty)
+    }
+
+    @Test("A reminder in the knowledge base is shown as it is written there, in its notifications too")
+    func aKBReminderStaysAsWritten() {
+        let written = #"See https://en.example.org/wiki/Name_\(city\)"#
+        let reminder = Self.reminder(written, source: "kb")
+        #expect(reminder.shownContent == written)
+        #expect(ProactiveNotifyService.nudgeRequest(for: reminder, header: nil).content.body == written)
+        #expect(ProactiveNotifyService.dueContent(for: reminder, fallbackLabel: "Upcoming").body == "Upcoming: \(written)")
+    }
+
+    @Test("A link with words in an email's reminder stays as written")
+    func aLinkWithWordsStaysAsWritten() {
+        let written = #"See [the page](https://en.example.org/wiki/Name_\(city\))"#
+        #expect(Self.reminder(written, source: "message").shownContent == written)
+    }
+
+    @Test("The app's new-email notifications show the address as the email has it, in a summary and in a reminder")
+    func newEmailNotificationsShowTheExactAddress() throws {
+        let given = #"See https://en.example.org/wiki/Name_\(city\)"#, exact = "See https://en.example.org/wiki/Name_(city)"
+        #expect(ProactiveNotifyService.nudgeRequest(for: Self.reminder(given, source: "message"), header: nil).content.body == exact)
+        var header = MessageHeader(messageId: "m1", subject: "Plan", from: "Sender", fromAddress: "sender@example.com",
+                                   to: "user@example.com", date: Date(), snippet: "", folderId: "acc1:INBOX",
+                                   accountId: "acc1", folderPath: "INBOX", isInInbox: true)
+        header.actionTag = .reply
+        header.summaryBlurb = given
+        #expect(try #require(AccountManager.replyRequest(for: header)).content.body == exact, "a summary")
+        header.reminderContent = given
+        #expect(try #require(AccountManager.replyRequest(for: header)).content.body == exact, "a reminder")
+    }
+
     @Test("reminder_del matches the decoded text and gives the reminder back with its id carried, never its value", arguments: [false, true])
     func deleteMatchesDecodedAndGivesStored(dated: Bool) async throws {
         let due = dated ? Date(timeIntervalSinceNow: 5 * 86_400).formatted(.iso8601.year().month().day()) : nil

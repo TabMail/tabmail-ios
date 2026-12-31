@@ -616,8 +616,8 @@ extension MessageHeader {
         cachedReply.map { ReplyResult(body: $0, textMessage: replyTextMessage, changeCommand: replyChangeCommand) }
     }
 
-    /// The AI Suggestion as shown: each token with an entry in the row's `privacyValues` decoded. Every `expected`
-    /// a writer passes to `replaceSuggestion` is in this form.
+    /// The AI Suggestion as shown: each token with an entry in the row's `privacyValues` decoded, then its addresses
+    /// exact. Every `expected` a writer passes to `replaceSuggestion` is in this form.
     var suggestionAsShown: ReplyResult? {
         suggestion.map { $0.decoded(with: storedPrivacyValues) }
     }

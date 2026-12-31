@@ -7,7 +7,7 @@ import Testing
 
 /// Stored AI text keeps each hidden value as its token, with the row's entries beside it. A read of it is one of:
 /// - decode: a screen, a notification or an action reads it decoded from the row's own entries (`shown`,
-///   `suggestionAsShown`, `PrivacyStoredText.decode`, `decoded(with:)`, `Reminder.shownContent`);
+///   `suggestionAsShown`, `PrivacyStoredText.decode`, `decoded(with:)`, `Reminder.shownContent`, `Reminder.decodedContent`);
 /// - encode or record: a request or a tool output sends it with its entries (`PrivacyEncodedText`, the round's
 ///   recorder through `MemoryStoredText.piece`, a `SummaryResult` or `Reminder` given the row's values);
 /// - carry: a copy to another stored row, which keeps the entries with it (`keepValues`, `keepStagedValues`,
@@ -25,7 +25,7 @@ struct StoredAITextReadFenceTests {
     /// A member read (not an assignment), matched in code with comments and string literals blanked.
     static let read = #"[.\\]"# + fields + #"\b(?!\s*=(?!=))"#
     static let helpers = [
-        ".shown(", "suggestionAsShown", "PrivacyStoredText.decode(", ".decoded(with:", "shownContent",
+        ".shown(", "suggestionAsShown", "PrivacyStoredText.decode(", ".decoded(with:", "shownContent", "decodedContent",
         "PrivacyEncodedText(", "MemoryStoredText.piece(", "storedPrivacyValues", "privacyValues", "keepValues(",
         "keepStagedValues(",
     ]
