@@ -78,7 +78,9 @@ struct ChatLinkOpensItsOwnEmailTests {
         let count = ChatStore.maxExchanges * 2
         let turns = (0..<count).map { i in turn(naming: i == 0 ? 1 : nil, at: now - Double(count - i) * 1000) }
         try await pool.write { db in
-            try db.execute(sql: "INSERT INTO chatIdMapping (numericId, realId) VALUES (1, ?)", arguments: [email])
+            // 2 is the highest number, which stays at every start; 1 stays only while a saved turn names it.
+            try db.execute(
+                sql: "INSERT INTO chatIdMapping (numericId, realId) VALUES (1, ?), (2, ?)", arguments: [email, Self.headerId(3)])
             for turn in turns { try turn.insert(db) }
         }
         await ChatIdTranslator.shared.reloadFromDBForTesting()

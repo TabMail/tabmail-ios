@@ -192,7 +192,7 @@ numbers each email of a list has a number of its own. `ChatIdTranslatorRelaunchT
 saved turns name, in all three forms, a stand-in a move writes meanwhile, and the highest number, so that no number is given
 again after starts that gave none, nor after a folder reset. The rest goes with its event calendars.
 `UidValidityResetPurgeCompanionTests` runs the real reset: the highest number is still stored when the folder's emails go, and
-a reset whose delete fails stays due with the old link closed. `ChatLinkOpensItsOwnEmailTests` sends right after a start in a
+a reset whose delete fails stays due with the old link closed, and a link made while the delete runs is closed too. `ChatLinkOpensItsOwnEmailTests` sends right after a start in a
 full chat, and `ClearAllTests` checks that Clear All gives no old number to a new link.
 
 ## Repeating events — copies keep the series' properties

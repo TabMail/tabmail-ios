@@ -188,8 +188,8 @@ struct AttachmentReadPdfTool: AgentTool, Sendable {
     }
 
     /// The row of the email the card named, as it is now. A move gives the row a new id, which the
-    /// number follows; but a number can also be given to another email while the card waits (the
-    /// chat history is cleared, unused numbers are freed), and the tap was not for that one.
+    /// number follows. While the card waits the number can also stop standing for an email (the chat
+    /// history is cleared, its folder is reset); and the tap was for the email the card named, no other.
     private func currentHeader(_ numericId: Int, asked: MessageHeader) async throws -> MessageHeader? {
         guard let realId = await ctx.translator.toRealId(numericId), let header = try await readHeader(realId),
               Self.isSameEmail(asked, header), DemoToolGuard.headerAccessible(header) else { return nil }

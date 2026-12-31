@@ -155,9 +155,20 @@ struct ChatIdTranslatorRelaunchTests {
             let number = await first.toNumericId(address(uid))
             #expect(number == uid, "setup: email \(uid) got \(number)")
         }
-        try await pool.write { db in try saved.insert(db) }
+        try await pool.write { db in
+            try saved.insert(db)
+            // Refuses the rows' delete until the highest number has its stand-in: a stop between the two writes must
+            // not lose the count.
+            try db.execute(sql: """
+                CREATE TRIGGER standInFirst BEFORE DELETE ON chatIdMapping
+                WHEN NOT EXISTS (SELECT 1 FROM chatIdMapping WHERE numericId = \(highest) AND realId LIKE 'retired-%')
+                BEGIN SELECT RAISE(ABORT, 'the stand-in is not stored yet'); END
+                """)
+        }
 
         await first.purgeMappingsForFolder(accountId: account, folderPath: "Projects")
+        let left = try await pool.read { db in try String.fetchAll(db, sql: "SELECT realId FROM chatIdMapping") }
+        #expect(!left.contains(address(40)), "the folder's rows went before the stand-in was stored")
 
         let gone = await first.toRealId(highest)
         #expect(gone == nil, "the reset folder's email still opens: \(gone ?? "")")
@@ -252,7 +263,10 @@ struct ChatIdTranslatorRelaunchTests {
         let (pool, tmp, previous) = try FolderEpochTestFixture.makeAppDB()
         defer { AppDatabase.shared.withLock { $0 = previous }; TestDatabaseTeardown.retire(pool: pool, directory: tmp) }
         let address = MessageIdentity.headerId(accountId: "acct-another", folderPath: "INBOX", messageId: "1")
-        let number = await ChatIdTranslator().toNumericId(address)
+        let first = ChatIdTranslator()
+        let number = await first.toNumericId(address)
+        // A higher number: the highest one stays in every list.
+        _ = await first.toNumericId(MessageIdentity.headerId(accountId: "acct-another", folderPath: "INBOX", messageId: "2"))
 
         let another = ChatIdTranslator()
         let same = await another.toNumericId(address)
