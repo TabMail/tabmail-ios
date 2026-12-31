@@ -82,7 +82,6 @@ struct FixedDateFormatFenceTests {
     /// Formatters kept with the zone `.current`. File → exact count.
     static let keptCurrentZoneSites: [String: Int] = [
         "Shared/Parse/DateParsing.swift": 1,                       // only tests use it; its text carries its offset
-        "TabMail/Views/Settings/ChatHistoryView.swift": 2,
     ]
 
     enum Rule: String, CaseIterable {
