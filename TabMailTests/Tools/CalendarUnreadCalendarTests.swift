@@ -341,7 +341,7 @@ struct CalendarUnreadCalendarTests {
             ])
             await f.mockA.setEvents([Self.event(id: "evt-team", summary: "Planning")], onlyIn: "cal-team")
             // Nothing cached: the calendar is not known. Cached: the event was moved out of it since.
-            let translator = ChatIdTranslator.createIsolated()
+            let translator = ChatIdTranslator()
             let id = CompoundEventId.make(accountId: f.accountA, eventId: "evt-team")
             if let knownCalendar {
                 await translator.cacheEventDetail(
@@ -366,7 +366,7 @@ struct CalendarUnreadCalendarTests {
         try await withCalendars { f in
             await f.mockA.setEvents([Self.event(id: "evt-shared", summary: "As the other account sees it")], onlyIn: "cal-home")
             await f.mockB.setEvents([Self.event(id: "evt-shared", summary: "Planning")], onlyIn: "cal-work")
-            let translator = ChatIdTranslator.createIsolated()
+            let translator = ChatIdTranslator()
             let id = CompoundEventId.make(accountId: f.ids[1], eventId: "evt-shared")
             let forModel = await translator.processToolOutputForLLM("event_id: \(id)")
             let number = try #require(CalDAVToolWire.eventIds(in: forModel).first, "\(forModel)")

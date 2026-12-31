@@ -12,7 +12,7 @@ import GRDB
 /// display form `[📧 Subject](tabmail://email/N)` (`ChatStore.dereferenceSessionTurns`):
 /// either way the chip resolves N on tap and the turn goes back to the model as context. So no path may free N, or hand it to
 /// another email, after a relaunch, while a saved turn still names it. A fresh
-/// `createIsolated()` translator is the relaunch: it loads from the database on
+/// `ChatIdTranslator()` is the relaunch: it loads from the database on
 /// its first use, with nothing carried over in memory.
 ///
 /// `.serialized`, `.processGlobalState`: each test installs its own database as
@@ -79,7 +79,7 @@ struct ChatIdTranslatorRelaunchTests {
         let turn = savedTurn(naming: [lowest, highest], form: form)
         try await AppDatabase.dbPool.write { db in try turn.insert(db) }
 
-        let relaunched = ChatIdTranslator.createIsolated()
+        let relaunched = ChatIdTranslator()
         let newRealId = MessageIdentity.headerId(accountId: accountId, folderPath: "INBOX", messageId: "new")
         let next = await relaunched.toNumericId(newRealId)
 
@@ -112,7 +112,7 @@ struct ChatIdTranslatorRelaunchTests {
         let (pool, tmp, previous) = try FolderEpochTestFixture.makeAppDB()
         defer { AppDatabase.shared.withLock { $0 = previous }; TestDatabaseTeardown.retire(pool: pool, directory: tmp) }
         let accountId = "acct-relaunch-reset-\(UUID().uuidString)"
-        let first = ChatIdTranslator.createIsolated()
+        let first = ChatIdTranslator()
         let liveId = MessageIdentity.headerId(accountId: accountId, folderPath: "INBOX", messageId: "41")
         let live = await first.toNumericId(liveId)
         let highestStored = try await AppDatabase.dbPool.read { db in
@@ -124,7 +124,7 @@ struct ChatIdTranslatorRelaunchTests {
 
         await first.purgeMappingsForFolder(accountId: accountId, folderPath: "INBOX")
 
-        let relaunched = ChatIdTranslator.createIsolated()
+        let relaunched = ChatIdTranslator()
         let newRealId = MessageIdentity.headerId(accountId: accountId, folderPath: "INBOX", messageId: "7")
         let next = await relaunched.toNumericId(newRealId)
 
@@ -157,7 +157,7 @@ struct ChatIdTranslatorRelaunchTests {
             try newerTurn.insert(db)
         }
 
-        let relaunched = ChatIdTranslator.createIsolated()
+        let relaunched = ChatIdTranslator()
         let loaded = await relaunched.toRealId(named)
         #expect(loaded == realId, "setup: the stored number opens its email after the relaunch")
         await relaunched.cleanupEvictedIds(evictedTurns: [olderTurn])
@@ -198,7 +198,7 @@ struct ChatIdTranslatorRelaunchTests {
         let turn = savedTurn(naming: [Int.max, Int.max - 1, ChatIdTranslator.Config.maxNamedNumericId + 1, small])
         try await AppDatabase.dbPool.write { db in try turn.insert(db) }
 
-        let relaunched = ChatIdTranslator.createIsolated()
+        let relaunched = ChatIdTranslator()
         let first = await relaunched.toNumericId(MessageIdentity.headerId(accountId: accountId, folderPath: "INBOX", messageId: "1"))
         let second = await relaunched.toNumericId(MessageIdentity.headerId(accountId: accountId, folderPath: "INBOX", messageId: "2"))
 

@@ -138,7 +138,7 @@ struct CalDAVOccurrenceEditToolToWireTests {
         let shown = try shownAt(fixture)
 
         // The model is handed a number for the id a listing gave it.
-        let translator = ChatIdTranslator.createIsolated()
+        let translator = ChatIdTranslator()
         let compound = CompoundEventId.make(accountId: harness.accountId, eventId: eventId)
         let forModel = await translator.processToolOutputForLLM("event_id: \(compound)")
         let numericId = try #require(H.eventIds(in: forModel).first.flatMap { Int($0) }, "\(label): no numeric event id for the model: \(forModel)")
@@ -274,7 +274,7 @@ struct CalDAVOccurrenceEditToolToWireTests {
         }
 
         let eventId = try fixture.occurrenceId(2)
-        let translator = ChatIdTranslator.createIsolated()
+        let translator = ChatIdTranslator()
         let compound = CompoundEventId.make(accountId: harness.accountId, eventId: eventId)
         let forModel = await translator.processToolOutputForLLM("event_id: \(compound)")
         let numericId = try #require(H.eventIds(in: forModel).first.flatMap { Int($0) }, "no numeric event id for the model: \(forModel)")
@@ -414,7 +414,7 @@ extension CalDAVOccurrenceEditToolToWireTests {
         let listed = try await Self.listing(fixture, http: harness.http)
         #expect(listed.contains { $0.id == occurrenceId }, "\(label): the listing does not give the occurrence's id: \(listed.map { $0.id ?? "nil" })")
 
-        let translator = ChatIdTranslator.createIsolated()
+        let translator = ChatIdTranslator()
         let compound = CompoundEventId.make(accountId: harness.accountId, eventId: occurrenceId)
         let forModel = await translator.processToolOutputForLLM("event_id: \(compound)")
         let numericId = try #require(H.eventIds(in: forModel).first.flatMap { Int($0) }, "\(label): no numeric event id for the model: \(forModel)")

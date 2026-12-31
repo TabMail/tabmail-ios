@@ -164,7 +164,7 @@ private func runEdit(
     _ arguments: [String: JSONValue], eventId: String, calendarId: String, account: String,
     pool: DatabasePool, deviceZone: TimeZone
 ) async throws -> Run {
-    let translator = ChatIdTranslator.createIsolated()
+    let translator = ChatIdTranslator()
     let compound = CompoundEventId.make(accountId: account, eventId: eventId)
     let forModel = await translator.processToolOutputForLLM("event_id: \(compound)")
     let numericId = try #require(CalDAVToolWire.eventIds(in: forModel).first.flatMap { Int($0) }, "no numeric id: \(forModel)")
@@ -1484,7 +1484,7 @@ struct CalendarRecurrenceIdZoneTests {
         try await withGoogle("rid-g-read", seed: LateSeries.calendar(rule: "RRULE:FREQ=WEEKLY")) { calendar, pool in
             let account = "rid-g-read"
             let instance = LateSeries.instanceId(day(7))
-            let translator = ChatIdTranslator.createIsolated()
+            let translator = ChatIdTranslator()
             let compound = CompoundEventId.make(accountId: account, eventId: instance)
             let forModel = await translator.processToolOutputForLLM("event_id: \(compound)")
             let numericId = try #require(CalDAVToolWire.eventIds(in: forModel).first, "no numeric id: \(forModel)")
@@ -1521,7 +1521,7 @@ struct CalendarRecurrenceIdZoneTests {
         let slot = try fixture.occurrence(2)
         let (device, read) = try deviceAndEditZones(at: slot)
         try await withCalDAV("rid-c-read-start", fixture: fixture) { _, pool in
-            let printed = try await CalendarEventReadTool(context: ToolContext(db: pool, translator: ChatIdTranslator.createIsolated(), deviceZone: device))
+            let printed = try await CalendarEventReadTool(context: ToolContext(db: pool, translator: ChatIdTranslator(), deviceZone: device))
                 .execute(arguments: ["start_iso": .string(naive(slot, read)), "timezone": .string(read.identifier)])
             #expect(printed.contains("timezone: \(read.identifier)"), "printed: \(printed)")
             #expect(printed.contains("start_iso: \(naive(slot, read))"), "printed: \(printed)")
@@ -1826,7 +1826,7 @@ private func runDelete(
     _ arguments: [String: JSONValue], eventId: String, calendarId: String, account: String,
     pool: DatabasePool, deviceZone: TimeZone, translator given: ChatIdTranslator? = nil
 ) async throws -> Run {
-    let translator = given ?? ChatIdTranslator.createIsolated()
+    let translator = given ?? ChatIdTranslator()
     let compound = CompoundEventId.make(accountId: account, eventId: eventId)
     let forModel = await translator.processToolOutputForLLM("event_id: \(compound)")
     let numericId = try #require(CalDAVToolWire.eventIds(in: forModel).first.flatMap { Int($0) }, "no numeric id: \(forModel)")
@@ -1892,7 +1892,7 @@ struct CalendarScopedDeleteTests {
         let (device, delete, read) = try deleteZones(at: slot)
         let account = "del-g-one"
         try await withGoogle(account, seed: LateSeries.calendar(rule: "RRULE:FREQ=WEEKLY")) { calendar, pool in
-            let translator = ChatIdTranslator.createIsolated()
+            let translator = ChatIdTranslator()
             let rid = try await printedStart(eventId: LateSeries.instanceId(day(7)), account: account, pool: pool,
                                              translator: translator, deviceZone: device, zone: read)
             let r = try await runDelete([
@@ -1919,7 +1919,7 @@ struct CalendarScopedDeleteTests {
         let (device, delete, read) = try deleteZones(at: slot)
         let account = "del-g-following"
         try await withGoogle(account, seed: LateSeries.calendar(rule: "RRULE:FREQ=WEEKLY")) { calendar, pool in
-            let translator = ChatIdTranslator.createIsolated()
+            let translator = ChatIdTranslator()
             let rid = try await printedStart(eventId: LateSeries.instanceId(day(7)), account: account, pool: pool,
                                              translator: translator, deviceZone: device, zone: read)
             let r = try await runQueued(.delete, [

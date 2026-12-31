@@ -99,8 +99,6 @@ enum CompoundEventId {
 /// - ID recycling via `freeIds` pool (freed IDs are reused before incrementing nextId)
 /// - Reference counting per numeric ID (tracks which turns reference which IDs)
 /// - Eviction cleanup (when turns are evicted, their referenced IDs are freed if refCount drops to 0)
-/// - Isolated contexts for background sessions (separate instances, no cross-contamination)
-/// - Merge from isolated sessions (remap conflicting IDs when merging back to main)
 /// - Real ID remapping (when a message's real ID changes, e.g. folder move)
 ///
 /// ID mappings are persisted to GRDB (`chatIdMapping` table, v12 migration) so pill
@@ -554,91 +552,6 @@ actor ChatIdTranslator {
         if !idMap.isEmpty || orphanCount > 0 {
             BackgroundSyncLogger.logDebug("[ChatIdTranslator] buildRefCounts: \(newRefCounts.count) IDs referenced, \(orphanCount) orphans freed, freeIds pool: \(freeIds.count)")
         }
-    }
-
-    // MARK: - Isolated Contexts (matches TB's createIsolatedContext)
-
-    /// Create a new isolated translator for background sessions.
-    /// Each headless session (proactive check-in, reply generation, etc.)
-    /// should use its own translator to avoid cross-session contamination.
-    /// Matches TB's `createIsolatedContext()`.
-    static func createIsolated() -> ChatIdTranslator {
-        ChatIdTranslator()
-    }
-
-    /// Get a copy of the current idMap (for merging).
-    func getIdMap() -> [Int: String] {
-        idMap
-    }
-
-    /// Merge mappings from an isolated translator into this one.
-    /// Handles conflicts: if a headless numericId is already used for a different realId,
-    /// assigns a new numericId and rewrites references in the message.
-    /// Returns the message with numeric IDs remapped to this translator's namespace.
-    /// Matches TB's `mergeIdMapFromHeadless()`.
-    func mergeFromIsolated(_ isolatedMap: [Int: String], message: String) -> String {
-        guard !isolatedMap.isEmpty else { return message }
-
-        var remapTable: [Int: Int] = [:]
-
-        for (headlessNumericId, realId) in isolatedMap {
-            if let existingNumericId = reverseMap[realId] {
-                // realId already mapped — reuse existing numeric ID
-                remapTable[headlessNumericId] = existingNumericId
-            } else if idMap[headlessNumericId] == nil {
-                // No conflict — add directly with same numeric ID
-                idMap[headlessNumericId] = realId
-                reverseMap[realId] = headlessNumericId
-                if headlessNumericId >= nextId {
-                    nextId = headlessNumericId + 1
-                }
-                persistMapping(numericId: headlessNumericId, realId: realId)
-                remapTable[headlessNumericId] = headlessNumericId
-            } else {
-                // Conflict: headlessNumericId already maps to a different realId
-                let newNumericId: Int
-                if let recycled = freeIds.popLast() {
-                    newNumericId = recycled
-                } else {
-                    newNumericId = nextId
-                    nextId += 1
-                }
-                idMap[newNumericId] = realId
-                reverseMap[realId] = newNumericId
-                persistMapping(numericId: newNumericId, realId: realId)
-                remapTable[headlessNumericId] = newNumericId
-            }
-        }
-
-        lastAccessed = Date()
-
-        // Rewrite entity references in the message using the remap table
-        let pattern = /\[(Email|Contact|Event|Template)\]\((\d+(?::\d+)?)\)/
-        var result = message
-        for match in Array(result.matches(of: pattern)).reversed() {
-            let type = String(match.1)
-            let idPart = String(match.2)
-
-            if idPart.contains(":") {
-                // Compound ID (e.g., calendar:event or addressbook:contact)
-                let parts = idPart.split(separator: ":")
-                let newParts = parts.map { p -> String in
-                    if let oldNum = Int(p), let newNum = remapTable[oldNum] {
-                        return String(newNum)
-                    }
-                    return String(p)
-                }
-                result.replaceSubrange(match.range, with: "[\(type)](\(newParts.joined(separator: ":")))")
-            } else if let oldNum = Int(idPart), let newNum = remapTable[oldNum] {
-                result.replaceSubrange(match.range, with: "[\(type)](\(newNum))")
-            }
-        }
-
-        if DebugModeManager.isLoggingEnabled() {
-            let remappedCount = remapTable.filter { $0.key != $0.value }.count
-            BackgroundSyncLogger.logDebug("[ChatIdTranslator] mergeFromIsolated: merged \(isolatedMap.count) entries, \(remappedCount) remapped, map now has \(idMap.count) entries")
-        }
-        return result
     }
 
     // MARK: - Remap

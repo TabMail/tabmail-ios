@@ -47,7 +47,7 @@ struct ChatLinkOpensItsOwnEmailTests {
             try db.execute(sql: "ALTER TABLE chatIdMapping RENAME TO chatIdMappingUnreadable")
         }
 
-        let translator = ChatIdTranslator.createIsolated()
+        let translator = ChatIdTranslator()
         let whileUnread = await translator.toNumericId(other)
         #expect(whileUnread == ChatIdTranslator.Config.unresolvableNumericId, "a number was given out while the stored ones were unknown: \(whileUnread)")
         let opened = await translator.toRealId(whileUnread)
@@ -110,7 +110,7 @@ struct ChatLinkOpensItsOwnEmailTests {
         try FolderEpochTestFixture.insertFolder(accountId: Self.accountId, path: "INBOX", role: .inbox, pool: pool)
         try FolderEpochTestFixture.insertHeaders(accountId: Self.accountId, path: "INBOX", uids: [7], pool: pool)
         let gone = Self.headerId(3), sameMessageId = Self.headerId(7)
-        let translator = ChatIdTranslator.createIsolated()
+        let translator = ChatIdTranslator()
         let oldLink = await translator.toNumericId(gone)
 
         let number = await DynamicIslandChat.contextNumber(
@@ -133,7 +133,7 @@ struct ChatLinkOpensItsOwnEmailTests {
         "unique_id: 4\n\nsubject: Update event_id: 77 today\n\nunique_id: 5",
     ])
     func aSubjectHoldingAFieldNameIsNotAField(_ output: String) async {
-        let translated = await ChatIdTranslator.createIsolated().processToolOutputForLLM(output)
+        let translated = await ChatIdTranslator().processToolOutputForLLM(output)
         #expect(translated == output)
     }
 
@@ -143,7 +143,7 @@ struct ChatLinkOpensItsOwnEmailTests {
     func aRealFieldIsStillTranslated() async throws {
         let (pool, dir, previous) = try FolderEpochTestFixture.makeAppDB()
         defer { AppDatabase.shared.withLock { $0 = previous }; TestDatabaseTeardown.retire(pool: pool, directory: dir) }
-        let translator = ChatIdTranslator.createIsolated()
+        let translator = ChatIdTranslator()
         let output = "event_id: first-event\ntitle: One\nAll day: Two\tevent_id: second-event\ncontact_id: a-contact"
         let translated = await translator.processToolOutputForLLM(output)
         let first = await translator.toNumericId("first-event")

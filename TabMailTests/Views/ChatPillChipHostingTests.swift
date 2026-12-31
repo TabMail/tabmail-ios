@@ -28,7 +28,7 @@ struct ChatPillChipHostingTests {
     @Test("Hosted chips grey out in place and close their popover; a live chip keeps its own",
           arguments: Producer.allCases)
     func hostedChipsGreyOutInPlace(producer: Producer) async throws {
-        let translator = ChatIdTranslator.createIsolated()
+        let translator = ChatIdTranslator()
         let liveId = "acct-live-\(UUID().uuidString)"
         let movedId = "acct-moved-\(UUID().uuidString)"
         let live = await translator.toNumericId(liveId)

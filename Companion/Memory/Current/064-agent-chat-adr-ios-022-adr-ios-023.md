@@ -20,6 +20,7 @@ Added after the line beginning "- **Factory reset**: `DELETE FROM chatTurn` incl
 - **Greyed out:** `isRetiredPill` is true for a number with no mapping too, not only for a retired one.
 - **Tool output:** an ID field counts only at the start of a line or after a tab; the same words inside a line are an email's own text.
 - **Resuming an email's chat** never moves its old links onto an email found only by Message-ID.
+- **One list (2026-12-31, #2445):** the separate lists for background runs (`createIsolated`, `mergeFromIsolated`) had no caller and are gone. Scheduled tasks on iOS would bring them back in the form the add-on has then (`createIsolatedContext`).
 
 Added to "**MarkdownChatText**":
 

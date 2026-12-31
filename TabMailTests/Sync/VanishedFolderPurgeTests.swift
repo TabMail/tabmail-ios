@@ -169,7 +169,7 @@ struct VanishedFolderPurgeTests {
         }
         try FolderEpochTestFixture.insertFolder(accountId: Self.accountId, path: "Projects", role: .custom, pool: pool)
         try FolderEpochTestFixture.insertHeaders(accountId: Self.accountId, path: "Projects", uids: [10], pool: pool)
-        let relaunched = ChatIdTranslator.createIsolated()
+        let relaunched = ChatIdTranslator()
         for (name, translator) in [("running", ChatIdTranslator.shared), ("relaunched", relaunched)] {
             let opened = await translator.resolveEmailDetail(removed)
             #expect(opened == nil, "\(name): the old link opens the new folder's email")

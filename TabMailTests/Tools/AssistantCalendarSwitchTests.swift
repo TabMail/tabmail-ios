@@ -149,7 +149,7 @@ struct AssistantCalendarSwitchTests {
     /// `calendar`: where the app knows the event to be, nil when it doesn't. `edit`: more arguments for `.edit`.
     static func run(
         _ tool: Tool, _ f: Fixture, chat: Chat?, event: String = "event-1", weeks: Int = 2, calendar: String? = "primary",
-        edit: [String: JSONValue] = [:], translator: ChatIdTranslator = .createIsolated()
+        edit: [String: JSONValue] = [:], translator: ChatIdTranslator = ChatIdTranslator()
     ) async throws -> String {
         let context = ToolContext(db: f.pool, translator: translator, deviceZone: Google.zone)
         let invocation = ToolInvocation(uiSink: chat, sessionKey: "assistant-switch-\(f.id)")

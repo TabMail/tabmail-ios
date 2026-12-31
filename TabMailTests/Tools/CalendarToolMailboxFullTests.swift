@@ -67,7 +67,7 @@ struct CalendarToolMailboxFullTests {
                 ], invocation: invocation)
         }
         // The model names the event by the number a listing gave it.
-        let translator = ChatIdTranslator.createIsolated()
+        let translator = ChatIdTranslator()
         let forModel = await translator.processToolOutputForLLM("event_id: \(CompoundEventId.make(accountId: account, eventId: "ev-1"))")
         let numericId = try #require(CalDAVToolWire.eventIds(in: forModel).first.flatMap { Int($0) }, "no numeric id: \(forModel)")
         await translator.cacheEventDetail(

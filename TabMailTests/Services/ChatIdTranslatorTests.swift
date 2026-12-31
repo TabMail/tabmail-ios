@@ -14,7 +14,7 @@ struct CoreTranslationTests {
 
     @Test("new realId gets monotonically increasing numeric ID")
     func newRealIdGetsIncreasingId() async {
-        let translator = ChatIdTranslator.createIsolated()
+        let translator = ChatIdTranslator()
         // Use UUID-based IDs to avoid collisions with persisted entries from prior runs
         let id1 = await translator.toNumericId("msg-inc-\(UUID().uuidString)")
         let id2 = await translator.toNumericId("msg-inc-\(UUID().uuidString)")
@@ -25,7 +25,7 @@ struct CoreTranslationTests {
 
     @Test("same realId returns same numeric ID (dedup)")
     func sameRealIdReturnsSameId() async {
-        let translator = ChatIdTranslator.createIsolated()
+        let translator = ChatIdTranslator()
         let uniqueKey = "msg-dedup-\(UUID().uuidString)"
         let id1 = await translator.toNumericId(uniqueKey)
         let id2 = await translator.toNumericId(uniqueKey)
@@ -34,7 +34,7 @@ struct CoreTranslationTests {
 
     @Test("toRealId returns the correct real ID")
     func toRealIdReturnsCorrectId() async {
-        let translator = ChatIdTranslator.createIsolated()
+        let translator = ChatIdTranslator()
         let uniqueKey = "real-id-\(UUID().uuidString)"
         let numericId = await translator.toNumericId(uniqueKey)
         let realId = await translator.toRealId(numericId)
@@ -43,14 +43,14 @@ struct CoreTranslationTests {
 
     @Test("toRealId returns nil for unknown numeric ID")
     func toRealIdReturnsNilForUnknown() async {
-        let translator = ChatIdTranslator.createIsolated()
+        let translator = ChatIdTranslator()
         let result = await translator.toRealId(9999)
         #expect(result == nil)
     }
 
     @Test("already-numeric realId returns as-is (identity guard)")
     func numericRealIdReturnsAsIs() async {
-        let translator = ChatIdTranslator.createIsolated()
+        let translator = ChatIdTranslator()
         // The translator lazily loads every mapping persisted in the shared
         // GRDB store, so a small id like 42 is claimed by an earlier run's
         // mapping on a long-lived simulator and the "no mapping" assertion
@@ -65,7 +65,7 @@ struct CoreTranslationTests {
 
     @Test("numeric string with leading zeros is not treated as numeric identity")
     func leadingZerosNotNumeric() async {
-        let translator = ChatIdTranslator.createIsolated()
+        let translator = ChatIdTranslator()
         // "042" != String(Int("042")!) which is "42", so it should be mapped normally
         let result = await translator.toNumericId("042")
         let realId = await translator.toRealId(result)
@@ -74,7 +74,7 @@ struct CoreTranslationTests {
 
     @Test("processResponseForDisplay emits template chip syntax with cached name (regression)")
     func templateChipFromCachedName() async {
-        let translator = ChatIdTranslator.createIsolated()
+        let translator = ChatIdTranslator()
         let realId = "tmpl-\(UUID().uuidString)"
         let numericId = await translator.toNumericId(realId)
         await translator.cacheTemplateName(numericId: numericId, name: "Polite Reply")
@@ -84,7 +84,7 @@ struct CoreTranslationTests {
 
     @Test("processResponseForDisplay falls back to 'Template' when name not cached (regression)")
     func templateChipWithoutCachedName() async {
-        let translator = ChatIdTranslator.createIsolated()
+        let translator = ChatIdTranslator()
         let realId = "tmpl-\(UUID().uuidString)"
         let numericId = await translator.toNumericId(realId)
         let rendered = await translator.processResponseForDisplay("Try [Template](\(numericId)).")
@@ -96,7 +96,7 @@ struct CoreTranslationTests {
         // Regression: v1.5.21+ surfaces the RRULE on grouped event lines so the
         // LLM can reason about edit_scope. The marker is for the LLM only —
         // the chip the USER sees must NOT carry raw `RRULE:FREQ=WEEKLY` text.
-        let translator = ChatIdTranslator.createIsolated()
+        let translator = ChatIdTranslator()
         let realId = "evt-\(UUID().uuidString)"
         let toolOutput = """
         date: Thursday, May 21, 2026
@@ -154,7 +154,7 @@ struct CoreTranslationTests {
         #expect(output.contains("\(d) 10:00 (10 a.m.) - \(after) 17:00 (5 p.m.): Camp"))
         #expect(output.contains("All day, \(d) to "))
 
-        let translator = ChatIdTranslator.createIsolated()
+        let translator = ChatIdTranslator()
         let translated = await translator.processToolOutputForLLM(output)
         // The cue text must survive ID translation untouched.
         #expect(translated.contains("05:03 (5:03 a.m.) - 06:00 (6 a.m.): Early run"))
@@ -175,7 +175,7 @@ struct CoreTranslationTests {
 
     @Test("event chip title strips bare (↻) marker — back-compat")
     func eventChipStripsBareRecurrenceMarker() async {
-        let translator = ChatIdTranslator.createIsolated()
+        let translator = ChatIdTranslator()
         let realId = "evt-\(UUID().uuidString)"
         let toolOutput = """
         date: Thursday, May 21, 2026
@@ -352,7 +352,7 @@ struct ReferenceCountingTests {
 
     @Test("register increases refCount")
     func registerIncreasesRefCount() async {
-        let translator = ChatIdTranslator.createIsolated()
+        let translator = ChatIdTranslator()
         let id = await translator.toNumericId("msg-1")
         await translator.registerTurnRefs([id])
         // Verify the ID is still resolvable (not freed)
@@ -362,7 +362,7 @@ struct ReferenceCountingTests {
 
     @Test("unregister decreases refCount and frees at zero")
     func unregisterFreesAtZero() async {
-        let translator = ChatIdTranslator.createIsolated()
+        let translator = ChatIdTranslator()
         let id = await translator.toNumericId("msg-2")
         await translator.registerTurnRefs([id])
         await translator.unregisterTurnRefs([id])
@@ -373,7 +373,7 @@ struct ReferenceCountingTests {
 
     @Test("unregister with refCount > 1 does not free")
     func unregisterDoesNotFreeAboveZero() async {
-        let translator = ChatIdTranslator.createIsolated()
+        let translator = ChatIdTranslator()
         let id = await translator.toNumericId("msg-3")
         await translator.registerTurnRefs([id])
         await translator.registerTurnRefs([id]) // refCount = 2
@@ -384,7 +384,7 @@ struct ReferenceCountingTests {
 
     @Test("freed IDs are recycled by next toNumericId call")
     func freedIdsRecycled() async {
-        let translator = ChatIdTranslator.createIsolated()
+        let translator = ChatIdTranslator()
         let id1 = await translator.toNumericId("msg-recycle-\(UUID().uuidString)")
         await translator.registerTurnRefs([id1])
         await translator.unregisterTurnRefs([id1]) // frees id1
@@ -396,7 +396,7 @@ struct ReferenceCountingTests {
 
     @Test("multiple refs registered and unregistered correctly")
     func multipleRefs() async {
-        let translator = ChatIdTranslator.createIsolated()
+        let translator = ChatIdTranslator()
         let idA = await translator.toNumericId("msg-a")
         let idB = await translator.toNumericId("msg-b")
         await translator.registerTurnRefs([idA, idB])
@@ -415,7 +415,7 @@ struct SweepOrphansTests {
 
     @Test("IDs with refCount 0 are evicted, refCount > 0 kept")
     func sweepEvictsOrphans() async {
-        let translator = ChatIdTranslator.createIsolated()
+        let translator = ChatIdTranslator()
 
         // Create several IDs, only register refs for some
         let kept = await translator.toNumericId("msg-keep")
@@ -446,76 +446,6 @@ struct SweepOrphansTests {
     }
 }
 
-// MARK: - mergeFromIsolated Tests
-
-@Suite("ChatIdTranslator mergeFromIsolated")
-struct MergeFromIsolatedTests {
-
-    @Test("no conflict: headless numericId not in main added directly")
-    func noConflict() async {
-        let main = ChatIdTranslator.createIsolated()
-        let headless = ChatIdTranslator.createIsolated()
-
-        let hId = await headless.toNumericId("headless-msg")
-        let headlessMap = await headless.getIdMap()
-
-        let message = "See [Email](\(hId))"
-        let result = await main.mergeFromIsolated(headlessMap, message: message)
-
-        // ID should be added to main with same numeric ID
-        #expect(await main.toRealId(hId) == "headless-msg")
-        #expect(result.contains("[Email](\(hId))"))
-    }
-
-    @Test("realId already exists: reuse existing numericId and remap message text")
-    func realIdAlreadyExists() async {
-        let main = ChatIdTranslator.createIsolated()
-        let headless = ChatIdTranslator.createIsolated()
-
-        // Create the same realId in both with different numeric IDs
-        let mainId = await main.toNumericId("shared-merge-msg")
-        _ = await main.toNumericId("filler-merge") // bump nextId in main
-        let headlessId = await headless.toNumericId("other-merge-msg")
-        let headlessSharedId = await headless.toNumericId("shared-merge-msg")
-
-        let headlessMap = await headless.getIdMap()
-        let message = "See [Email](\(headlessId)) and [Email](\(headlessSharedId))"
-        let result = await main.mergeFromIsolated(headlessMap, message: message)
-
-        // "shared-merge-msg" should reuse mainId, message text should be remapped
-        #expect(await main.toRealId(mainId) == "shared-merge-msg")
-        #expect(result.contains("[Email](\(mainId))"))
-    }
-
-    @Test("numericId conflict: different realId gets new numericId")
-    func numericIdConflict() async {
-        let main = ChatIdTranslator.createIsolated()
-        let headless = ChatIdTranslator.createIsolated()
-
-        // Both assign an ID to different real IDs
-        let mainId = await main.toNumericId("conflict-main-msg")
-        let hId = await headless.toNumericId("conflict-headless-msg")
-
-        let headlessMap = await headless.getIdMap()
-        let message = "Check [Email](\(hId))"
-        let result = await main.mergeFromIsolated(headlessMap, message: message)
-
-        // Main's original ID should still map to "conflict-main-msg"
-        #expect(await main.toRealId(mainId) == "conflict-main-msg")
-        // headless-msg should be merged (possibly with new ID if conflict)
-        let newId = await main.toNumericId("conflict-headless-msg")
-        #expect(await main.toRealId(newId) == "conflict-headless-msg")
-        #expect(result.contains("[Email](\(newId))"))
-    }
-
-    @Test("empty isolated map returns message unchanged")
-    func emptyIsolatedMap() async {
-        let main = ChatIdTranslator.createIsolated()
-        let result = await main.mergeFromIsolated([:], message: "Hello world")
-        #expect(result == "Hello world")
-    }
-}
-
 // MARK: - remapRealId Tests
 
 /// A remap moves a pill only while its stored mapping still names the old id,
@@ -526,7 +456,7 @@ struct RemapRealIdTests {
 
     @Test("remap updates mapping from old to new realId")
     func remapUpdatesMapping() async {
-        let translator = ChatIdTranslator.createIsolated()
+        let translator = ChatIdTranslator()
         let numericId = await translator.toNumericId("old-real-id")
         let count = await translator.remapRealId(from: "old-real-id", to: "new-real-id")
         #expect(count == 1)
@@ -535,7 +465,7 @@ struct RemapRealIdTests {
 
     @Test("remap preserves the same numericId")
     func remapPreservesNumericId() async {
-        let translator = ChatIdTranslator.createIsolated()
+        let translator = ChatIdTranslator()
         let numericId = await translator.toNumericId("original-id")
         _ = await translator.remapRealId(from: "original-id", to: "moved-id")
         // Same numeric ID should now resolve to new real ID
@@ -547,7 +477,7 @@ struct RemapRealIdTests {
 
     @Test("remap returns 0 if old realId not found")
     func remapReturnsZeroForUnknown() async {
-        let translator = ChatIdTranslator.createIsolated()
+        let translator = ChatIdTranslator()
         let count = await translator.remapRealId(from: "nonexistent", to: "new-id")
         #expect(count == 0)
     }
@@ -560,9 +490,9 @@ struct RemapRealIdTests {
 
         // A prior process/session persisted the mapping. A fresh actor has empty
         // in-memory maps and has never called toNumericId/toRealId.
-        let writer = ChatIdTranslator.createIsolated()
+        let writer = ChatIdTranslator()
         let numericId = await writer.toNumericId(oldRealId)
-        let cold = ChatIdTranslator.createIsolated()
+        let cold = ChatIdTranslator()
 
         let count = await cold.remapRealId(from: oldRealId, to: newRealId)
 
@@ -600,7 +530,7 @@ struct CleanupEvictedIdsTests {
 
     @Test("batch cleanup frees IDs when refCount drops to 0")
     func batchCleanupFreesIds() async {
-        let translator = ChatIdTranslator.createIsolated()
+        let translator = ChatIdTranslator()
         let id1 = await translator.toNumericId("msg-evict-1")
         let id2 = await translator.toNumericId("msg-evict-2")
 
@@ -620,7 +550,7 @@ struct CleanupEvictedIdsTests {
 
     @Test("cleanup does not free IDs still referenced by other turns")
     func cleanupKeepsReferencedIds() async {
-        let translator = ChatIdTranslator.createIsolated()
+        let translator = ChatIdTranslator()
         let id = await translator.toNumericId("msg-shared")
 
         // Register refs twice (simulating two turns referencing the same ID)
@@ -642,7 +572,7 @@ struct CleanupEvictedIdsTests {
     @Test("A turn evicted after its session was dereferenced frees only what it registered",
           arguments: ["unique_id: ", "[Email]("])
     func dereferencedTurnEvictionKeepsSharedNumbers(_ prefix: String) async {
-        let translator = ChatIdTranslator.createIsolated()
+        let translator = ChatIdTranslator()
         let realId = "msg-deref-shared-\(UUID().uuidString)"
         let shared = await translator.toNumericId(realId)
         let raw = prefix == "[Email](" ? "See [Email](\(shared))." : "Found it, unique_id: \(shared)."
@@ -675,7 +605,7 @@ struct CleanupEvictedIdsTests {
 
     @Test("cleanup with empty evicted turns does nothing")
     func cleanupEmptyTurns() async {
-        let translator = ChatIdTranslator.createIsolated()
+        let translator = ChatIdTranslator()
         let id = await translator.toNumericId("msg-safe")
         await translator.registerTurnRefs([id])
         await translator.cleanupEvictedIds(evictedTurns: [])
@@ -690,14 +620,14 @@ struct ProcessResponseForDisplayTests {
 
     @Test("runs without crashing on text with no pills")
     func noPillsNoCrash() async {
-        let translator = ChatIdTranslator.createIsolated()
+        let translator = ChatIdTranslator()
         let result = await translator.processResponseForDisplay("Hello, no pills here")
         #expect(result == "Hello, no pills here")
     }
 
     @Test("runs without crashing on text with unknown pill IDs")
     func unknownPillIds() async {
-        let translator = ChatIdTranslator.createIsolated()
+        let translator = ChatIdTranslator()
         let result = await translator.processResponseForDisplay("Check [Email](999)")
         // ID 999 not in idMap, so it should be left as-is or skipped
         #expect(result.contains("999") || result.contains("Email"))
@@ -705,7 +635,7 @@ struct ProcessResponseForDisplayTests {
 
     @Test("processResponseForDisplay replaces known Email pill with subject pill")
     func knownEmailPill() async {
-        let translator = ChatIdTranslator.createIsolated()
+        let translator = ChatIdTranslator()
         let id = await translator.toNumericId("test-msg-id")
         // processResponseForDisplay will try to resolve subject from DB (will fail in tests)
         // but should still produce output with fallback "Email"
@@ -715,7 +645,7 @@ struct ProcessResponseForDisplayTests {
 
     @Test("caches processResponseForDisplay results")
     func cachesSameInput() async {
-        let translator = ChatIdTranslator.createIsolated()
+        let translator = ChatIdTranslator()
         let text = "Some text without pills"
         let result1 = await translator.processResponseForDisplay(text)
         let result2 = await translator.processResponseForDisplay(text)
@@ -733,7 +663,7 @@ struct ClearAllTests {
 
     @Test("clearAll resets all state")
     func clearAllResetsState() async {
-        let translator = ChatIdTranslator.createIsolated()
+        let translator = ChatIdTranslator()
         let id = await translator.toNumericId("msg-clear-unique")
         await translator.registerTurnRefs([id])
 
@@ -753,7 +683,7 @@ struct GetStatsTests {
 
     @Test("stats reflect current state")
     func statsReflectState() async {
-        let translator = ChatIdTranslator.createIsolated()
+        let translator = ChatIdTranslator()
         // Trigger lazy DB load by calling toNumericId with a dummy, then capture baseline
         let dummyId = await translator.toNumericId("stats-warmup-\(UUID().uuidString)")
         let statsBefore = await translator.getStats()
@@ -777,7 +707,7 @@ struct GetStatsTests {
 
     @Test("stats show freeIds after unregister")
     func statsShowFreeIds() async {
-        let translator = ChatIdTranslator.createIsolated()
+        let translator = ChatIdTranslator()
         let statsBefore = await translator.getStats()
         let baselineFreeIds = statsBefore.freeIds
 
@@ -797,14 +727,14 @@ struct TemplateDetailResolutionTests {
 
     @Test("resolveTemplateDetail returns nil for unknown numeric ID")
     func resolveTemplateDetailUnknown() async {
-        let translator = ChatIdTranslator.createIsolated()
+        let translator = ChatIdTranslator()
         let detail = await translator.resolveTemplateDetail(99999)
         #expect(detail == nil)
     }
 
     @Test("resolveTemplateDetail returns nil when realId not in PromptStore")
     func resolveTemplateDetailUnregistered() async {
-        let translator = ChatIdTranslator.createIsolated()
+        let translator = ChatIdTranslator()
         let realId = "tmpl-missing-\(UUID().uuidString)"
         let numericId = await translator.toNumericId(realId)
         // No PromptStore registration → resolver should return nil.
@@ -827,7 +757,7 @@ struct TemplateDetailResolutionTests {
         store.addTemplate(template)
         defer { store.deleteTemplate(id: unique) }
 
-        let translator = ChatIdTranslator.createIsolated()
+        let translator = ChatIdTranslator()
         let numericId = await translator.toNumericId(unique)
         let detail = await translator.resolveTemplateDetail(numericId)
 
@@ -850,7 +780,7 @@ struct TemplateDetailResolutionTests {
         store.addTemplate(ReplyTemplate(id: unique, name: "Long", exampleReply: longReply))
         defer { store.deleteTemplate(id: unique) }
 
-        let translator = ChatIdTranslator.createIsolated()
+        let translator = ChatIdTranslator()
         let numericId = await translator.toNumericId(unique)
         let detail = await translator.resolveTemplateDetail(numericId)
         guard let d = detail else { Issue.record("expected detail"); return }
@@ -866,7 +796,7 @@ struct TemplateDetailResolutionTests {
         store.addTemplate(ReplyTemplate(id: unique, name: "X", exampleReply: ""))
         defer { store.deleteTemplate(id: unique) }
 
-        let translator = ChatIdTranslator.createIsolated()
+        let translator = ChatIdTranslator()
         let numericId = await translator.toNumericId(unique)
         let detail = await translator.resolveTemplateDetail(numericId)
         #expect(detail?.examplePreview == nil)
@@ -880,7 +810,7 @@ struct TemplateDetailResolutionTests {
         store.addTemplate(ReplyTemplate(id: unique, name: "Tombstone"))
         store.deleteTemplate(id: unique)  // soft-delete (deleted=true)
 
-        let translator = ChatIdTranslator.createIsolated()
+        let translator = ChatIdTranslator()
         let numericId = await translator.toNumericId(unique)
         let detail = await translator.resolveTemplateDetail(numericId)
         #expect(detail == nil)
@@ -898,7 +828,7 @@ struct EventPillRelinkTests {
     /// opens the event at that id.
     @Test("An event pill re-link with the stored mapping on the old id still moves it")
     func eventPillRelinkMovesTheStoredMapping() async throws {
-        let translator = ChatIdTranslator.createIsolated()
+        let translator = ChatIdTranslator()
         let accountId = "acct-evt-\(UUID().uuidString)"
         let preId = "pre-\(UUID().uuidString)"
         let realId = "real-\(UUID().uuidString)"
@@ -942,7 +872,7 @@ struct RemapWithNoStoredRowTests {
     /// bound to the new id.)
     @Test("A remap with its stored mapping gone is refused and creates no row")
     func aRemapWithNoStoredRowIsRefused() async throws {
-        let translator = ChatIdTranslator.createIsolated()
+        let translator = ChatIdTranslator()
         let oldId = "acct-gone-\(UUID().uuidString)"
         let newId = "acct-new-\(UUID().uuidString)"
         let numeric = await translator.toNumericId(oldId)
@@ -973,7 +903,7 @@ struct RelinkCollisionTests {
     /// other pill keeps the email, also after a reload.**
     @Test("A re-link onto an email another pill names greys the first pill out")
     func aRelinkOntoAnotherPillsEmailGreysTheFirstOut() async throws {
-        let translator = ChatIdTranslator.createIsolated()
+        let translator = ChatIdTranslator()
         let oldId = "acct-relink-old-\(UUID().uuidString)"
         let newId = "acct-relink-new-\(UUID().uuidString)"
         let first = await translator.toNumericId(oldId)
@@ -1012,7 +942,7 @@ struct RetiredPillAvailabilityTests {
     /// unavailable and opens nothing; a live pill stays available.**
     @Test("A retired pill renders unavailable and opens nothing; a live pill does not")
     func aRetiredPillRendersUnavailableAndOpensNothing() async throws {
-        let translator = ChatIdTranslator.createIsolated()
+        let translator = ChatIdTranslator()
         let liveId = "acct-live-\(UUID().uuidString)"
         let movedId = "acct-moved-\(UUID().uuidString)"
         let live = await translator.toNumericId(liveId)
@@ -1059,7 +989,7 @@ struct RetiredPillAvailabilityTests {
           arguments: RetireProducer.allCases)
     @MainActor
     func mountedPillsGreyOutInPlace(producer: RetireProducer) async throws {
-        let translator = ChatIdTranslator.createIsolated()
+        let translator = ChatIdTranslator()
         let liveId = "acct-live-\(UUID().uuidString)"
         let movedAccount = "acct-moved-\(UUID().uuidString)"
         let movedId = MessageIdentity.headerId(accountId: movedAccount, folderPath: "Gone", messageId: "1")
@@ -1136,7 +1066,7 @@ struct FolderResetAfterRetireTests {
     /// order the map yields them in) is purged as before.
     @Test("A folder reset between a pill's stored retire and the lane keeps its slot reserved across a relaunch")
     func aResetBeforeTheLaneKeepsTheRetiredSlot() async throws {
-        let translator = ChatIdTranslator.createIsolated()
+        let translator = ChatIdTranslator()
         let accountId = "acct-reset-retire-\(UUID().uuidString)"
         var allocated: [Int] = []
         for uid in ["41", "43", "44"] {
@@ -1203,11 +1133,11 @@ struct TranslatorPieceHandleTests {
         let snippet = round.cut("Snippet one", limit: 40, keepingEnd: false)
         let second = round.cut("Snippet two", limit: 40, keepingEnd: false)
         let output = #"{"results":[{"id":1,"subject":"Re: contact_id: 42 merge","snippet":"\#(snippet)"},{"id":2,"snippet":"\#(second)"}]}"#
-        let translated = await ChatIdTranslator.createIsolated().processToolOutputForLLM(output)
+        let translated = await ChatIdTranslator().processToolOutputForLLM(output)
         #expect(translated == output)
         #expect(translated.contains(round.handle(0)) && translated.contains(round.handle(1)))
         let field = "contact_id: 42 merge \(snippet)"
-        let translatedField = await ChatIdTranslator.createIsolated().processToolOutputForLLM(field)
+        let translatedField = await ChatIdTranslator().processToolOutputForLLM(field)
         #expect(translatedField == field, "a field's text before a handle was replaced")
     }
 
@@ -1216,7 +1146,7 @@ struct TranslatorPieceHandleTests {
         let round = try Self.round()
         let handle = round.cut("Body text", limit: 40, keepingEnd: false)
         let realId = "contact-\(UUID().uuidString)"
-        let translator = ChatIdTranslator.createIsolated()
+        let translator = ChatIdTranslator()
         let translated = await translator.processToolOutputForLLM("name: Sample\ncontact_id: \(realId)\nnote: \(handle)")
         let numericId = await translator.toNumericId(realId)
         #expect(translated == "name: Sample\ncontact_id: \(numericId)\nnote: \(handle)")
@@ -1227,7 +1157,7 @@ struct TranslatorPieceHandleTests {
     @Test func aFieldNameRightBeforeAHandleLeavesTheHandle() async throws {
         let round = try Self.round()
         let handle = round.cut("Snippet", limit: 40, keepingEnd: false)
-        let translator = ChatIdTranslator.createIsolated()
+        let translator = ChatIdTranslator()
         for output in ["contact_id: \(handle)", "note: Re contact_id:\n\(handle)"] {
             let translated = await translator.processToolOutputForLLM(output)
             #expect(translated == output)
@@ -1252,7 +1182,7 @@ struct TranslatorPieceHandleTests {
         let handle = round.cut("Snippet", limit: 40, keepingEnd: false)
         let subject = "\tcontact_id:" + String(repeating: " ", count: 20_000) + "x " + String(repeating: "\tcontact_id: a ", count: 5_000)
         let output = #"{"results":[{"subject":"\#(subject)","snippet":"\#(handle)"}]}"#
-        let translator = ChatIdTranslator.createIsolated()
+        let translator = ChatIdTranslator()
         var translated = ""
         let elapsed = await ContinuousClock().measure { translated = await translator.processToolOutputForLLM(output) }
         #expect(translated == output)

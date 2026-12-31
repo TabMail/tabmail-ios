@@ -341,7 +341,7 @@ struct AssistantCalendarDeleteTests {
                 guard answer != .stop, let question = card.question else { return card.stop() }
                 card.choose(question.choices[answer == .allow ? 0 : 1])
             }
-            let translator = ChatIdTranslator.createIsolated()
+            let translator = ChatIdTranslator()
             let said = try await Switch.run(.delete, f, chat: f.chat, translator: translator)
             #expect(said.contains(answer == .allow ? "successfully" : "cancelled"), "\(said)")
             #expect(try await Self.calendar(of: "event-1", f, translator) == (answer == .allow ? nil : "primary"))
@@ -355,7 +355,7 @@ struct AssistantCalendarDeleteTests {
                 guard let question = card.question else { return card.stop() }
                 card.choose(question.choices[card.step?.number == 1 ? 0 : 1])
             }
-            let translator = ChatIdTranslator.createIsolated(), dates = (0..<2).map { "\(Switch.series)_\($0)" }
+            let translator = ChatIdTranslator(), dates = (0..<2).map { "\(Switch.series)_\($0)" }
             for date in dates { _ = try await Switch.number(date, f, translator) }
             let said = try await Switch.run(.deleteDates, f, chat: f.chat, translator: translator)
             #expect(said.components(separatedBy: ": deleted").count == 2, "\(said)")

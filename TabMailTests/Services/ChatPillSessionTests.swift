@@ -903,7 +903,7 @@ struct ChatIdTranslatorRemapTests {
 
     @Test("remapRealId updates mapping from old PK to new PK")
     func remapUpdatesMapping() async {
-        let translator = ChatIdTranslator.createIsolated()
+        let translator = ChatIdTranslator()
         let (oldPK, newPK) = Self.addresses()
 
         // Register the old PK
@@ -929,14 +929,14 @@ struct ChatIdTranslatorRemapTests {
 
     @Test("remapRealId returns 0 when old PK not in map")
     func remapNoOp() async {
-        let translator = ChatIdTranslator.createIsolated()
+        let translator = ChatIdTranslator()
         let remapped = await translator.remapRealId(from: "nonexistent", to: "new")
         #expect(remapped == 0)
     }
 
     @Test("After remap, old PK no longer resolves")
     func oldPKGoneAfterRemap() async {
-        let translator = ChatIdTranslator.createIsolated()
+        let translator = ChatIdTranslator()
         let (oldPK, newPK) = Self.addresses()
 
         let numericId = await translator.toNumericId(oldPK)
@@ -950,7 +950,7 @@ struct ChatIdTranslatorRemapTests {
 
     @Test("Remap preserves pill consistency across session reload")
     func remapPreservesPillConsistency() async {
-        let translator = ChatIdTranslator.createIsolated()
+        let translator = ChatIdTranslator()
         let (oldPK, newPK) = Self.addresses()
 
         // Simulate: user chats about email, gets [Email](N) pills
@@ -975,7 +975,7 @@ struct ChatIdTranslatorRemapTests {
 
     @Test("Full LLM cycle: real ID → numeric → enriched text → response → display pill")
     func fullLLMCycle() async {
-        let translator = ChatIdTranslator.createIsolated()
+        let translator = ChatIdTranslator()
         let realId = "acc1:INBOX:uid500"
 
         // Step 1: Register email → get numeric ID (what the LLM sees)
@@ -1014,7 +1014,7 @@ struct ChatIdTranslatorRemapTests {
 
     @Test("Tool output translation: real IDs → numeric for LLM")
     func toolOutputTranslation() async {
-        let translator = ChatIdTranslator.createIsolated()
+        let translator = ChatIdTranslator()
 
         // The tool output has real IDs in unique_id fields
         // But unique_id is handled by processToolOutputForLLM pattern (event_id etc.)
@@ -1039,7 +1039,7 @@ struct ChatIdTranslatorRemapTests {
 
     @Test("Ref counting: evicted turns free their IDs")
     func refCountingEviction() async {
-        let translator = ChatIdTranslator.createIsolated()
+        let translator = ChatIdTranslator()
         let realId = "acc1:INBOX:uid999"
         let numericId = await translator.toNumericId(realId)
 
@@ -1362,7 +1362,7 @@ struct ChatIdTranslatorPersistenceTests {
 
     @Test("Ref counting integration: refs from persisted turns protect mappings from eviction")
     func refCountsProtectMappings() async {
-        let translator = ChatIdTranslator.createIsolated()
+        let translator = ChatIdTranslator()
         let realId1 = "acc1:INBOX:msg-referenced"
         let realId2 = "acc1:INBOX:msg-orphan"
 
