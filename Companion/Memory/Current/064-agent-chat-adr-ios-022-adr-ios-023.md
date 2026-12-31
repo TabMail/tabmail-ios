@@ -21,6 +21,10 @@ Added after the line beginning "- **Factory reset**: `DELETE FROM chatTurn` incl
 - **Tool output:** an ID field counts only at the start of a line or after a tab; the same words inside a line are an email's own text.
 - **Resuming an email's chat** never moves its old links onto an email found only by Message-ID.
 
+Added to "**MarkdownChatText**":
+
+- **An address on its own (2026-12-31, #2437)** is made exact before Markdown reads the text; see [Topic 125](125-html-links-in-converted-text.md).
+
 Added to "**KB Refinement**":
 
 - **The turns stay apart (2026-12-23)**: the backend and the model tell the turns apart by the `[USER]:` / `[AGENT]:` in front of each. Inside a turn's text such a mark is sent with round brackets (`chatTurn`, on the finished text); the stored and the shown chat keep theirs. TB has the same rule (`CHAT_MARK` in `knowledgebase.js`), and both apps' tests share one table of spellings.

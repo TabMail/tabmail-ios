@@ -179,6 +179,10 @@ closed field's email, the chat's compose, reply and forward tools, and a summary
 arrive as typed, in the email and its bubble. `ReminderStoredTextTests` checks an email's reminder, its notices and
 `reminder_del` with such an address; `NSESummaryTextMessageCarryTests` and `NSEAICacheProbeAnswerTests` check the
 notification extension's banner (a push through the whole extension: a fresh, a staged and a peer's summary).
+`ChatLinkBracketsTests` draws a chat answer through `MarkdownChatText`'s own steps and compares the text shown and what each
+link opens: an address on its own in every place the chat's bubble draws text, as both parts of a link (the same table as the
+Thunderbird add-on's), beside a pill, a link and code, and in a chat opened again; a link's own words, code and marks
+outside an address stay as they were.
 
 ## Repeating events — copies keep the series' properties
 
