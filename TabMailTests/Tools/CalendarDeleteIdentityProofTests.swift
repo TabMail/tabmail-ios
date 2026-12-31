@@ -124,9 +124,8 @@ struct CalendarDeleteIdentityProofTests {
     func unresolvableNumericIdIsRefusedAndNeverQueued() async throws {
         // The same INVARIANT as the suite header, reached one step earlier: the
         // delete's target must be an event the app can name, not a numeral the
-        // model emitted. `ChatIdTranslator` evicts orphan mappings at
-        // `Config.maxMappings`, so `toRealId` returning nil is ordinary in a long
-        // session — and the pre-fix `else` branch then used the numeral ITSELF as
+        // model emitted. A number can name nothing (the model invented
+        // it, or a start or Clear All dropped it) — and the pre-fix `else` branch then used the numeral ITSELF as
         // the event id, i.e. it would delete whatever event happens to be called
         // "71" on the server. All four mail tools already refused here
         // (`EmailReadTool`: `guard let realId = … else { return … }`); the three

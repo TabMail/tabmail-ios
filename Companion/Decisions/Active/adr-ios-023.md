@@ -12,6 +12,9 @@ Inbox email keeps its chat. Inbox sessions, their swipe pages and compose sessio
 newest email. The email screen's Chat pill is about the email that is open: its requests name that
 email, its top card shows it, and its turns are written under that email's thread key, so the
 thread's chat stays one chat.
+
+**Note (2026-12-31, #2445), "What stays identical", ChatIdTranslator:** numbers are no longer recycled or reference-counted;
+those no saved turn names go when the app first uses the list after a start (topic 064).
 <!-- COMPANION-CURRENT-NOTE-END -->
 
 ## ADR-IOS-023: Mobile-Native Chat UX (Exception to TB Parity)

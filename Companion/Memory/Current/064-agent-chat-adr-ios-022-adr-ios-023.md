@@ -15,12 +15,20 @@ Added after the line beginning "- **Factory reset**: `DELETE FROM chatTurn` incl
 
 **Amendment 2026-12-22, chat links (`ChatIdTranslator`, #941, #1894, #1900, #969, #1881).** A link in a chat opens its own email or does nothing.
 - **Load:** a failed read of `chatIdMapping` leaves the translator unloaded. A new link then gets number 0 (`Config.unresolvableNumericId`), which opens nothing, and no row is written; the next use reads again. Never number from 1 while the stored numbers are unknown.
-- **Load before a turn is saved** (`loadBeforeSavingTurn`): saving can evict the oldest turns, and their references are subtracted from counts the load must have taken first.
+- **Load before a turn is saved** (`loadBeforeSavingTurn`): saving can evict the oldest turns, which the open chat still shows and sends; a load after it would drop the numbers only they name.
 - **A folder gone from the server** (`SyncEngine.removeVanishedFolders`): its links go first, then its folder row, in two writes; `purgeVanishedFolders` drops the links made meanwhile. Never delete the folder row first: a stop between the two would leave links that a new folder at the same path, which numbers its mail afresh, points at another email.
 - **Greyed out:** `isRetiredPill` is true for a number with no mapping too, not only for a retired one.
 - **Tool output:** an ID field counts only at the start of a line or after a tab; the same words inside a line are an email's own text.
 - **Resuming an email's chat** never moves its old links onto an email found only by Message-ID.
 - **One list (2026-12-31, #2445):** the separate lists for background runs (`createIsolated`, `mergeFromIsolated`) had no caller and are gone. Scheduled tasks on iOS would bring them back in the form the add-on has then (`createIsolatedContext`).
+
+**Amendment 2026-12-31, a number means one email while the app runs (#2445).** The pool of freed numbers, the reference counts and the sweep at 500 numbers are gone; what the text below says of eviction and sweep no longer holds.
+- **Why:** they freed by the saved turns alone. The open chat keeps sending turns the budget pushed out, and one request lists many emails before any of them is in a saved turn, so a freed number came to name a second email in the same request.
+- **When a number goes:** at the app's first load only, when nothing holds a number yet. `ensureLoadedFromDB` leaves out what no saved turn names, starts `nextId` above every number read, and deletes those rows after the read, address-matched (`deletePersistedMappingsStillNaming`) so a stand-in a move wrote meanwhile keeps its number. A failed delete is made up at the next start.
+- **The highest stored number always stays,** named or not. Saved reasoning (`thinkingContent`) goes back to the assistant with every later request and can name a number no answer names, in free text no pattern finds. Without that row, a start that gives no number would let the next one count again from lower down.
+- **A folder reset or a folder that is gone** takes its numbers' rows with it. When the highest number is one of them, its row stays as the stand-in of a retired link (`retiredRealId`), written before the others are deleted, so it opens nothing and the next start still counts on from it (`purgeMappingsForFolder`). A folder reset calls it before its purge transaction, which deletes the rows too, and once more after it.
+- **Clear All** keeps the counter: an open chat still holds the old numbers.
+- **Only `ChatIdTranslator.shared` drops** (`dropsUnnamedNumbers: true`), at its one load. A list a test makes drops nothing, so it cannot delete the rows of a suite running beside it.
 
 Added to "**MarkdownChatText**":
 

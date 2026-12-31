@@ -8,6 +8,8 @@
 > **Amended 2026-11-27 (ADR-IOS-114 decision 10, the user's own words kept apart):** the 2026-11-25 widening above no longer holds for new sends. Every such send is summarized again, as TB summarizes its Sent copy; the text version in hand is kept apart from the summary as the user's own words (`userTextMessage`), which only the chat's bubbles show.
 >
 > **Divergence (2026-12-25, #1247):** a forward the assistant prepares opens with the subject the assistant wrote, always with one "Fwd:" in front (`ThreadUtils.forwardSubject`), as a forward the user makes. TB uses the written subject as it is and adds nothing. Without a written subject, the original's.
+>
+> **Chat numbers (2026-12-31, #2445):** as in TB, numbers no saved turn names are freed only at the opening, never while a chat can hold them; on iOS the opening is the first use after the app starts (topic 064).
 <!-- COMPANION-CURRENT-NOTE-END -->
 
 ## ADR-IOS-008: AI Processing Must Replicate TB Addon Architecture

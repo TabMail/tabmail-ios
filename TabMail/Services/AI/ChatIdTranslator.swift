@@ -96,29 +96,23 @@ enum CompoundEventId {
 /// Matches TB addon's `idTranslator.js` architecture (ADR-IOS-008).
 ///
 /// Features (matching TB):
-/// - ID recycling via `freeIds` pool (freed IDs are reused before incrementing nextId)
-/// - Reference counting per numeric ID (tracks which turns reference which IDs)
-/// - Eviction cleanup (when turns are evicted, their referenced IDs are freed if refCount drops to 0)
+/// - A number means one thing for as long as the app runs: it is never freed for another (#2445). Numbers
+///   no saved turn names are dropped at the first load, when no request holds any (`ensureLoadedFromDB`)
 /// - Real ID remapping (when a message's real ID changes, e.g. folder move)
 ///
 /// ID mappings are persisted to GRDB (`chatIdMapping` table, v12 migration) so pill
 /// references in old chat sessions remain resolvable across app restarts.
 actor ChatIdTranslator {
-    static let shared = ChatIdTranslator()
+    static let shared = ChatIdTranslator(dropsUnnamedNumbers: true)
 
     /// Config
     enum Config {
         static let emailPillMaxSubjectLength = 30
-        /// Max number of ID mappings before triggering orphan sweep.
-        /// Bounded to prevent unbounded memory growth during long sessions
-        /// with many searches. Orphan IDs (refCount == 0) are evicted FIFO
-        /// when this cap is reached.
-        static let maxMappings = 500
         /// The highest number a saved turn may name and still raise `nextId` at the
-        /// first load (#1886). Real numbers come from this counter, which starts at 1
-        /// and recycles freed numbers, so they stay far below it; a larger number in a
-        /// saved turn's text (a model reply can repeat any digits an email carries)
-        /// would leave the counter no room to allocate.
+        /// first load (#1886). Real numbers come from this counter, which starts at 1,
+        /// so they stay far below it; a larger number in a saved turn's text (a model
+        /// reply can repeat any digits an email carries) would leave the counter no room
+        /// to allocate.
         static let maxNamedNumericId = Int(Int32.max)
         /// Handed out for every new link while the stored mappings cannot be read. Real
         /// numbers start at 1, so this one names nothing: its link opens nothing and the
@@ -130,12 +124,6 @@ actor ChatIdTranslator {
     private var idMap: [Int: String] = [:]
     private var reverseMap: [String: Int] = [:]
     private var nextId = 1
-
-    // ID recycling pool (matches TB's freeIds — freed IDs go here for reuse)
-    private var freeIds: [Int] = []
-
-    // Reference counting: numericId → number of turns that reference it (matches TB's refCounts)
-    private var refCounts: [Int: Int] = [:]
 
     // Subject cache: avoids repeated synchronous GRDB reads on the main thread.
     // Populated on first resolve, invalidated on clearAll().
@@ -186,18 +174,27 @@ actor ChatIdTranslator {
     // Lazy-load persisted ID mappings on first use (GRDB v12 chatIdMapping table).
     private var hasLoadedFromDB = false
 
+    /// Whether the first load drops the numbers no saved turn names. Only the app's one list
+    /// (`shared`) does. A list a test makes drops nothing: it can load beside a running suite.
+    private let dropsUnnamedNumbers: Bool
+
+    init(dropsUnnamedNumbers: Bool = false) {
+        self.dropsUnnamedNumbers = dropsUnnamedNumbers
+    }
+
     /// Load persisted ID mappings from GRDB. Called lazily on first `toNumericId` access.
     /// Synchronous GRDB read — safe inside actor isolation.
     ///
-    /// The saved chat turns are read in the same transaction and their references
-    /// counted (TB counts them at startup, `buildRefCounts`), so after a relaunch a
-    /// number a saved turn names is not freed as an orphan, and `nextId`
-    /// starts above the highest number any saved turn names, even one whose stored
-    /// row is gone, so it is never handed to another email (#1886). Once per
-    /// process, at the translator's first use (`chatTurn` is capped by
-    /// `ChatStore.enforceTurnBudgets`); nothing on app launch. Unlike `buildRefCounts`
-    /// the load frees nothing and deletes no row: a stored number no saved turn names
-    /// stays until the sweep at `Config.maxMappings` frees it, as before.
+    /// The saved chat turns are read in the same transaction. A number none of them names is
+    /// left out of memory and its row deleted: no request of this process holds a number yet,
+    /// so this is the one moment a number can go (#2445). The highest stored number stays,
+    /// named or not: older text no scan reads (a turn's reasoning) can name any lower one,
+    /// and the next start counts on from the rows. `nextId` starts above every number read,
+    /// and above the highest number any saved turn names, even one whose stored row is gone,
+    /// so none is handed to another email (#1886). Once per process,
+    /// at the translator's first use (`chatTurn` is capped by `ChatStore.enforceTurnBudgets`);
+    /// nothing on app launch. The load itself only reads: the rows go after it, and one whose
+    /// delete fails goes at the next start.
     ///
     /// Returns whether the stored mappings are loaded. A failed read leaves the translator
     /// unloaded, so the next use reads again; until then no number is allocated and no row
@@ -210,31 +207,38 @@ actor ChatIdTranslator {
                 (try Row.fetchAll(db, sql: "SELECT numericId, realId FROM chatIdMapping"),
                  try ChatTurn.fetchAll(db))
             }
-            for row in rows {
-                let numericId: Int = row["numericId"]
-                let realId: String = row["realId"]
+            let named = Self.numbersNamed(in: savedTurns)
+            let stored = rows.map { (numericId: $0["numericId"] as Int, realId: $0["realId"] as String) }
+            let highestStored = stored.map(\.numericId).max()
+            var unnamed: [Int: String] = [:]
+            for (numericId, realId) in stored {
+                nextId = max(nextId, numericId + 1)
+                if dropsUnnamedNumbers, !named.contains(numericId), numericId != highestStored {
+                    unnamed[numericId] = realId
+                    continue
+                }
                 idMap[numericId] = realId
                 reverseMap[realId] = numericId
-                nextId = max(nextId, numericId + 1)
             }
             hasLoadedFromDB = true
-            refCounts = Self.countRefs(in: savedTurns)
-            if let highestNamed = refCounts.keys.filter({ $0 <= Config.maxNamedNumericId }).max() {
+            if let highestNamed = named.filter({ $0 <= Config.maxNamedNumericId }).max() {
                 nextId = max(nextId, highestNamed + 1)
             }
-            if !idMap.isEmpty || !refCounts.isEmpty {
-                BackgroundSyncLogger.logDebug("[ChatIdTranslator] Loaded \(idMap.count) persisted ID mappings, \(refCounts.count) named by \(savedTurns.count) saved turns, nextId=\(nextId)")
+            if !rows.isEmpty || !named.isEmpty {
+                BackgroundSyncLogger.logDebug("[ChatIdTranslator] Loaded \(idMap.count) persisted ID mappings, dropped \(unnamed.count) no saved turn names, nextId=\(nextId)")
             }
+            // The calendars first: they are found by the rows, so an interrupted drop is made up at the next start.
+            deletePersistedEventCalendars(Array(unnamed.values))
+            deletePersistedMappingsStillNaming(unnamed)
         } catch {
             BackgroundSyncLogger.logDebug("[ChatIdTranslator] Failed to load persisted ID mappings: \(error)")
         }
         return hasLoadedFromDB
     }
 
-    /// The first load, run before a chat turn is saved. The save can evict older turns, whose
-    /// references `cleanupEvictedIds` then subtracts: a load that read the turns after the
-    /// save never counted them, and the subtraction would free a number a saved turn still
-    /// names (#1900). It is the once-per-process load, only earlier in the same send.
+    /// The first load, run before a chat turn is saved. The save can evict older turns the
+    /// open chat still shows and sends: a load after it would drop the numbers only they
+    /// name (#1900). It is the once-per-process load, only earlier in the same send.
     func loadBeforeSavingTurn() {
         ensureLoadedFromDB()
     }
@@ -250,22 +254,6 @@ actor ChatIdTranslator {
             }
         } catch {
             BackgroundSyncLogger.logDebug("[ChatIdTranslator] Failed to persist mapping \(numericId) → \(realId): \(error)")
-        }
-    }
-
-    /// Delete ID mappings from GRDB.
-    private func deletePersistedMappings(_ numericIds: [Int]) {
-        guard !numericIds.isEmpty else { return }
-        do {
-            try AppDatabase.dbPool.write { db in
-                let placeholders = numericIds.map { _ in "?" }.joined(separator: ",")
-                try db.execute(
-                    sql: "DELETE FROM chatIdMapping WHERE numericId IN (\(placeholders))",
-                    arguments: StatementArguments(numericIds)
-                )
-            }
-        } catch {
-            BackgroundSyncLogger.logDebug("[ChatIdTranslator] Failed to delete \(numericIds.count) persisted mappings: \(error)")
         }
     }
 
@@ -294,8 +282,7 @@ actor ChatIdTranslator {
     // MARK: - Core Translation
 
     /// Assign or reuse a numeric ID for a real MessageHeader.id.
-    /// Prefers recycled IDs from freeIds pool (matches TB's freeIds.pop()).
-    /// Triggers orphan sweep when map exceeds `Config.maxMappings`.
+    /// A new link always gets a new number (#2445).
     ///
     /// Matches TB's `toNumericId()`: if `realId` is already a pure numeric string,
     /// returns it as-is (identity, no mapping created). This is a defensive guard —
@@ -320,21 +307,8 @@ actor ChatIdTranslator {
             return Config.unresolvableNumericId
         }
 
-        // Sweep unreferenced orphans if map is at capacity
-        if idMap.count >= Config.maxMappings {
-            sweepOrphans()
-        }
-
-        // Allocate: prefer recycled ID from freeIds pool
-        let numericId: Int
-        if let recycled = freeIds.popLast() {
-            numericId = recycled
-            BackgroundSyncLogger.logDebug("[ChatIdTranslator] Reused free ID \(numericId) for: \(realId)")
-        } else {
-            numericId = nextId
-            nextId += 1
-        }
-
+        let numericId = nextId
+        nextId += 1
         idMap[numericId] = realId
         reverseMap[realId] = numericId
         persistMapping(numericId: numericId, realId: realId)
@@ -349,45 +323,7 @@ actor ChatIdTranslator {
         return idMap[numericId]
     }
 
-    // MARK: - Bounded Eviction
-
-    /// Evict unreferenced (orphan) IDs when the map exceeds `Config.maxMappings`.
-    /// Orphan IDs have refCount == 0 — they were registered by tool output
-    /// but never referenced in the LLM's display response. Evicts lowest
-    /// numeric IDs first (FIFO — lower IDs were allocated earlier).
-    /// Also clears associated caches for evicted IDs.
-    private func sweepOrphans() {
-        // Collect unreferenced IDs, sorted ascending (FIFO: oldest allocated first)
-        let orphans = idMap.keys.filter { (refCounts[$0] ?? 0) == 0 }.sorted()
-        guard !orphans.isEmpty else {
-            BackgroundSyncLogger.logDebug("[ChatIdTranslator] sweepOrphans: no orphans to evict (all \(idMap.count) IDs are referenced)")
-            return
-        }
-
-        var evicted = 0
-        var evictedRealIds: [String] = []
-        for numericId in orphans {
-            if let realId = idMap.removeValue(forKey: numericId) {
-                reverseMap.removeValue(forKey: realId)
-                freeIds.append(numericId)
-                subjectCache.removeValue(forKey: numericId)
-                eventTitleCache.removeValue(forKey: numericId)
-                eventDetailCache.removeValue(forKey: realId)
-                eventCalendarCache.removeValue(forKey: realId)
-                evictedRealIds.append(realId)
-                evicted += 1
-            }
-        }
-        // Invalidate display cache since evicted IDs would produce stale results
-        if evicted > 0 {
-            displayCache.removeAll()
-            deletePersistedMappings(orphans)
-            deletePersistedEventCalendars(evictedRealIds)
-        }
-        BackgroundSyncLogger.logDebug("[ChatIdTranslator] sweepOrphans: evicted \(evicted) orphan IDs, map now \(idMap.count), freeIds pool \(freeIds.count)")
-    }
-
-    // MARK: - Reference Counting (matches TB's registerTurnRefs / unregisterTurnRefs / collectTurnRefs)
+    // MARK: - Numbers Named by Saved Turns
 
     /// The entity link pattern `collectRefs` scans for. Built once: building it on every
     /// call cost about 7 ms per 25,000 characters, which the first load's scan of the saved
@@ -428,7 +364,7 @@ actor ChatIdTranslator {
     /// renderedContent. The display text keeps every raw link (converted to a
     /// chip, or left raw) and adds the chips it made from shorthands, so a turn
     /// gives the same set before and after `ChatStore.dereferenceSessionTurns`
-    /// copies it into content: registration and eviction always agree (#1886).
+    /// copies it into content (#1886).
     static func collectRefsFromTurn(_ turn: ChatTurn) -> [Int] {
         var allRefs = Set<Int>()
         if let userMessage = turn.userMessage {
@@ -443,115 +379,9 @@ actor ChatIdTranslator {
         return Array(allRefs)
     }
 
-    /// Register refs for a newly created turn. Increments refCounts.
-    /// Matches TB's `registerTurnRefs()`. Nothing to count while unloaded: the load counts
-    /// the saved turns itself.
-    func registerTurnRefs(_ refs: [Int]) {
-        guard hasLoadedFromDB, !refs.isEmpty else { return }
-        for id in refs {
-            refCounts[id, default: 0] += 1
-        }
-        BackgroundSyncLogger.logDebug("[ChatIdTranslator] Registered \(refs.count) refs: \(refs)")
-    }
-
-    /// Unregister refs for a removed/evicted turn. Decrements refCounts,
-    /// frees IDs that drop to 0 (removed from idMap, added to freeIds pool).
-    /// Matches TB's `unregisterTurnRefs()`.
-    func unregisterTurnRefs(_ refs: [Int]) {
-        guard !refs.isEmpty else { return }
-        var freedIds: [Int] = []
-        for id in refs {
-            let current = refCounts[id, default: 0]
-            if current <= 1 {
-                refCounts.removeValue(forKey: id)
-                if let realId = idMap.removeValue(forKey: id) {
-                    reverseMap.removeValue(forKey: realId)
-                    freeIds.append(id)
-                    freedIds.append(id)
-                }
-            } else {
-                refCounts[id] = current - 1
-            }
-        }
-        if !freedIds.isEmpty {
-            deletePersistedMappings(freedIds)
-            BackgroundSyncLogger.logDebug("[ChatIdTranslator] unregisterTurnRefs: freed \(freedIds.count) IDs, freeIds pool now \(freeIds.count)")
-        }
-    }
-
-    /// Batch unregister refs for evicted turns. Matches TB's `cleanupEvictedIds()`. Nothing
-    /// to subtract while unloaded: the load will not see the evicted turns.
-    func cleanupEvictedIds(evictedTurns: [ChatTurn]) {
-        guard hasLoadedFromDB else { return }
-        var totalFreed = 0
-        var freedIds: [Int] = []
-        for turn in evictedTurns {
-            let refs = Self.collectRefsFromTurn(turn)
-            for id in refs {
-                let current = refCounts[id, default: 0]
-                if current <= 1 {
-                    refCounts.removeValue(forKey: id)
-                    if let realId = idMap.removeValue(forKey: id) {
-                        reverseMap.removeValue(forKey: realId)
-                        freeIds.append(id)
-                        freedIds.append(id)
-                        totalFreed += 1
-                    }
-                } else {
-                    refCounts[id] = current - 1
-                }
-            }
-        }
-        if totalFreed > 0 {
-            deletePersistedMappings(freedIds)
-            BackgroundSyncLogger.logDebug("[ChatIdTranslator] cleanupEvictedIds: freed \(totalFreed) IDs from \(evictedTurns.count) evicted turns, freeIds pool now \(freeIds.count)")
-        }
-    }
-
-    /// How many of `turns` name each numeric ID (`collectRefsFromTurn`).
-    static func countRefs(in turns: [ChatTurn]) -> [Int: Int] {
-        var counts: [Int: Int] = [:]
-        for turn in turns {
-            for id in collectRefsFromTurn(turn) {
-                counts[id, default: 0] += 1
-            }
-        }
-        return counts
-    }
-
-    /// Rebuild refCounts from all persisted turns. Sweeps orphan IDs.
-    /// Called on startup/history load. Matches TB's `buildRefCounts()`.
-    ///
-    /// **Ordering note**: The `allTurns` array may not include turns inserted after it was loaded
-    /// (e.g., a session_break inserted between loadTurns() and this call). This is safe because
-    /// session_break turns have zero refs, and this actor serializes method calls so
-    /// registerTurnRefs cannot interleave. Any IDs registered by concurrent registerTurnRefs
-    /// calls are preserved because they queue behind this method in the actor mailbox.
-    func buildRefCounts(allTurns: [ChatTurn]) {
-        ensureLoadedFromDB()
-        let newRefCounts = Self.countRefs(in: allTurns)
-
-        // Sweep orphan IDs (in idMap but not referenced by any turn)
-        var orphanCount = 0
-        var orphanIds: [Int] = []
-        for numericId in Array(idMap.keys) {
-            if newRefCounts[numericId] == nil {
-                if let realId = idMap.removeValue(forKey: numericId) {
-                    reverseMap.removeValue(forKey: realId)
-                    freeIds.append(numericId)
-                    orphanIds.append(numericId)
-                    orphanCount += 1
-                }
-            }
-        }
-
-        refCounts = newRefCounts
-        if !orphanIds.isEmpty {
-            deletePersistedMappings(orphanIds)
-        }
-        if !idMap.isEmpty || orphanCount > 0 {
-            BackgroundSyncLogger.logDebug("[ChatIdTranslator] buildRefCounts: \(newRefCounts.count) IDs referenced, \(orphanCount) orphans freed, freeIds pool: \(freeIds.count)")
-        }
+    /// The numeric IDs `turns` name (`collectRefsFromTurn`).
+    static func numbersNamed(in turns: [ChatTurn]) -> Set<Int> {
+        turns.reduce(into: []) { $0.formUnion(collectRefsFromTurn($1)) }
     }
 
     // MARK: - Remap
@@ -656,7 +486,7 @@ actor ChatIdTranslator {
     /// step-3 transaction deletes `chatIdMapping` rows by the exact
     /// `messageHeader.folderId` relation, which cannot see a mapping whose header row
     /// is already gone; `deletePersistedMappingsStillNaming` below closes that gap because
-    /// `ensureLoadedFromDB` makes `idMap` a superset of every persisted row. Dropping
+    /// `ensureLoadedFromDB` holds every persisted row in `idMap`, or drops it at this start or the next. Dropping
     /// only the in-memory maps would leave impostor mappings on disk to be reloaded
     /// at the next launch.
     ///
@@ -673,7 +503,6 @@ actor ChatIdTranslator {
         for (numericId, realId) in matches {
             idMap.removeValue(forKey: numericId)
             reverseMap.removeValue(forKey: realId)
-            refCounts.removeValue(forKey: numericId)
             subjectCache.removeValue(forKey: numericId)
             eventTitleCache.removeValue(forKey: numericId)
             templateNameCache.removeValue(forKey: numericId)
@@ -686,10 +515,15 @@ actor ChatIdTranslator {
         // `processResponseForDisplay`, never by a realId. Ported verbatim it would read
         // as invalidating rendered pill text while leaving every stale entry in place,
         // so a re-render of an old turn would still show the purged message's subject.
-        // v3's own sibling eviction (`sweepOrphans`) already solves this the only way
-        // the key shape allows — drop the whole cache — so this reuses that idiom.
+        // The key shape allows only one way: drop the whole cache.
         // Cheap: entries are re-derived on the next render.
         displayCache.removeAll()
+        // The highest number's row stays as a stand-in that opens nothing: the next start counts on from the
+        // rows, and saved reasoning can still name the folder's numbers (#2445). Written before the others go;
+        // a folder reset calls this before its own transaction deletes the rows too.
+        if let realId = matches[nextId - 1] {
+            persistMapping(numericId: nextId - 1, realId: Self.retiredRealId(numericId: nextId - 1, realId: realId))
+        }
         deletePersistedMappingsStillNaming(matches)
         Self.postPillsRetired()
         if DebugModeManager.isLoggingEnabled() {
@@ -1385,21 +1219,18 @@ actor ChatIdTranslator {
         idMap.removeAll()
         reverseMap.removeAll()
         nextId = 1
-        freeIds.removeAll()
-        refCounts.removeAll()
         subjectCache.removeAll()
         displayCache.removeAll()
         hasLoadedFromDB = false
     }
     #endif
 
-    /// Clear all mappings (called when chat history is cleared).
+    /// Clear all mappings (called when chat history is cleared). The counter goes on: an open
+    /// chat still holds the numbers given before, and none of them may come to mean another (#2445).
     func clearAll() {
+        ensureLoadedFromDB()
         idMap.removeAll()
         reverseMap.removeAll()
-        nextId = 1
-        freeIds.removeAll()
-        refCounts.removeAll()
         subjectCache.removeAll()
         eventTitleCache.removeAll()
         templateNameCache.removeAll()
@@ -1420,7 +1251,7 @@ actor ChatIdTranslator {
 
     // MARK: - Debug Stats (matches TB's getTranslationStats)
 
-    func getStats() -> (mappings: Int, nextId: Int, freeIds: Int, refCounted: Int) {
-        (idMap.count, nextId, freeIds.count, refCounts.count)
+    func getStats() -> (mappings: Int, nextId: Int) {
+        (idMap.count, nextId)
     }
 }

@@ -196,7 +196,7 @@ actor ChatStore {
 
     // MARK: - Append + Budget
 
-    /// Append a turn and enforce budget. Returns evicted turns (for ID translator cleanup).
+    /// Append a turn and enforce budget. Returns the evicted turns.
     /// Also writes a dereferenced copy to chatHistory (parallel memory store).
     ///
     /// After the GRDB write commits, forwards the new history turn to
@@ -344,8 +344,7 @@ actor ChatStore {
     /// exempted session can never stall the sweep. `deleted`/`totalChars` are early
     /// exits, not the variant.
     ///
-    /// Returns the deleted turns (for the caller's ID-translator cleanup). Runs
-    /// inside the caller's write transaction (`db`).
+    /// Returns the deleted turns. Runs inside the caller's write transaction (`db`).
     static func enforceTurnBudgets(db: Database, activeComposeSessions: Set<String>) throws -> [ChatTurn] {
         var evictedTurns: [ChatTurn] = []
 
@@ -409,8 +408,8 @@ actor ChatStore {
             }
         } catch is ComposeRegisteredDuringEviction {
             // The savepoint rolled back, so nothing was deleted and the caller must not
-            // be told otherwise (it cascades these ids to the id translator). The
-            // caller's own INSERT sits OUTSIDE this savepoint and is untouched.
+            // be told otherwise. The caller's own INSERT sits OUTSIDE this savepoint and is
+            // untouched.
             evictedTurns = []
             if DebugModeManager.isLoggingEnabled() {
                 print("[ChatStore] Turn-budget sweep rolled back — a compose registered while it was in flight; the next append retries")

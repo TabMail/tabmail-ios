@@ -3029,13 +3029,7 @@ struct DynamicIslandChat: View {
                 emailContextJSON: emailContextJSON,
                 thinkingContent: nil
             )
-            if let evicted = await session.appendTurn(userTurn, admission: admission) {
-                let userRefs = ChatIdTranslator.collectRefsFromTurn(userTurn)
-                await ChatIdTranslator.shared.registerTurnRefs(userRefs)
-                if !evicted.isEmpty {
-                    await ChatIdTranslator.shared.cleanupEvictedIds(evictedTurns: evicted)
-                }
-            }
+            await session.appendTurn(userTurn, admission: admission)
 
             // Step 2: Send via completions API with the history read above.
             // No expired/archived history from past inbox sessions.
@@ -3092,11 +3086,6 @@ struct DynamicIslandChat: View {
                     BackgroundSyncLogger.logDebug("[AIChatRender] step 3/5: persisting turn to chatStore...")
                     if let evicted = await session.appendTurn(assistantTurn, admission: admission) {
                         BackgroundSyncLogger.logDebug("[AIChatRender] step 3a: appendTurn done, evicted=\(evicted.count)")
-                        let assistantRefs = ChatIdTranslator.collectRefsFromTurn(assistantTurn)
-                        await ChatIdTranslator.shared.registerTurnRefs(assistantRefs)
-                        if !evicted.isEmpty {
-                            await ChatIdTranslator.shared.cleanupEvictedIds(evictedTurns: evicted)
-                        }
                     }
                     BackgroundSyncLogger.logDebug("[AIChatRender] step 4/5: persistence complete")
                 }
@@ -3283,13 +3272,7 @@ struct DynamicIslandChat: View {
                     let (assistantTurn, shown) = await Self.answerTurn(response, replyText: replyText, sessionId: sid)
                     displayText = shown
                     sessionTurns.append(assistantTurn)
-                    if let evicted = await session.appendTurn(assistantTurn, admission: admission) {
-                        let assistantRefs = ChatIdTranslator.collectRefsFromTurn(assistantTurn)
-                        await ChatIdTranslator.shared.registerTurnRefs(assistantRefs)
-                        if !evicted.isEmpty {
-                            await ChatIdTranslator.shared.cleanupEvictedIds(evictedTurns: evicted)
-                        }
-                    }
+                    await session.appendTurn(assistantTurn, admission: admission)
                 }
 
                 guard !Task.isCancelled else { return }

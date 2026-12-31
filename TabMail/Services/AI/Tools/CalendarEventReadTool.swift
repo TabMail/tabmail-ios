@@ -31,12 +31,10 @@ struct CalendarEventReadTool: AgentTool, Sendable {
         // passed through as a literal event id.** This is the contract all four mail
         // tools already had (`EmailReadTool`: `guard let realId = await
         // translator.toRealId(numericId) else { return … }`) and the three calendar
-        // tools did not. `ChatIdTranslator` evicts orphan mappings at
-        // `Config.maxMappings`, so `toRealId` returning nil is an ordinary
-        // occurrence in a long session — and continuing with the numeral itself
-        // addresses whatever event happens to be named "42" on the server. The
-        // agent is told to re-look-up instead, which is exactly what it does with a
-        // stale `unique_id` today.
+        // tools did not. A number can name nothing (the model invented it, or a start
+        // or Clear All dropped it) — and continuing with the numeral itself addresses whatever event
+        // happens to be named "42" on the server. The agent is told to re-look-up
+        // instead, which is exactly what it does with a stale `unique_id` today.
         //
         // ⚠️ **The non-numeric branch is deliberately KEPT, and that is not an
         // oversight.** These tools' own failure strings interpolate the raw
