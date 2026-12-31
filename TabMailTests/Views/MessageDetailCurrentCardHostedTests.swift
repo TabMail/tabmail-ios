@@ -37,7 +37,7 @@ struct MessageDetailCurrentCardHostedTests {
     private static let measuredDoubleCount: CGFloat = 64
     private static let sweepStep: CGFloat = 8
 
-    private static func insertThread(pool: DatabasePool) throws -> [MessageHeader] {
+    private static func insertThread(pool: DatabasePool, lines: [Int: Int] = [:]) throws -> [MessageHeader] {
         _ = try FolderEpochTestFixture.makeAccount(id: account, provider: .imap, pool: pool)
         try FolderEpochTestFixture.insertFolder(accountId: account, path: "INBOX", role: .inbox, pool: pool)
         let now = Date()
@@ -56,7 +56,7 @@ struct MessageDetailCurrentCardHostedTests {
             header.bodyComplete = true
             header.isRead = true
             let row = header
-            let html = (0..<bodyLines).map { "<p>Line \($0) of the notes from email \(index).</p>" }.joined()
+            let html = (0..<(lines[index] ?? bodyLines)).map { "<p>Line \($0) of the notes from email \(index).</p>" }.joined()
             let body = MessageBody(contentKey: ContentKey(rawValue: row.id), htmlContent: html)
             try pool.write { db in
                 try row.insert(db)
@@ -150,6 +150,7 @@ struct MessageDetailCurrentCardHostedTests {
         var oldBandDiffers = 0
         offset = start
         while offset <= scrollable {
+            let before = Self.selected(in: list)
             list.setContentOffset(CGPoint(x: 0, y: offset), animated: false)
             try await Task.sleep(for: .milliseconds(150))
             let band = (top: bar.convert(bar.bounds, to: nil).maxY, bottom: window.bounds.height - window.safeAreaInsets.bottom)
@@ -162,7 +163,10 @@ struct MessageDetailCurrentCardHostedTests {
                 let shown = try await Self.waitFor(within: .seconds(1)) {
                     Self.selected(in: list) == [want] ? want : nil
                 }
-                #expect(shown == want, "at offset \(Int(offset)) the selected card is \(Self.selected(in: list)), expected \(want); visible \(visible.mapValues { Int($0) }); band \(Int(band.top))..\(Int(band.bottom))")
+                // A failure's cause: what was selected before, where the cards stand, and whether a small scroll helps.
+                let found = Self.selected(in: list)
+                let detail = shown == want ? "" : try await Self.detail(of: list, at: offset, before: before)
+                #expect(shown == want, "at offset \(Int(offset)) the selected card is \(found), expected \(want); visible \(visible.mapValues { Int($0) }); band \(Int(band.top))..\(Int(band.bottom))\(detail)")
                 checked += 1
                 let old = lowered.sorted { $0.value > $1.value }
                 if old.count >= 2, old[0].key != want, old[0].value - old[1].value >= Self.margin {
@@ -173,6 +177,136 @@ struct MessageDetailCurrentCardHostedTests {
         }
         #expect(checked >= 5, "control: enough stops were checked: \(checked)")
         #expect(oldBandDiffers >= 1, "control: some checked stop is one a band pushed down by the bar's height reads wrong: \(oldBandDiffers)")
+    }
+
+    enum StaysOpen: CaseIterable { case allOpened, oneNamed }
+
+    @Test("Each email opened in a long conversation stays open while the list goes to both ends",
+          arguments: StaysOpen.allCases)
+    func openedEmailsStayOpen(_ kind: StaysOpen) async throws {
+        #expect(HostedAccessibility.isAvailable, "control: the test can read the hosted detail")
+        let queue = ActiveAIQueue.shared
+        await queue.setDispatchSuppressedForTesting(true)
+        await queue.clearForTesting()
+        var failure: Error?
+        do {
+            try await HostedAccessibility.withAutomation { try await stayOpen(kind) }
+        } catch {
+            failure = error
+        }
+        await queue.clearForTesting()
+        await queue.setDispatchSuppressedForTesting(false)
+        if let failure { throw failure }
+    }
+
+    private func stayOpen(_ kind: StaysOpen) async throws {
+        let (pool, directory, previous) = try FolderEpochTestFixture.makeAppDB()
+        defer { InstalledTestDatabaseLifetime.finish(previous: previous, pool: pool, directory: directory) }
+        // The top email is longer: one of another height that comes into view must not pull the list to the named one.
+        let headers = try Self.insertThread(pool: pool, lines: [Self.senders.count - 1: Self.bodyLines * 2])
+        // As in a process that never showed these emails.
+        for header in headers { HeightSeedCache.shared[header.id] = nil }
+
+        let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(x: 0, y: 0, width: 393, height: 852)
+        window.rootViewController = UIHostingController(rootView: NavigationStack {
+            MessageDetailView(messageId: headers[Self.opened].id, asChatCard: false)
+        }.environment(NavigationStore()))
+        window.makeKeyAndVisible()
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+        }
+        let view = try #require(window.rootViewController?.view)
+        _ = try await Self.waitFor(within: .seconds(8)) {
+            HostedAccessibility.labels(in: view).contains { $0.contains(Self.senders[Self.opened]) } ? true : nil
+        }
+        try await Task.sleep(for: .seconds(2))
+        let list = try #require(Self.collectionView(in: view), "control: the detail has its list")
+
+        // From the lowest up, each at the list's top, so that every tap finds its card on the screen.
+        let others = Self.senders.indices.filter { $0 != Self.opened }
+        for index in others { try await Self.expand(Self.senders[index], in: list) }
+        try await Task.sleep(for: .seconds(2))
+        let open = Set(others.map { Self.senders[$0] })
+        let atFirst = try await Self.openCards(in: list)
+        try #require(atFirst == open, "control: every other email is open: \(atFirst)")
+
+        if kind == .oneNamed {
+            let shown = NamedEmailInFront.shared.showInOpenConversation(headers[2].id, tappedInPopover: false)
+            #expect(shown, "control: the open conversation shows it")
+            try await Task.sleep(for: .seconds(2))
+            #expect(Self.selected(in: list) == [Self.senders[2]], "control: the named one is the current one")
+        }
+        for trip in 1...3 {
+            for end in [true, false] {
+                list.setContentOffset(CGPoint(x: 0, y: end ? Self.maxOffset(list) : -list.adjustedContentInset.top), animated: false)
+                try await Task.sleep(for: .milliseconds(500))
+                // The other end's cards left the screen, and nothing pulled the list back to the named one.
+                let shown = Set(Self.cardExtents(in: list).keys)
+                let last = end ? Self.senders[0] : Self.senders[Self.senders.count - 1]  // the newest is at the top
+                #expect(shown.contains(last), "trip \(trip): the list stays at the \(end ? "end" : "top"): \(shown.sorted())")
+            }
+            let now = try await Self.openCards(in: list)
+            #expect(now == open, "after trip \(trip) open are \(now.sorted()), opened by hand \(open.sorted())")
+        }
+        if kind == .oneNamed {
+            // While it is the named one, a card built anew opens itself again; once another is named it can't.
+            let shown = NamedEmailInFront.shared.showInOpenConversation(headers[Self.opened].id, tappedInPopover: false)
+            #expect(shown, "control: the open conversation shows the next one")
+            try await Task.sleep(for: .seconds(2))
+            #expect(Self.selected(in: list) == [Self.senders[Self.opened]], "control: the next one is the current one")
+            let now = try await Self.openCards(in: list)
+            #expect(now == open, "with another named open are \(now.sorted()), opened by hand \(open.sorted())")
+        }
+    }
+
+    /// Taps the sender's line of a closed card, bringing it into view from the list's top first. An open card's folder
+    /// line, which closes it, takes no such tap from a test.
+    private static func expand(_ sender: String, in list: UICollectionView) async throws {
+        var offset = -list.adjustedContentInset.top
+        while true {
+            list.setContentOffset(CGPoint(x: 0, y: offset), animated: false)
+            try await Task.sleep(for: .milliseconds(300))
+            // The cells on screen: a card that left keeps its elements for a while.
+            let line = list.visibleCells.flatMap { HostedAccessibility.elements(under: $0) }.first { $0.accessibilityLabel == sender }
+            if let line, line.accessibilityActivate() { return try await Task.sleep(for: .milliseconds(500)) }
+            guard offset < maxOffset(list) else { break }
+            offset = min(offset + 200, maxOffset(list))
+        }
+        Issue.record("control: \(sender)'s card can be tapped")
+    }
+
+    /// Whose card is open, of those the conversation was not opened at, read from the list's top to its end: only an
+    /// open one names its folder.
+    private static func openCards(in list: UICollectionView) async throws -> Set<String> {
+        var open: Set<String> = []
+        var offset = -list.adjustedContentInset.top
+        while true {
+            list.setContentOffset(CGPoint(x: 0, y: offset), animated: false)
+            try await Task.sleep(for: .milliseconds(200))
+            for cell in list.visibleCells {
+                let labels = HostedAccessibility.elements(under: cell).compactMap(\.accessibilityLabel)
+                guard labels.contains("In INBOX") else { continue }
+                open.formUnion(senders.filter { sender in labels.contains { $0.contains(sender) } })
+            }
+            guard offset < maxOffset(list) else { return open }
+            offset = min(offset + 400, maxOffset(list))
+        }
+    }
+
+    /// What a wrong card at `offset` comes from; the list stands at `offset` again afterwards.
+    private static func detail(of list: UICollectionView, at offset: CGFloat, before: Set<String>) async throws -> String {
+        let cards = cardExtents(in: list).sorted { $0.value.minY < $1.value.minY }
+            .map { "\($0.key) \(Int($0.value.minY))..\(Int($0.value.maxY))" }.joined(separator: ", ")
+        let place = "list at \(Int(list.contentOffset.y)) of \(Int(list.contentSize.height))"
+        list.setContentOffset(CGPoint(x: 0, y: offset + sweepStep), animated: false)
+        try await Task.sleep(for: .milliseconds(500))
+        let scrolled = selected(in: list)
+        list.setContentOffset(CGPoint(x: 0, y: offset), animated: false)
+        try await Task.sleep(for: .milliseconds(500))
+        return "; before \(before); cards \(cards); \(place); a step on \(scrolled), and back \(selected(in: list))"
     }
 
     /// The list's largest content offset.

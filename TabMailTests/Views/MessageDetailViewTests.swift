@@ -34,7 +34,7 @@ struct MessageDetailViewTests {
         #expect(!gate.shouldReanchor(hasLaterMessages: true))
     }
 
-    @Test("Every focused-card proxy scroll revalidates the opening gate")
+    @Test("Every proxy scroll revalidates its gate: the opening one, or that the named email is still held")
     func focusedCardProxyWritesStayCentralized() throws {
         let source = try detailViewSource()
         let helperStart = try #require(source.range(
@@ -52,7 +52,14 @@ struct MessageDetailViewTests {
 
         #expect(gate.lowerBound < write.lowerBound,
                 "the gate must run before the centralized proxy write")
-        #expect(source.components(separatedBy: "proxy.scrollTo(").count - 1 == 1,
+        let named = source[try #require(source.range(of: "private func scrollToNamedCard(")).lowerBound...]
+        let namedGate = try #require(named.range(of: "guard namedEmail?.isHeldAtTop == true"))
+        let namedWrite = try #require(named.range(of: "proxy.scrollTo("))
+        #expect(namedGate.lowerBound < namedWrite.lowerBound)
+        // Only a finger makes this phase, so no hosted test reaches it: a drag gives the named email's place up too.
+        #expect(source.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+            .contains("if newPhase == .interacting { namedEmail = nil openAnchorGate.userTookControl() }"))
+        #expect(source.components(separatedBy: "proxy.scrollTo(").count - 1 == 2,
                 "a new direct proxy write would bypass execution-time gate revalidation")
     }
 

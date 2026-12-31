@@ -23,9 +23,14 @@ struct OpenChatTests {
         ])])]),
     ])])]))!
 
-    private func eventually(_ what: String, _ condition: @MainActor () -> Bool) async throws {
+    /// `seen` tells a failure's cause: it is read only once `condition` stays unmet.
+    private func eventually(
+        _ what: String, seen: @MainActor () async throws -> String = { "" }, _ condition: @MainActor () -> Bool
+    ) async throws {
         for _ in 0..<500 where !condition() { try await Task.sleep(for: .milliseconds(10)) }
-        #expect(condition(), "\(what)")
+        let met = condition()
+        let detail = met ? "" : try await seen()
+        #expect(met, "\(what)\(detail)")
     }
 
     @Test("Two chats can be open, one over the other: each counts for itself, and idle clean-up keeps both")
@@ -180,6 +185,12 @@ struct OpenChatTests {
         @MainActor func counts(open: Bool) -> Bool {
             keys.allSatisfy { SessionUISink(session: store.session(for: $0)).isOpen == open }
         }
+        // The chat views each key counts as open in.
+        @MainActor func places() -> String {
+            keys.map { key in
+                "[" + store.session(for: key).openPlaces.map { String($0.uuidString.prefix(4)) }.sorted().joined(separator: " ") + "]"
+            }.joined(separator: " ")
+        }
 
         // Closed at once after the move, and later.
         for pause in [0, 30, 250] {
@@ -188,11 +199,21 @@ struct OpenChatTests {
             try await eventually("mounted closed") { counts(open: false) }
             host.expanded = true
             try await eventually("opened") { counts(open: true) }
+            let opened = places()
             host.message = second
             try await Task.sleep(for: .milliseconds(pause))
             #expect(counts(open: true), "moved to the thread's other email")
+            let moved = places()
             host.expanded = false
-            try await eventually("closed \(pause) ms after the move") { counts(open: false) }
+            try await eventually("closed \(pause) ms after the move", seen: {
+                let left = places()
+                host.expanded = true
+                try await Task.sleep(for: .milliseconds(500))
+                let openedAgain = places()
+                host.expanded = false
+                try await Task.sleep(for: .milliseconds(500))
+                return "; open in: opened \(opened), moved \(moved), closed \(left), opened again \(openedAgain), closed again \(places())"
+            }) { counts(open: false) }
             pill.close()
         }
 

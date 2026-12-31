@@ -315,7 +315,7 @@ struct AccountLineClosesItsScreenTests {
         return search
     }
 
-    enum Over: CaseIterable { case nothing, newEmail, forward, emailCard }
+    enum Over: CaseIterable { case nothing, newEmail, forward, emailCard, namedEmail }
 
     /// The chat the line is tapped in: the shown one, or what is opened over it.
     private static func over(_ over: Over, _ shown: UIViewController, _ screen: Screen) async throws -> UIViewController {
@@ -323,6 +323,15 @@ struct AccountLineClosesItsScreenTests {
         case .nothing: return shown
         case .newEmail: return try await newEmail(screen)
         case .emailCard: return try await emailCard(in: shown.view, over: shown, screen)
+        case .namedEmail:
+            let stored = try await screen.pool.read { db in try MessageHeader.fetchAll(db) }
+            let other = try #require(stored.first { $0.from == "Ben Example" }, "control: the second email")
+            NotificationCenter.default.post(name: .emailPillTapped, object: nil, userInfo: ["realId": other.id])
+            try await screen.wait { top(screen).map { $0 !== shown && HostedAccessibility.identifiers(in: $0.view).contains(NamedEmailInFront.backId) } == true }
+            try await ThreadChatTests.settle()
+            let named = try #require(top(screen), "control: the named email is up")
+            try #require(named !== shown, "control: the named email is over Search")
+            return named
         case .forward:
             #expect(HostedAccessibility.activate(labelled: "Forward", in: shown.view), "control: Forward takes a tap")
             try await screen.wait { top(screen).map { $0 !== shown && HostedAccessibility.identifiers(in: $0.view).contains("chatPill") } == true }
@@ -362,6 +371,22 @@ struct AccountLineClosesItsScreenTests {
             try await Mail.back(screen)
             #expect(Mail.openEmail(screen)?.contains("Ann") == true, "Back shows the email: \(screen.labels)")
             #expect(Self.fields(in: Mail.page(screen)).contains(Self.words), "its chat still has the words")
+            try await Mail.back(screen)
+            #expect(Mail.openEmail(screen) == nil && screen.showsRow, "then the inbox: \(screen.labels)")
+            try await Mail.everyRowOpens(["Ben Example", "Ann Example"], screen)
+        }
+    }
+
+    @Test("From an email named over that card both close and the page opens in front; Back leads to the card's email")
+    func theNamedEmailOverTheCardClosesToo() async throws {
+        try await Self.mailApp { screen in
+            try await Mail.openRow("Ann Example", screen)
+            let card = try await Self.emailCard(in: Mail.page(screen), over: nil, screen)
+            let named = try await Self.over(.namedEmail, card, screen)
+            try await Self.tapTheLine(in: named)
+            try await Self.pageIsInFront(screen)
+            try await Mail.back(screen)
+            #expect(Mail.openEmail(screen)?.contains("Ann") == true, "Back shows the email: \(screen.labels)")
             try await Mail.back(screen)
             #expect(Mail.openEmail(screen) == nil && screen.showsRow, "then the inbox: \(screen.labels)")
             try await Mail.everyRowOpens(["Ben Example", "Ann Example"], screen)

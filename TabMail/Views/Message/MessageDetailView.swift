@@ -100,6 +100,7 @@ struct MessageDetailView: View {
     @Environment(\.hasTabMailSession) var hasTabMailSession
     /// In the detail column: whether the list beside it has a sheet or cover up (`ListPresentationState`).
     @Environment(\.listPresentationBesideDetail) private var listPresentationBesideDetail
+    @Environment(\.namedEmailIsUp) private var namedEmailIsUp
     /// The app's accounts: a new email's card opens from its bound account, looked up here.
     @Environment(NavigationStore.self) var navigationStore
 
@@ -120,14 +121,32 @@ struct MessageDetailView: View {
     /// nothing after (ADR-IOS-054). The pill's compose cards, the view model's visibility and the
     /// open panel follow it.
     private var isOnScreen: Bool { navigationSlot?.shows ?? appeared }
+    /// The email of this conversation the assistant named last: its card opens at the list's top and
+    /// is the current one, until the user scrolls or opens another card.
+    @State private var namedEmail: NamedEmail?
+    @State private var namedCardHeight: CGFloat = 0
 
-    /// True while ANY of this view's sheets/fullScreenCovers is presented.
-    /// Combines ALL SEVEN presentation states in one computed value so a
+    private struct NamedEmail: Equatable {
+        let id = UUID()
+        let emailId: String
+        /// Kept at the list's top while its text comes in, until the user opens or closes a quote in a text.
+        var isHeldAtTop = true
+    }
+
+    /// The card that shows `namedEmail`: a copy of it may be the row the conversation lists.
+    private var namedCard: MessageHeader? {
+        guard let namedEmail, let row = viewModel.chatRows.first(where: { $0.id == namedEmail.emailId }) else { return nil }
+        return (shownLaterMessages + (viewModel.message.map { [$0] } ?? []) + shownEarlierMessages)
+            .first { ChatThread.copyKey($0) == ChatThread.copyKey(row) }
+    }
+
+    /// True while ANY of this view's sheets/fullScreenCovers is presented, or a named email over it.
+    /// Combines ALL of these presentation states in one computed value so a
     /// single `.onChange` (see body) keeps `viewModel.hasActivePresentation`
     /// current — covers do NOT fire the presenting view's
     /// `onAppear`/`onDisappear`, and the VM must not post the unresolved-tap
     /// pop while a cover (worst case: an open compose draft) sits on top.
-    /// One computed + ONE onChange, not seven — the body's modifier chain is
+    /// One computed + ONE onChange, not one each — the body's modifier chain is
     /// type-checker-budget-sensitive.
     private var isAnyCoverPresented: Bool {
         newEmailCover != nil
@@ -137,6 +156,7 @@ struct MessageDetailView: View {
             || agentCompose != nil
             || moveMessage != nil
             || labelMenuMessage != nil
+            || namedEmailIsUp
     }
 
     /// The screen's disappear. One the navigation does not confirm is not the user leaving: the
@@ -288,6 +308,7 @@ struct MessageDetailView: View {
                 }
             }
             .onSignal(.emailPillTapped) { _ in
+                guard !NamedEmailInFront.shared.takesEmail else { return }
                 withAnimation(.spring(response: 0.45, dampingFraction: 0.82)) {
                     chatExpanded = false
                 }
@@ -362,10 +383,15 @@ struct MessageDetailView: View {
                 // is how the VM learns a presentation is up, so its
                 // unresolved-tap pop can't tear down a view (and force-dismiss
                 // an open compose draft) beneath a live cover. One combined
-                // onChange for all seven presentation states — see
+                // onChange for all of the presentation states — see
                 // isAnyCoverPresented.
                 viewModel.hasActivePresentation = active
             }
+            .modifier(NamedEmailInDetail(viewModel: viewModel, slot: navigationSlot, isOnScreen: isOnScreen, isChatCard: isChatCard) { id in
+                withAnimation(.spring(response: 0.45, dampingFraction: 0.82)) { chatExpanded = false }
+                openAnchorGate.userTookControl()
+                namedEmail = .init(emailId: id)
+            })
             .environment(\.chatNavigationSlot, nil)
     }
 
@@ -437,11 +463,16 @@ struct MessageDetailView: View {
             isFocused: isFocused,
             isSelected: chatContextMessage?.id == msg.id || (isFocused && chatContextMessage == nil),
             shouldFlash: flashedCardId == msg.id,
+            namedId: namedCard?.id == msg.id ? namedEmail?.id : nil,
             onTagAction: { executeTaggedAction($0) },
-            onSelected: { chatContextMessage = $0 },
+            onSelected: {
+                if $0.id != namedCard?.id { namedEmail = nil }
+                chatContextMessage = $0
+            },
             onFlashComplete: { flashedCardId = nil },
             onManageLabels: { labelMenuMessage = $0 },
             onBodyDisclosureInteraction: {
+                namedEmail?.isHeldAtTop = false
                 // The quote/invite tap happens inside WKWebView, so List's
                 // scroll-phase callback never sees it. The height bridge carries
                 // an atomic userDisclosure bit and invokes this immediately
@@ -478,6 +509,13 @@ struct MessageDetailView: View {
     /// A card with List row styling only.
     private func styledCardRow(for msg: MessageHeader, isFocused: Bool) -> some View {
         cardView(for: msg, isFocused: isFocused)
+            // Behind the card, never on the row itself: the list forgets the state of a row that is measured, and an
+            // opened email is closed again once it has left the screen.
+            .background {
+                if namedCard?.id == msg.id {
+                    Color.clear.onGeometryChange(for: CGFloat.self) { $0.size.height } action: { namedCardHeight = $0 }
+                }
+            }
             .id(msg.stableId)
             .listRowSeparator(.hidden)
             .listRowBackground(Color.clear)
@@ -539,6 +577,13 @@ struct MessageDetailView: View {
         }
     }
 
+    /// The one place that scrolls to the named email's card: asked again at that moment, as the user may
+    /// have taken the list meanwhile.
+    private func scrollToNamedCard(_ proxy: ScrollViewProxy) {
+        guard namedEmail?.isHeldAtTop == true, let card = namedCard else { return }
+        proxy.scrollTo(card.stableId, anchor: .top)
+    }
+
     /// The page behind the email's card. In the chat's card it is the card's own colour, so the
     /// card fills its sheet up to the grabber with no darker band above it (ios#1787).
     private var pageBackground: Color {
@@ -598,11 +643,14 @@ struct MessageDetailView: View {
                     // the user has taken the wheel, the opening re-anchor
                     // must never fight them again.
                     if newPhase == .interacting {
+                        namedEmail = nil
                         openAnchorGate.userTookControl()
                     }
                 }
                 .background(GeometryReader { geo in Color.clear.onAppear { listHeight = geo.size.height }.onChange(of: geo.size.height) { _, h in listHeight = h } })
                 .onPreferenceChange(CardVisibilityKey.self) { cards in
+                    // A short email below a longer one never has the most room.
+                    guard namedCard == nil else { return }
                     // Pick the card with the most visible area in the list's visible band.
                     let band = listBand
                     guard let best = cards.max(by: {
@@ -615,6 +663,16 @@ struct MessageDetailView: View {
                     if let msg = allMessages.first(where: { $0.id == best.id }) {
                         chatContextMessage = msg
                     }
+                }
+                .onChange(of: namedEmail?.id) { _, _ in
+                    guard let card = namedCard else { return }
+                    chatContextMessage = card
+                    withAnimation { scrollToNamedCard(proxy) }
+                }
+                .onChange(of: namedCardHeight) { _, _ in
+                    // Its text comes in after it opened: a long one last in the list would grow below the
+                    // screen. In the next turn, once the list has laid the row out at its new height.
+                    Task { @MainActor in scrollToNamedCard(proxy) }
                 }
                 .onChange(of: shownLaterMessages.count) { _, _ in
                     // Re-anchor when the initial later-message scan inserts rows
@@ -929,6 +987,23 @@ private struct RefreshOutsideChatCard: ViewModifier {
             content
         } else {
             content.refreshable { await refresh() }
+        }
+    }
+}
+
+/// The chat's card shows one email, not the conversation: an email named there opens over it.
+private struct NamedEmailInDetail: ViewModifier {
+    let viewModel: MessageDetailViewModel
+    let slot: ChatNavigationSlot?
+    let isOnScreen: Bool
+    let isChatCard: Bool
+    let show: (String) -> Void
+
+    func body(content: Content) -> some View {
+        if isChatCard {
+            content
+        } else {
+            content.showsNamedEmails(of: viewModel, slot: slot, isOnScreen: isOnScreen, show: show)
         }
     }
 }

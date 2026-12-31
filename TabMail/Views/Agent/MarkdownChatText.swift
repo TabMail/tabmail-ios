@@ -835,10 +835,12 @@ struct ChatPillChip: View {
                 case .email(let detail):
                     EmailPillPopover(detail: detail) {
                         availability.presentation = nil
+                        // Heard before this popover has begun to close: an open conversation under it is still
+                        // in sight (`NamedEmailInFront.showInOpenConversation`).
                         NotificationCenter.default.post(
                             name: .emailPillTapped,
                             object: nil,
-                            userInfo: ["numericId": detail.id, "realId": detail.realId]
+                            userInfo: ["numericId": detail.id, "realId": detail.realId, NamedEmailInFront.inPopoverKey: true]
                         )
                     }
                 case .contact(let detail):

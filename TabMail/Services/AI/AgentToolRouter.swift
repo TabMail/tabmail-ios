@@ -313,7 +313,7 @@ final class AgentToolRouter {
     /// Test-only: current presentation count (number of `ComposeView`s on screen).
     var composePresentationCount: Int { presentationCount }
 
-    /// Test-only: whether a request is mid-dispatch (taken, but cover not yet appeared).
+    /// Whether a request is mid-dispatch (taken, but cover not yet appeared).
     var composeAwaitingAppear: Bool { awaitingAppear }
 
     /// Test-only: is the head-of-queue request already resolved (cancelled before

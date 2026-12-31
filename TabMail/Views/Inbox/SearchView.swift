@@ -124,6 +124,7 @@ struct SearchView: View {
             }
         }
         .onDisappear { cancelAll() }
+        .showsNamedEmails()
         .onChange(of: query) { _, newValue in onQueryChanged(newValue) }
         .onChange(of: searchAll) { _, _ in onScopeChanged() }
     }
