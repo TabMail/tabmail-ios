@@ -1051,7 +1051,9 @@ struct QueueCoreInvariantTests {
 
         // Samples the FTS index from OUTSIDE the MainActor, at a point where
         // the MainActor is provably still held below.
+        let answered = DispatchSemaphore(value: 0)
         let probe = Task.detached { () -> Bool in
+            defer { answered.signal() }
             try? await Task.sleep(for: .milliseconds(Self.probeDelayMilliseconds))
             let missing = (try? await SearchIndex.shared
                 .contentKeysMissingFromFTS([oldKey])) ?? []
@@ -1062,9 +1064,9 @@ struct QueueCoreInvariantTests {
         }
         // Hold the MainActor SYNCHRONOUSLY — an `await` here would release it
         // and let the undo publication through, which is exactly what must not
-        // happen while the probe is sampling.
-        let deadline = Date().addingTimeInterval(Double(Self.mainActorHoldMilliseconds) / 1000)
-        while Date() < deadline { _ = Date() }
+        // happen while the probe is sampling. Held until the probe has its answer,
+        // however slow the Mac is (#714).
+        try #require(Self.holdsMainActor(until: answered), "control: the probe answered")
 
         let ftsStillAtOldKey = await probe.value
         #expect(
@@ -2240,5 +2242,9 @@ struct QueueCoreInvariantTests {
     // SQLite write to complete; the GREEN direction is guaranteed by the
     // MainActor hold itself, not by the durations.
     private static let probeDelayMilliseconds = 150
-    private static let mainActorHoldMilliseconds = 400
+    /// Blocks the MainActor until `answered`; the limit only ends a test whose probe hangs.
+    @MainActor
+    private static func holdsMainActor(until answered: DispatchSemaphore) -> Bool {
+        answered.wait(timeout: .now() + 20) == .success
+    }
 }

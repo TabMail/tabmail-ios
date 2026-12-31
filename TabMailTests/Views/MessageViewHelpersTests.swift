@@ -114,7 +114,7 @@ struct MessageViewHelpersTests {
 
     // MARK: - showShimmer
 
-    @Test("showShimmer true when tag exists but no cached reply")
+    @Test("showShimmer true when tag exists but no cached reply", .processGlobalState)
     @MainActor
     func showShimmerActiveTag() throws {
         let db = try TestDatabase.make()
@@ -123,6 +123,8 @@ struct MessageViewHelpersTests {
         var header = try TestDatabase.insertMessageHeader(db, actionTag: .reply)
         header.cachedReply = nil
         // Shimmer requires an active subscription gate; default is closed.
+        let gate = AIGateTestState()
+        defer { gate.restore() }
         AISubscriptionGate.shared.openGate()
         #expect(MessageViewHelpers.showShimmer(header, givenUp: AIGivenUp()) == true)
     }

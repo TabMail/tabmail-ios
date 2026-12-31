@@ -70,8 +70,27 @@ struct ChatSummaryExecutionTests {
         return try #require((object["messages"] as? [[String: Any]])?.first)
     }
 
+    /// Puts the setting and the subscription gate back: a summary that succeeds opens the gate.
     static func withAIOn<T>(_ body: () async throws -> T) async rethrows -> T {
-        try await AITestSetting.with(aiOff: false, body)
+        let gate = await AIGateTestState()
+        do {
+            let result = try await AITestSetting.with(aiOff: false, body)
+            await gate.restore()
+            return result
+        } catch {
+            await gate.restore()
+            throw error
+        }
+    }
+
+    /// A summary that succeeds opens the subscription gate, as in the app.
+    @Test("A run with AI on leaves the subscription gate as it found it")
+    func aiOnRestoresTheGate() async {
+        let found = await AIGateTestState()
+        await AISubscriptionGate.shared.closeGate()
+        await Self.withAIOn { await AISubscriptionGate.shared.openGate() }
+        #expect(!AISubscriptionGate.shared.isActive)
+        await found.restore()
     }
 
     /// Indexes `header` in the search index, with `body` when given; `nil` leaves it without one.

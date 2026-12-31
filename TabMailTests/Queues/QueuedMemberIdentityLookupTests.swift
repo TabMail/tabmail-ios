@@ -30,7 +30,7 @@ import GRDB
 /// ambiguous case — several sibling rows for one member — has its own test,
 /// because there the old `fetchOne` returned whichever row the plan reached
 /// first and therefore had no stable answer to be equivalent to.
-@Suite("A drain resolves every queued member's identity, and only its own", .serialized)
+@Suite("A drain resolves every queued member's identity, and only its own", .serialized, .processGlobalState)
 struct QueuedMemberIdentityLookupTests {
 
     // MARK: - Harness

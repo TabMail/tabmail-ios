@@ -379,7 +379,7 @@ struct DemoIsolationTests {
 /// It is separated from `DemoIsolationTests` because it drives the real provider
 /// against an installed `AppDatabase.shared`, so unlike that suite it does mutate
 /// global state and must be `.serialized`.
-@Suite("Demo provider writes — setters address only their members", .serialized)
+@Suite("Demo provider writes — setters address only their members", .serialized, .processGlobalState)
 struct DemoMoveRekeyChildrenTests {
 
     private func install() throws -> (DatabasePool, URL, AppDatabase?) {
@@ -478,7 +478,7 @@ struct DemoMoveRekeyChildrenTests {
 /// `DemoMoveRekeyChildrenTests` is: it drives the real provider against an
 /// installed `AppDatabase.shared`, so it mutates global state and must be
 /// `.serialized`.
-@Suite("Demo draft save — re-materialising in place keeps the header's FK children", .serialized)
+@Suite("Demo draft save — re-materialising in place keeps the header's FK children", .serialized, .processGlobalState)
 struct DemoDraftSaveChildrenTests {
 
     private func install() throws -> (DatabasePool, URL, AppDatabase?) {

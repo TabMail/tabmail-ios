@@ -366,13 +366,29 @@ enum OutboxDrainLatch {
 
     /// The scope-boundary form: waits for the latch and records an issue if it
     /// never clears, so a leaked drain is reported where it was left running.
+    /// Then ends the timer that waits for a held message, whose round would run
+    /// on a later test's database (#1221).
     static func settleOrRecord() async {
-        if await waitForClear() { return }
+        if await waitForClear() {
+            await AccountManager.shared.endOutboxTimerForTesting()
+            return
+        }
         Issue.record(
             """
             An outbox drain still held isDrainingOutbox \(Config.waitSeconds)s after \
             the test scope ended. The next test's reconcileOutbox() would skip. \
             Diagnose what keeps the drain running; do not widen this limit.
             """)
+    }
+}
+
+extension AccountManager {
+    /// Ends the Outbox's timer. One that has just fired is waited for, since its round may arm the next.
+    func endOutboxTimerForTesting() async {
+        while let timer = outboxWakeUp {
+            outboxWakeUp = nil
+            timer.cancel()
+            await timer.value
+        }
     }
 }

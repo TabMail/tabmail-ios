@@ -2241,7 +2241,7 @@ struct CalendarToolHelpersAllDayDayKeyTests {
 /// The demo provider is the one in-process WRITER of `GCalDateTime.date`, so
 /// its output — not a hand-built fixture — is what the grouped summary must
 /// place. Installs `AppDatabase.shared`, hence `.serialized`.
-@Suite("CalendarToolHelpers all-day rows from the demo writer", .serialized)
+@Suite("CalendarToolHelpers all-day rows from the demo writer", .serialized, .processGlobalState)
 struct CalendarToolHelpersDemoAllDayWriterTests {
     /// Gregorian UTC midnight of `yyyy-MM-dd`, built from components — no
     /// DateFormatter, so it cannot share a calendar mistake with the codec.

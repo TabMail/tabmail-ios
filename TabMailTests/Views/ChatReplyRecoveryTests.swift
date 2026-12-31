@@ -286,31 +286,32 @@ struct ChatReplyRecoveryTests {
         let registeredReply = await registry.tool(named: "email_reply")
         await registry.register(EmailReplyTool(context: ToolContext(db: pool, translator: ChatIdTranslator.shared)))
         // The reply's card is left open, so its turn never ends: closing cancels it, and its
-        // working mark, which a cancelled turn leaves, is cleared with it.
-        func close() async throws {
+        // working mark, which a cancelled turn leaves, is cleared with it. A cancelled test ends the
+        // waits at once and still gives everything back (#1533).
+        func close() async {
             ChatPillState.shared.removeAllSessions()
             ActiveAgentTracker.shared.clearWorking(ChatThreadKey.key(for: email))
             window.isHidden = true
             window.rootViewController = nil
-            try await Self.waitUntil { router.composePresentationCount == 0 }
-            try await Task.sleep(for: .milliseconds(300))
+            try? await Self.waitUntil { router.composePresentationCount == 0 }
+            try? await Task.sleep(for: .milliseconds(300))
             await queue.clearForTesting()
             await queue.setDispatchSuppressedForTesting(false)
             if let registeredReply { await registry.register(registeredReply) }
         }
         let chat = Chat(controller: controller, email: email, accounts: [accountRow], pool: pool)
-        try await Self.waitUntil { Self.namesButton(in: chat.view) != nil }
-        #expect(Self.namesButton(in: chat.view) != nil, "control: the chat shows its header: \(HostedAccessibility.labels(in: chat.view).prefix(12))")
-        // The field can come on screen after the header; every case types into it.
-        try await Self.waitUntil { Self.type("", in: chat.view) }
-        #expect(Self.type("", in: chat.view), "control: the chat shows its reply field")
         do {
+            try await Self.waitUntil { Self.namesButton(in: chat.view) != nil }
+            #expect(Self.namesButton(in: chat.view) != nil, "control: the chat shows its header: \(HostedAccessibility.labels(in: chat.view).prefix(12))")
+            // The field can come on screen after the header; every case types into it.
+            try await Self.waitUntil { Self.type("", in: chat.view) }
+            #expect(Self.type("", in: chat.view), "control: the chat shows its reply field")
             try await body(chat)
         } catch {
-            try? await close()
+            await close()
             throw error
         }
-        try await close()
+        await close()
     }
 
     /// The header's names, which open Reply to.
@@ -373,6 +374,38 @@ struct ChatReplyRecoveryTests {
             if try await condition() { return }
             try await Task.sleep(for: .milliseconds(100))
         }
+    }
+
+    /// The registry's reply tool of whoever ran before.
+    private struct EarlierReplyTool: AgentTool {
+        let name = EmailReplyTool.registeredName
+        func execute(arguments: [String: JSONValue]) async throws -> String { "" }
+    }
+
+    @Test("A chat test that is cancelled gives the registry's reply tool back")
+    func cancelledChatGivesTheReplyToolBack() async throws {
+        #expect(HostedAccessibility.isAvailable, "control: the test can find the chat's header")
+        let registry = ToolRegistry.shared
+        await registry.ensureDefaultToolsRegistered()
+        let registered = await registry.tool(named: EmailReplyTool.registeredName)
+        await registry.register(EarlierReplyTool())
+
+        var lent = false
+        let chat = Task {
+            try await HostedAccessibility.withAutomation {
+                try await withChat(Backend(failure: nil), tag: "cancelled-chat") { _ in
+                    lent = !(await registry.tool(named: EmailReplyTool.registeredName) is EarlierReplyTool)
+                    withUnsafeCurrentTask { $0?.cancel() }
+                }
+            }
+        }
+        _ = await chat.result
+        #expect(lent, "control: the chat lent the registry its own tool")
+        #expect(chat.isCancelled, "control: it was cancelled")
+
+        let after = await registry.tool(named: EmailReplyTool.registeredName)
+        #expect(after is EarlierReplyTool)
+        if let registered { await registry.register(registered) }
     }
 
     @Test("While the field's reply is being written, VoiceOver's \"Show TabMail chat\" on the field's words still opens the panel")

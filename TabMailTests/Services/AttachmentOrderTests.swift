@@ -11,7 +11,7 @@ import Testing
 /// #1203: a draft's and a send's files lie in a folder as "0_name", "1_name", ..., and each reader
 /// sorted those names as text, where "10_" comes before "1_". With eleven files or more, the
 /// recipient, the reopened draft and the chat got them in another order.
-@Suite("Attachments keep the order they were added in", .serialized)
+@Suite("Attachments keep the order they were added in", .serialized, .processGlobalState)
 struct AttachmentOrderTests {
     /// "Page 12.txt" down to "Page 1.txt": more than ten, so the stored numbers have one and two digits,
     /// and added in another order than the names have.
