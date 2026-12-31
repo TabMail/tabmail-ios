@@ -228,16 +228,16 @@ extension SyncEngine {
             // start a new baseline past every message that arrived meanwhile,
             // which only a foreground listing would then fetch.
             state.tracking = false
-            // #983: the server stopped keeping the modseqs the bookmark counts
-            // on, so the bookmark no longer covers the folder's older mail. The
+            // #983: the reader found that the bookmark no longer covers the
+            // folder's older mail (the server stopped keeping what it counts on). The
             // folder is owed a catch-up check: the catch-up then treats it as
             // untracked and lists it on the untracked schedule (its daily check,
             // or when its counters move). A clean listing settles the debt; while
-            // the server still answers NOMODSEQ the next pass owes it again, and
-            // once modseqs return nothing does. No lapse is marked, so a server
-            // that never sends modseqs again costs one listing a day, never one
+            // the reader still reports it, the next pass owes it again; after
+            // that, nothing does. No lapse is marked, so a server that never
+            // keeps modseqs again costs one listing a day, never one
             // a pass. Writing changeState for this was approved (2026-12-21).
-            if observation.modSeqsLost, cursor != nil, !state.selfHealDue {
+            if observation.olderMailUncovered, cursor != nil, !state.selfHealDue {
                 state.selfHealOwed += 1
                 state.selfHealLapse = nil
             }

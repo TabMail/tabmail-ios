@@ -262,7 +262,7 @@ struct ChangeApplyIMAPTests {
             let catchUpBefore = try Self.folder(w, w.inboxId).catchUpState
             #expect(catchUpBefore == "{}", "precondition: a state that can take a lapse")
             var observation = UntrackedObservation(messageCount: 1, uidNext: 5, highestModSeq: nil, uidValidity: Self.storedEpoch)
-            observation.modSeqsLost = true
+            observation.olderMailUncovered = true
             _ = try Self.apply(w, FolderChanges(folderId: w.inboxId, status: .untracked(observation)))
             let folder = try Self.folder(w, w.inboxId)
             #expect(folder.changeCursor == (bookmarked ? "c" : nil), "the bookmark is kept as it was")
@@ -281,7 +281,7 @@ struct ChangeApplyIMAPTests {
             state.tracking = true
             try Self.setEpoch(w, w.inboxId, Self.storedEpoch, cursor: "c", state: state.encoded)
             var observation = UntrackedObservation(messageCount: 3, uidNext: 4, highestModSeq: nil, uidValidity: Self.storedEpoch)
-            observation.modSeqsLost = true
+            observation.olderMailUncovered = true
             _ = try Self.apply(w, FolderChanges(folderId: w.inboxId, status: .untracked(observation), rereadLater: ["3"]))
             let folder = try Self.folder(w, w.inboxId)
             let after = FolderChangeState(raw: folder.changeState)

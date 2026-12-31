@@ -727,7 +727,7 @@ extension IMAPProvider {
         var untracked = UntrackedObservation(
             messageCount: messageCount, uidNext: uidNext,
             highestModSeq: observation.highestModSeq, uidValidity: observation.uidValidity)
-        untracked.modSeqsLost = modSeqsLost
+        untracked.olderMailUncovered = modSeqsLost
         return FolderChanges(folderId: folder.id, status: .untracked(untracked))
     }
 

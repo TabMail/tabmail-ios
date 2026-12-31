@@ -1899,7 +1899,7 @@ restoreIfCached, IOS-MOVE-002, #537, #1062, #963, #964.
 A folder tracked through MODSEQ (QRESYNC or CONDSTORE) that the server later answers with NOMODSEQ (or
 with no HIGHESTMODSEQ in its place) keeps its bookmark and reads as untracked for the pass, as before (so
 no arrival is lost: a refused bookmark would start a new baseline past every message that arrived
-meanwhile). The read now also reports the modseqs lost (`UntrackedObservation.modSeqsLost`), and the
+meanwhile). The read now also reports the modseqs lost (`UntrackedObservation.modSeqsLost`; since 2026-12-31 `olderMailUncovered`, a name with no IMAP in it), and the
 apply owes the folder one catch-up check through `FolderChangeState.selfHealOwed`, only when it holds a
 bookmark and is not owed already, with no lapse marked. While owed, the IMAP catch-up treats the folder
 as untracked (`isTracked` in `catchUpFolder`) and lists it on the untracked schedule: the daily check
@@ -1914,7 +1914,7 @@ was approved for this. Not covered here: a session with no change mode at all (#
   `ChangeApplyIMAPTests.untrackedModSeqsLostOwesACheck` and `untrackedKeepsBookmark`,
   `IMAPChangeCondstoreTests` T10.
 
-Keywords: NOMODSEQ, HIGHESTMODSEQ missing, modSeqsLost, selfHealOwed, untracked schedule, daily check, #983, #1264.
+Keywords: NOMODSEQ, HIGHESTMODSEQ missing, modSeqsLost, olderMailUncovered, selfHealOwed, untracked schedule, daily check, #983, #1264.
 
 ### Amendment 2026-12-21 (#891): an expired account bookmark re-reads every labelled row
 
