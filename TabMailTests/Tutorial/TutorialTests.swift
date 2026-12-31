@@ -761,6 +761,14 @@ struct TutorialLifecycleTests {
         Issue.record("the tutorial never reached \(step); it is at \(String(describing: TutorialCoordinator.shared.step))")
     }
 
+    /// Returns once part 1's sample rule is saved, or after `waitFor`'s limit; the caller asserts on it.
+    private func waitForSampleRule() async throws {
+        for _ in 0..<200 {
+            if PromptStore.shared.deleteRules.contains(TutorialCoordinator.sampleDeleteRule) { return }
+            try await Task.sleep(for: .milliseconds(25))
+        }
+    }
+
     @Test("A run opens the chat without AI, moves on real mail events, and its end switches the tutorial off")
     func runFromStartToEnd() async throws {
         let fixture = try install()
@@ -831,6 +839,8 @@ struct TutorialLifecycleTests {
         try await waitFor(.actOnEmailDone)
         #expect(coordinator.completedLessons.contains(.actOnEmail))
         // "See rule": a sample rule, written only to the demo's prompt overlay.
+        // It is saved in a task of its own, begun before the step moves on.
+        try await waitForSampleRule()
         #expect(PromptStore.shared.deleteRules.contains(TutorialCoordinator.sampleDeleteRule))
         #expect(!coordinator.showsActionRule)
         coordinator.showActionRule()
