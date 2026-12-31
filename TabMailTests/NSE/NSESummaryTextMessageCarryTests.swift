@@ -16,9 +16,9 @@ import UserNotifications
 @Suite("NSE staging carries the summary text message")
 struct NSESummaryTextMessageCarryTests {
 
-    private static func metadata(_ messageId: String) -> NSEMessageMetadata {
+    private static func metadata(_ messageId: String, rfc822MessageId: String? = nil) -> NSEMessageMetadata {
         NSEMessageMetadata(
-            messageId: messageId, threadId: "t-\(messageId)", rfc822MessageId: "\(messageId)@example.com",
+            messageId: messageId, threadId: "t-\(messageId)", rfc822MessageId: rfc822MessageId ?? "\(messageId)@example.com",
             senderName: "Sender", senderEmail: "sender@example.com",
             to: "recipient@example.com", cc: "", bcc: "", replyTo: nil,
             inReplyTo: nil, references: [], subject: "staged \(messageId)", snippet: "s",
@@ -390,6 +390,45 @@ struct NSESummaryTextMessageCarryTests {
         #expect(push.banner == "Your code is 482193.", "the banner shows the code")
     }
 
+    /// The address as the AI answered it, a backslash before each bracket, and as the email has it. A whole Markdown
+    /// link stays as answered.
+    private static let answered = #"See https://en.example.org/wiki/Name_\(city\) or [the guide](https://en.example.org/a\(1\)) now."#
+    private static let exact = #"See https://en.example.org/wiki/Name_(city) or [the guide](https://en.example.org/a\(1\)) now."#
+
+    @MainActor
+    @Test("A push's banner shows an address the AI took from the email as the email has it, in the summary or its reminder; the staged text and the action request keep it as answered",
+          arguments: [false, true])
+    func pushShowsTheExactAddress(withReminder: Bool) async throws {
+        let json = Self.answered.replacingOccurrences(of: #"\"#, with: #"\\"#)
+        let push = try await Self.push(from: "Sender <sender@example.com>", body: "The guide is online.") { alias, _, _ in
+            alias == "system_prompt_summary"
+                ? #"{"todos": [], "summary": "\#(json)", "reminder": {"due_date": null, "due_time": null, "content": \#(withReminder ? "\"Read. \(json)\"" : "null")}, "text_message": "The guide."}"#
+                : #"{"action": "none"}"#
+        }
+        #expect(push.staged.summaryBlurb == Self.answered)
+        #expect(push.staged.reminderContent == (withReminder ? "Read. " + Self.answered : nil))
+        #expect(push.requests.last?.contains("Name_") == true, "control: the action request holds the summary")
+        #expect(push.requests.last?.contains("Name_(city)") == false, "the action request holds it as answered")
+        #expect(push.banner == (withReminder ? "Read. " + Self.exact : Self.exact))
+    }
+
+    @MainActor
+    @Test("A push for an email the extension already staged shows the staged summary's address as the email has it")
+    func stagedSummaryShowsTheExactAddress() async throws {
+        let push = try await Self.push(from: "Sender <sender@example.com>", body: "The guide is online.", staged: Self.answered) { _, _, _ in
+            #"{"action": "none"}"#
+        }
+        #expect(push.prompts.isEmpty, "control: the staged row answered, no AI request")
+        #expect(push.staged.summaryBlurb == Self.answered)
+        #expect(push.banner == Self.exact)
+    }
+
+    @Test("Every banner of the extension is built in one place, which makes the addresses exact")
+    func oneBannerBuilder() throws {
+        let source = try #require(try ThreadIdWriteFenceTests.productSources()["TabMailNotificationService/NotificationService.swift"])
+        #expect(source.components(separatedBy: "EmailNotificationBuilder.Signal(").count - 1 == 1)
+    }
+
     /// A merge that lands while the action vote is still out reads the summary step's staging: its entries are
     /// staged with it, so the header the merge writes shows the value.
     @Test("The summary step stages its entries with the summary, so a merge during the vote shows the value", .processGlobalState)
@@ -432,10 +471,11 @@ struct NSESummaryTextMessageCarryTests {
     }
 
     /// One Gmail push through `NotificationService.didReceive`, with the backend answering each request through
-    /// `answer(alias, isSentByUser, requestBody)`. Returns the staged row and what was sent and shown.
+    /// `answer(alias, isSentByUser, requestBody)`; `staged` is a summary an earlier push left staged. Returns
+    /// the staged row and what was sent and shown.
     @MainActor
     private static func push(
-        from: String, body text: String,
+        from: String, body text: String, staged summary: String? = nil,
         answer: @escaping @Sendable (String, Bool, String) -> String
     ) async throws -> (staged: NSEDataBridge.StagedMessage, prompts: [String], summaryOwnFlags: [Bool],
                        requests: [String], banner: String?) {
@@ -493,6 +533,15 @@ struct NSESummaryTextMessageCarryTests {
                     HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
         }
         let refresh: NSEAuthSource.Transport = { _ in throw URLError(.notConnectedToInternet) }
+        if let summary {
+            // An earlier push of this email, summarized and staged.
+            let earlier = Self.metadata("synthetic-message", rfc822MessageId: "lunch@example.com")
+            #expect(NSEStagingDB.persistProcessedMessage(
+                db: queue, accountId: accountId, accountEmail: "user@example.com", provider: "gmail",
+                message: earlier, summaryBlurb: summary, summaryTodos: nil, actionTag: "none",
+                reminderDate: nil, reminderTime: nil, reminderContent: nil, summaryTextMessage: nil,
+                historyId: nil, aiCompleted: true, notified: false))
+        }
 
         let delivered = CredentialTestLatch()
         let banner = Mutex<String?>(nil)

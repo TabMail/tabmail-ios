@@ -98,3 +98,33 @@ as part of the address. The pairing is one more pass with its own list, linear. 
   collapsed speed about 0.9x the old scanner, `keepingSpacing` about 0.7x; the old scanner lost
   text after `<3` and after a raw-text end tag written `</style >`, and turned every named entity
   outside its short table into a space. Fixtures in `HTMLTextTests` copy the measured shapes with placeholder text.
+
+## An address the AI copies is read back exact (2026-12-30)
+
+- The AI reads an email's links in `finishLink`'s form, `Name_\(city\)` for `Name_(city)`. Where the address is the
+  link's own words the marks are others: `Name\_(city)`, and `&amp;` for `&`. An address the AI writes on its own keeps
+  them. `EmailFilter.exactAddresses` undoes both sets, once from left to right, in each run from
+  `http://`, `https://` or `mailto:` to white space, where an AI text is read for a bubble or an email:
+  `StoredPrivacyValues.shown`, `ReplyResult.withExactAddresses` (`decoded(with:)`, a fresh `AnsweredReply`), the
+  inline edit, the closed field's email, the `body` of the chat's three email tools and an email's reminder
+  (`Reminder.shownContent`; `reminder_del` matches the model's words with `decodedContent`).
+- An email's text leaves as raw characters, so there a Markdown link's words and address are exact too
+  (`inMarkdownLinks: true`), each only where `markdownLinks` reads the link back whole with exactly that text
+  (`exactLink`): the marks stay in an address with only a closing bracket or a real backslash, and in words that hold
+  square brackets. A bubble, a reminder and a banner draw plain characters, no Markdown: a whole link the
+  AI writes there stands as written, marks included, which show where its address ends.
+- A real `&amp;` in an address survives: it comes as `&amp;amp;` in a link's words and as `&amp\;` in its address.
+  Accepted, rare, and no more than these: a backslash before a marked sign, or an `&amp;`, that stands in an email's
+  plain text or in a typed draft the AI takes over, or that passes the rule twice, is lost. Such a sign in an edit
+  stored exact (below) also makes the stored suggestion read differently from the open card: the card's next edit is
+  shown and sent, but not stored.
+- Left out: a reply's change command, a few words with no place for an address.
+- The writer keeps its escapes (Markdown needs them, the semicolon included). The AI cache keeps a text as the
+  AI wrote it (an edit whose request hid nothing is stored as shown, addresses exact), so `replaceSuggestion(with:ifStill:)` compares two texts read the same way. A text only a person
+  typed (`userTextMessage`, a typed draft) never goes through it; an edit's answer, which repeats the draft, does.
+- The notification extension builds every banner in `NotificationService.banner(for:)`, which applies the rule. It is not
+  in `EmailNotificationBuilder.fill`: the app's notices go through that too, and one can hold a knowledge base reminder,
+  which is shown as written.
+- The Thunderbird add-on follows the same rule (`exactAddresses` there).
+- Tests: `ExactAddressTests` (the rule), `ExactAddressInAITextsTests` (each place, from the email's HTML to what
+  the mail server receives).

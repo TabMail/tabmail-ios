@@ -4,17 +4,17 @@
 
 import Foundation
 
-/// A reply as the model answered it: `shown` for use now, each hidden value restored; `stored`, each hidden value
-/// its token, with `values` holding the entries for them. An answer to a request that hid nothing is the same in both,
-/// with no entries.
+/// A reply as the model answered it: `shown` for use now, each hidden value restored and each address exact; `stored`
+/// as answered, each hidden value its token, with `values` holding the entries for them. An answer to a request that hid
+/// nothing has no entries.
 struct AnsweredReply: Sendable {
     let shown: ReplyResult
     let stored: ReplyResult
     let values: PrivacyValues
 
-    /// A reply that held nothing hidden (a peer's, the filtered sentinel): shown and stored as it is.
+    /// A reply that held nothing hidden (a peer's, the filtered sentinel).
     init(plain reply: ReplyResult) {
-        shown = reply; stored = reply; values = .empty
+        shown = reply.withExactAddresses; stored = reply; values = .empty
     }
 
     init(shown: ReplyResult, stored: ReplyResult, values: PrivacyValues) {
@@ -159,7 +159,7 @@ extension AIService {
             try response.refuseUnreadable()
             return nil
         }
-        return AnsweredReply(shown: parsed, stored: stored, values: encoded.values)
+        return AnsweredReply(shown: parsed.withExactAddresses, stored: stored, values: encoded.values)
     }
 
     // MARK: - Reply Processing (standalone step, called after summary+action)

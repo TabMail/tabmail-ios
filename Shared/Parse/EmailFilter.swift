@@ -437,6 +437,82 @@ enum EmailFilter {
         return String(out)
     }
 
+    /// `text`, written by the AI, with each web and mail address as the email has it. The AI reads an email's links
+    /// in `HTMLText.finishLink`'s Markdown form, `Name_\(city\)` for `Name_(city)`, or `Name\_(city)` and `&amp;` where
+    /// the address is the link's own words, and an address it writes on its own keeps those marks. From `http://`,
+    /// `https://` or `mailto:` to the next white space, the backslash of each pair that form writes is dropped and
+    /// `&amp;` is `&`. A Markdown link stays as written unless `inMarkdownLinks`: a text that leaves as raw characters
+    /// (an email) needs the exact address there too (`exactLink`).
+    ///
+    /// For text the AI wrote, as it is read for a bubble or an email; never for a text only a person typed. A real
+    /// backslash comes doubled and a real `&amp;` marked (`&amp;amp;`, `&amp\;`), so both are kept. Accepted, rare: a
+    /// backslash right before one of those signs, or an `&amp;`, is lost when the email's plain text itself holds it,
+    /// when the AI takes it over from a typed draft, or when a text passes here twice.
+    static func exactAddresses(_ text: String, inMarkdownLinks: Bool) -> String {
+        guard text.utf8.contains(0x5C) || text.contains("&amp;") else { return text }
+        let s = Array(text.unicodeScalars)
+        var out = String.UnicodeScalarView()
+        var copied = 0
+        for link in markdownLinks(s) {
+            out += withoutMarks(s[copied..<link.source.lowerBound])
+            out += inMarkdownLinks ? exactLink(s, link) : String.UnicodeScalarView(s[link.source])
+            copied = link.source.upperBound
+        }
+        out += withoutMarks(s[copied...])
+        return String(out)
+    }
+
+    /// `s`, no Markdown link in it, with the addresses in it exact.
+    private static func withoutMarks(_ s: ArraySlice<Unicode.Scalar>) -> String.UnicodeScalarView {
+        var out = String.UnicodeScalarView()
+        var inAddress = false
+        var i = s.startIndex
+        while i < s.endIndex {
+            if s[i].properties.isWhitespace {
+                inAddress = false
+            } else if !inAddress {
+                inAddress = startsAddress(s[i...])
+            } else if s[i] == "\\", i + 1 < s.endIndex, addressEscaped.contains(s[i + 1]) {
+                i += 1
+            } else if s[i...].starts(with: ampersandEntity) {
+                out.append("&")
+                i += ampersandEntity.count
+                continue
+            }
+            out.append(s[i])
+            i += 1
+        }
+        return out
+    }
+
+    /// A link of `s` with an exact address in its words and in its address, each only where `markdownLinks` reads the
+    /// link back whole with exactly that text. Elsewhere, as with `a)b`, the marks are what shows where the link ends,
+    /// and stay.
+    private static func exactLink(_ s: [Unicode.Scalar], _ link: MarkdownLinkRange) -> String.UnicodeScalarView {
+        let x: String.UnicodeScalarView = "x".unicodeScalars
+        let words = withoutMarks(s[link.label]), address = withoutMarks(s[link.destination])
+        var out = String.UnicodeScalarView()
+        out.append("[")
+        out += isWholeLink(words, x) ? words : String.UnicodeScalarView(s[link.label])
+        out += "](".unicodeScalars
+        out += isWholeLink(x, address) ? address : String.UnicodeScalarView(s[link.destination])
+        out.append(")")
+        return out
+    }
+
+    /// Whether `[label](destination)` reads as a link with exactly these two, and so as nothing but that link.
+    private static func isWholeLink(_ label: String.UnicodeScalarView, _ destination: String.UnicodeScalarView) -> Bool {
+        let s = Array("[\(String(label))](\(String(destination)))".unicodeScalars)
+        guard let link = markdownLinks(s).first else { return false }
+        return markdownUnescaped(s, link.label).unicodeScalars.elementsEqual(label)
+            && markdownUnescaped(s, link.destination).unicodeScalars.elementsEqual(destination)
+    }
+
+    /// What `HTMLText.finishLink` writes a backslash before, in a link's address or in its words.
+    private static let addressEscaped: Set<Unicode.Scalar> = ["\\", "(", ")", "<", ">", ";", "[", "]", "`", "*", "_", "~"]
+    /// What it writes for `&` in a link's words.
+    private static let ampersandEntity = Array("&amp;".unicodeScalars)
+
     /// ICU's line terminators — what `.` refuses and what `\v` matches: LF, VT, FF,
     /// CR, NEL, LINE SEPARATOR, PARAGRAPH SEPARATOR. One set serves both the
     /// "an escape never spans a line" rule and the "a label never spans a line" rule.

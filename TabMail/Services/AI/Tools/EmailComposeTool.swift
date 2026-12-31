@@ -48,7 +48,7 @@ struct EmailComposeTool: AgentTool, Sendable {
 
         let body: String?
         if case .string(let s) = arguments["body"], !s.isEmpty {
-            body = s
+            body = EmailFilter.exactAddresses(s, inMarkdownLinks: true)
         } else {
             body = nil
         }

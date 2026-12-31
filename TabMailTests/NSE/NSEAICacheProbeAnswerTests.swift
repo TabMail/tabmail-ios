@@ -17,6 +17,9 @@ import UserNotifications
 struct NSEAICacheProbeAnswerTests {
     nonisolated static let probeIDs: [String] = DeviceSyncSharedFiles.probeCases.map { $0["id"] as! String }
     static let key = "acc1:INBOX:m1@example.com"
+    /// An address as the peer's AI answered it, a backslash before each bracket, and as the email has it.
+    static let answered = #"https://en.example.org/wiki/Name_\(city\)"#
+    static let exact = "https://en.example.org/wiki/Name_(city)"
 
     private static func staged(_ queue: DatabaseQueue, id: String) throws -> NSEDataBridge.StagedMessage {
         let row = try #require(try queue.read { db in
@@ -137,13 +140,13 @@ struct NSEAICacheProbeAnswerTests {
         let dueDate = formatter.string(from: Date().addingTimeInterval(3 * 86_400))
         let values = PrivacyValues([NSEStoredSummaryValuesTests.code])
         var summary: [String: Any] = [
-            "blurb": "Your code is [CODE_k3m9q2x7wd].", "todos": "- Enter [CODE_k3m9q2x7wd]",
+            "blurb": "Your code is [CODE_k3m9q2x7wd]. \(Self.answered)", "todos": "- Enter [CODE_k3m9q2x7wd]",
             "values": [["kind": "CODE", "id": "k3m9q2x7wd", "value": "482913"]],
         ]
         if withReminder {
             summary["reminderDate"] = dueDate
             summary["reminderTime"] = "14:30"
-            summary["reminderContent"] = "Enter [CODE_k3m9q2x7wd] by then."
+            summary["reminderContent"] = "Enter [CODE_k3m9q2x7wd] by then. \(Self.answered)"
         }
         var hit: [String: Any] = ["summary": summary]
         if let action { hit["action"] = action }
@@ -198,18 +201,18 @@ struct NSEAICacheProbeAnswerTests {
         #expect(aiRequests.withLock { $0 } == 0, "a peer hit sends no AI request")
         let banner = try #require(shown.withLock { $0 })
         if withReminder {
-            #expect(banner.hasSuffix(" at 14:30 \u{2014} Enter 482913 by then."), "banner: \(banner)")
+            #expect(banner.hasSuffix(" at 14:30 \u{2014} Enter 482913 by then. \(Self.exact)"), "banner: \(banner)")
         } else {
-            #expect(banner == "Your code is 482913.")
+            #expect(banner == "Your code is 482913. \(Self.exact)")
         }
         #expect(!banner.contains("[CODE_"))
         let delivery = try #require(rang.withLock { $0 })
         #expect(delivery.level == (action == "reply" ? .active : .passive), "a reply rings; no action stays quiet")
         #expect(delivery.sound == (action == "reply"))
         let staged = try Self.staged(queue, id: "\(accountId):synthetic-message")
-        #expect(staged.summaryBlurb == "Your code is [CODE_k3m9q2x7wd].")
+        #expect(staged.summaryBlurb == "Your code is [CODE_k3m9q2x7wd]. \(Self.answered)")
         #expect(staged.summaryTodos == "- Enter [CODE_k3m9q2x7wd]")
-        #expect(staged.reminderContent == (withReminder ? "Enter [CODE_k3m9q2x7wd] by then." : nil))
+        #expect(staged.reminderContent == (withReminder ? "Enter [CODE_k3m9q2x7wd] by then. \(Self.answered)" : nil))
         #expect(staged.reminderDate == (withReminder ? dueDate : nil))
         #expect(staged.reminderTime == (withReminder ? "14:30" : nil))
         #expect(staged.actionTag == action)

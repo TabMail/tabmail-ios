@@ -102,8 +102,8 @@ extension AIService {
         return ComposeTextResult(
             // A blank subject is no subject from the model: the draft keeps its own.
             subject: nonBlank(email.subject) == nil ? nil : email.subject,
-            // The body as the backend sends it.
-            body: email.body,
+            // The body as the backend sends it, its addresses exact.
+            body: EmailFilter.exactAddresses(email.body, inMarkdownLinks: true),
             textMessage: textMessage,
             changeCommand: nonBlank(email.change_command))
     }

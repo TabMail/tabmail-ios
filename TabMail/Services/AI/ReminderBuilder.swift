@@ -30,7 +30,7 @@ struct Reminder: Sendable {
     let rawLine: String?    // Full KB line for exact-match delete
     /// The entries for the tokens `content` holds: a message reminder's row's (`MessageHeader.storedPrivacyValues`),
     /// none for a KB reminder. `content` stays the stored form (its hash and the disabled list key on it); a screen
-    /// or an action reads `shownContent`, and a request sends it encoded (`remindersTree`). TB: `reminderValues`.
+    /// reads `shownContent`, an action matches `decodedContent`, and a request sends it encoded (`remindersTree`). TB: `reminderValues`.
     let values: PrivacyValues
     /// The email a message reminder is about, as a notification names it: the row's account and PROVIDER message id
     /// (`messageId` above is the row's own key, `MessageHeader.id`). Nil for a KB reminder, and for an email whose
@@ -40,8 +40,14 @@ struct Reminder: Sendable {
     /// That email's Message-ID, by which a tap finds it after a move changed its provider id. Nil without `email`.
     var rfc822MessageId: String? = nil
 
-    /// `content` as a person reads it, or as an action matches it: decoded from the reminder's own entries.
-    var shownContent: String { PrivacyStoredText.decode(content, values: values) }
+    /// `content` as an action matches it with the model's words: decoded from the reminder's own entries.
+    var decodedContent: String { PrivacyStoredText.decode(content, values: values) }
+
+    /// `content` as a person reads it: decoded, and in an email's reminder, which the AI wrote, each address as the
+    /// email has it (`EmailFilter.exactAddresses`).
+    var shownContent: String {
+        source == "message" ? EmailFilter.exactAddresses(decodedContent, inMarkdownLinks: false) : decodedContent
+    }
 
     /// Whether this is a one-off task (has scheduleDate, no scheduleDays).
     var isOneOff: Bool { scheduleDate != nil && scheduleDays == nil }

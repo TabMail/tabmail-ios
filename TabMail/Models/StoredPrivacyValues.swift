@@ -17,10 +17,11 @@ protocol StoredPrivacyValues {
 extension StoredPrivacyValues {
     var storedPrivacyValues: PrivacyValues { PrivacyValues(json: privacyValues) }
 
-    /// One of this row's AI texts as a screen shows it: each token with an entry in the row's entries decoded. Every
+    /// One of this row's AI texts as a screen shows it: each token with an entry in the row's entries decoded, then each
+    /// address as the email has it (`EmailFilter.exactAddresses`). Every
     /// display read of a stored AI text goes through here or `suggestionAsShown` (the readers fence).
     func shown(_ text: String?) -> String? {
-        text.map { PrivacyStoredText.decode($0, values: storedPrivacyValues) }
+        text.map { EmailFilter.exactAddresses(PrivacyStoredText.decode($0, values: storedPrivacyValues), inMarkdownLinks: false) }
     }
 
     /// The row's entries after a write: the request's entries (`adding`) and the row's own, an id both hold keeping the
@@ -58,11 +59,21 @@ extension MessageHeader: StoredPrivacyValues {
 }
 
 extension ReplyResult {
-    /// This reply as shown: each token with an entry in `values` decoded, in the body, text version and change command.
+    /// This reply as shown: each token with an entry in `values` decoded, in the body, text version and change command,
+    /// then its addresses exact (`withExactAddresses`).
     func decoded(with values: PrivacyValues) -> ReplyResult {
         ReplyResult(
             body: PrivacyStoredText.decode(body, values: values),
             textMessage: textMessage.map { PrivacyStoredText.decode($0, values: values) },
-            changeCommand: changeCommand.map { PrivacyStoredText.decode($0, values: values) })
+            changeCommand: changeCommand.map { PrivacyStoredText.decode($0, values: values) }).withExactAddresses
+    }
+
+    /// This reply, as the AI wrote it, with each address as the email has it: the body leaves as raw characters, the
+    /// text version is a bubble's. The change command stays as written: a few words, no place for an address.
+    var withExactAddresses: ReplyResult {
+        ReplyResult(
+            body: EmailFilter.exactAddresses(body, inMarkdownLinks: true),
+            textMessage: textMessage.map { EmailFilter.exactAddresses($0, inMarkdownLinks: false) },
+            changeCommand: changeCommand)
     }
 }
