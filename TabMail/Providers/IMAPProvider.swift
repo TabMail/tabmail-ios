@@ -4613,25 +4613,12 @@ actor IMAPProvider: EmailProvider, MessageExistenceProbe {
     static func filesAndInlineImages(
         info: MessageInfo, message: Message, maxInlineImages: Int = SyncConfig.maxInlineImages
     ) -> (files: [AttachmentInfo], inlineImages: [InlineImage]) {
-        let rfc822Sections: [[Int]] = info.parts.compactMap { part in
-            part.contentType.lowercased().hasPrefix("message/rfc822")
-                ? part.section.components
-                : nil
-        }
+        let attachedEmails = IMAPFetchMapping.attachedEmails(in: info.parts)
         func file(_ part: MessagePart) -> AttachmentInfo {
-            let ref = IMAPFetchMapping.fileRef(part)
-            return AttachmentInfo(
-                filename: ref.filename,
-                contentType: ref.contentType,
-                section: ref.section,
-                size: ref.size,
-                encoding: ref.encoding,
-                parentEmlSection: IMAPFetchMapping.parentEmlSection(
-                    for: part.section.components, rfc822Sections: rfc822Sections)
-            )
+            AttachmentInfo(IMAPFetchMapping.fileRef(part, attachedEmails: attachedEmails))
         }
         let inline = IMAPFetchMapping.inlineImageParts(message: message, maxInlineImages: maxInlineImages)
-        let files = IMAPFetchMapping.listedFiles(of: info.parts).map(file) + inline.unshowable.map(file)
+        let files = IMAPFetchMapping.listedFiles(of: info.parts, attachedEmails: attachedEmails).map(file) + inline.unshowable.map(file)
         let inlineImages = inline.downloaded.map { item in
             InlineImage(
                 contentId: item.contentId, contentType: item.part.contentType, data: item.data,
@@ -4648,28 +4635,7 @@ actor IMAPProvider: EmailProvider, MessageExistenceProbe {
         guard let header = mapMessageInfo(info, keepEmptySubject: keepEmptySubject) else { return nil }
 
         let (files, inlineImages) = Self.filesAndInlineImages(info: info, message: message)
-        var attachments = files
-
-        // Surface attachments nested INSIDE file-uploaded `.eml` parts.
-        // Server-parsed `message/rfc822` parts already have their children
-        // visible at the top level (BODYSTRUCTURE exposes them at numeric
-        // sub-sections like `2.1`, and the block above catches them).
-        // File-uploaded `.eml`s are opaque blobs server-side — the nested
-        // attachments only exist after we parse the bytes ourselves.
-        //
-        // `encoding` on each nested AttachmentInfo is set to the PARENT's
-        // transfer encoding (not the inner attachment's). Tap-time
-        // resolution calls `fetchAttachment` with this encoding, which
-        // routes through the compound branch: re-fetch parent bytes using
-        // this encoding (so base64-transported .emls decode correctly),
-        // then `nestedBytes` parses the decoded RFC 822 and handles the
-        // inner attachment's own transfer encoding internally.
-        for part in message.parts where EmlParsing.isEmlFilename(part.filename)
-            && !part.contentType.lowercased().hasPrefix("message/rfc822") {
-            guard let raw = part.decodedData() ?? part.data,
-                  let parsed = EmlParsing.parse(rawBytes: raw) else { continue }
-            attachments += AttachmentInfo.files(of: parsed, section: part.section.description, encoding: part.encoding)
-        }
+        let attachments = files + IMAPFetchMapping.filesInsideEmlFiles(of: message).map(AttachmentInfo.init)
 
         // Extract ICS calendar data from already-fetched parts (avoids re-fetch in renderBody)
         let icsData: Data? = message.parts.first(where: {
@@ -6941,11 +6907,9 @@ actor IMAPProvider: EmailProvider, MessageExistenceProbe {
     ///   inline image, is a file carried with its decoded bytes, keyed by section.
     /// A part that came back without bytes THROWS (retryable), never "absent".
     nonisolated static func completeDraftCopy(_ full: FullMessageInfo, message: Message) throws -> FullMessageInfo {
-        let rfc822Sections: [[Int]] = message.parts.compactMap { part in
-            part.contentType.lowercased().hasPrefix("message/rfc822") ? part.section.components : nil
-        }
+        let attachedEmails = IMAPFetchMapping.attachedEmails(in: message.parts)
         func insideAttachedMessage(_ part: MessagePart) -> Bool {
-            IMAPFetchMapping.parentEmlSection(for: part.section.components, rfc822Sections: rfc822Sections) != nil
+            IMAPFetchMapping.parentEmlSection(for: part.section.components, rfc822Sections: attachedEmails) != nil
         }
         var partsBySection: [String: MessagePart] = [:]
         for part in message.parts { partsBySection[part.section.description] = part }

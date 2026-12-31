@@ -237,42 +237,29 @@ enum IMAPFetchMapping {
 
     // MARK: - Body ingredient extraction (shared with main-app IMAPProvider)
 
-    /// Attachment metadata extraction for a fetched message — parity with
-    /// `IMAPProvider.buildFullMessageInfo`'s attachment loop (top-level parts
-    /// classified as attachments) PLUS its nested-inside-`.eml` pass that
-    /// parses opaque file-uploaded `.eml` attachments to surface what's inside.
-    ///
-    /// Returns `AttachmentRef`s (the render-time type; main-app maps these
-    /// to `AttachmentInfo` which adds `parentEmlSection` for tap-time
-    /// fetching — a concern the renderer doesn't need).
-    static func extractAttachments(info: MessageInfo, message: Message) -> [AttachmentRef] {
-        var out: [AttachmentRef] = listedFiles(of: info.parts).map(fileRef)
+    /// The message's files for the notification extension: the parts `listedFiles` names and the files inside each
+    /// uploaded `.eml`. `IMAPProvider.buildFullMessageInfo` puts the app's own list together from the same functions.
+    static func extractAttachments(info: MessageInfo, message: Message, attachedEmails: Set<[Int]>) -> [AttachmentRef] {
+        listedFiles(of: info.parts, attachedEmails: attachedEmails).map { fileRef($0, attachedEmails: attachedEmails) }
+            + filesInsideEmlFiles(of: message)
+    }
 
-        // Surface attachments nested INSIDE file-uploaded `.eml` parts.
-        // Server-parsed `message/rfc822` parts already have their children
-        // visible at the top level (BODYSTRUCTURE exposes them at numeric
-        // sub-sections like `2.1`, caught above). File-uploaded `.eml`s are
-        // opaque blobs server-side — the nested attachments only exist
-        // after we parse the bytes ourselves. `encoding` on each nested
-        // entry is set to the PARENT's transfer encoding so tap-time
-        // resolution can re-fetch parent bytes with the right encoding.
-        for part in message.parts where EmlParsing.isEmlFilename(part.filename)
-            && !part.contentType.lowercased().hasPrefix("message/rfc822") {
-            guard let raw = part.decodedData() ?? part.data,
-                  let parsed = EmlParsing.parse(rawBytes: raw) else { continue }
-            let parentSection = part.section.description
-            let parentEncoding = part.encoding
-            for meta in parsed.nested {
-                out.append(AttachmentRef(
-                    filename: meta.filename,
-                    contentType: meta.contentType,
-                    section: EmlParsing.nestedSection(parent: parentSection, index: meta.index),
-                    size: meta.size,
-                    encoding: parentEncoding
-                ))
-            }
+    /// The files inside the message's uploaded `.eml` files. A server doesn't look into such a file, so they are only
+    /// known after its bytes are parsed here. The files of an attached email the server does read (`message/rfc822`)
+    /// are parts of the message itself (`2.1`), which `listedFiles` names.
+    static func filesInsideEmlFiles(of message: Message) -> [AttachmentRef] {
+        message.parts.flatMap { part -> [AttachmentRef] in
+            guard EmlParsing.isEmlFilename(part.filename), !isAttachedEmail(part),
+                  let raw = part.decodedData() ?? part.data, let parsed = EmlParsing.parse(rawBytes: raw) else { return [] }
+            return AttachmentRef.files(of: parsed, section: part.section.description, encoding: part.encoding)
         }
-        return out
+    }
+
+    private static func isAttachedEmail(_ part: MessagePart) -> Bool { part.contentType.lowercased().hasPrefix("message/rfc822") }
+
+    /// Where the emails attached to a message stand that its server reads itself (`message/rfc822`).
+    static func attachedEmails(in parts: [MessagePart]) -> Set<[Int]> {
+        Set(parts.filter(isAttachedEmail).map(\.section.components))
     }
 
     /// The parts the message's attachment list carries as files: `hasAttachments`, `extractAttachments` and
@@ -281,7 +268,11 @@ enum IMAPFetchMapping {
     /// an HTML text, or a plain text that `isShown` (an `.eml` file never is). Every read of a header asks this, so no part
     /// is compared with every other.
     static func listedFiles(of parts: [MessagePart]) -> [MessagePart] {
-        let carried = Set(parts.filter { $0.contentType.lowercased().hasPrefix("message/rfc822") }.map(\.section.components))
+        listedFiles(of: parts, attachedEmails: attachedEmails(in: parts))
+    }
+
+    /// `carried`: `attachedEmails(in:)` of the same parts, for a caller that needs them itself.
+    static func listedFiles(of parts: [MessagePart], attachedEmails carried: Set<[Int]>) -> [MessagePart] {
         var pageBranches: [EnclosingMultipart: Set<Int>] = [:]
         for page in parts where page.contentType.lowercased().hasPrefix("text/html") && page.disposition?.lowercased() != "attachment" {
             for place in places(of: page, carried: carried).multiparts {
@@ -331,14 +322,15 @@ enum IMAPFetchMapping {
         return isShown
     }
 
-    /// `part` as a file in the attachment list.
-    static func fileRef(_ part: MessagePart) -> AttachmentRef {
+    /// `part` as a file in the attachment list, inside the one of `attachedEmails` it belongs to, if any.
+    static func fileRef(_ part: MessagePart, attachedEmails: Set<[Int]>) -> AttachmentRef {
         AttachmentRef(
             filename: part.filename ?? part.suggestedFilename,
             contentType: part.contentType,
             section: part.section.description,
             size: part.data?.count ?? listedSize(part),
-            encoding: part.encoding
+            encoding: part.encoding,
+            parentEmlSection: parentEmlSection(for: part.section.components, rfc822Sections: attachedEmails)
         )
     }
 
@@ -401,10 +393,12 @@ enum IMAPFetchMapping {
 
     /// A downloaded inline part for the render; an image carries its file, so the
     /// render lists it when the body does not show it.
-    static func inlineImageRef(_ item: (part: MessagePart, contentId: String, data: Data)) -> InlineImageRef {
+    static func inlineImageRef(
+        _ item: (part: MessagePart, contentId: String, data: Data), attachedEmails: Set<[Int]>
+    ) -> InlineImageRef {
         InlineImageRef(
             contentId: item.contentId, contentType: item.part.contentType, data: item.data,
-            file: isImage(item.part) ? fileRef(item.part) : nil)
+            file: isImage(item.part) ? fileRef(item.part, attachedEmails: attachedEmails) : nil)
     }
 
     /// First `text/calendar` part's decoded bytes, if any. Mirrors
@@ -436,11 +430,13 @@ enum IMAPFetchMapping {
         let htmlBody = renderBodyWithEmbeddedHeaders(message: message, type: "text/html")
         let textBody = renderBodyWithEmbeddedHeaders(message: message, type: "text/plain")
         let inline = inlineImageParts(message: message, maxInlineImages: maxInlineImages)
+        let attachedEmails = Self.attachedEmails(in: info.parts)
         return RawBodyIngredients(
             rawHTML: htmlBody,
             rawText: textBody,
-            attachments: extractAttachments(info: info, message: message) + inline.unshowable.map(fileRef),
-            inlineImages: inline.downloaded.map(inlineImageRef),
+            attachments: extractAttachments(info: info, message: message, attachedEmails: attachedEmails)
+                + inline.unshowable.map { fileRef($0, attachedEmails: attachedEmails) },
+            inlineImages: inline.downloaded.map { inlineImageRef($0, attachedEmails: attachedEmails) },
             icsData: extractICSData(message: message)
         )
     }
@@ -742,13 +738,8 @@ enum IMAPFetchMapping {
     ///
     /// Prefix matching is component-wise (not string), so `[1, 2]` is NOT a
     /// prefix of `[1, 20]`.
-    static func parentEmlSection(for partComponents: [Int], rfc822Sections: [[Int]]) -> String? {
-        let enclosing = rfc822Sections
-            .filter { rfcComp in
-                partComponents.count > rfcComp.count
-                    && Array(partComponents.prefix(rfcComp.count)) == rfcComp
-            }
-            .max(by: { $0.count < $1.count })
-        return enclosing.map { $0.map(String.init).joined(separator: ".") }
+    static func parentEmlSection(for partComponents: [Int], rfc822Sections: Set<[Int]>) -> String? {
+        partComponents.indices.last { rfc822Sections.contains(Array(partComponents[..<$0])) }
+            .map { partComponents[..<$0].map(String.init).joined(separator: ".") }
     }
 }

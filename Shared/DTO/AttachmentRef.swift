@@ -13,6 +13,20 @@ struct AttachmentRef: Sendable, Codable {
     let size: Int
     /// Content-Transfer-Encoding for IMAP decoding (e.g. "base64", "quoted-printable"). Nil for REST.
     let encoding: String?
+    /// The section of the attached email this file is inside; `nil` for a file of the email itself. The app reads the
+    /// notification's stored list as `AttachmentInfo`, whose key this is. `nil` is not encoded.
+    var parentEmlSection: String? = nil
+
+    /// The files of an attached email read from its own bytes, which are the attachment at `section`. `encoding` is
+    /// that attachment's, not the file's: a tap on one of them fetches the attachment again and takes the file out of it.
+    static func files(of email: EmlParsing.Parsed, section: String, encoding: String?) -> [AttachmentRef] {
+        email.nested.map {
+            AttachmentRef(
+                filename: $0.filename, contentType: $0.contentType,
+                section: EmlParsing.nestedSection(parent: section, index: $0.index),
+                size: $0.size, encoding: encoding, parentEmlSection: section)
+        }
+    }
 }
 
 /// A downloaded inline image, for `BodyRenderer.render` to show where the body

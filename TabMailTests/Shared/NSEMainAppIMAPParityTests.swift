@@ -195,7 +195,7 @@ struct NSEMainAppIMAPParityTests {
             ),
         ]
         let msg = Message(header: info, parts: [])
-        let attachments = IMAPFetchMapping.extractAttachments(info: info, message: msg)
+        let attachments = IMAPFetchMapping.extractAttachments(info: info, message: msg, attachedEmails: [])
         // text/plain is NOT an attachment; application/pdf + text/calendar are.
         #expect(attachments.count == 2)
         #expect(attachments.contains { $0.filename == "report.pdf" && $0.encoding == "base64" })
