@@ -348,10 +348,40 @@ struct OutboxSendAtRoundEndTests {
         }
     }
 
+    /// The round the first Retry starts takes both emails, and the round the second one asks for takes them again.
+    @Test("Two failed emails retried together get two tries each while the server refuses them, and go out once each")
+    func retriedTogetherGetTwoTriesEach() async throws {
+        try await Self.withFixture { fixture in
+            let ids = [try await Self.failedEmail(fixture, "One"), try await Self.failedEmail(fixture, "Two")]
+            try await fixture.expectRest(rounds: nil)
+            let before = await fixture.mail.sentDrafts.count
+            await fixture.mail.setSendThrows(SMTPSendError(
+                phase: .rcptTo, acceptance: .notAccepted,
+                reason: .reply(SMTPResponse(code: 550, message: "550 5.1.1 No such user"))))
+            for id in ids { #expect(AccountManager.shared.retryOutboxMessage(id), "control: the Retry was taken") }
+
+            let tried = await fixture.eventually(within: 20) { await fixture.mail.sentDrafts.count == before + 4 }
+            #expect(tried, "control: both emails were tried twice")
+            try await fixture.expectRest(rounds: nil)
+            #expect(await fixture.mail.sentDrafts.dropFirst(before).map(\.subject).sorted() == ["One", "One", "Two", "Two"])
+            for id in ids {
+                let row = try #require(try await fixture.row(id))
+                #expect(row.outboxStatus == .queued)
+                #expect(OutboxTries(retryCount: row.retryCount).refused == 2)
+            }
+
+            await fixture.mail.setSendThrows(nil)
+            await AccountManager.shared.drainOutbox()
+            try await fixture.expectRest(rounds: nil)
+            #expect(await fixture.mail.sentDrafts.dropFirst(before + 4).map(\.subject).sorted() == ["One", "Two"])
+            for id in ids { #expect(try await fixture.row(id) == nil) }
+        }
+    }
+
     /// An email whose send just ended Failed; the next one would go through.
-    private static func failedEmail(_ fixture: Fixture) async throws -> String {
+    private static func failedEmail(_ fixture: Fixture, _ subject: String = "Hello") async throws -> String {
         await fixture.mail.setSendThrows(SMTPError.messageTooLarge(messageSizeOctets: 2, maximumMessageSizeOctets: 1))
-        let queued = try await fixture.send("Hello")
+        let queued = try await fixture.send(subject)
         let failed = try await fixture.eventually { try await fixture.row(queued.outboxId)?.outboxStatus == .failed }
         try #require(failed, "control: the email ended Failed")
         await fixture.mail.setSendThrows(nil)
