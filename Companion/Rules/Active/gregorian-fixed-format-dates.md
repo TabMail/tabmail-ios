@@ -60,7 +60,9 @@ builder sets both.
   (`.formatted(date:time:)`, `.dateTime`, `.interval`, `Date.FormatStyle`, `IntervalFormatStyle`,
   `VerbatimFormatStyle`), except at the named display-only sites (file and exact count). It fails on any
   `project.yml` source entry it cannot read (a bare name, an inline list, target templates, `include:`,
-  a target without a type or a path), so no target leaves the scan silently, and on any phone-calendar
+  a target without a type or a path), so no target leaves the scan silently, on a `static` formatter with
+  the zone `.current` (except `EmailDateParsing.rfc2822`, which only tests use and whose text carries its
+  offset), on a `static` `CalendarTimeZoneContext`, which holds the phone's zone, and on any phone-calendar
   reference inside `Shared/FixedDateFormat.swift` itself (the simulator is Gregorian, so behaviour tests
   alone cannot see one). On the four reminder due-date files it also fails on
   `Calendar.current` and its kin beyond the named trigger use, on a `DateComponents` year set by hand, and

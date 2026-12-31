@@ -426,6 +426,7 @@ struct FixedDateFormatFenceTests {
         static func kd() -> DateFormatter { FixedDateFormat.formatter("HH", timeZone: .current) }
         let ke = FixedDateFormat.formatter("HH", timeZone: .current)
         static let kf = CalendarTimeZoneContext(locations: [:])
+        static var kh: DateFormatter = FixedDateFormat.formatter("HH", timeZone: .current)
         static var kg: CalendarTimeZoneContext { CalendarTimeZoneContext(locations: [:]) }
         """##
         let found = Self.findings(in: source)
@@ -435,7 +436,7 @@ struct FixedDateFormatFenceTests {
         #expect(found[.phoneCalendar] == [30, 30, 31, 31])
         #expect(found[.handBuiltYear] == [32, 33])
         #expect(found[.gregorianDayCall] == [35])
-        #expect(found[.keptCurrentZone] == [43, 44, 49])
+        #expect(found[.keptCurrentZone] == [43, 44, 49, 50])
     }
 
     @Test("project.yml parsing: app and extension source roots, test targets skipped")
