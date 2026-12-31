@@ -8424,8 +8424,6 @@ actor IMAPProvider: EmailProvider, MessageExistenceProbe {
     // so the actual HTML/text shapes live in one place (`Shared/Rendering/EmlMarker.swift`),
     // shared with Gmail and Exchange. Callers and tests keep the familiar names.
 
-    static let embeddedDateFormatter = EmlMarker.dateFormatter
-
     static func embeddedHeadersHtml(_ info: MessageInfo, filename: String?) -> String {
         EmlMarker.embeddedHeadersHtml(envelope: IMAPFetchMapping.envelope(of: info), filename: filename)
     }

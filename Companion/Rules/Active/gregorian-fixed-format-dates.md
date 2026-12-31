@@ -12,7 +12,9 @@ displayed, never what is stored or sent.
 1. **Every fixed-format `DateFormatter` comes from `FixedDateFormat.formatter(_:timeZone:)`**
    (`Shared/FixedDateFormat.swift`, compiled into the app and the notification extension). It sets the
    `en_US_POSIX` locale, the Gregorian calendar, and the time zone the caller passes. The zone is a
-   required argument; a caller that means the device zone writes `.current`.
+   required argument; a caller that means the device zone writes `.current`, and one that keeps the
+   formatter (a `static`) writes `.autoupdatingCurrent`: `.current` stays the zone of the first use when
+   the phone travels while the app runs (issue #764, fenced).
 2. **No code anywhere else sets `dateFormat`**, in any target: not on a fresh `DateFormatter`, and not
    on one the builder returned (a site that needs a second pattern asks the builder for a second
    formatter). Parse paths count as much as format paths.
