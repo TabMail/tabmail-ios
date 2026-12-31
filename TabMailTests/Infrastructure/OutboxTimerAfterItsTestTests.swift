@@ -7,9 +7,10 @@ import Synchronization
 import Testing
 @testable import TabMail
 
-/// THE SYSTEM PROPERTY: an Outbox round a test's email asked for never runs on a later test's database (#1221). An
-/// email in its undo window leaves a timer, which fires seconds after the test that sent it.
-@Suite("An Outbox timer ends with the test that left it", .serialized)
+/// THE SYSTEM PROPERTY: what a test left never starts an Outbox round on a later test's database. An email in its undo
+/// window leaves a timer, which fires seconds after the test that sent it (#1221). A connected demo account lets a round
+/// start without a network.
+@Suite("What a test left to the Outbox ends with that test", .serialized)
 struct OutboxTimerAfterItsTestTests {
     @Test("A later test's database is never read by an earlier test's Outbox timer")
     func timerNeverReachesTheNextTest() async throws {
@@ -43,6 +44,41 @@ struct OutboxTimerAfterItsTestTests {
             await AccountManager.shared.drainOutbox()
             let own = rounds.withLock { $0 }
             #expect(own > seen, "control: a round on this database is seen")
+        }
+    }
+
+    private struct Fails: Error {}
+
+    /// With the demo account's work queue there, a round runs without a network too: its sends need none.
+    @Test("Without a network a later test's Outbox starts no round for the demo account an earlier test connected",
+          arguments: [false, true])
+    func demoAccountNeverReachesTheNextTest(fails: Bool) async throws {
+        do {
+            try await ProcessGlobalTestState.withLock {
+                await AccountManager.shared.registerProviderForTesting(
+                    accountId: DemoSeed.demoAccountId, provider: MockEmailProvider())
+                if fails { throw Fails() }
+            }
+        } catch is Fails {}
+
+        let rounds = Mutex(0)
+        try await ProcessGlobalTestState.withLock {
+            let (pool, directory, previous) = try FolderEpochTestFixture.makeAppDB(trace: { sql in
+                if sql.contains(#""outboxMessage""#), sql.contains("SELECT") { rounds.withLock { $0 += 1 } }
+            })
+            defer { InstalledTestDatabaseLifetime.finish(previous: previous, pool: pool, directory: directory) }
+            let wasConnected = NetworkMonitor.checkConnected()
+            defer { NetworkMonitor.setConnectedForTesting(wasConnected) }
+            NetworkMonitor.setConnectedForTesting(false)
+            rounds.withLock { $0 = 0 }
+            await AccountManager.shared.drainOutbox()
+            let seen = rounds.withLock { $0 }
+            #expect(seen == 0, "a round ran without a network")
+            await TestProviderRegistry.withRegisteredProvider(accountId: DemoSeed.demoAccountId, provider: MockEmailProvider()) {
+                await AccountManager.shared.drainOutbox()
+            }
+            let own = rounds.withLock { $0 }
+            #expect(own > seen, "control: with the demo account a round runs, and is seen")
         }
     }
 }
