@@ -3942,7 +3942,8 @@ struct ChatNewThreadScreenTests {
             #expect(alert.message == named.joined(separator: ", "), "both unreadable files are named, in order")
             #expect(model.attachments.map(\.data) == [Data([1, 2, 3])], "the readable file is added")
             try Self.press("OK", on: alert)
-            try await Self.waitUntil { Self.alert(screen) == nil }
+            // The alert has gone a moment before SwiftUI ends its presentation, which clears the list.
+            try await Self.waitUntil { Self.alert(screen) == nil && model.failedImports.isEmpty }
             #expect(model.failedImports.isEmpty, "OK clears the failures")
             let readableLabel = AttachmentFilename.displayLabel(model.attachments.first?.filename ?? "")
             try await Self.waitUntil { Self.removeLabels(in: screen.view) == ["Remove \(readableLabel)"] }
