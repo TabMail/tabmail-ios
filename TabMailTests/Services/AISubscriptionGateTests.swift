@@ -6,7 +6,7 @@ import Testing
 import Foundation
 @testable import TabMail
 
-@Suite("AISubscriptionGate")
+@Suite("AISubscriptionGate", .processGlobalState)
 @MainActor
 struct AISubscriptionGateTests {
 
