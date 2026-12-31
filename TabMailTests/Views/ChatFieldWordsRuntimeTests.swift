@@ -389,6 +389,7 @@ struct ChatFieldWordsRuntimeTests {
             }
             await Self.newRun { PrioritizedDatabase(pool: pool) }
             try await Self.open(email) { view in
+                try await ThreadChatTests.wait { Self.fieldTexts(view).contains("Words worth keeping") }
                 #expect(Self.fieldTexts(view).contains("Words worth keeping"), "and the next run's: \(Self.fieldTexts(view))")
             }
         }
@@ -1021,6 +1022,8 @@ struct ChatFieldWordsRuntimeTests {
             // And in the next app run.
             await Self.newRun { PrioritizedDatabase(pool: pool) }
             try await Self.open(email) { view in
+                // The new run reads them from the device after the chat is on screen.
+                try await ThreadChatTests.wait { Self.fieldTexts(view).contains(words) }
                 #expect(Self.fieldTexts(view).contains(words), "and after the app was closed: \(Self.fieldTexts(view))")
             }
         }
