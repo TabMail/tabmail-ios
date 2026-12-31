@@ -31,6 +31,11 @@ struct KBAddTool: AgentTool, Sendable {
             return #"{"error": "missing statement"}"#
         }
 
+        if let refusal = KBPatchApplier.itemReferenceError(statement) {
+            BackgroundSyncLogger.logDebug("[KBAddTool] Refused: the statement names an item by its number")
+            return ToolJSON.string(from: ["error": refusal])
+        }
+
         BackgroundSyncLogger.logDebug("[KBAddTool] Starting (statement len=\(statement.count))")
 
         // Stored AI text: the model's own form of the statement, its ids in place, with their entries.

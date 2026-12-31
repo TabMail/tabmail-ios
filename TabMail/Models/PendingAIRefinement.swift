@@ -121,7 +121,8 @@ struct KBRefineSnapshot: Codable, Sendable {
             } else {
                 text = turn.renderedContent ?? turn.content
             }
-            return Turn(role: turn.role, type: turn.type, text: text, values: turn.role == "user" ? nil : turn.privacyValues)
+            // The notes outlive the chat's numbers: a copied link would later open another item (#2452).
+            return Turn(role: turn.role, type: turn.type, text: MarkdownChatText.itemLinksAsNames(text), values: turn.role == "user" ? nil : turn.privacyValues)
         }
     }
 

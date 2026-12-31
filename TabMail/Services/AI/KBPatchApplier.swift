@@ -52,6 +52,45 @@ enum KBPatchApplier {
         return PrivacyEncodedText(text: lines.joined(separator: "\n"), values: kb.values)
     }
 
+    /// What each kind of item link points to, and what a saved text says in its place. The words are Thunderbird's
+    /// (`chat/modules/kbEntry.js`).
+    private static let items = [
+        "email": (item: "an email", instead: "the email's subject or the person's name, or what to look for (e.g., 'emails from Alice'),"),
+        "event": (item: "an event", instead: "the event's title and day, or what to look for (e.g., 'meetings today'),"),
+        "contact": (item: "a contact", instead: "the person's name"),
+        "template": (item: "a template", instead: "the template's name"),
+    ]
+
+    /// The links that point to an item: "[Email](2)" and the form the chat shows, "[📧 Subject](tabmail://email/2)". A web
+    /// address may be the target.
+    private static let itemLinks = [
+        "\\[(email|event|contact|template)\\]\\((?!https?:)[^)]+\\)",
+        "tabmail://(email|event|contact|template)/",
+    ]
+
+    /// An item's ID after its name ("unique_id 2"), which may also stand in a web address's query. Only an ASCII letter,
+    /// digit or underscore before the name makes it another word: `\b` would also count the letters of a text written without spaces.
+    private static let itemID = "(?<![?&a-z0-9_])(?:unique|message|event|contact|template|calendar|addressbook)_ids?(?:\\s*[:=]\\s*\\S+|\\s*\\d)"
+
+    /// Why the assistant can't save this text as a reminder or an entry, or nil when it can: it names an item by the
+    /// chat's number or by its ID. The number belongs to the chat; a saved text is read later, when it can stand for
+    /// another item (#2452). The answer says what to write instead, so the wish can still be saved,
+    /// and repeats nothing of the text.
+    static func itemReferenceError(_ text: String) -> String? {
+        for pattern in itemLinks {
+            guard let link = text.range(of: pattern, options: [.regularExpression, .caseInsensitive]),
+                  let kind = text.range(of: "email|event|contact|template", options: [.regularExpression, .caseInsensitive], range: link),
+                  let (item, instead) = items[text[kind].lowercased()] else { continue }
+            return "A saved text must not point to \(item) by its number or ID: a number belongs to this chat and can stand for something else later. Call the tool again with \(instead) instead."
+        }
+        if text.range(of: itemID, options: [.regularExpression, .caseInsensitive]) != nil {
+            return "A saved text must not include item IDs (unique_id, message_id, etc.): they can stand for something else later. Call the tool again with the email's subject, the person's name, or the event's or template's title instead."
+        }
+        // The chat shows "(email 2)" as a link too (`ChatIdTranslator.processResponseForDisplay`).
+        guard text.contains(/\(email \d+\)/) else { return nil }
+        return "A saved text must not name an email by its number, also not in plain words like \"Email 2\": it is shown as a link to the email with that number, which can be another one later. Call the tool again with the email's subject or the person's name, or, if you mean a count or a time, with the number in words."
+    }
+
     /// A tool's finished entry as it is stored: one line, also once its ids are decoded. A hidden value that spans lines
     /// or holds an unseen character stays hidden: it is kept as the one line its card shows, under that line's own id
     /// (one id never stands for two values). The model may write an id in capitals (`PrivacyStoredText.decode`). With no

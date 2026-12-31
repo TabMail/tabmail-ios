@@ -368,6 +368,10 @@ a card whose turn was stopped takes no tap, and a change that failed says so on 
 removal whatever line breaks its text or the words hold, also when this device does not hold its hidden value, and no other one is
 removed; each card's question and result name what it does.
 `CardAnswerSink` is the chat that answers each card.
+The suite also pins that `kb_add` and `reminder_add` refuse a text that names an item by the chat's number or an ID, as a
+link, as "(email 2)" or as the ID's name with its value, with nothing asked, shown or saved and nothing of the text in the answer; the same
+wish with the subject is saved, and so are web links, order numbers and ordinary words. `KBRefineTurnFromTests` pins that
+the notes update gets an item's name without its link, a hidden value in the name still hidden.
 `FailedActionOnCardTests` pins the card's heading and reason for `contacts_delete` and the five template tools, done and not
 done, and for `template_share` also the answers that don't tell which; it is never sent twice.
 `CoordinatedToolActionTests.cardSaysWhatWasMoved` pins the same for `email_archive` and `email_delete` through the mail queue: moved, there
