@@ -286,20 +286,24 @@ enum EmailFilter {
     /// `finishLink` adds (backslash-escaped punctuation, `&amp;`). The stored FTS
     /// text and the agent read path keep the full link; only the preview drops it.
     ///
-    /// The grammar (unchanged since the regex it replaces, whose semantics this
-    /// scanner reproduces exactly — fuzzed against it on 600,000 random strings):
+    /// The grammar (that of the regex it replaces, fuzzed against it on 600,000
+    /// random strings, but for the brackets in pairs):
     /// a link sits on one line; a label is a run of `\x` escape pairs (`x` not a
     /// line terminator — ICU's seven, VT and FF included) and characters other
     /// than `[`, `]`, `\` and those same terminators, closed by `]`; `(` follows
     /// immediately; a destination is a run
     /// of escape pairs and characters other than `)`, `\` and whitespace, closed
-    /// by `)`. Scanning is leftmost, greedy without backtracking, and resumes
+    /// by `)`. A web or mail address may hold brackets in pairs, as CommonMark reads
+    /// it: `[x](https://a.example/b(1)/c)` ends at the `)` that matches its `(`. With
+    /// no such `)` it ends at the first one. Scanning is leftmost, greedy without
+    /// backtracking, and resumes
     /// after a link; anything else — a bare `[note]`, an unterminated `[label](…`,
     /// `[x] (…)`, a dangling `\` — is not a link and is copied through unchanged.
     ///
     /// LINEAR in the input by construction. Two right-to-left passes precompute,
     /// for every position, where a label scan or a destination scan starting there
-    /// would close (or that it fails); the left-to-right pass then decides each `[`
+    /// would close (or that it fails), and one left-to-right pass which `)` matches
+    /// each `(`; the last left-to-right pass then decides each `[`
     /// in O(1). A regex over the same grammar is quadratic on hostile bodies —
     /// every `[` in an unclosed run (`[](` × 10,000, or `\[` × 16,000) re-scans the
     /// same suffix to the window's end: measured 3.5–6.8 s at 32,000 scalars on a
@@ -377,13 +381,30 @@ enum EmailFilter {
             }
             j -= 1
         }
+        // pairEnd[j]: index of the `)` that matches the `(` at j with no white space between them, or `fail`.
+        var pairEnd = [Int](repeating: fail, count: n + 1)
+        var open: [Int] = []
+        j = 0
+        while j < n {
+            let v = s[j].value
+            if v == 0x5C, j + 1 < n, !isVerticalWhitespaceScalar(s[j + 1].value) {
+                j += 1
+            } else if s[j].properties.isWhitespace {
+                open.removeAll(keepingCapacity: true)
+            } else if v == 0x28 {
+                open.append(j)
+            } else if v == 0x29, let start = open.popLast() {
+                pairEnd[start] = j
+            }
+            j += 1
+        }
         var links: [MarkdownLinkRange] = []
         var c = 0
         while c < n {
             if s[c].value == 0x5B {
                 let k = labelEnd[c + 1]
                 if k != fail, k + 1 < n, s[k + 1].value == 0x28, destEnd[k + 2] != fail {
-                    let close = destEnd[k + 2]
+                    let close = pairEnd[k + 1] != fail && startsAddress(s[(k + 2)...]) ? pairEnd[k + 1] : destEnd[k + 2]
                     links.append(MarkdownLinkRange(source: c..<(close + 1), label: (c + 1)..<k, destination: (k + 2)..<close))
                     c = close + 1
                     continue
@@ -392,6 +413,16 @@ enum EmailFilter {
             c += 1
         }
         return links
+    }
+
+    /// Where a web or mail address starts, lowercase.
+    private static let addressSchemes = ["http://", "https://", "mailto:"].map { Array($0.unicodeScalars) }
+
+    /// Whether `s` starts with a web or mail address, in letters of either case.
+    private static func startsAddress(_ s: ArraySlice<Unicode.Scalar>) -> Bool {
+        addressSchemes.contains { scheme in
+            s.starts(with: scheme) { $0.value == $1.value || ($1.value >= 0x61 && $0.value | 0x20 == $1.value) }
+        }
     }
 
     /// The scalars of `s` in `range` with each escape pair's `\` dropped.

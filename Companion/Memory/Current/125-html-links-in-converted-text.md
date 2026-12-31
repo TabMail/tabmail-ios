@@ -50,6 +50,16 @@ written durably by `BodyFetchProcessor`, the inbox loader's FTS tier and
   `textPlainLinkSoupPreviewsDeterministically`; loader tier 1
   `tierOneNewsletterSnippetIsTheFirstSentence`; NSE `displaySnippetSurvivesLongRunOfImageLinks`.
 
+## A link's address may hold brackets in pairs (2026-12-31)
+
+`EmailFilter.markdownLinks` ends a web or mail address at the `)` that matches the link's `(`, as CommonMark
+does; with no such `)` before a white space, at the first `)`. `HTMLText.finishLink` puts a backslash before every
+bracket, so this is for text a person, a plain-text email or the AI wrote: `[x](https://a.example/b(1)/c)`. Every
+reader takes the whole address from there: a list row shows the label with nothing left over, an event's notes link
+the address (`GraphNotesHTML`), and the filter and its cuts use the same ranges. Accepted, rare:
+with an opening bracket that has no partner, text that follows the link without a space up to an outer `)` is read
+as part of the address. The pairing is one more pass with its own list, linear. Tests: `LinkAddressBracketsTests`.
+
 ## Draft text keeps its spacing (#217, review round 5, 2026-10-22)
 
 - `htmlToPlainText(_:keepingSpacing:)`: the draft path (`ExternalDraftAdoption.editableBody`) passes
