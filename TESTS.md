@@ -160,6 +160,10 @@ phone, and one carrying every escape a read writes in a label or destination) an
 exactly as written, for an online meeting and a plain event, and checks
 that a description read and written back keeps its link as a link; `EmailFilterTests` pins
 `markdownPieces` (unescaped label and destination, and the pieces joining back to the text).
+A link's address with brackets in pairs: `LinkAddressBracketsTests` checks where such a link ends (one pair, several,
+one inside another, beside pairs with backslashes, in brackets, two on a line; with no match at the first closing
+bracket, as before), that a list row shows its words and an event's notes link the whole address, that the address stays whole
+and unchanged on its way to the AI and back, and that the reading time grows with the length.
 
 ## Repeating events — copies keep the series' properties
 
