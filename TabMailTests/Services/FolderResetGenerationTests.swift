@@ -33,6 +33,8 @@ struct FolderResetGenerationTests {
         let previous: AppDatabase?
         let server: FakeIMAPServer
         let accountId: String
+        /// The user's mark-as-read setting before the test; nil when none was chosen.
+        let markAsRead = UserDefaults.standard.object(forKey: AccountManager.markReadOnArchiveDeleteKey) as? Bool
         var headerId: String {
             MessageIdentity.headerId(
                 accountId: accountId, folderPath: "INBOX",
@@ -140,7 +142,7 @@ struct FolderResetGenerationTests {
         InstalledTestDatabaseLifetime.finish(previous: env.previous, pool: env.pool, directory: env.dir)
         clearOverlay()
         UndoService.shared.dismissAll()
-        UserDefaults.standard.removeObject(forKey: AccountManager.markReadOnArchiveDeleteKey)
+        UserDefaults.standard.set(env.markAsRead, forKey: AccountManager.markReadOnArchiveDeleteKey)
     }
 
     /// Runs `body` in a new environment and awaits `finish` on every way out, a throw included,
@@ -246,6 +248,19 @@ struct FolderResetGenerationTests {
         func deliverConfirmation(_ confirmation: AgentToolRouter.ActionConfirmation) {
             confirmation.onRespond(true)
         }
+    }
+
+    @Test("A test's environment puts the user's mark-as-read setting back as it found it", arguments: [true, false, nil])
+    func environmentRestoresTheMarkAsReadSetting(_ found: Bool?) async throws {
+        let key = AccountManager.markReadOnArchiveDeleteKey
+        let before = UserDefaults.standard.object(forKey: key)
+        defer { UserDefaults.standard.set(before, forKey: key) }
+        UserDefaults.standard.set(found, forKey: key)
+
+        let env = try makeEnv(accountId: "frg-setting-\(String(describing: found))")
+        UserDefaults.standard.set(false, forKey: key)
+        await finish(env)
+        #expect(UserDefaults.standard.object(forKey: key) as? Bool == found)
     }
 
     enum CardAction: String, CaseIterable, CustomStringConvertible {
