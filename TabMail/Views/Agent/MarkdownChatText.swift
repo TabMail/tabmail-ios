@@ -447,6 +447,25 @@ struct MarkdownChatText: View {
         return nil
     }
 
+    /// An inline code span, or a sign equal to the one that stands in for it in `exactAddressesBesideCode`.
+    nonisolated private static let codePattern = "\u{E002}|(?<![`\\\\])(`+)(?!`)[\\s\\S]*?(?<!`)\\1(?!`)"
+
+    /// `text` with each address the assistant wrote on its own as the email has it, before Markdown reads its marks.
+    /// Code stays as written, and so does a link, whose marks Markdown itself reads.
+    nonisolated static func exactAddressesBesideCode(_ text: String) -> String {
+        var code: [Substring] = []
+        var beside = ""
+        var cursor = text.startIndex
+        while let span = text.range(of: codePattern, options: .regularExpression, range: cursor..<text.endIndex) {
+            beside += text[cursor..<span.lowerBound] + "\u{E002}"
+            code.append(text[span])
+            cursor = span.upperBound
+        }
+        let parts = EmailFilter.exactAddresses(beside + text[cursor...], inMarkdownLinks: false)
+            .unicodeScalars.split(separator: "\u{E002}", omittingEmptySubsequences: false)
+        return zip(parts, code + [""]).map { String($0) + $1 }.joined()
+    }
+
     /// Render-time splice: parse `text` as inline markdown via Apple's
     /// `AttributedString(markdown:)`, then walk the resulting AttributedString
     /// and split at every sentinel character run, interleaving pill references.
@@ -454,7 +473,7 @@ struct MarkdownChatText: View {
     /// caller can render a plain `Text` view without paying for FlowLayout.
     nonisolated static func splitAtSentinels(_ text: String, pills: [PillRef]) -> [InlineRun] {
         guard let attr = try? AttributedString(
-            markdown: text,
+            markdown: exactAddressesBesideCode(text),
             options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)
         ) else {
             return [.text(AttributedString(text))]

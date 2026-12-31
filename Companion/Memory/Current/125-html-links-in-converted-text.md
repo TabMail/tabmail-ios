@@ -118,6 +118,9 @@ as part of the address. The pairing is one more pass with its own list, linear. 
   plain text or in a typed draft the AI takes over, or that passes the rule twice, is lost. Such a sign in an edit
   stored exact (below) also makes the stored suggestion read differently from the open card: the card's next edit is
   shown and sent, but not stored.
+- The chat draws an answer as Markdown (`MarkdownChatText.splitAtSentinels`): `exactAddressesBesideCode` makes each
+  address on its own exact before Apple's parser reads the text (#2437). Code stays as written, and so does a link, whose
+  marks the parser reads itself.
 - Left out: a reply's change command, a few words with no place for an address.
 - The writer keeps its escapes (Markdown needs them, the semicolon included). The AI cache keeps a text as the
   AI wrote it (an edit whose request hid nothing is stored as shown, addresses exact), so `replaceSuggestion(with:ifStill:)` compares two texts read the same way. A text only a person
@@ -127,4 +130,4 @@ as part of the address. The pairing is one more pass with its own list, linear. 
   which is shown as written.
 - The Thunderbird add-on follows the same rule (`exactAddresses` there).
 - Tests: `ExactAddressTests` (the rule), `ExactAddressInAITextsTests` (each place, from the email's HTML to what
-  the mail server receives).
+  the mail server receives), `ChatLinkBracketsTests` (the chat).
