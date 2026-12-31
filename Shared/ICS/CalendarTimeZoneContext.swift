@@ -16,8 +16,9 @@ import Foundation
 /// `VTIMEZONE` defines only by its `STANDARD`/`DAYLIGHT` rules is not read from them, so such a name
 /// stays unrecognized unless it is itself an IANA or Windows name.
 struct CalendarTimeZoneContext: Sendable, Equatable {
-    /// The context of a name read from no resource.
-    static let none = CalendarTimeZoneContext(locations: [:])
+    /// The context of a name read from no resource. Built at each use, so its `floating` is the
+    /// phone's zone now, not the one of its first use.
+    static var none: CalendarTimeZoneContext { CalendarTimeZoneContext(locations: [:]) }
 
     /// `X-LIC-LOCATION` by `TZID`, both unquoted. The first `VTIMEZONE` with a `TZID` defines it.
     let locations: [String: String]

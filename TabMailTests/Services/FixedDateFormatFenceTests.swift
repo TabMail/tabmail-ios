@@ -30,7 +30,7 @@ import Testing
 ///   `DateComponents` year instead of `FixedDateFormat.gregorianDay`;
 /// - a formatter kept in a `static` with the zone `.current`, which stays the zone of
 ///   its first use when the phone travels, except at the named sites below; a kept one
-///   takes `.autoupdatingCurrent`.
+///   takes `.autoupdatingCurrent`. A kept `CalendarTimeZoneContext` holds that zone too.
 ///
 /// Not flagged: SwiftUI `Text(date, style:)` (on-device display), a bare
 /// `.formatted()` (lexically the same as a number's), and `ISO8601DateFormatter`,
@@ -97,7 +97,7 @@ struct FixedDateFormatFenceTests {
         case handBuiltYear
         /// A call of `FixedDateFormat.gregorianDay`.
         case gregorianDayCall
-        /// A `static` formatter with the zone `.current`.
+        /// A `static` formatter with the zone `.current`, or a `static` `CalendarTimeZoneContext`.
         case keptCurrentZone
     }
 
@@ -143,6 +143,7 @@ struct FixedDateFormatFenceTests {
         ],
         .keptCurrentZone: [
             (#"\bstatic\s+(let|var)\s+\w+\s*(:\s*DateFormatter\s*)?=\s*FixedDateFormat\s*\.\s*(formatter|localized)\s*\([^)]*\btimeZone\s*:\s*(TimeZone\s*)?\.\s*current\b"#, false),
+            (#"\bstatic\s+(let|var)\s+\w+\s*(:\s*CalendarTimeZoneContext\s*)?=\s*CalendarTimeZoneContext\s*\("#, false),
         ],
     ]
 
@@ -424,6 +425,8 @@ struct FixedDateFormatFenceTests {
         static let kc = FixedDateFormat.formatter("HH", timeZone: .autoupdatingCurrent)
         static func kd() -> DateFormatter { FixedDateFormat.formatter("HH", timeZone: .current) }
         let ke = FixedDateFormat.formatter("HH", timeZone: .current)
+        static let kf = CalendarTimeZoneContext(locations: [:])
+        static var kg: CalendarTimeZoneContext { CalendarTimeZoneContext(locations: [:]) }
         """##
         let found = Self.findings(in: source)
         #expect(found[.fixedFormat] == [2, 8, 10, 12, 18, 19, 20, 21, 22])
@@ -432,7 +435,7 @@ struct FixedDateFormatFenceTests {
         #expect(found[.phoneCalendar] == [30, 30, 31, 31])
         #expect(found[.handBuiltYear] == [32, 33])
         #expect(found[.gregorianDayCall] == [35])
-        #expect(found[.keptCurrentZone] == [43, 44])
+        #expect(found[.keptCurrentZone] == [43, 44, 49])
     }
 
     @Test("project.yml parsing: app and extension source roots, test targets skipped")
