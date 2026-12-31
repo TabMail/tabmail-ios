@@ -741,10 +741,16 @@ struct MailNavigationView: View {
             // `selectedMessageId` — see doc comment on `pushedMessageId` above.
             guard let realId = notification.userInfo?["realId"] as? String else { return }
             // #309: a saved draft opens in its compose cover, not as a pushed message.
+            // Search and an email's card show it over themselves (ios#2406).
             if let header = DraftOpenPreparation.draftsHeader(messageId: realId) {
+                guard !NamedEmailInFront.shared.open(.draft(header)) else { return }
                 pillDraftOpen = DraftOpenRequest(source: .header(header))
                 return
             }
+            // An open conversation shows its own email: never a second page of it (ios#2409).
+            let inPopover = notification.userInfo?[NamedEmailInFront.inPopoverKey] != nil
+            guard !NamedEmailInFront.shared.showInOpenConversation(realId, tappedInPopover: inPopover),
+                  !NamedEmailInFront.shared.open(.email(realId)) else { return }
             push(.email(realId))
         }
         .fullScreenCover(item: $pillDraftOpen) { open in

@@ -72,6 +72,9 @@ struct MessageCardView: View {
     let onSelected: (MessageHeader) -> Void
     /// Flash to indicate a move/state change just happened.
     let shouldFlash: Bool
+    /// Set while this is the card of the email the assistant named: it opens as if tapped, once per
+    /// value, also when its row is built only then.
+    let namedId: UUID?
     let onFlashComplete: () -> Void
     var onManageLabels: ((MessageHeader) -> Void)?
     let onBodyDisclosureInteraction: () -> Void
@@ -142,6 +145,7 @@ struct MessageCardView: View {
         isFocused: Bool,
         isSelected: Bool = false,
         shouldFlash: Bool = false,
+        namedId: UUID? = nil,
         onTagAction: @escaping (MessageHeader) -> Void,
         onSelected: @escaping (MessageHeader) -> Void = { _ in },
         onFlashComplete: @escaping () -> Void = {},
@@ -154,6 +158,7 @@ struct MessageCardView: View {
         self.isFocused = isFocused
         self.isSelected = isSelected
         self.shouldFlash = shouldFlash
+        self.namedId = namedId
         self.onTagAction = onTagAction
         self.onSelected = onSelected
         self.onFlashComplete = onFlashComplete
@@ -197,6 +202,9 @@ struct MessageCardView: View {
                 )
             }
         )
+        .onChange(of: namedId, initial: true) { _, named in
+            if named != nil, !expanded { toggleExpanded() }
+        }
         .onChange(of: shouldFlash) { _, flash in
             if flash {
                 // Gentle flash: fade in white overlay then fade out

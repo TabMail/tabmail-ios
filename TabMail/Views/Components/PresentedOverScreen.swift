@@ -23,7 +23,7 @@ import UIKit
 @MainActor @Observable
 final class PresentedOverScreen {
     @ObservationIgnored fileprivate(set) weak var anchor: UIView?
-    /// Moves when what `isInSight` found over the screen may have gone: ask again. Never moves unless it was asked and
+    /// Moves when what `isInSight` or `isClearOrTells` found over the screen may have gone: ask again. Never moves unless it was asked and
     /// said no.
     fileprivate(set) var goneCount = 0
 
@@ -42,15 +42,20 @@ final class PresentedOverScreen {
         return false
     }
 
+    /// `isClear`. Not clear: `goneCount` moves when that may have changed.
+    func isClearOrTells() -> Bool { isClear() || NextFrameOffer.tellLater(self) }
+
     /// Whether the user can see the screen: nothing is over it but a tip or the calendar's import page, which
     /// both leave it in sight; the page stays, unseen, after its question is done.
     /// It closes nothing. Not in sight: `goneCount` moves when that may have changed.
-    func isInSight() -> Bool {
+    /// `underPopover`: a popover leaves it in sight too. For a tap in that popover, which closes it.
+    func isInSight(underPopover: Bool = false) -> Bool {
         guard let anchor, let screen = Self.controller(of: anchor) else { return NextFrameOffer.tellLater(self) }
         guard !AttachmentQuickLook.isShowing else { return NextFrameOffer.tellLater(self) }
         var next = screen.presentedViewController
         while let over = next {
-            guard over is TipUIPopoverViewController || ICSCalendarImporter.isImportPage(over) else {
+            guard over is TipUIPopoverViewController || ICSCalendarImporter.isImportPage(over)
+                || (underPopover && over.modalPresentationStyle == .popover) else {
                 ClosingProbe.watch(over)
                 return NextFrameOffer.tellLater(self)
             }
@@ -96,7 +101,7 @@ final class PresentedOverScreen {
 @MainActor
 final class NextFrameOffer {
     private static var isRequested = false
-    /// The screens told on the next offer (`PresentedOverScreen.isInSight`). Each is told once and asks again itself.
+    /// The screens told on the next offer (`PresentedOverScreen.isInSight`, `isClearOrTells`). Each is told once and asks again itself.
     private static let waiting = NSHashTable<PresentedOverScreen>.weakObjects()
 
     /// Always false: the screen is not in sight.
@@ -127,9 +132,15 @@ struct PresentedOverScreenAnchor: UIViewRepresentable {
     let presentedOver: PresentedOverScreen
 
     final class Anchor: UIView {
+        fileprivate weak var presentedOver: PresentedOverScreen?
+
+        /// Only here: SwiftUI can replace the view of the same place, and it still updates the old one after
+        /// it has made the new one.
         override func didMoveToWindow() {
             super.didMoveToWindow()
-            if window != nil { NextFrameOffer.request() }
+            guard window != nil else { return }
+            presentedOver?.anchor = self
+            NextFrameOffer.request()
         }
     }
 
@@ -137,11 +148,9 @@ struct PresentedOverScreenAnchor: UIViewRepresentable {
         let anchor = Anchor()
         anchor.isUserInteractionEnabled = false
         anchor.accessibilityElementsHidden = true
-        presentedOver.anchor = anchor
+        anchor.presentedOver = presentedOver
         return anchor
     }
 
-    func updateUIView(_ anchor: Anchor, context: Context) {
-        presentedOver.anchor = anchor
-    }
+    func updateUIView(_ anchor: Anchor, context: Context) {}
 }

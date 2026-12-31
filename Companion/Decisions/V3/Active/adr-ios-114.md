@@ -3187,6 +3187,11 @@ by `ChatSwipeTests.bubbleSwipeWiring` and `ChatReplyFieldTests.recipientsWiring`
        - The app going to the background just as a card closes saves the email the card is done with once more.
        - A save the user declined with "Leave without saving" is tried once more if the Sent copy arrives while the chat closes.
        - If the app stalls for as long as a sent card takes to close, the sent words stay in the field for the next email.
+     - Known limits of a new email that comes back, accepted 2026-12-30 (#2414); no words are lost:
+       - One whose closing save was refused, which the user reaches again before it comes back and leaves with
+         "Leave without saving", comes back once more.
+       - One that came back once and is then replaced by a saved draft closes itself; its words are in Drafts.
+       - A chat taken away between Send on its card and the card's closing can leave a draft of the sent email.
    Tests: `ChatNewThreadTests` (routing, the pure decisions, the saves against a real database, the
    reopen route, the source wiring, including the camera's cover not closing the screen, which is
    checked only in the source: the simulator has no camera; since 2026-11-25 `fieldDragWiring`, the

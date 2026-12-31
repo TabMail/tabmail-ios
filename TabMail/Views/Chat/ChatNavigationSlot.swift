@@ -74,6 +74,24 @@ struct ChatNavigationSlot {
             pagesOverEmail.wrappedValue.last == page
         }
     }
+
+    /// Closes what the navigation opened over this slot's page, as Back does step by step. False: the
+    /// page is no longer open.
+    func comeBack() -> Bool {
+        switch kind {
+        case .detail:
+            guard selectedMessageId.wrappedValue.map({ opens.contains($0) }) == true,
+                  pushedMessageId.wrappedValue == nil, !pushedShowsAccount.wrappedValue else { return false }
+            pagesOverEmail.wrappedValue = []
+        case .pushed:
+            // Only the account page is pushed over it, and takes its place: no page to come back to.
+            return false
+        case .overEmail(let page):
+            guard let index = pagesOverEmail.wrappedValue.firstIndex(of: page) else { return false }
+            pagesOverEmail.wrappedValue = Array(pagesOverEmail.wrappedValue[...index])
+        }
+        return true
+    }
 }
 
 private struct ChatNavigationSlotKey: EnvironmentKey {

@@ -142,21 +142,18 @@ struct LinkedEmailBackTests {
 
     @Test("Each page opened over the last one goes back one step at a time")
     func backGoesOneStepAtATime() async throws {
-        try await Self.withLinkOpen(.linkedEmail) { screen, other, _ in
-            // The linked email's own link leads to the first email again: a page of its own.
-            NotificationCenter.default.post(name: .emailPillTapped, object: nil, userInfo: ["realId": screen.email.id])
-            try await screen.wait { Self.openEmail(screen)?.contains("Ann") == true }
+        try await Self.withLinkOpen(.linkedEmail) { screen, _, _ in
+            let third = try await Self.third(screen)
+            NotificationCenter.default.post(name: .emailPillTapped, object: nil, userInfo: ["realId": third.id])
+            try await screen.wait { Self.openEmail(screen)?.contains("Cam") == true }
             try await ThreadChatTests.settle()
             // Tapped twice, the page on top stays one page.
-            NotificationCenter.default.post(name: .emailPillTapped, object: nil, userInfo: ["realId": screen.email.id])
-            try await ThreadChatTests.settle()
-            NotificationCenter.default.post(name: .emailPillTapped, object: nil, userInfo: ["realId": other.id])
-            try await screen.wait { Self.openEmail(screen)?.contains("Ben") == true }
+            NotificationCenter.default.post(name: .emailPillTapped, object: nil, userInfo: ["realId": third.id])
             try await ThreadChatTests.settle()
             NotificationCenter.default.post(name: .navigateToAccount, object: nil)
             try await screen.wait { Self.openEmail(screen) == nil }
             try await ThreadChatTests.settle()
-            for from in ["Ben", "Ann", "Ben", "Ann"] {
+            for from in ["Cam", "Ben", "Ann"] {
                 try await Self.back(screen)
                 #expect(Self.openEmail(screen)?.contains(from) == true, "one Back, one step, to \(from): \(screen.labels)")
             }
@@ -307,6 +304,306 @@ struct LinkedEmailBackTests {
         }
     }
 
+    /// An earlier email of Ann's conversation, already read.
+    static func earlierInTheConversation(_ screen: Screen) async throws -> MessageHeader {
+        var made = ThreadChatTests.header(
+            "903", from: "Ann Example", rfc: "signal-903@example.com", inReplyTo: "signal-1@example.com", thread: "signal-thread", minutesAgo: 30)
+        made.headerComplete = true
+        made.bodyComplete = true
+        made.observedUidValidity = 7
+        made.isRead = true
+        let email = made
+        try await screen.pool.write { db in try email.insert(db) }
+        NotificationCenter.default.post(name: .nseMergeDidCommit, object: nil)
+        NotificationCenter.default.post(name: .inboxDataDidChange, object: nil)
+        try await ThreadChatTests.settle()
+        return email
+    }
+
+    /// An email of a third conversation, already read.
+    private static func third(_ screen: Screen) async throws -> MessageHeader {
+        var made = ThreadChatTests.header("904", from: "Cam Example", rfc: "linked-4@example.com", thread: "third-thread", minutesAgo: 40)
+        made.headerComplete = true
+        made.bodyComplete = true
+        made.observedUidValidity = 7
+        made.isRead = true
+        let email = made
+        try await screen.pool.write { db in try email.insert(db) }
+        return email
+    }
+
+    @Test("A link to an email of a conversation further down leads back to it: the same screen, its typed words kept, and Archive leads to the inbox")
+    func aLinkToAConversationFurtherDown() async throws {
+        try await Self.withRows { screen, other in
+            let earlier = try await Self.earlierInTheConversation(screen)
+            let third = try await Self.third(screen)
+            try await Self.openRow("Ann Example", screen)
+            let list = try #require(screen.chatList, "control: the chat's list")
+            #expect(ThreadChatTests.type("Half a sentence", in: Self.page(screen)), "control: the reply field takes words")
+            let before = screen.pages.count
+            for (email, name) in [(other, "Ben"), (third, "Cam")] {
+                NotificationCenter.default.post(name: .emailPillTapped, object: nil, userInfo: ["realId": email.id])
+                try await screen.wait { Self.openEmail(screen)?.contains(name) == true }
+                try await ThreadChatTests.settle()
+            }
+            try #require(Self.openEmail(screen)?.contains("Cam") == true && screen.pages.count == before + 2, "control: two emails over it: \(screen.labels)")
+            // The one in between comes back first: only the page over it closes.
+            NotificationCenter.default.post(name: .emailPillTapped, object: nil, userInfo: ["realId": other.id])
+            try await screen.wait { Self.openEmail(screen)?.contains("Ben") == true && screen.pages.count == before + 1 }
+            #expect(Self.openEmail(screen)?.contains("Ben") == true && screen.pages.count == before + 1, "one page closed: \(screen.labels)")
+            try await ThreadChatTests.settle()
+            NotificationCenter.default.post(name: .emailPillTapped, object: nil, userInfo: ["realId": earlier.id])
+            try await screen.wait { Self.openEmail(screen)?.contains("Ann") == true && screen.pages.count == before }
+            try await ThreadChatTests.settle()
+            #expect(Self.openEmail(screen)?.contains("Ann") == true && screen.pages.count == before, "its conversation is on top, nothing over it: \(screen.labels)")
+            #expect(screen.chatList === list, "the same chat, not one built anew")
+            #expect(Self.fieldWords(Self.page(screen)).contains("Half a sentence"), "the typed words are still in the field")
+            #expect(HostedAccessibility.perform("Archive", in: Self.page(screen)), "control: the chat took the archive")
+            try await screen.wait { Self.openEmail(screen) == nil }
+            #expect(Self.openEmail(screen) == nil && screen.shows("Ben Example"), "the archived conversation closes: \(screen.labels)")
+            await AccountManager.shared.awaitWriteQueueDrain()
+        }
+    }
+
+    @Test("Side by side with the list, a link to another email of the open conversation shows it in place, and the rows still open")
+    func aLinkWithinTheConversationBesideTheList() async throws {
+        try await Self.withRows(beside: true) { screen, other in
+            let earlier = try await Self.earlierInTheConversation(screen)
+            try await Self.openRow("Ann Example", screen)
+            let list = try #require(screen.chatList, "control: the chat's list")
+            let before = screen.pages.count
+            try await Self.open(.linkedEmail, other, screen)
+            try #require(screen.pages.count == before + 1, "control: the linked email is a page over it")
+            for _ in 0..<2 {
+                NotificationCenter.default.post(name: .emailPillTapped, object: nil, userInfo: ["realId": earlier.id])
+                try await screen.wait { Self.openEmail(screen)?.contains("Ann") == true && screen.pages.count == before }
+                try await ThreadChatTests.settle()
+                #expect(Self.openEmail(screen)?.contains("Ann") == true && screen.pages.count == before, "no page over its conversation: \(screen.labels)")
+                #expect(screen.chatList === list, "the same chat, not one built anew")
+            }
+            for name in ["Ben", "Ann"] {
+                try await Self.openRow("\(name) Example", screen)
+                #expect(Self.openEmail(screen)?.contains(name) == true, "\(name)'s row opens beside the list: \(screen.labels)")
+            }
+        }
+    }
+
+    @Test("From the account page over an email an answer opened, a named email of its conversation comes to the front",
+          arguments: [true, false])
+    func aLinkFromTheAccountPageOverAnAnswersEmail(sameConversation: Bool) async throws {
+        try await SignalNotLostTests().shown { _ in MailNavigationView().environment(StoreKitManager()) } body: { screen in
+            let other = try await Self.twoRows(screen)
+            let earlier = try await Self.earlierInTheConversation(screen)
+            NotificationCenter.default.post(name: .emailPillTapped, object: nil, userInfo: ["realId": screen.email.id])
+            try await screen.wait { Self.openEmail(screen)?.contains("Ann") == true }
+            try await ThreadChatTests.settle()
+            try await Self.open(.accountPage, screen.email, screen)
+            NotificationCenter.default.post(name: .emailPillTapped, object: nil, userInfo: ["realId": sameConversation ? earlier.id : other.id])
+            let sender = sameConversation ? "Ann" : "Ben"
+            try await screen.wait { Self.openEmail(screen)?.contains(sender) == true }
+            try await ThreadChatTests.settle()
+            #expect(Self.openEmail(screen)?.contains(sender) == true && !Self.showsAccountPage(screen), "the named email's conversation is on top: \(screen.labels)")
+            try await Self.back(screen)
+            #expect(Self.openEmail(screen) == nil && screen.showsRow, "one Back, then the inbox: \(screen.labels)")
+        }
+    }
+
+    @Test("With Chat View off too, a link to another email of the open conversation opens no second page")
+    func aLinkWithinTheConversationWithoutChatView() async throws {
+        try await Self.withRows { screen, _ in
+            let earlier = try await Self.earlierInTheConversation(screen)
+            let saved = ChatSummaryQueueTests.SavedChatViewState()
+            defer { saved.restore() }
+            saved.setChatView(on: false)
+            let list = screen.pages.count
+            try await Self.openRow("Ann Example", screen, shown: { screen.pages.count > list })
+            try await ThreadChatTests.settle()
+            let before = screen.pages.count
+            try #require(before > list && Self.openEmail(screen) == nil, "control: the email is open, and not as a chat: \(screen.labels)")
+            @MainActor func cards() -> Int { HostedAccessibility.labels(in: Self.page(screen)).filter { $0.contains("Ann Example") }.count }
+            try await screen.wait { cards() > 1 }
+            #expect(cards() > 1, "control: the conversation lists both emails: \(HostedAccessibility.labels(in: Self.page(screen)))")
+            NotificationCenter.default.post(name: .emailPillTapped, object: nil, userInfo: ["realId": earlier.id])
+            try await ThreadChatTests.settle()
+            try await Task.sleep(for: .seconds(1))
+            #expect(screen.pages.count == before, "the open conversation shows its own email: no second page: \(before) before, \(screen.pages.count) now: \(HostedAccessibility.labels(in: Self.page(screen)))")
+        }
+    }
+
+    @Test("Open Email tapped in the answer of a conversation, for one of its own emails, opens no second page: Archive leads to the inbox")
+    func tappedInTheAnswerOfItsConversation() async throws {
+        try await Self.withRows { screen, _ in
+            let earlier = try await Self.earlierInTheConversation(screen)
+            try await Self.openRow("Ann Example", screen)
+            let before = screen.pages.count
+            try await Self.answer(naming: earlier, in: screen.email)
+            try await ThreadChatTests.openPanel(in: Self.page(screen))
+            try await Self.tapOpenEmail(in: Self.page(screen), screen)
+            #expect(screen.pages.count == before, "the open conversation shows its own email: no second page")
+            #expect(HostedAccessibility.perform("Archive", in: Self.page(screen)), "control: the chat took the archive")
+            try await Task.sleep(for: .seconds(2))
+            #expect(Self.openEmail(screen) == nil && screen.shows("Ben Example"), "the archived conversation closes: \(screen.labels)")
+            await AccountManager.shared.awaitWriteQueueDrain()
+        }
+    }
+
+    @Test("Open Email tapped in the answer of a conversation opened over another, for an email of that other one, leads back to it")
+    func tappedForAConversationFurtherDown() async throws {
+        try await Self.withRows { screen, other in
+            let earlier = try await Self.earlierInTheConversation(screen)
+            try await Self.openRow("Ann Example", screen)
+            let list = try #require(screen.chatList, "control: the chat's list")
+            let before = screen.pages.count
+            NotificationCenter.default.post(name: .emailPillTapped, object: nil, userInfo: ["realId": other.id])
+            try await screen.wait { Self.openEmail(screen)?.contains("Ben") == true }
+            try await ThreadChatTests.settle()
+            try #require(screen.pages.count == before + 1, "control: another conversation is open over it: \(screen.labels)")
+            try await Self.answer(naming: earlier, in: other)
+            try await ThreadChatTests.openPanel(in: Self.page(screen))
+            try await Self.tapOpenEmail(in: Self.page(screen), screen)
+            try await screen.wait { screen.pages.count == before }
+            #expect(Self.openEmail(screen)?.contains("Ann") == true && screen.pages.count == before, "its conversation is on top, nothing over it: \(screen.labels)")
+            #expect(screen.chatList === list, "the same chat, not one built anew")
+        }
+    }
+
+    @Test("An email the assistant opens itself while a popover is up closes no page under that popover")
+    func openedByTheAssistantUnderAPopover() async throws {
+        try await Self.withRows { screen, other in
+            let earlier = try await Self.earlierInTheConversation(screen)
+            try await Self.openRow("Ann Example", screen)
+            let before = screen.pages.count
+            NotificationCenter.default.post(name: .emailPillTapped, object: nil, userInfo: ["realId": other.id])
+            try await screen.wait { Self.openEmail(screen)?.contains("Ben") == true }
+            try await ThreadChatTests.settle()
+            let page = Self.topPage(screen)
+            try await Self.answer(naming: earlier, in: other)
+            try await ThreadChatTests.openPanel(in: page.view)
+            _ = try await Self.openPopover(in: page.view, screen)
+            NotificationCenter.default.post(name: .emailPillTapped, object: nil, userInfo: ["realId": earlier.id])
+            try await ThreadChatTests.settle()
+            try await Task.sleep(for: .seconds(1))
+            #expect(screen.pages.contains(ObjectIdentifier(page)) && screen.pages.count > before, "the page under the popover is still open: \(screen.pages.count), \(before)")
+        }
+    }
+
+    /// An answer in the chat of `conversation` that names `email`, as the assistant writes it.
+    static func answer(naming email: MessageHeader, in conversation: MessageHeader) async throws {
+        let number = await ChatIdTranslator.shared.toNumericId(email.id)
+        let session = ChatPillState.shared.session(for: ChatThreadKey.key(for: conversation))
+        session.chatMessages = [
+            ChatMessage(role: .agent, content: "It is [\u{1F4E7} The named one](tabmail://email/\(number)).", timestamp: Date()),
+        ]
+        // As after a real answer: opening a chat drops the chats without any activity.
+        session.lastChatActivity = Date()
+    }
+
+    private static func popover(_ screen: Screen) -> UIView? {
+        var top = screen.window.rootViewController
+        while let next = top?.presentedViewController { top = next }
+        return top?.modalPresentationStyle == .popover ? top?.view : nil
+    }
+
+    /// The answer's pill tapped: the popover it shows.
+    private static func openPopover(in view: UIView, _ screen: Screen) async throws -> UIView {
+        try await screen.wait { HostedAccessibility.labels(in: view).contains { $0.contains("The named one") } }
+        let pill = try #require(HostedAccessibility.elements(under: view).last {
+            $0.accessibilityLabel?.contains("The named one") == true && $0.accessibilityTraits.contains(.button)
+        }, "control: the answer has its pill: \(HostedAccessibility.labels(in: view))")
+        #expect(pill.accessibilityActivate(), "control: the pill takes a tap")
+        try await screen.wait { popover(screen).map { HostedAccessibility.labels(in: $0).contains("Open Email") } == true }
+        try await ThreadChatTests.settle()
+        return try #require(popover(screen), "control: the pill's popover is open")
+    }
+
+    /// The answer's pill tapped, then Open Email in the popover it shows.
+    static func tapOpenEmail(in view: UIView, _ screen: Screen) async throws {
+        let shown = try await openPopover(in: view, screen)
+        #expect(HostedAccessibility.activate(labelled: "Open Email", in: shown), "control: Open Email takes a tap: \(HostedAccessibility.labels(in: shown))")
+        try await screen.wait { popover(screen) == nil }
+        try await ThreadChatTests.settle()
+        try await Task.sleep(for: .seconds(1))
+    }
+
+    enum Named: CaseIterable { case inTheOpenPage, underAnotherConversation, byItsOtherCopy }
+
+    @Test("In a long conversation the named email comes into view, with Chat View on and off, also when another conversation is open over it or a copy of it is named",
+          arguments: [true, false], Named.allCases)
+    func theNamedEmailComesIntoView(chatView: Bool, named: Named) async throws {
+        try await Self.withRows { screen, other in
+            let saved = ChatSummaryQueueTests.SavedChatViewState()
+            defer { saved.restore() }
+            saved.setChatView(on: chatView)
+            let emails = (0...20).map { index in
+                var made = ThreadChatTests.header(
+                    "\(910 + index)", from: index == 20 ? "Zoe Example" : "Ann Example", rfc: "long-\(index)@example.com",
+                    inReplyTo: "signal-1@example.com", thread: "signal-thread", minutesAgo: 30 + index)
+                // The chat names people by their address.
+                if index == 20 { made.fromAddress = "zoe@example.com" }
+                made.headerComplete = true
+                made.bodyComplete = true
+                made.observedUidValidity = 7
+                made.isRead = true
+                return made
+            }
+            // The conversation shows each email once: this copy has no row of its own.
+            var copy = ThreadChatTests.header(
+                "920", folder: "Archive", from: "Zoe Example", rfc: "long-20@example.com", inReplyTo: "signal-1@example.com",
+                thread: "signal-thread", minutesAgo: 50)
+            copy.fromAddress = "zoe@example.com"
+            copy.isRead = true
+            let copies = named == .byItsOtherCopy ? [copy] : []
+            try await screen.pool.write { db in for email in emails + copies { try email.insert(db) } }
+            NotificationCenter.default.post(name: .nseMergeDidCommit, object: nil)
+            NotificationCenter.default.post(name: .inboxDataDidChange, object: nil)
+            try await ThreadChatTests.settle()
+            let list = screen.pages.count
+            try await Self.openRow("Ann Example", screen, shown: { screen.pages.count > list })
+            try await ThreadChatTests.settle()
+            let before = screen.pages.count
+            // Not the header, which names everybody.
+            @MainActor func isInView() -> Bool {
+                let page = Self.page(screen)
+                let shown = page.convert(page.bounds, to: nil)
+                return HostedAccessibility.elements(under: page).contains {
+                    HostedAccessibility.identifier(of: $0) != ChatHeaderView.namesId && $0.accessibilityLabel?.contains("Zoe Example") == true
+                        && shown.contains(CGPoint(x: $0.accessibilityFrame.midX, y: $0.accessibilityFrame.midY))
+                }
+            }
+            try #require(before > list && !isInView(), "control: the conversation is open, its oldest email out of view: \(HostedAccessibility.labels(in: Self.page(screen)))")
+            let oldest = try #require(emails.last)
+            if named == .underAnotherConversation {
+                NotificationCenter.default.post(name: .emailPillTapped, object: nil, userInfo: ["realId": other.id])
+                try await screen.wait { screen.pages.count == before + 1 }
+                try await ThreadChatTests.settle()
+                try #require(screen.pages.count == before + 1, "control: another conversation is open over it: \(screen.labels)")
+            }
+            NotificationCenter.default.post(name: .emailPillTapped, object: nil, userInfo: ["realId": copies.first?.id ?? oldest.id])
+            try await screen.wait { screen.pages.count == before && isInView() }
+            #expect(isInView(), "it is in view: \(HostedAccessibility.labels(in: Self.page(screen)))")
+            #expect(screen.pages.count == before, "in the open page, not a second one")
+        }
+    }
+
+    @Test("Archiving a conversation after a link to one of its own emails leads to the inbox", arguments: [false, true])
+    func archiveAfterALinkToTheSameConversation(linked: Bool) async throws {
+        try await Self.withRows { screen, _ in
+            let earlier = try await Self.earlierInTheConversation(screen)
+            try await Self.openRow("Ann Example", screen)
+            let before = screen.pages.count
+            if linked {
+                NotificationCenter.default.post(name: .emailPillTapped, object: nil, userInfo: ["realId": earlier.id])
+                try await ThreadChatTests.settle()
+                try await Task.sleep(for: .seconds(1))
+                #expect(screen.pages.count == before, "the open conversation shows its own email: no second page")
+            }
+            #expect(HostedAccessibility.perform("Archive", in: Self.page(screen)), "control: the chat took the archive")
+            try await Task.sleep(for: .seconds(2))
+            #expect(Self.openEmail(screen) == nil && screen.shows("Ben Example"), "the archived conversation closes: \(screen.labels)")
+            await AccountManager.shared.awaitWriteQueueDrain()
+        }
+    }
+
     @Test("The Reply tag's card opens over its email, and not after a link was opened before the suggestion came", arguments: [false, true])
     func theReplyIsNotStartedAgain(linkFirst: Bool) async throws {
         try await Self.withRows { screen, other in
@@ -377,7 +674,7 @@ struct LinkedEmailBackTests {
     }
 
     /// Ann's chat asks for a reply card, as its assistant does.
-    private static func askForACard(_ screen: Screen) async throws -> Task<Void, Never> {
+    static func askForACard(_ screen: Screen, on kind: ComposeOrigin.Screen = .chat) async throws -> Task<Void, Never> {
         let id = screen.email.id
         let stored = try await screen.pool.read { db in try MessageHeader.fetchOne(db, key: id) }
         let email = try #require(stored)
@@ -385,7 +682,7 @@ struct LinkedEmailBackTests {
             _ = await AgentToolRouter.shared.enqueueComposeAndAwaitOutcome { onOutcome, state in
                 AgentToolRouter.ComposeRequest(
                     mode: .reply, replyTo: email, to: ["sender@example.com"], cc: [], bcc: [], subject: nil, body: "Noon works.",
-                    origin: ComposeOrigin(sessionKey: ChatThreadKey.key(for: email), screen: .chat),
+                    origin: ComposeOrigin(sessionKey: ChatThreadKey.key(for: email), screen: kind),
                     onOutcome: onOutcome, outcomeState: state)
             }
         }

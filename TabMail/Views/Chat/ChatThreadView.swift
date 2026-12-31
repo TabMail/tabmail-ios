@@ -199,6 +199,7 @@ struct ChatThreadView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// In the detail column: whether the list beside it has a sheet or cover up (`ListPresentationState`).
     @Environment(\.listPresentationBesideDetail) private var listPresentationBesideDetail
+    @Environment(\.namedEmailIsUp) private var namedEmailIsUp
     /// Held only while a grow is pending: set when the AI Suggestion's row becomes Writing, cleared
     /// inside the fill's `withAnimation` (`showSuggestion`), so the working bubble filling in is one
     /// animated transaction with its re-pin. A ready suggestion with nothing held is the ghost, so
@@ -371,6 +372,7 @@ struct ChatThreadView: View {
         cardMessage != nil || readyReply != nil || agentCompose != nil
             || forwardMessage != nil || showsReplyTo || showsMove || newEmailCover != nil
             || showsPhotoPicker || showsFilePicker || showsCamera || pendingAttachCard != nil
+            || namedEmailIsUp
     }
 
     // MARK: - Body
@@ -501,6 +503,7 @@ struct ChatThreadView: View {
         }
         .onChange(of: isAnyPresentation) { _, active in viewModel.hasActivePresentation = active }
         .background(ChatSight(isInFront: isInFront, presentedOver: presentedOver) { noteJoined() })
+        .showsNamedEmails(of: viewModel, slot: navigationSlot, isOnScreen: isOnScreen) { showNamed($0) }
         // However the panel closes, its opening's mark goes with it (`ChatReplyField.listensOnOpen`),
         // so a later opening that is not the user's never listens.
         .onChange(of: chatExpanded) { _, open in if !open { panelOpenedByUser = false } }
@@ -509,6 +512,7 @@ struct ChatThreadView: View {
             withAnimation(Self.pillSpring) { chatExpanded = true }
         }
         .onSignal(.emailPillTapped) { _ in
+            guard !NamedEmailInFront.shared.takesEmail else { return }
             withAnimation(Self.pillSpring) { chatExpanded = false }
         }
         // A contact pill or a `mailto:` link: one screen takes each request, the one on top. This
@@ -551,6 +555,7 @@ struct ChatThreadView: View {
                 MessageDetailView(messageId: msg.id, expectedRfc822MessageId: msg.rfc822MessageId,
                                   asChatCard: true, onChatReplyTag: { cardReplyTagTapped() })
             }
+            .showsNamedEmails()
             // TabMail Account would open behind the card.
             .environment(\.accountLineTaps, $cardAccountLineTaps)
             .presentationDetents([.fraction(ChatViewLayout.cardHeightFraction)])
@@ -1122,16 +1127,29 @@ struct ChatThreadView: View {
         let thread = thread
         if highlightsOpenedMessage, let opened = viewModel.message,
            let item = thread.items.first(where: { ChatThread.copyKey($0.header) == ChatThread.copyKey(opened) }) {
-            scrollTarget = ScrollTarget(id: item.id, anchor: .center)
-            highlightedId = item.id
-            Task {
-                try? await Task.sleep(for: ChatViewLayout.highlightDuration)
-                highlightedId = nil
-            }
+            land(on: item.id)
         } else if thread.items.contains(where: \.showsUnreadLine) {
             scrollTarget = ScrollTarget(id: Self.unreadLineId, anchor: .top)
         } else {
             scrollTarget = ScrollTarget(id: Self.bottomId, anchor: .bottom)
+        }
+    }
+
+    /// The assistant named an email of this chat: the panel closes and the chat shows it.
+    private func showNamed(_ messageId: String) {
+        withAnimation(Self.pillSpring) { chatExpanded = false }
+        guard let named = viewModel.chatRows.first(where: { $0.id == messageId }),
+              let item = thread.items.first(where: { ChatThread.copyKey($0.header) == ChatThread.copyKey(named) }) else { return }
+        land(on: item.id)
+    }
+
+    /// Scrolls to an email of the chat, which glows briefly.
+    private func land(on itemId: String) {
+        scrollTarget = ScrollTarget(id: itemId, anchor: .center)
+        highlightedId = itemId
+        Task {
+            try? await Task.sleep(for: ChatViewLayout.highlightDuration)
+            highlightedId = nil
         }
     }
 

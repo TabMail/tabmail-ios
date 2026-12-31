@@ -278,7 +278,8 @@ final class PendingSendService {
     var reopenSnapshot: ReopenSnapshot? { reopenQueue.first }
 
     /// Screens over RootView's own that can hold a chat, and so a bubble's Undo, oldest first: the
-    /// Search sheet (`chatModalSheet`) and a new email's chat (`undoOutcomesPresented`). UIKit
+    /// Search sheet (`chatModalSheet`), and a new email's chat and an email opened over another
+    /// screen (`undoOutcomesPresented`). UIKit
     /// cannot present an Undo's outcome, the reopened compose or the "Couldn't undo" notice, over
     /// another modal, so the newest of them, the one on top, deals with it: Search closes itself
     /// (`closesForOutcome`) and the one under it, or RootView, takes the outcome; a new email's chat

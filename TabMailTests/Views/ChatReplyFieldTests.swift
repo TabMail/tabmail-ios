@@ -2072,8 +2072,8 @@ struct ChatReplyFieldTests {
         #expect(Self.count("emailsOpenBeside: emailsOpenBeside, accountPushed: accountPushed, emailCovered: emailCovered)", in: navigation) == 2, "through the content column to the inbox")
         #expect(Self.count("showSearch || labelMenuMessage != nil || showLabelFilterPicker || moveMessageId != nil || moveThreadGroup != nil || replyMessage != nil || draftOpen != nil || agentCompose != nil || newEmailCover != nil || viewModel.showCompose || showUndoAlert }", in: inbox) == 1,
                 "every sheet, cover and alert of the inbox holds a compose card")
-        #expect(Self.count("newEmailCover != nil || replyMessage != nil || replyAllMessage != nil || forwardMessage != nil || agentCompose != nil || moveMessage != nil || labelMenuMessage != nil }", in: detail) == 1,
-                "every sheet and cover of the email screen holds a compose card")
+        #expect(Self.count("newEmailCover != nil || replyMessage != nil || replyAllMessage != nil || forwardMessage != nil || agentCompose != nil || moveMessage != nil || labelMenuMessage != nil || namedEmailIsUp }", in: detail) == 1,
+                "every sheet and cover of the email screen, and a named email over it, holds a compose card")
         #expect(Self.count("onAgentCompose: openAgentCompose, composeFromAccountId: (chatContextMessage ?? message).accountId, composeHostCovered: isAnyCoverPresented, composeHostShown: isOnScreen)", in: detail) == 1,
                 "the email screen binds the account of the email its chat is about (ComposeEditSenderAccountTests) and shows as the navigation's slot says (ADR-IOS-054)")
         // ADR-IOS-054 (#1780): the app's navigation hands each email screen its slot, narrowed to the
