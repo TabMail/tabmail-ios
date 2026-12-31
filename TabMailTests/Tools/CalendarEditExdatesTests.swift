@@ -714,7 +714,7 @@ struct CalendarEditExdatesCalDAVTests {
         args["event_id"] = .string(CompoundEventId.make(accountId: harness.accountId, eventId: eventId))
         let out: String
         do {
-            out = try await CalendarEventEditTool(context: ToolContext(db: harness.pool, translator: ChatIdTranslator.createIsolated()))
+            out = try await CalendarEventEditTool(context: ToolContext(db: harness.pool, translator: ChatIdTranslator()))
                 .execute(arguments: WhichOnesArguments.edit(args), invocation: ToolInvocation(uiSink: sink, sessionKey: "exdates-\(harness.accountId)"))
         } catch let error as ToolDeclinedError {
             out = error.output

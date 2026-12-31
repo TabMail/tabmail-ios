@@ -12,11 +12,12 @@ import Testing
 /// three timings on the same seeded database, interleaved: the load before #1886
 /// (the stored numbers read and mapped, as the old load did), the work #1886 adds
 /// (the saved turns read and counted: `ChatTurn.fetchAll` and
-/// `ChatIdTranslator.countRefs(in:)`), and the translator's real first load and
-/// first assistant reply on a fresh translator. Two states: chat history at its cap
+/// `ChatIdTranslator.numbersNamed(in:)`), and the translator's real first load, which also
+/// drops the numbers no saved turn names (#2445), and
+/// first assistant reply on a fresh translator. Three states: chat history at its cap
 /// (`ChatStore.maxExchanges` x 2 turns, `maxExchanges` x `charsPerExchange`
-/// characters) with a full map (`ChatIdTranslator.Config.maxMappings` numbers), and
-/// a typical one. Runs only when the test runner sets `TABMAIL_DB_PROOF_DIR`; writes
+/// characters) with 500 numbers, a typical one, and a typical one after a long run that
+/// gave 5,000 numbers. Runs only when the test runner sets `TABMAIL_DB_PROOF_DIR`; writes
 /// `<dir>/ios-1886/report-debug.txt` or `report-release.txt`. The same test runs in
 /// a Debug and a Release build.
 @Suite("ChatIdTranslator first-load cost with saved-turn counting", .serialized, .processGlobalState,
@@ -31,10 +32,11 @@ struct ChatIdTranslatorLoadCostTests {
     }
 
     static let states = [
-        State(name: "cap, full map", turns: ChatStore.maxExchanges * 2,
+        State(name: "cap, 500 numbers", turns: ChatStore.maxExchanges * 2,
               chars: ChatStore.maxExchanges * ChatStore.charsPerExchange,
-              mappings: ChatIdTranslator.Config.maxMappings),
+              mappings: 500),
         State(name: "typical", turns: 20, chars: 5_000, mappings: 100),
+        State(name: "typical, after a long run", turns: 20, chars: 5_000, mappings: 5_000),
     ]
     static let repeats = 21
     static let pillsPerAssistantTurn = 5
@@ -48,11 +50,8 @@ struct ChatIdTranslatorLoadCostTests {
     /// text (`renderedContent`) and reasoning (`thinkingContent`, `thinkingPerTurnFactor`
     /// times its text), and the first turn's email context (`emailContextJSON`, first turn only, as `ChatStore` writes it).
     static func seed(_ state: State, pool: DatabasePool) throws {
+        try storeNumbers(state, pool: pool)
         try pool.write { db in
-            for n in 1...state.mappings {
-                try db.execute(sql: "INSERT INTO chatIdMapping (numericId, realId) VALUES (?, ?)",
-                               arguments: [n, MessageIdentity.headerId(accountId: "acct-cost", folderPath: "INBOX", messageId: "\(n)")])
-            }
             let perTurn = state.chars / state.turns
             for t in 0..<state.turns {
                 let assistant = t % 2 == 1
@@ -82,6 +81,16 @@ struct ChatIdTranslatorLoadCostTests {
                     chars: text.count, renderedContent: rendered, sessionId: "inbox:cost",
                     remindersSnapshot: nil, emailContextJSON: context, thinkingContent: thinking)
                 try turn.insert(db)
+            }
+        }
+    }
+
+    /// Stores the numbers 1...mappings, those a load dropped again.
+    static func storeNumbers(_ state: State, pool: DatabasePool) throws {
+        try pool.write { db in
+            for n in 1...state.mappings {
+                try db.execute(sql: "INSERT OR IGNORE INTO chatIdMapping (numericId, realId) VALUES (?, ?)",
+                               arguments: [n, MessageIdentity.headerId(accountId: "acct-cost", folderPath: "INBOX", messageId: "\(n)")])
             }
         }
     }
@@ -148,23 +157,25 @@ struct ChatIdTranslatorLoadCostTests {
                 let addedBefore = Self.footprint()
                 let addedStart = clock.now
                 let turns = try await pool.read { db in try ChatTurn.fetchAll(db) }
-                let counts = ChatIdTranslator.countRefs(in: turns)
+                let named = ChatIdTranslator.numbersNamed(in: turns)
                 let added = addedStart.duration(to: clock.now)
                 let addedAfter = Self.footprint()
-                #expect(turns.count == state.turns && !counts.isEmpty, "the saved turns were not read or counted")
+                #expect(turns.count == state.turns && !named.isEmpty, "the saved turns were not read or counted")
                 // The real first load and first reply, each on a fresh translator.
-                let loader = ChatIdTranslator()
+                let loader = ChatIdTranslator(dropsUnnamedNumbers: true)
                 let loadBefore = Self.footprint()
                 let loadStart = clock.now
                 _ = await loader.toRealId(1)
                 let load = loadStart.duration(to: clock.now)
                 let loadAfter = Self.footprint()
-                let replier = ChatIdTranslator()
+                try Self.storeNumbers(state, pool: pool)
+                let replier = ChatIdTranslator(dropsUnnamedNumbers: true)
                 let replyStart = clock.now
                 _ = await replier.processResponseForDisplay(reply)
                 let render = replyStart.duration(to: clock.now)
                 let stats = await loader.getStats()
-                #expect(stats.mappings == state.mappings && stats.refCounted == counts.count)
+                #expect(stats.mappings == Set(named).union([state.mappings]).count && stats.nextId == state.mappings + 1)
+                try Self.storeNumbers(state, pool: pool)
                 guard index > 0 else { continue }  // warm-up
                 run.oldLoadMs.append(Self.ms(oldLoad)); run.addedMs.append(Self.ms(added))
                 run.loadMs.append(Self.ms(load)); run.replyMs.append(Self.ms(render))

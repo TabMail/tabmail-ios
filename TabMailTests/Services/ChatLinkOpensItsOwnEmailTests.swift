@@ -47,7 +47,7 @@ struct ChatLinkOpensItsOwnEmailTests {
             try db.execute(sql: "ALTER TABLE chatIdMapping RENAME TO chatIdMappingUnreadable")
         }
 
-        let translator = ChatIdTranslator.createIsolated()
+        let translator = ChatIdTranslator()
         let whileUnread = await translator.toNumericId(other)
         #expect(whileUnread == ChatIdTranslator.Config.unresolvableNumericId, "a number was given out while the stored ones were unknown: \(whileUnread)")
         let opened = await translator.toRealId(whileUnread)
@@ -64,23 +64,23 @@ struct ChatLinkOpensItsOwnEmailTests {
         #expect(row == stored, "the stored link's row was overwritten: \(String(describing: row))")
     }
 
-    /// The chat is full, and its oldest turn and a newer one name the same email. Saving one
-    /// more turn drops the oldest; another chat then uses the links for the first time, before
-    /// the dropped turn's links are given up (#1900).
-    @Test("Dropping an old turn keeps a link a newer turn still names, when the links load in between")
+    /// Send right after the app starts, in a full chat: saving the message drops the oldest
+    /// turn, which the open chat still shows and sends. The links load before that save, so
+    /// the one only the dropped turn names stays open (#1900).
+    @Test("The first message after a start keeps the link of the turn it pushes out")
     @MainActor
-    func anEvictionDuringTheFirstLoadKeepsTheLink() async throws {
+    func aSendRightAfterTheStartKeepsTheOldestLink() async throws {
         let (pool, dir, previous) = try FolderEpochTestFixture.makeAppDB()
         defer { AppDatabase.shared.withLock { $0 = previous }; TestDatabaseTeardown.retire(pool: pool, directory: dir) }
         await MemoryIndex.shared._testReset()
         let email = Self.headerId(1)
         let now = Date().timeIntervalSince1970 * 1000
         let count = ChatStore.maxExchanges * 2
-        let turns = (0..<count).map { i in
-            turn(naming: i == 0 || i == count - 1 ? 1 : nil, at: now - Double(count - i) * 1000)
-        }
+        let turns = (0..<count).map { i in turn(naming: i == 0 ? 1 : nil, at: now - Double(count - i) * 1000) }
         try await pool.write { db in
-            try db.execute(sql: "INSERT INTO chatIdMapping (numericId, realId) VALUES (1, ?)", arguments: [email])
+            // 2 is the highest number, which stays at every start; 1 stays only while a saved turn names it.
+            try db.execute(
+                sql: "INSERT INTO chatIdMapping (numericId, realId) VALUES (1, ?), (2, ?)", arguments: [email, Self.headerId(3)])
             for turn in turns { try turn.insert(db) }
         }
         await ChatIdTranslator.shared.reloadFromDBForTesting()
@@ -88,13 +88,18 @@ struct ChatLinkOpensItsOwnEmailTests {
         let session = ChatPillState.Session()
         let evicted = await session.appendTurn(turn(naming: nil, at: now), admission: nil) ?? []
         #expect(evicted.map(\.id) == [turns[0].id], "setup: the save drops the oldest turn, which names the link")
-        _ = await ChatIdTranslator.shared.toRealId(1)
-        await ChatIdTranslator.shared.cleanupEvictedIds(evictedTurns: evicted)
 
         let opened = await ChatIdTranslator.shared.toRealId(1)
-        #expect(opened == email, "the newer turn's link was given up with the dropped turn")
+        #expect(opened == email, "the open chat's link was given up with the dropped turn")
+        let next = await ChatIdTranslator.shared.toNumericId(Self.headerId(2))
+        #expect(next != 1, "the open chat's number now names another email")
+
+        // The next start: no saved turn names the number any more, and the app's own list drops it.
+        await ChatIdTranslator.shared.reloadFromDBForTesting()
+        let afterTheNextStart = await ChatIdTranslator.shared.toRealId(1)
+        #expect(afterTheNextStart == nil, "the app's own list kept a number no saved turn names")
         let row = try await storedRealId(1)
-        #expect(row == email, "the newer turn's stored link was deleted")
+        #expect(row == nil, "the row of a number no saved turn names stayed")
 
         await ChatIdTranslator.shared.reloadFromDBForTesting()
     }
@@ -110,7 +115,7 @@ struct ChatLinkOpensItsOwnEmailTests {
         try FolderEpochTestFixture.insertFolder(accountId: Self.accountId, path: "INBOX", role: .inbox, pool: pool)
         try FolderEpochTestFixture.insertHeaders(accountId: Self.accountId, path: "INBOX", uids: [7], pool: pool)
         let gone = Self.headerId(3), sameMessageId = Self.headerId(7)
-        let translator = ChatIdTranslator.createIsolated()
+        let translator = ChatIdTranslator()
         let oldLink = await translator.toNumericId(gone)
 
         let number = await DynamicIslandChat.contextNumber(
@@ -133,7 +138,7 @@ struct ChatLinkOpensItsOwnEmailTests {
         "unique_id: 4\n\nsubject: Update event_id: 77 today\n\nunique_id: 5",
     ])
     func aSubjectHoldingAFieldNameIsNotAField(_ output: String) async {
-        let translated = await ChatIdTranslator.createIsolated().processToolOutputForLLM(output)
+        let translated = await ChatIdTranslator().processToolOutputForLLM(output)
         #expect(translated == output)
     }
 
@@ -143,7 +148,7 @@ struct ChatLinkOpensItsOwnEmailTests {
     func aRealFieldIsStillTranslated() async throws {
         let (pool, dir, previous) = try FolderEpochTestFixture.makeAppDB()
         defer { AppDatabase.shared.withLock { $0 = previous }; TestDatabaseTeardown.retire(pool: pool, directory: dir) }
-        let translator = ChatIdTranslator.createIsolated()
+        let translator = ChatIdTranslator()
         let output = "event_id: first-event\ntitle: One\nAll day: Two\tevent_id: second-event\ncontact_id: a-contact"
         let translated = await translator.processToolOutputForLLM(output)
         let first = await translator.toNumericId("first-event")

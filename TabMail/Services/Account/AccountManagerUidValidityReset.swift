@@ -201,6 +201,12 @@ extension AccountManager {
             return
         }
 
+        // The chat's links into the folder go first, as for a vanished folder (`removeVanishedFolders`): the
+        // transaction deletes their rows, and the list, if this is its first use, has to read the highest
+        // number before that and leave its stand-in (#2445). It throws nothing. If the transaction then fails,
+        // the links stay closed and the re-drive finds the folder still quarantined.
+        await ChatIdTranslator.shared.purgeMappingsForFolder(accountId: accountId, folderPath: folderPath)
+
         // Step 3: the purge transaction.
         guard let purgeResult = await uidValidityResetPurgeTxn(
             accountId: accountId, folderPath: folderPath, folderId: folderId,
@@ -216,7 +222,9 @@ extension AccountManager {
         // construction cannot see a mapping whose header row was already gone; this
         // one matches by the composite `accountId:folderPath:` prefix over the
         // translator's own (DB-superset) map, and drops the in-memory pill caches so
-        // nothing serves impostor content from memory either. Porting only one half
+        // nothing serves impostor content from memory either. The call before step 3
+        // cannot replace it: a chat can give a number to one of the folder's emails
+        // while the transaction runs. Porting only one half
         // leaves the other's misses behind.
         await ChatIdTranslator.shared.purgeMappingsForFolder(accountId: accountId, folderPath: folderPath)
 

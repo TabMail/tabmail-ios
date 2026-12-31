@@ -3269,7 +3269,7 @@ struct CalDAVSeriesScopeTests {
         let shown = try #require(listed.startDate)
         let eventId = entry.form == .seriesIdAndStart ? W.seriesPath : try #require(listed.id)
 
-        let translator = ChatIdTranslator.createIsolated()
+        let translator = ChatIdTranslator()
         let compound = CompoundEventId.make(accountId: harness.accountId, eventId: eventId)
         let forModel = await translator.processToolOutputForLLM("event_id: \(compound)")
         let numericId = try #require(H.eventIds(in: forModel).first.flatMap { Int($0) })
@@ -3347,7 +3347,7 @@ struct DeletedAfterTheCardTests {
             of: "RRULE:FREQ=WEEKLY", with: "RRULE:FREQ=WEEKLY\r\nEXDATE;TZID=America/New_York:\(wall)")
         try #require(deleted != fixture.ics, "the fixture has no rule line to add the EXDATE after")
 
-        let translator = ChatIdTranslator.createIsolated()
+        let translator = ChatIdTranslator()
         let compound = CompoundEventId.make(accountId: harness.accountId, eventId: eventId)
         let forModel = await translator.processToolOutputForLLM("event_id: \(compound)")
         let numericId = try #require(H.eventIds(in: forModel).first.flatMap { Int($0) })
@@ -3507,7 +3507,7 @@ struct RewrittenAfterTheCardTests {
         let rewritten = try fixture.overrideOnly(form: "tzid", moved: false)
         try #require(rewritten.key == OccurrenceFixture.utcValue(slot), "the rewrite names another occurrence")
 
-        let translator = ChatIdTranslator.createIsolated()
+        let translator = ChatIdTranslator()
         let compound = CompoundEventId.make(accountId: harness.accountId, eventId: eventId)
         let forModel = await translator.processToolOutputForLLM("event_id: \(compound)")
         let numericId = try #require(H.eventIds(in: forModel).first.flatMap { Int($0) })

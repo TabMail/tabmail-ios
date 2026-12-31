@@ -43,7 +43,7 @@ struct CalendarEventTextTests {
             #expect(fields.filter { $0.value.contains("Planning") }.count == 1, "\(answer)")
             #expect(fields["message"]?.contains("successfully") == true)
 
-            let translator = ChatIdTranslator.createIsolated()
+            let translator = ChatIdTranslator()
             let forModel = await translator.processToolOutputForLLM(answer)
             let number = await translator.toNumericId(try #require(fields["event_id"]))
             #expect(forModel == answer.replacingOccurrences(of: try #require(fields["event_id"]), with: "\(number)"))
@@ -55,7 +55,7 @@ struct CalendarEventTextTests {
     func newSeries() async {
         let answer = CalendarToolHelpers.eventAnswer(
             ["ok": true, "event_id": "acc:old/1=", "new_series_event_id": "acc:new/2=", "message": #"Say "event_id":"acc:other""#], titles: "Planning", "Lunch")
-        let translator = ChatIdTranslator.createIsolated()
+        let translator = ChatIdTranslator()
         let forModel = await translator.processToolOutputForLLM(answer)
         let old = await translator.toNumericId("acc:old/1="), new = await translator.toNumericId("acc:new/2=")
         #expect(forModel.contains("\"event_id\":\"\(old)\"") && forModel.contains("\"new_series_event_id\":\"\(new)\""), "\(forModel)")
@@ -103,7 +103,7 @@ struct CalendarEventTextTests {
             guard tool == .edit else { return }
 
             // The event has another name on the calendar by now. A change that wasn't made gives the chat no new one.
-            let id = try #require(fields["event_id"]), translator = ChatIdTranslator.createIsolated()
+            let id = try #require(fields["event_id"]), translator = ChatIdTranslator()
             _ = await translator.processToolOutputForLLM("event_id: \(id)\ntitle: Planning")
             let number = await translator.toNumericId(id)
             #expect(await translator.processToolOutputForLLM(answer).contains("\"event_id\":\"\(number)\""))

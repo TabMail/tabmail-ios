@@ -292,7 +292,7 @@ struct CalendarAllDayInHoursTests {
         for clock in try Clock.days(zone) {
             try await Self.with(service, clock) { asked in
                 let tool = CalendarEventReadTool(
-                    context: ToolContext(db: try TestDatabase.make(), translator: ChatIdTranslator.createIsolated(), deviceZone: .gmt))
+                    context: ToolContext(db: try TestDatabase.make(), translator: ChatIdTranslator(), deviceZone: .gmt))
                 func open(_ start: String) async throws -> [String] {
                     Self.titles(try await tool.execute(arguments: ["start_iso": .string(start), "timezone": .string(zone)]))
                 }

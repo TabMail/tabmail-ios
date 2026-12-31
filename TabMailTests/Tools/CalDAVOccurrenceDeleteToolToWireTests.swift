@@ -179,7 +179,7 @@ struct CalDAVOccurrenceDeleteToolToWireTests {
         #expect(H.eventIds(in: searchOutput) == [expected], "calendar_search for one day did not name that day's occurrence: \(searchOutput)")
 
         // 2. The model is handed a number that maps back to that occurrence.
-        let translator = ChatIdTranslator.createIsolated()
+        let translator = ChatIdTranslator()
         let forModel = await translator.processToolOutputForLLM(readOutput)
         let numericId = try #require(H.eventIds(in: forModel).first.flatMap { Int($0) }, "no numeric event id for the model: \(forModel)")
         let mapped = await translator.toRealId(numericId)
@@ -240,7 +240,7 @@ struct CalDAVOccurrenceDeleteToolToWireTests {
         // The series' own id, handed to the model as an event_id, as a listing names a
         // series it shows once. No calendar is recorded for it: the delete tool finds it as
         // it finds any id the pill cache doesn't know.
-        let translator = ChatIdTranslator.createIsolated()
+        let translator = ChatIdTranslator()
         let seriesCompound = CompoundEventId.make(accountId: harness.accountId, eventId: W.seriesPath)
         let forModel = await translator.processToolOutputForLLM("event_id: \(seriesCompound)")
         let seriesNumber = try #require(H.eventIds(in: forModel).first.flatMap { Int($0) }, "no numeric series id for the model: \(forModel)")
@@ -280,7 +280,7 @@ struct CalDAVOccurrenceDeleteToolToWireTests {
         let changed = shown.replacingOccurrences(of: "SUMMARY:Standup", with: "SUMMARY:Board meeting")
         #expect(changed != shown, "non-vacuity")
         let store = harness.store
-        let translator = ChatIdTranslator.createIsolated()
+        let translator = ChatIdTranslator()
         let compound = CompoundEventId.make(accountId: harness.accountId, eventId: W.seriesPath)
         let forModel = await translator.processToolOutputForLLM("event_id: \(compound)")
         let number = try #require(H.eventIds(in: forModel).first, "\(forModel)")
@@ -311,7 +311,7 @@ struct CalDAVOccurrenceDeleteToolToWireTests {
         defer { H.tearDown(harness) }
         let (path, ics, occurrenceId) = try H.seedOverrideOnly(harness, form: "tzid")
 
-        let translator = ChatIdTranslator.createIsolated()
+        let translator = ChatIdTranslator()
         let compound = CompoundEventId.make(accountId: harness.accountId, eventId: occurrenceId)
         let forModel = await translator.processToolOutputForLLM("event_id: \(compound)")
         let number = try #require(H.eventIds(in: forModel).first.flatMap { Int($0) }, "no numeric id for the model: \(forModel)")
@@ -341,7 +341,7 @@ struct CalDAVOccurrenceDeleteToolToWireTests {
         // Its own href names every occurrence it holds, and a WebDAV DELETE of it can't be undone.
         let (invitePath, inviteICS, _) = try H.seedOverrideOnly(harness, form: "tzid")
 
-        let translator = ChatIdTranslator.createIsolated()
+        let translator = ChatIdTranslator()
         let inviteCompound = CompoundEventId.make(accountId: harness.accountId, eventId: invitePath)
         let forModel = await translator.processToolOutputForLLM("event_id: \(inviteCompound)")
         let inviteNumber = try #require(H.eventIds(in: forModel).first.flatMap { Int($0) }, "no numeric id for the model: \(forModel)")
@@ -393,7 +393,7 @@ struct CalDAVOccurrenceToolOutputTests {
         #expect(output.contains("Standup (↻ {\"interval\":2,\"other\":\"FREQ=HOURLY\"}; \(CalendarToolHelpers.occurrencesNotListedNote))"),
                 "the row does not say it is a series whose occurrences are not listed: \(output)")
 
-        let translator = ChatIdTranslator.createIsolated()
+        let translator = ChatIdTranslator()
         _ = await translator.processToolOutputForLLM(output)
         let numericId = await translator.toNumericId(CompoundEventId.make(accountId: "acct-a", eventId: realId))
         let rendered = await translator.processResponseForDisplay("[Event](\(numericId))")

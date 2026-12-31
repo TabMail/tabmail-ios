@@ -403,6 +403,15 @@ struct UidValidityResetPurgeCompanionTests {
             $0 = [Self.stagedRow(accountId: accountId, folderPath: "INBOX", messageId: "1201")]
         }
         let victimPill = await ChatIdTranslator.shared.toNumericId(victimId)
+        // The highest stored number at the moment the folder's emails go: what a stop right after it leaves.
+        try await pool.write { db in
+            try db.execute(sql: """
+                CREATE TABLE highestAtTheReset (numericId INTEGER);
+                CREATE TRIGGER noteHighestAtTheReset AFTER DELETE ON messageHeader BEGIN
+                    INSERT INTO highestAtTheReset SELECT MAX(numericId) FROM chatIdMapping;
+                END
+                """)
+        }
 
         // What the checkpoint saw: (reached, stagedInMemory, stagedInFile, chatResolves,
         // epoch, quarantined). The seed is the FAILING value for every field, so a hook
@@ -455,6 +464,150 @@ struct UidValidityResetPurgeCompanionTests {
         let folder = try FolderEpochTestFixture.readFolder(accountId: accountId, path: "INBOX", pool: pool)
         #expect(folder?.lastKnownUidValidity == Self.newEpoch,
                 "the reaction did not complete — the ordering above would then be about an aborted run")
+
+        // The purge took the highest number's row. The number stays given: the next start counts on from it (#2445),
+        // also when the app is stopped right after the emails went.
+        let atTheReset = try await pool.read { db in try Int.fetchAll(db, sql: "SELECT IFNULL(numericId, 0) FROM highestAtTheReset") }
+        #expect(atTheReset == [victimPill], "the highest number stored when the emails went: \(atTheReset)")
+        let relaunched = ChatIdTranslator(dropsUnnamedNumbers: true)
+        let next = await relaunched.toNumericId(MessageIdentity.headerId(accountId: accountId, folderPath: "Other", messageId: "1"))
+        #expect(next == victimPill + 1, "after the next start a new email got \(next)")
+        let old = await relaunched.resolveEmailDetail(victimPill)
+        #expect(old == nil, "the old pill opens an email after the next start")
+
+        await Self.resetProcessGlobals()
+    }
+
+    /// The chat's links close before the purge transaction (#2445). When that transaction fails,
+    /// the reset must still be due, and the closed link must open nothing in between.
+    @Test("A reset whose purge fails leaves the folder quarantined with its chat link closed, and the next try completes it")
+    @MainActor
+    func aFailedPurgeKeepsTheLinkClosedAndTheResetDue() async throws {
+        Self.resetStagingGlobals()
+        let server = FakeIMAPServer(mailboxes: ["INBOX": [Self.message(uid: 9401, id: "post-reset-9401@example.com")]])
+        server.setUidValidity(Self.newEpoch, for: "INBOX")
+        try server.start()
+        defer { server.stop() }
+        let (pool, dir, previous) = try FolderEpochTestFixture.makeAppDB()
+        var ownedQueues: [DatabaseQueue] = []
+        defer {
+            AppDatabase.shared.withLock { $0 = previous }
+            NSEDataBridge.purgeStagingPathOverrideForTesting.withLock { $0 = nil }
+            TestDatabaseTeardown.retire(pools: [pool], queues: ownedQueues, directory: dir)
+        }
+        await ChatIdTranslator.shared.clearAll()
+        let accountId = "t4s4-purge-fails"
+        _ = try FolderEpochTestFixture.makeAccount(id: accountId, provider: .imap, pool: pool)
+        try FolderEpochTestFixture.insertFolder(
+            accountId: accountId, path: "INBOX", role: .inbox, pool: pool,
+            totalCount: 1, lastKnownUidValidity: Self.oldEpoch)
+        try FolderEpochTestFixture.insertHeaders(accountId: accountId, path: "INBOX", uids: [1301], pool: pool)
+        let (_, stagingQueue) = try Self.makeInjectedStagingFile(in: dir)
+        ownedQueues.append(stagingQueue)
+        let pill = await ChatIdTranslator.shared.toNumericId(
+            MessageIdentity.headerId(accountId: accountId, folderPath: "INBOX", messageId: "1301"))
+        let before = await ChatIdTranslator.shared.resolveEmailDetail(pill)
+        #expect(before != nil, "setup: the link opens the email")
+        try await pool.write { db in
+            try db.execute(sql: "CREATE TRIGGER refuse BEFORE DELETE ON messageHeader BEGIN SELECT RAISE(ABORT, 'refused'); END")
+        }
+        let provider = Self.imapProvider(for: server)
+        try await provider.connect()
+        defer { Task { try? await provider.disconnect() } }
+
+        await TestProviderRegistry.withRegisteredProvider(accountId: accountId, provider: provider) {
+            await AccountManager.shared.runUidValidityResetReaction(accountId: accountId, folderPath: "INBOX")
+        }
+        let failed = try FolderEpochTestFixture.readFolder(accountId: accountId, path: "INBOX", pool: pool)
+        #expect(failed?.lastKnownUidValidity == Self.oldEpoch, "setup: the purge was refused")
+        #expect(failed?.uidValidityResetPendingAt != nil, "the reset is no longer due")
+        let between = await ChatIdTranslator.shared.resolveEmailDetail(pill)
+        #expect(between == nil, "the link opens an email between the two tries")
+
+        try await pool.write { db in try db.execute(sql: "DROP TRIGGER refuse") }
+        await TestProviderRegistry.withRegisteredProvider(accountId: accountId, provider: provider) {
+            await AccountManager.shared.runUidValidityResetReaction(accountId: accountId, folderPath: "INBOX")
+        }
+        let done = try FolderEpochTestFixture.readFolder(accountId: accountId, path: "INBOX", pool: pool)
+        #expect(done?.lastKnownUidValidity == Self.newEpoch, "the next try did not complete the reset")
+        #expect(done?.uidValidityResetPendingAt == nil)
+        let after = await ChatIdTranslator.shared.resolveEmailDetail(pill)
+        #expect(after == nil, "the link opens an email after the reset")
+        let next = await ChatIdTranslator(dropsUnnamedNumbers: true).toNumericId(
+            MessageIdentity.headerId(accountId: accountId, folderPath: "Other", messageId: "1"))
+        #expect(next == pill + 1, "after the next start a new email got \(next)")
+
+        await Self.resetProcessGlobals()
+    }
+
+    /// A chat gives a number to an email of the folder while the purge transaction runs: after the call before it,
+    /// and after the transaction deleted the numbers' rows. Only the call after it can close that link (#2445).
+    /// The transaction goes on once the number is being given on the translator's actor, so the reset's second call
+    /// comes after the number. The server gives the old UID to a new email, which the link must not open.
+    @Test("A link a chat makes while the reset's purge runs opens nothing afterwards, and its number is not given again")
+    @MainActor
+    func aLinkMadeDuringThePurgeGoesToo() async throws {
+        Self.resetStagingGlobals()
+        let server = FakeIMAPServer(mailboxes: ["INBOX": [Self.message(uid: 1501, id: "post-reset-1501@example.com")]])
+        server.setUidValidity(Self.newEpoch, for: "INBOX")
+        try server.start()
+        defer { server.stop() }
+        let (pool, dir, previous) = try FolderEpochTestFixture.makeAppDB()
+        var ownedQueues: [DatabaseQueue] = []
+        defer {
+            AppDatabase.shared.withLock { $0 = previous }
+            NSEDataBridge.purgeStagingPathOverrideForTesting.withLock { $0 = nil }
+            TestDatabaseTeardown.retire(pools: [pool], queues: ownedQueues, directory: dir)
+        }
+        await ChatIdTranslator.shared.clearAll()
+        let accountId = "t4s4-link-during-purge"
+        _ = try FolderEpochTestFixture.makeAccount(id: accountId, provider: .imap, pool: pool)
+        try FolderEpochTestFixture.insertFolder(
+            accountId: accountId, path: "INBOX", role: .inbox, pool: pool,
+            totalCount: 1, lastKnownUidValidity: Self.oldEpoch)
+        try FolderEpochTestFixture.insertHeaders(accountId: accountId, path: "INBOX", uids: [1501], pool: pool)
+        let (_, stagingQueue) = try Self.makeInjectedStagingFile(in: dir)
+        ownedQueues.append(stagingQueue)
+        let email = MessageIdentity.headerId(accountId: accountId, folderPath: "INBOX", messageId: "1501")
+
+        let chat = Mutex<Task<Int, Never>?>(nil)
+        let inTheWindow = Mutex(false)
+        try await pool.writeWithoutTransaction { db in
+            db.add(function: DatabaseFunction("chatLinksTheEmail", argumentCount: 0, pure: false) { _ in
+                let started = DispatchSemaphore(value: 0)
+                let giving = Task.detached {
+                    await ChatIdTranslator.shared.toNumericId(email, onceStarted: { started.signal() })
+                }
+                chat.withLock { $0 = giving }
+                let isStarted = started.wait(timeout: .now() + 10) == .success
+                inTheWindow.withLock { $0 = isStarted }
+                return nil
+            })
+            try db.execute(sql: """
+                CREATE TEMP TRIGGER chatDuringThePurge BEFORE DELETE ON messageHeader
+                BEGIN SELECT chatLinksTheEmail(); END
+                """)
+        }
+        let provider = Self.imapProvider(for: server)
+        try await provider.connect()
+        defer { Task { try? await provider.disconnect() } }
+
+        await TestProviderRegistry.withRegisteredProvider(accountId: accountId, provider: provider) {
+            await AccountManager.shared.runUidValidityResetReaction(accountId: accountId, folderPath: "INBOX")
+        }
+
+        let giving = try #require(chat.withLock { $0 }, "setup: the purge deleted no email")
+        let link = await giving.value
+        #expect(inTheWindow.withLock { $0 }, "setup: the number was not given while the purge ran")
+        let done = try FolderEpochTestFixture.readFolder(accountId: accountId, path: "INBOX", pool: pool)
+        #expect(done?.lastKnownUidValidity == Self.newEpoch, "setup: the reset did not complete")
+        let real = await ChatIdTranslator.shared.toRealId(link)
+        #expect(real == nil, "the link made during the purge outlived the reset")
+        let opened = await ChatIdTranslator.shared.resolveEmailDetail(link)
+        #expect(opened == nil, "the link opens an email after the reset")
+        let next = await ChatIdTranslator(dropsUnnamedNumbers: true).toNumericId(
+            MessageIdentity.headerId(accountId: accountId, folderPath: "Other", messageId: "1"))
+        #expect(next == link + 1, "after the next start a new email got \(next)")
 
         await Self.resetProcessGlobals()
     }
@@ -1101,5 +1254,14 @@ struct UidValidityResetPurgeCompanionTests {
                 "a forgotten link left its order entry behind, so a link made again at that address is counted twice: \(predecessors)")
 
         await Self.resetProcessGlobals()
+    }
+}
+
+private extension ChatIdTranslator {
+    /// Gives the number like `toNumericId`, and says so once it holds the actor: whatever is called on the
+    /// translator after `onceStarted` comes after the number.
+    func toNumericId(_ realId: String, onceStarted: @Sendable () -> Void) -> Int {
+        onceStarted()
+        return toNumericId(realId)
     }
 }

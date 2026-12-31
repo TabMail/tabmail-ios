@@ -81,7 +81,7 @@ struct CalendarListRuleTests {
             let row = try #require(rows.read.first)
             let event = try #require(CalDAVToolWire.eventIds(in: String(row)).first)
             let rule = try #require(row.firstMatch(of: /\(↻ (\{.*?\})\)/)?.1)
-            let translator = ChatIdTranslator.createIsolated()
+            let translator = ChatIdTranslator()
             // The assistant knows an event by its number.
             let number = try #require(CalDAVToolWire.eventIds(in: await translator.processToolOutputForLLM("event_id: \(event)")).first)
             await translator.cacheEventDetail(

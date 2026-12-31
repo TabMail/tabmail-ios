@@ -169,7 +169,7 @@ struct VanishedFolderPurgeTests {
         }
         try FolderEpochTestFixture.insertFolder(accountId: Self.accountId, path: "Projects", role: .custom, pool: pool)
         try FolderEpochTestFixture.insertHeaders(accountId: Self.accountId, path: "Projects", uids: [10], pool: pool)
-        let relaunched = ChatIdTranslator.createIsolated()
+        let relaunched = ChatIdTranslator()
         for (name, translator) in [("running", ChatIdTranslator.shared), ("relaunched", relaunched)] {
             let opened = await translator.resolveEmailDetail(removed)
             #expect(opened == nil, "\(name): the old link opens the new folder's email")
@@ -205,7 +205,9 @@ struct VanishedFolderPurgeTests {
              try String.fetchOne(db, sql: "SELECT realId FROM chatIdMapping WHERE numericId = ?", arguments: [removed]))
         }
         #expect(folderStays, "setup: the folder row's delete was refused")
-        #expect(storedLink == nil, "a stop before the folder row goes leaves the link: \(String(describing: storedLink))")
+        // It was the highest number, so its row stays, as a stand-in that opens nothing (#2445).
+        let standIn = ChatIdTranslator.retiredRealId(numericId: removed, realId: "\(Self.accountId):Projects:10")
+        #expect(storedLink == standIn, "a stop before the folder row goes leaves the link: \(String(describing: storedLink))")
 
         try await pool.write { db in try db.execute(sql: "DROP TRIGGER refuse_folder") }
         try await SyncEngine().fullSync(account: account, provider: mock)

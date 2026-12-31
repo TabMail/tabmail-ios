@@ -33,7 +33,7 @@ struct CalendarEditNoChangeTests {
             card.responseState.responded = true
             card.onRespond(true)
         }
-        let context = ToolContext(db: pool, translator: ChatIdTranslator.createIsolated())
+        let context = ToolContext(db: pool, translator: ChatIdTranslator())
         return try await CalendarEventEditTool(context: context).execute(
             arguments: ["event_id": .string(CompoundEventId.make(accountId: account, eventId: event))].merging(more) { $1 },
             invocation: ToolInvocation(uiSink: chat, sessionKey: "no-change-\(account)"))

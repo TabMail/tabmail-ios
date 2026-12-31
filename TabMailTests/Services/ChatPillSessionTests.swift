@@ -903,7 +903,7 @@ struct ChatIdTranslatorRemapTests {
 
     @Test("remapRealId updates mapping from old PK to new PK")
     func remapUpdatesMapping() async {
-        let translator = ChatIdTranslator.createIsolated()
+        let translator = ChatIdTranslator()
         let (oldPK, newPK) = Self.addresses()
 
         // Register the old PK
@@ -929,14 +929,14 @@ struct ChatIdTranslatorRemapTests {
 
     @Test("remapRealId returns 0 when old PK not in map")
     func remapNoOp() async {
-        let translator = ChatIdTranslator.createIsolated()
+        let translator = ChatIdTranslator()
         let remapped = await translator.remapRealId(from: "nonexistent", to: "new")
         #expect(remapped == 0)
     }
 
     @Test("After remap, old PK no longer resolves")
     func oldPKGoneAfterRemap() async {
-        let translator = ChatIdTranslator.createIsolated()
+        let translator = ChatIdTranslator()
         let (oldPK, newPK) = Self.addresses()
 
         let numericId = await translator.toNumericId(oldPK)
@@ -950,7 +950,7 @@ struct ChatIdTranslatorRemapTests {
 
     @Test("Remap preserves pill consistency across session reload")
     func remapPreservesPillConsistency() async {
-        let translator = ChatIdTranslator.createIsolated()
+        let translator = ChatIdTranslator()
         let (oldPK, newPK) = Self.addresses()
 
         // Simulate: user chats about email, gets [Email](N) pills
@@ -975,7 +975,7 @@ struct ChatIdTranslatorRemapTests {
 
     @Test("Full LLM cycle: real ID → numeric → enriched text → response → display pill")
     func fullLLMCycle() async {
-        let translator = ChatIdTranslator.createIsolated()
+        let translator = ChatIdTranslator()
         let realId = "acc1:INBOX:uid500"
 
         // Step 1: Register email → get numeric ID (what the LLM sees)
@@ -989,10 +989,9 @@ struct ChatIdTranslatorRemapTests {
         // Step 3: LLM responds with references to the numeric ID
         let llmResponse = "Here's a summary of [Email](\(numericId)). The sender discussed budget."
 
-        // Step 4: Extract refs from response (for refCounting)
+        // Step 4: Extract refs from response (what a saved turn names)
         let refs = ChatIdTranslator.collectRefs(from: llmResponse)
         #expect(refs.contains(numericId))
-        await translator.registerTurnRefs(Array(refs))
 
         // Step 5: processResponseForDisplay converts numeric → display pill
         // (can't fully test here without GRDB subject lookup, but verify the mapping works)
@@ -1014,7 +1013,7 @@ struct ChatIdTranslatorRemapTests {
 
     @Test("Tool output translation: real IDs → numeric for LLM")
     func toolOutputTranslation() async {
-        let translator = ChatIdTranslator.createIsolated()
+        let translator = ChatIdTranslator()
 
         // The tool output has real IDs in unique_id fields
         // But unique_id is handled by processToolOutputForLLM pattern (event_id etc.)
@@ -1035,32 +1034,6 @@ struct ChatIdTranslatorRemapTests {
             let resolvedEventId = await translator.toRealId(eventNumericId)
             #expect(resolvedEventId == "google-cal-event-abc")
         }
-    }
-
-    @Test("Ref counting: evicted turns free their IDs")
-    func refCountingEviction() async {
-        let translator = ChatIdTranslator.createIsolated()
-        let realId = "acc1:INBOX:uid999"
-        let numericId = await translator.toNumericId(realId)
-
-        // Register refs for a turn
-        await translator.registerTurnRefs([numericId])
-
-        // ID should be in map
-        #expect(await translator.toRealId(numericId) == realId)
-
-        // Simulate turn eviction
-        let turn = ChatTurn(
-            id: "t1", timestamp: 1000, role: "assistant",
-            content: "Check [Email](\(numericId))", userMessage: nil,
-            type: "normal", chars: 20, renderedContent: nil,
-            sessionId: "s1", remindersSnapshot: nil, emailContextJSON: nil,
-            thinkingContent: nil
-        )
-        await translator.cleanupEvictedIds(evictedTurns: [turn])
-
-        // ID should be freed (no longer in map)
-        #expect(await translator.toRealId(numericId) == nil)
     }
 
     @Test("emailContextJSON update propagates new PK for eviction")
@@ -1317,26 +1290,6 @@ struct ChatIdTranslatorPersistenceTests {
         #expect(row?["realId"] as String? == "acc1:Archive:uid200")
     }
 
-    @Test("Delete mappings for freed IDs (eviction cleanup)")
-    func deleteMappingsOnEviction() throws {
-        let db = try TestDatabase.make()
-        try db.write { db in
-            for i in 1...5 {
-                try db.execute(sql: "INSERT INTO chatIdMapping (numericId, realId) VALUES (?, ?)", arguments: [i, "msg\(i)"])
-            }
-        }
-
-        // Delete IDs 2 and 4 (simulating cleanupEvictedIds)
-        try db.write { db in
-            try db.execute(sql: "DELETE FROM chatIdMapping WHERE numericId IN (2, 4)")
-        }
-
-        let remaining = try db.read { db in
-            try Int.fetchAll(db, sql: "SELECT numericId FROM chatIdMapping ORDER BY numericId")
-        }
-        #expect(remaining == [1, 3, 5])
-    }
-
     @Test("Multiple sessions share the same mapping namespace")
     func sharedNamespace() throws {
         let db = try TestDatabase.make()
@@ -1358,36 +1311,6 @@ struct ChatIdTranslatorPersistenceTests {
             try Row.fetchOne(db, sql: "SELECT realId FROM chatIdMapping WHERE numericId = 1")
         }
         #expect(emailA?["realId"] as String? == "acc1:INBOX:emailA")
-    }
-
-    @Test("Ref counting integration: refs from persisted turns protect mappings from eviction")
-    func refCountsProtectMappings() async {
-        let translator = ChatIdTranslator.createIsolated()
-        let realId1 = "acc1:INBOX:msg-referenced"
-        let realId2 = "acc1:INBOX:msg-orphan"
-
-        let id1 = await translator.toNumericId(realId1)
-        let id2 = await translator.toNumericId(realId2)
-
-        // Register refs for id1 (simulating a turn that references it)
-        await translator.registerTurnRefs([id1])
-
-        // Build ref counts (simulating startup)
-        let turn = ChatTurn(
-            id: "t1", timestamp: 1000, role: "assistant",
-            content: "See [Email](\(id1))", userMessage: nil,
-            type: "normal", chars: 15, renderedContent: nil,
-            sessionId: "s1", remindersSnapshot: nil, emailContextJSON: nil,
-            thinkingContent: nil
-        )
-        await translator.buildRefCounts(allTurns: [turn])
-
-        // id1 is referenced by the turn → protected
-        // id2 has no references → orphan → freed
-        let resolvedId1 = await translator.toRealId(id1)
-        let resolvedId2 = await translator.toRealId(id2)
-        #expect(resolvedId1 == realId1) // Protected — still in map
-        #expect(resolvedId2 == nil) // Orphan — freed by buildRefCounts
     }
 }
 

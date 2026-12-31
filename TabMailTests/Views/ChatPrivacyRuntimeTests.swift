@@ -165,6 +165,11 @@ struct ChatPrivacyRuntimeTests {
             try await ChatReplyRecoveryTests.waitUntil { session.chatMessages.last?.role == .agent }
             #expect(session.chatMessages.last?.content.contains("Your code: \(Loop.code)") == true,
                     "the answer shows the real value: \(session.chatMessages.last?.content ?? "")")
+            // The answer is saved before it shows, its hidden value as a token.
+            let saved = try await AppDatabase.dbPool.read { db in try ChatTurn.fetchAll(db) }.filter { $0.role == "assistant" }
+            guard saved.count == 1 else { Issue.record("\(saved.count) saved answers"); return }
+            #expect(saved[0].content.hasPrefix("Your code: [CODE_"), "saved: \(saved[0].content)")
+            #expect(PrivacyValues(json: saved[0].privacyValues).entries.map(\.value) == [Loop.code])
         }
     }
 }
