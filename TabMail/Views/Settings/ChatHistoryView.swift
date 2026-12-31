@@ -328,9 +328,9 @@ private struct ChatExchange: Identifiable {
     let assistantText: String
     let timestamp: Date
 
-    private static let timeFormatter: DateFormatter = FixedDateFormat.formatter("h:mm a", timeZone: .current)
+    private static let timeFormatter: DateFormatter = FixedDateFormat.formatter("h:mm a", timeZone: .autoupdatingCurrent)
 
-    private static let dateOnlyFormatter: DateFormatter = FixedDateFormat.formatter("MMM d, yyyy", timeZone: .current)
+    private static let dateOnlyFormatter: DateFormatter = FixedDateFormat.formatter("MMM d, yyyy", timeZone: .autoupdatingCurrent)
 
     var formattedDate: String {
         let calendar = Calendar.current

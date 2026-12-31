@@ -27,7 +27,10 @@ import Testing
 ///   the phone's calendar unless one is pinned, except at the named display-only
 ///   sites below;
 /// - on the stored reminder due-date paths, the phone's calendar or a hand-built
-///   `DateComponents` year instead of `FixedDateFormat.gregorianDay`.
+///   `DateComponents` year instead of `FixedDateFormat.gregorianDay`;
+/// - a formatter kept in a `static` with the zone `.current`, which stays the zone of
+///   its first use when the phone travels, except at the named sites below; a kept one
+///   takes `.autoupdatingCurrent`. A kept `CalendarTimeZoneContext` holds that zone too.
 ///
 /// Not flagged: SwiftUI `Text(date, style:)` (on-device display), a bare
 /// `.formatted()` (lexically the same as a number's), and `ISO8601DateFormatter`,
@@ -76,6 +79,11 @@ struct FixedDateFormatFenceTests {
         "TabMail/Services/AI/ProactiveNotifyService.swift": 1,
     ]
 
+    /// Formatters kept with the zone `.current`. File → exact count.
+    static let keptCurrentZoneSites: [String: Int] = [
+        "Shared/Parse/DateParsing.swift": 1,                       // only tests use it; its text carries its offset
+    ]
+
     enum Rule: String, CaseIterable {
         /// A fixed or template format set on a formatter.
         case fixedFormat
@@ -89,6 +97,8 @@ struct FixedDateFormatFenceTests {
         case handBuiltYear
         /// A call of `FixedDateFormat.gregorianDay`.
         case gregorianDayCall
+        /// A `static` formatter with the zone `.current`, or a `static` `CalendarTimeZoneContext`.
+        case keptCurrentZone
     }
 
     /// Patterns per rule. `true` marks a pattern matched against code with string
@@ -130,6 +140,10 @@ struct FixedDateFormatFenceTests {
         ],
         .gregorianDayCall: [
             (#"\bFixedDateFormat\s*\.\s*gregorianDay\s*\("#, false),
+        ],
+        .keptCurrentZone: [
+            (#"\bstatic\s+(let|var)\s+\w+\s*(:\s*DateFormatter\s*)?=\s*FixedDateFormat\s*\.\s*(formatter|localized)\s*\([^)]*\btimeZone\s*:\s*(TimeZone\s*)?\.\s*current\b"#, false),
+            (#"\bstatic\s+(let|var)\s+\w+\s*(:\s*CalendarTimeZoneContext\s*)?=\s*CalendarTimeZoneContext\s*\("#, false),
         ],
     ]
 
@@ -405,6 +419,16 @@ struct FixedDateFormatFenceTests {
         let iv = (a..<b).formatted(.interval.day())
         let ifs = Date.IntervalFormatStyle(date: .long, time: .omitted)
         Text(a..<b, format: .interval)
+        private static let ka: DateFormatter = FixedDateFormat.formatter("h:mm a", timeZone: .current)
+        static let kb = FixedDateFormat.localized(
+            dateStyle: .medium, timeStyle: .short, timeZone: TimeZone.current)
+        static let kc = FixedDateFormat.formatter("HH", timeZone: .autoupdatingCurrent)
+        static func kd() -> DateFormatter { FixedDateFormat.formatter("HH", timeZone: .current) }
+        let ke = FixedDateFormat.formatter("HH", timeZone: .current)
+        static let kf = CalendarTimeZoneContext(locations: [:])
+        static var kh: DateFormatter = FixedDateFormat.formatter("HH", timeZone: .current)
+        static var kg: CalendarTimeZoneContext { CalendarTimeZoneContext(locations: [:]) }
+        static var ki: CalendarTimeZoneContext = CalendarTimeZoneContext(locations: [:])
         """##
         let found = Self.findings(in: source)
         #expect(found[.fixedFormat] == [2, 8, 10, 12, 18, 19, 20, 21, 22])
@@ -413,6 +437,7 @@ struct FixedDateFormatFenceTests {
         #expect(found[.phoneCalendar] == [30, 30, 31, 31])
         #expect(found[.handBuiltYear] == [32, 33])
         #expect(found[.gregorianDayCall] == [35])
+        #expect(found[.keptCurrentZone] == [43, 44, 49, 50, 52])
     }
 
     @Test("project.yml parsing: app and extension source roots, test targets skipped")
@@ -534,6 +559,15 @@ struct FixedDateFormatFenceTests {
                 "DateFormatter built outside FixedDateFormat at an unlisted site; use FixedDateFormat, or list a display-only site: \(built.sorted())")
         #expect(styles.isEmpty,
                 "date FormatStyle at an unlisted site; use FixedDateFormat, or list a display-only site: \(styles.sorted())")
+    }
+
+    @Test("a formatter kept while the app runs follows the phone to another time zone")
+    func keptFormattersFollowTheZone() throws {
+        let scan = try Self.scanTargets()
+        #expect(scan.files.count > 100, "scanned only \(scan.files.count) Swift files")
+        let kept = scan.files.compactMapValues { found in found[.keptCurrentZone].flatMap { $0.isEmpty ? nil : $0 } }
+        #expect(kept.mapValues(\.count) == Self.keptCurrentZoneSites,
+                "a kept zone .current stays the old one after travelling; a kept formatter takes .autoupdatingCurrent, a CalendarTimeZoneContext is built at each use: \(kept)")
     }
 
     @Test("stored reminder due dates are read in the Gregorian calendar, never the phone's")

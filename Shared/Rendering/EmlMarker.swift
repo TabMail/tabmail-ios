@@ -186,6 +186,8 @@ enum EmlMarker {
     /// Distinct from the ISO-8601 string stored in `data-date` on the marker,
     /// which is machine-readable for `parseEmlSectionMetadata`.
     /// Stored in search text and read by the assistant, so Gregorian whatever the phone's calendar.
+    /// Kept while the app runs, so its zone is `.autoupdatingCurrent`: `.current` would stay the zone of
+    /// the first use when the phone travels.
     static let dateFormatter: DateFormatter = FixedDateFormat.localized(
-        dateStyle: .medium, timeStyle: .short, timeZone: .current)
+        dateStyle: .medium, timeStyle: .short, timeZone: .autoupdatingCurrent)
 }

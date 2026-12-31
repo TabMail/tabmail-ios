@@ -12,7 +12,9 @@ displayed, never what is stored or sent.
 1. **Every fixed-format `DateFormatter` comes from `FixedDateFormat.formatter(_:timeZone:)`**
    (`Shared/FixedDateFormat.swift`, compiled into the app and the notification extension). It sets the
    `en_US_POSIX` locale, the Gregorian calendar, and the time zone the caller passes. The zone is a
-   required argument; a caller that means the device zone writes `.current`.
+   required argument; a caller that means the device zone writes `.current`, and one that keeps the
+   formatter (a `static`) writes `.autoupdatingCurrent`: `.current` stays the zone of the first use when
+   the phone travels while the app runs (issue #764, fenced).
 2. **No code anywhere else sets `dateFormat`**, in any target: not on a fresh `DateFormatter`, and not
    on one the builder returned (a site that needs a second pattern asks the builder for a second
    formatter). Parse paths count as much as format paths.
@@ -58,7 +60,9 @@ builder sets both.
   (`.formatted(date:time:)`, `.dateTime`, `.interval`, `Date.FormatStyle`, `IntervalFormatStyle`,
   `VerbatimFormatStyle`), except at the named display-only sites (file and exact count). It fails on any
   `project.yml` source entry it cannot read (a bare name, an inline list, target templates, `include:`,
-  a target without a type or a path), so no target leaves the scan silently, and on any phone-calendar
+  a target without a type or a path), so no target leaves the scan silently, on a `static` formatter with
+  the zone `.current` (except `EmailDateParsing.rfc2822`, which only tests use and whose text carries its
+  offset), on a `static` `CalendarTimeZoneContext`, which holds the phone's zone, and on any phone-calendar
   reference inside `Shared/FixedDateFormat.swift` itself (the simulator is Gregorian, so behaviour tests
   alone cannot see one). On the four reminder due-date files it also fails on
   `Calendar.current` and its kin beyond the named trigger use, on a `DateComponents` year set by hand, and

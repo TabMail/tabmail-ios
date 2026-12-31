@@ -16,7 +16,9 @@ import Foundation
 /// `en_US_POSIX` locale (Apple QA1480), whatever the phone's settings are.
 ///
 /// The time zone is a required argument so no caller inherits the device zone
-/// by accident; a caller that means the device zone passes `.current`.
+/// by accident; a caller that means the device zone passes `.current`,
+/// and one that keeps the formatter `.autoupdatingCurrent`: `.current` stays the zone
+/// of the first use when the phone travels while the app runs.
 ///
 /// Human-readable dates that leave the device or reach the assistant (an invite's
 /// "When:", a reply's attribution line, an attached message's "Date:") keep the
