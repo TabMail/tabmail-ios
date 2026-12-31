@@ -302,7 +302,7 @@ struct OutboxSlowSendTests {
             let round = Task { await AccountManager.shared.drainOutbox() }
             await looking.wait()
             try await fixture.expectEventually("another account waited for this one's look") { try fixture.row(other) == nil }
-            // The round that sent Other holds the Outbox for the gap after it; one asked for meanwhile would do nothing.
+            // The round that sent Other holds the Outbox for the gap after it; one asked for meanwhile would only start after it.
             try await fixture.expectEventually("the round never ended") { await !AccountManager.shared.isDrainingOutbox }
             // Asks for another look at Stuck, which must not come before Same's first.
             await AccountManager.shared.drainOutbox()

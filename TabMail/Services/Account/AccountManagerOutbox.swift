@@ -961,7 +961,12 @@ extension AccountManager {
     /// by then: a calendar permission the user left out raises one while the mail works.
     func sendWhatWaitedForSignIn(_ accountId: String) async {
         guard await queueWhatWaitedForSignIn(accountId) else { return }
-        // A round that runs may have had its try at them, so another one follows it.
+        await sendInARoundOfTheirOwn()
+    }
+
+    /// For emails the person has just asked to send again. A round that runs may have had its try at them and won't take
+    /// them again, so another one follows it.
+    private func sendInARoundOfTheirOwn() async {
         if isDrainingOutbox { outboxReconcileIsDue = true } else { await drainOutbox() }
     }
 
@@ -2599,7 +2604,7 @@ extension AccountManager {
                 return false
             }
             NotificationCenter.default.post(name: .backgroundDataDidChange, object: nil)
-            Task { await self.drainOutbox() }
+            Task { await self.sendInARoundOfTheirOwn() }
             return true
         } catch {
             BackgroundSyncLogger.logDebug("[Outbox] ERROR: Failed to retry \(messageId): \(error)")
