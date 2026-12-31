@@ -7,7 +7,7 @@ import Testing
 @testable import TabMail
 
 /// A web address in a chat answer is shown as the email has it, and the link it is drawn as opens that same address,
-/// in every place an answer's text can stand (ios#2437). The assistant reads an email's links with Markdown's marks
+/// in every place the chat's bubble draws text (ios#2437). The assistant reads an email's links with Markdown's marks
 /// (`Name_\(city\)`, `&amp;`) and repeats them so.
 @Suite("Chat link brackets")
 struct ChatLinkBracketsTests {
@@ -96,12 +96,29 @@ struct ChatLinkBracketsTests {
     }
 
     @Test("Code stays as written", arguments: [
-        #"`https://example.com/b\(1\)`"#, #"``a ` https://example.com/b\(1\)``"#, "```\nhttps://example.com/b\\(1\\)&amp;\n```",
+        #"`https://example.com/b\(1\)`"#, #"``a ` https://example.com/b\(1\)``"#,
+        #"``a `b` https://example.com/b\(1\)``"#, "```\nhttps://example.com/b\\(1\\)&amp;\n```",
     ])
     func code(content: String) {
         let drawn = Self.drawn(content)
         #expect(drawn.links == [])
         #expect(drawn.text.contains(#"https://example.com/b\(1\)"#))
+    }
+
+    @Test("Code in a link's words, or beside an address, leaves both as they are")
+    func besideCode() {
+        let page = "https://example.com/a)b", address = "https://example.com/b(1)"
+        // One link over all its words.
+        #expect(Self.drawn(#"See [the `x` page](https://example.com/a\)b) now"#) == Drawn(text: "See the x page now", links: [page]))
+        #expect(Self.drawn(#"Take \` https://example.com/b\(1\) `x`"#) == Drawn(text: "Take ` \(address) x", links: [address]))
+        #expect(Self.drawn("`e`\u{301} https://example.com/b\\(1\\) now") == Drawn(text: "e\u{301} \(address) now", links: [address]))
+    }
+
+    /// The sign that stands in for code while an address is made exact, in an answer that has it itself: icon fonts use it.
+    @Test("An answer that holds the stand-in sign is shown whole")
+    func ownSign() {
+        #expect(Self.drawn("Take \u{E002} https://example.com/b\\(1\\) and `x` now")
+            == Drawn(text: "Take \u{E002} https://example.com/b(1) and x now", links: ["https://example.com/b(1)"]))
     }
 
     /// The answer as its turn stores it, hidden values as ids: the chat opened again decodes it before it is drawn.
@@ -111,10 +128,11 @@ struct ChatLinkBracketsTests {
         let id = "[LINK_b2c3d4e5f6 example.com]"
         let values = #"[{"kind":"LINK","id":"b2c3d4e5f6","value":"\#(address)"}]"#
         let turn = ChatTurn(
-            id: "1", timestamp: 1, role: "assistant", content: "Open [\(id)](\(id)) or [the page](\(id)).", userMessage: nil, type: "normal",
+            id: "1", timestamp: 1, role: "assistant", content: "Open [\(id)](\(id)) or [the page](\(id)) or https://example.com/b\\(1\\).", userMessage: nil, type: "normal",
             chars: 1, renderedContent: nil, sessionId: nil, remindersSnapshot: nil, emailContextJSON: nil, thinkingContent: nil, privacyValues: values)
         let message = try #require(ThreadChatReader.chatMessages(for: [turn]).first)
-        #expect(Self.drawn(message.content) == Drawn(text: "Open \(address) or the page.", links: [address, address]))
+        #expect(Self.drawn(message.content) == Drawn(
+            text: "Open \(address) or the page or https://example.com/b(1).", links: [address, address, "https://example.com/b(1)"]))
     }
 
     @Test("A mark outside an address is Markdown's, as before")
