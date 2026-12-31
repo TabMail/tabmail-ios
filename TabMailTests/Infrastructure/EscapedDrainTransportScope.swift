@@ -357,10 +357,11 @@ enum OutboxDrainLatch {
         return await isClear()
     }
 
-    /// A repair the last round still owes (`outboxReconcileIsDue`) is about to start a round of its own.
+    /// A repair or a round the last round still owes is about to start.
     private static func isClear() async -> Bool {
-        let owed = await AccountManager.shared.outboxReconcileIsDue
-        return await AccountManager.shared.outboxIsIdleForTesting && !owed
+        let repairOwed = await AccountManager.shared.outboxReconcileIsDue
+        let roundOwed = await AccountManager.shared.outboxRoundIsDue
+        return await AccountManager.shared.outboxIsIdleForTesting && !repairOwed && !roundOwed
     }
 
     /// The scope-boundary form: waits for the latch and records an issue if it

@@ -1482,6 +1482,11 @@ actor AccountManager {
     /// (`sendWhatWaitedForSignIn`): the round after it sends them.
     var outboxReconcileIsDue = false
 
+    /// A round was asked for while another one, or `reconcileOutbox`, held the Outbox. Cleared before each look for the
+    /// next message, since that look serves every ask before it; what is asked later gets a round of its own when the
+    /// Outbox is let go (#2438).
+    var outboxRoundIsDue = false
+
     /// How long a round waits for one send before it goes on (`SyncConfig.outboxSendWaitSeconds`).
     private(set) var outboxSendWaitSeconds = SyncConfig.outboxSendWaitSeconds
     /// How long a round of the action queue waits for one action (`SyncConfig.pendingOperationTimeoutSeconds`).

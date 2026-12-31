@@ -1993,7 +1993,9 @@ the wait), and a Retry, which has three tries again.
 send (and, in one case, the filing of its Sent copy) open past the round's wait: the messages behind it go out on its account and on
 another, repeated returns to the app neither send nor file it again, a cancelled round leaves it running, a freeze of the app ends it and the return sends it again (also when the database refused its result and the round was still open at the return), a return during a round repairs a message nothing sends once the round ends and leaves a running send alone, one that fails later goes
 out with the next round, one whose answer is lost after its round is looked for and sent again by the timer alone, and a look in Sent that hangs holds up no other
-message that waits for one. A server that offers
+message that waits for one. `OutboxSendAtRoundEndTests` holds a round at its last read, after its last look for a message, and presses Send there: the
+message goes out by itself, once; several sends start one more round, a failed send isn't tried again at once, and a cancelled round, a lost network and a repair
+that also waits for the round's end leave no round behind that starts others. A server that offers
 `starttls` in lower case is asked for STARTTLS. The stored error text is checked word for word, and
 `FakeSMTPServer.bytesAfterSTARTTLS` shows that after every accepted STARTTLS the client sent only a TLS
 handshake record, never a plain-text AUTH or MAIL FROM. A server that says more in plain text behind its 220 gets nothing at all
