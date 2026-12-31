@@ -445,7 +445,8 @@ extension AccountManager {
     /// All DB writes use `do/catch` (never `try?`) because silent failures on
     /// status transitions can cause double-sends via crash recovery.
     ///
-    /// `forLostAnswer`: the Outbox itself starts this round, for a lost answer or an email that waits (`outboxAskedAt`).
+    /// `forLostAnswer`: the Outbox itself starts this round, for a lost answer, an email that waits, or a send that failed
+    /// after the network had come back (`outboxAskedAt`).
     func drainOutbox(forLostAnswer: Bool = false) async {
         // Before the guards: a round that runs already serves this call too.
         if !forLostAnswer { outboxAskedAt = Date() }
@@ -549,8 +550,8 @@ extension AccountManager {
         // here. On relaunch, reconcileOutbox calls drainOutbox (line 854);
         // same flow.
         // `attempted` isn't in the filter: if a row was attempted and left
-        // .queued (transient failure), we don't auto-retry this session — the
-        // next natural drain trigger (foreground, sync, queueSend) handles it.
+        // .queued (transient failure), no timer retries it — the next round does
+        // (foreground, sync, queueSend, a reconnect).
         let earliest: OutboxMessage?
         do {
             let wakeNow = Date()

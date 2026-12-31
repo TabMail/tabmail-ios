@@ -370,6 +370,23 @@ struct OutboxSendAtRoundEndTests {
         }
     }
 
+    /// Its round is over, so nothing else would notice a round that starts for every failure.
+    @Test("A send that outlasts its round and fails with no reconnect since waits for the next round")
+    func noReconnectNoTry() async throws {
+        try await Self.withFixture { fixture in
+            let answer = OneShotGate()
+            defer { answer.open() }
+            let id = try await Self.emailOnTheWire(
+                fixture, failsWith: URLError(.networkConnectionLost), answer: answer, outlastsItsRound: true, failures: 2)
+            answer.open()
+            let failed = try await fixture.eventually { try await fixture.row(id)?.outboxStatus == .queued }
+            try #require(failed, "control: the send failed and the email may go out again")
+
+            try await fixture.expectRest(rounds: 1)
+            #expect(await fixture.mail.sentDrafts.count == 1, "it was tried again at once")
+        }
+    }
+
     @Test("Three reconnects during a send that fails give it one more try, not three", arguments: [false, true])
     func oneMoreTryHoweverOftenTheNetworkCameBack(outlastsItsRound: Bool) async throws {
         try await Self.withFixture { fixture in

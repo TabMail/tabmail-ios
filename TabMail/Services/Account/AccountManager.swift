@@ -1473,7 +1473,8 @@ actor AccountManager {
     var lostAnswerLooks: [String: Bool] = [:]
 
     /// When a round was last asked for from outside the Outbox: a new send or a Retry, a sync, a return to the app, the
-    /// network. Not a round the Outbox starts itself for a lost answer or an email that waits. See `lookForLostAnswer`.
+    /// network. Not a round the Outbox starts itself for a lost answer, an email that waits or a send that failed after the
+    /// network had come back. See `lookForLostAnswer`.
     var outboxAskedAt = Date.distantPast
 
     /// The app started or came back while a round held the Outbox, so `reconcileOutbox` had to skip: it runs when
@@ -1484,8 +1485,9 @@ actor AccountManager {
 
     /// A round was asked for while another one, or `reconcileOutbox`, held the Outbox. Cleared before each look for the
     /// next message, since that look serves the asks before it; what is asked later gets a round of its own when the
-    /// Outbox is let go (#2438). A look passes over a message its round has already tried, unless the network came back
-    /// since (`OutboxTry`): that one waits for the next round, and Retry gets it one (`sendInARoundOfTheirOwn`).
+    /// Outbox is let go (#2438). A look takes a message its round has already tried only when the network came back
+    /// since (`OutboxTry`). Any other tried message waits for the next round, and Retry gets it one
+    /// (`sendInARoundOfTheirOwn`).
     var outboxRoundIsDue = false
 
     /// How long a round waits for one send before it goes on (`SyncConfig.outboxSendWaitSeconds`).

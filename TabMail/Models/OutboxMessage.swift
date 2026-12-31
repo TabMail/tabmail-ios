@@ -41,24 +41,20 @@ struct OutboxTries: Equatable, Sendable {
 }
 
 /// One round's try at an email, as the email was when the try began.
-struct OutboxTry: Equatable, Sendable {
+struct OutboxTry: Sendable {
     let holdUntil: Date?
     let retryCount: Int
-    let reconnects: Int
+    let reconnects = NetworkMonitor.reconnects
 
-    init(_ message: OutboxMessage, reconnects: Int = NetworkMonitor.reconnects) {
-        (holdUntil, retryCount, self.reconnects) = (message.holdUntil, message.retryCount, reconnects)
-    }
+    init(_ message: OutboxMessage) { (holdUntil, retryCount) = (message.holdUntil, message.retryCount) }
 
     /// Whether the same round may try the email again: a new wait is over, or the network came back since this try
     /// began and the try ended without being counted (`OutboxTries`), so the server refused nothing (#2439).
-    func allowsAnother(
-        _ message: OutboxMessage, reconnects: Int = NetworkMonitor.reconnects,
-        isConnected: Bool = NetworkMonitor.checkConnected()
-    ) -> Bool {
+    func allowsAnother(_ message: OutboxMessage) -> Bool {
         switch message.outboxStatus {
         case .waits: message.holdUntil != holdUntil
-        case .queued: message.retryCount == retryCount && reconnects > self.reconnects && isConnected
+        case .queued:
+            message.retryCount == retryCount && NetworkMonitor.reconnects > reconnects && NetworkMonitor.checkConnected()
         case .sending, .failed, .lookThenSend: false
         }
     }

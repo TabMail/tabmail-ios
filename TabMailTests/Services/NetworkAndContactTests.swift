@@ -54,10 +54,10 @@ struct NetworkMonitorTests {
             .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
         let source = try String(contentsOf: root.appendingPathComponent("TabMail/Services/NetworkMonitor.swift"), encoding: .utf8)
         let start = try #require(source.range(of: "monitor.pathUpdateHandler = "))
-        let count = try #require(source.range(of: "NetworkMonitor.noteUpdate(", range: start.upperBound..<source.endIndex))
+        let call = "NetworkMonitor.noteUpdate(connected: connected, wasConnected: wasConnected, interfaceChanged: interfaceChanged)"
+        let count = try #require(source.range(of: call, range: start.upperBound..<source.endIndex))
         let handler = source[start.upperBound..<count.lowerBound]
-        #expect(!handler.contains("await "))
-        #expect(!handler.contains("if "))
+        for word in ["await ", "if ", "guard ", "return"] { #expect(!handler.contains(word), "\(word)") }
     }
 }
 
