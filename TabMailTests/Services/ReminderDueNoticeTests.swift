@@ -34,7 +34,7 @@ struct ReminderDueNoticeTests {
 
     /// Two emails in the Inbox without a reminder, nothing told yet and nothing planned.
     private func withInbox(
-        trace: (@Sendable (String) -> Void)? = nil, _ body: (DatabasePool, URL) async throws -> Void
+        account: String = "acc1", trace: (@Sendable (String) -> Void)? = nil, _ body: (DatabasePool, URL) async throws -> Void
     ) async throws {
         let center = UNUserNotificationCenter.current()
         try #require(try await center.requestAuthorization(options: [.alert, .sound, .provisional]))
@@ -55,11 +55,11 @@ struct ReminderDueNoticeTests {
             for (key, value) in saved { UserDefaults.standard.set(value, forKey: key) }
             InstalledTestDatabaseLifetime.finish(previous: previous, pool: pool, directory: dir)
         }
-        _ = try FolderEpochTestFixture.makeAccount(id: "acc1", provider: .imap, pool: pool)
-        try FolderEpochTestFixture.insertFolder(accountId: "acc1", path: "INBOX", role: .inbox, pool: pool, lastKnownUidValidity: 10)
-        try FolderEpochTestFixture.insertFolder(accountId: "acc1", path: "Archive", role: .archive, pool: pool, lastKnownUidValidity: 10)
-        try FolderEpochTestFixture.insertFolder(accountId: "acc1", path: "Trash", role: .trash, pool: pool, lastKnownUidValidity: 10)
-        try FolderEpochTestFixture.insertHeaders(accountId: "acc1", path: "INBOX", uids: [1, 2], pool: pool)
+        _ = try FolderEpochTestFixture.makeAccount(id: account, provider: .imap, pool: pool)
+        try FolderEpochTestFixture.insertFolder(accountId: account, path: "INBOX", role: .inbox, pool: pool, lastKnownUidValidity: 10)
+        try FolderEpochTestFixture.insertFolder(accountId: account, path: "Archive", role: .archive, pool: pool, lastKnownUidValidity: 10)
+        try FolderEpochTestFixture.insertFolder(accountId: account, path: "Trash", role: .trash, pool: pool, lastKnownUidValidity: 10)
+        try FolderEpochTestFixture.insertHeaders(accountId: account, path: "INBOX", uids: [1, 2], pool: pool)
         try await pool.write { try $0.execute(sql: "UPDATE messageHeader SET isInInbox = 1, observedUidValidity = 10") }
         try await body(pool, dir)
         await ProactiveNotifyService.shared.startAsNewProcessForTesting()
@@ -211,12 +211,14 @@ struct ReminderDueNoticeTests {
 
     @Test("With their account removed, its reminders and their planned notices go", .timeLimit(.minutes(1)))
     func noticeGoesWithTheAccount() async throws {
-        try await withInbox { pool, _ in
+        // An id of its own: the app refuses a removed account's id until it ends, in the suites after this one too.
+        let id = "removed-\(UUID().uuidString)"
+        try await withInbox(account: id) { pool, _ in
             let words = "Account notes \(UUID().uuidString.prefix(8))"
             try await setReminder("1", words, pool)
-            let id = "due_\(try await Self.hash(words))"
-            let before = try await Self.plannedOnce { $0 == [id] }
-            try #require(before == [id], "control: planned")
+            let notice = "due_\(try await Self.hash(words))"
+            let before = try await Self.plannedOnce { $0 == [notice] }
+            try #require(before == [notice], "control: planned")
             let suite = "ReminderDueNoticeTests.\(UUID().uuidString)"
             let defaults = try #require(UserDefaults(suiteName: suite))
             let mirrors = try #require(UserDefaults(suiteName: "group.ai.tabmail"))
@@ -225,7 +227,7 @@ struct ReminderDueNoticeTests {
             await server.setShouldFail(false)
             await PushNotificationService.shared._setRemovedAccountCleanupDependenciesForTesting(
                 client: server, defaults: SendableRemovedAccountCleanupDefaults(value: defaults))
-            let account = try #require(try await pool.read { try Account.fetchOne($0, key: "acc1") })
+            let account = try #require(try await pool.read { try Account.fetchOne($0, key: id) })
             let removal = await Task { try await AccountManager.shared.removeAccount(account, warnedSavedFiles: 0, warnedUnsentEmails: 0) }.result
             await PushNotificationService.shared._setRemovedAccountCleanupDependenciesForTesting(client: nil, defaults: nil)
             for (key, value) in savedMirrors { mirrors.set(value, forKey: key) }
