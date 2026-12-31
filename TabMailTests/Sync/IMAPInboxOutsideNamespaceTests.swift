@@ -18,7 +18,7 @@ import GRDB
 /// Red-first: on the SwiftMail pin before the fix, the "Mail/" case has no INBOX folder (and
 /// so no inbox role and no synced header); the "INBOX." case passes on both pins and guards
 /// the deduplication.
-@Suite("IMAP INBOX outside the personal namespace", .serialized)
+@Suite("IMAP INBOX outside the personal namespace", .serialized, .processGlobalState)
 struct IMAPInboxOutsideNamespaceTests {
 
     private static func rfc822(messageId: String) -> String {
