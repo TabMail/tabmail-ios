@@ -440,6 +440,8 @@ struct InboxView: View {
         selectedMessageId == id || ChatOpenPreparation.shared.pendingId == id
     }
 
+    /// What is presented over the list, whoever presented it, asked at a shake.
+    @State private var presentedOver = PresentedOverScreen()
     @State private var showUndoAlert = false
     @State private var undoAlertActionID: UUID?
     @State private var undoAlertLabel = "Undo last action?"
@@ -1130,7 +1132,11 @@ struct InboxView: View {
                 }
             }
         }
+        .background(PresentedOverScreenAnchor(presentedOver: presentedOver))
         .onShake {
+            // Asked while another screen is in front, the question would close that screen or come up later by itself.
+            // iOS's own Undo Typing is up before this runs, so it counts as in front too.
+            guard composeHostShown, presentedOver.isInSight() else { return }
             if let action = undoService.currentAction {
                 undoAlertActionID = action.id
                 undoAlertLabel = action.label

@@ -1637,6 +1637,13 @@ left it, with a diagnostic line, and is then dismissed so the next test starts c
 account (the forward move never happened, the row is gone, the account is gone) and expects the same
 notice for each.
 
+## A shake asks only in the inbox
+
+`ShakeUndoInFrontTests` mounts the real inbox with an action to undo and sends the app's shake signal: the inbox asks
+at every shake, also with an email open beside it; under Search, a screen presented from above it, or a pushed page it
+asks nothing, then or on the way back, and the next shake asks. One case shakes the window itself, with a stand-in that
+puts up iOS's own "Undo Typing": that question comes alone.
+
 ## Demo data — addresses on reserved example domains
 
 `DemoDataDomainTests` reads the demo and screenshot-mode sources (`ScreenshotMode`, the screenshot
