@@ -1034,7 +1034,8 @@ extension IMAPMissingByUIDTests {
                 try await Suite.startSiteListing(w)
                 let saving = CatchUpContext(deadline: .distantFuture, clock: { Date() },
                                             maxRequests: UntimedStop.budgetBeforeUnreadableSearch.budget,
-                                            listingRangeMessages: w.rangeMessages)
+                                            listingRangeMessages: w.rangeMessages,
+                                            requestTimeoutSeconds: IMAPMissingByUIDTests.untimedRequestTimeout)
                 await AccountManager.shared.clearRecentlyCompletedForTesting()
                 await w.engine.runCatchUp(provider: w.provider, folderIds: [w.folderId], context: saving)
                 let saved = try w.catchUpState()?.listing
@@ -1186,10 +1187,12 @@ extension IMAPMissingByUIDTests {
                 if stop == .budgetBeforeOwedSearch {
                     let expiring = AdmittedThenExpiredClock(start: clock.now)
                     return CatchUpContext(deadline: expiring.deadline, clock: { expiring.now() }, maxRequests: budget,
-                                          listingRangeMessages: w.rangeMessages)
+                                          listingRangeMessages: w.rangeMessages,
+                                          requestTimeoutSeconds: IMAPMissingByUIDTests.untimedRequestTimeout)
                 }
                 return CatchUpContext(deadline: .distantFuture, clock: { clock.now }, maxRequests: budget,
-                                      listingRangeMessages: w.rangeMessages)
+                                      listingRangeMessages: w.rangeMessages,
+                                      requestTimeoutSeconds: IMAPMissingByUIDTests.untimedRequestTimeout)
             }
             // The provider's own result, read without an apply.
             let malformedBefore = w.server.malformedAnswersSent()

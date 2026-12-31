@@ -209,6 +209,8 @@ final class FakeHTTP: URLProtocol, @unchecked Sendable {
         /// `microsoft.graph.itemattachment/item/attachments` call) or inspect an
         /// exact provider payload at the HTTP boundary.
         var calls: [(method: String, url: String, body: Data?)] = []
+        /// When each of `calls` was received, in the same order.
+        var callTimes: [Date] = []
     }
 
     fileprivate final class StateBox: Sendable {
@@ -229,6 +231,7 @@ final class FakeHTTP: URLProtocol, @unchecked Sendable {
         ) -> CannedResponse? {
             let registered: RegisteredResponse? = state.withLock { value in
                 value.calls.append((method: method.uppercased(), url: url.absoluteString, body: body))
+                value.callTimes.append(Date())
                 var best: (length: Int, response: RegisteredResponse)?
                 for matcher in value.matchers {
                     guard matcher.method == method.uppercased() else { continue }
@@ -254,10 +257,15 @@ final class FakeHTTP: URLProtocol, @unchecked Sendable {
             state.withLock { $0.calls }
         }
 
+        func receivedURLs() -> [(url: String, at: Date)] {
+            state.withLock { value in zip(value.calls, value.callTimes).map { (url: $0.url, at: $1) } }
+        }
+
         func reset() {
             state.withLock { value in
                 value.matchers.removeAll()
                 value.calls.removeAll()
+                value.callTimes.removeAll()
             }
         }
     }
@@ -306,6 +314,12 @@ final class FakeHTTP: URLProtocol, @unchecked Sendable {
 
         func recordedCalls() -> [(method: String, url: String, body: Data?)] {
             box.recordedCalls()
+        }
+
+        /// Each request's URL and when it was received, in order: for a test that
+        /// checks how far apart requests came, however late it looks.
+        func receivedURLs() -> [(url: String, at: Date)] {
+            box.receivedURLs()
         }
 
         /// `"<METHOD> <path>"` for every request this scenario RECEIVED, in

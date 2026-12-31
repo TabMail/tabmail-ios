@@ -634,7 +634,8 @@ extension IMAPMissingByUIDTests {
                 let sent = server.recordedCommands().dropFirst(start).contains { $0.uppercased().contains("UID ") }
                 return sent ? opened.addingTimeInterval(2) : opened
             },
-            listingRangeMessages: w.rangeMessages)
+            listingRangeMessages: w.rangeMessages,
+                                     requestTimeoutSeconds: Self.untimedRequestTimeout)
         await w.engine.runCatchUp(provider: w.provider, folderIds: [w.folderId], context: context)
     }
 

@@ -1152,7 +1152,7 @@ struct FakeIMAPServerOracleTests {
         #expect(server.liveSessionCount() == 1)
     }
 
-    /// `stop()` while a connection's thread is still answering (a stalled
+    /// `stop()` while a connection's thread is still answering (a held
     /// command) must not free that connection's descriptor: the number would go
     /// to a socket opened afterwards (a later test's connection), and the late
     /// answer, written into it, reaches a client that never sent its tag.
@@ -1161,21 +1161,21 @@ struct FakeIMAPServerOracleTests {
     /// is that late answer.
     @Test("stop() keeps a stalled connection's descriptor: its late answer reaches no socket opened after it")
     func stopNeverHandsALateAnswerToALaterSocket() async throws {
-        let stallSeconds = 1.0
         let server = FakeIMAPServer(mailboxes: ["INBOX": []])
         try server.start()
         let client = try RawIMAPClient(port: server.port)
         defer { client.close() }
         try client.readGreeting()
         _ = try client.command(tag: "z1", "LOGIN \(server.username) \(server.password)")
-        server.stallNextCommand(containing: "NOOP", seconds: stallSeconds)
+        server.holdNextCommand(containing: "NOOP")
         try client.send(tag: "z2", "NOOP")
-        let deadline = Date().addingTimeInterval(stallSeconds)
-        while !server.recordedCommands().contains("NOOP"), Date() < deadline {
+        let deadline = Date().addingTimeInterval(30)
+        while !server.isHoldingCommand(containing: "NOOP"), Date() < deadline {
             try await Task.sleep(for: .milliseconds(10))
         }
-        #expect(server.recordedCommands().contains("NOOP"), "setup: the server is stalling the NOOP")
-        server.stop()
+        #expect(server.isHoldingCommand(containing: "NOOP"), "setup: the server holds the NOOP unanswered")
+        server.stop(keepingHolds: true)
+        defer { server.releaseHeldCommand(containing: "NOOP") }
 
         var pairs: [[Int32]] = []
         defer { for pair in pairs { Darwin.close(pair[0]); Darwin.close(pair[1]) } }
@@ -1185,7 +1185,16 @@ struct FakeIMAPServerOracleTests {
             for end in pair { _ = fcntl(end, F_SETFL, fcntl(end, F_GETFL) | O_NONBLOCK) }
             pairs.append(pair)
         }
-        try await Task.sleep(for: .seconds(stallSeconds + 0.5))
+        // The late answer goes out now, with every freed number taken: wait until
+        // the connection's thread went on, then give it the moment the write takes.
+        #expect(server.heldRequestsInProgress() == 1, "setup: the NOOP is still unanswered after the stop")
+        server.releaseHeldCommand(containing: "NOOP")
+        let answered = Date().addingTimeInterval(30)
+        while server.heldRequestsInProgress() > 0, Date() < answered {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(server.heldRequestsInProgress() == 0, "setup: the late answer was given")
+        try await Task.sleep(for: .seconds(0.5))
 
         var stray = ""
         var chunk = [UInt8](repeating: 0, count: 4096)
