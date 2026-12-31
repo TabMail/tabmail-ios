@@ -152,7 +152,7 @@ struct IMAPMissingByUIDTests {
         /// asks and writes the same without it. A test about a time limit, a held request or a budget passes the
         /// app's own value.
         func workerRun(maxRequests: Int = SyncConfig.catchUpSliceMaxRequests, deadlineIn: TimeInterval? = 60,
-                       requestTimeout: TimeInterval = SyncConfig.catchUpRequestTimeoutSeconds,
+                       requestTimeout: TimeInterval = untimedRequestTimeout,
                        sliceSeconds: TimeInterval = SyncConfig.catchUpSliceSeconds,
                        intervalSeconds: TimeInterval = 0,
                        storageLimit: Bool = false,
@@ -513,7 +513,8 @@ struct IMAPMissingByUIDTests {
             while try Set(w.held()) != Set(held + missing), slices < 20 {
                 #expect((try w.changeState()).selfHealDue, "I3: still owed before the last missing message loads (slice \(slices))")
                 let before = try w.held().count
-                let context = CatchUpContext(deadline: .distantFuture, clock: { Date() }, maxRequests: 3, listingRangeMessages: w.rangeMessages)
+                let context = CatchUpContext(deadline: .distantFuture, clock: { Date() }, maxRequests: 3, listingRangeMessages: w.rangeMessages,
+                                             requestTimeoutSeconds: IMAPMissingByUIDTests.untimedRequestTimeout)
                 await AccountManager.shared.clearRecentlyCompletedForTesting()
                 await w.engine.runCatchUp(provider: w.provider, folderIds: [w.folderId], context: context)
                 loadedPerSlice.append(try w.held().count - before)
@@ -523,7 +524,8 @@ struct IMAPMissingByUIDTests {
             #expect(loadedPerSlice.filter { $0 > 0 }.count >= 2, "I3: the loads spread over slices that each resume: \(loadedPerSlice)")
             try w.expectHeldExactly((held + missing).sorted(), "I3")
             // One more slice completes the listing if the last load ended it early.
-            let context = CatchUpContext(deadline: .distantFuture, clock: { Date() }, maxRequests: 3, listingRangeMessages: w.rangeMessages)
+            let context = CatchUpContext(deadline: .distantFuture, clock: { Date() }, maxRequests: 3, listingRangeMessages: w.rangeMessages,
+                                         requestTimeoutSeconds: IMAPMissingByUIDTests.untimedRequestTimeout)
             for _ in 0..<5 where (try w.changeState()).selfHealDue {
                 await w.engine.runCatchUp(provider: w.provider, folderIds: [w.folderId], context: context)
             }
@@ -648,7 +650,8 @@ struct IMAPMissingByUIDTests {
             try w.expectNotHeld([behind], "I9")
             try await w.markOwed()
             // The last range: its FETCH and its membership SEARCH.
-            let lastRange = CatchUpContext(deadline: .distantFuture, clock: { Date() }, maxRequests: 2, listingRangeMessages: w.rangeMessages)
+            let lastRange = CatchUpContext(deadline: .distantFuture, clock: { Date() }, maxRequests: 2, listingRangeMessages: w.rangeMessages,
+                                           requestTimeoutSeconds: IMAPMissingByUIDTests.untimedRequestTimeout)
             await w.engine.runCatchUp(provider: w.provider, folderIds: [w.folderId], context: lastRange)
             let state = try #require(IMAPCatchUpState.decode(try w.folder().catchUpState))
             #expect(state.listing == nil, "I9: setup: the listing that began before the mark completed")
@@ -742,7 +745,8 @@ extension IMAPMissingByUIDTests.World {
         let folderId = folderId
         try await pool.write { db in try SyncEngine.markCatchUpLapse(folderId: folderId, db: db) }
         let oneRange = CatchUpContext(deadline: .distantFuture, clock: { Date() },
-                                      maxRequests: IMAPMissingByUIDTests.newListingStartRequests + 2, listingRangeMessages: rangeMessages)
+                                      maxRequests: IMAPMissingByUIDTests.newListingStartRequests + 2, listingRangeMessages: rangeMessages,
+                                      requestTimeoutSeconds: IMAPMissingByUIDTests.untimedRequestTimeout)
         await engine.runCatchUp(provider: provider, folderIds: [folderId], context: oneRange)
         let state = try #require(IMAPCatchUpState.decode(try folder().catchUpState))
         let listing = try #require(state.listing, "setup: a listing is in progress")

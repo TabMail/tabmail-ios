@@ -229,15 +229,26 @@ struct BackfillUIDWalkRaceTests {
                 "\(reset): backfill never loaded UIDs \(missing.sorted()) again after the reset; they stay missing until the user runs Smart Reindex")
     }
 
+    /// Waits for `condition`, an event that always comes unless the walk is broken:
+    /// the bound only ends a broken run.
+    private static func eventually(_ condition: () -> Bool) async -> Bool {
+        let end = Date().addingTimeInterval(30)
+        while Date() < end {
+            if condition() { return true }
+            try? await Task.sleep(for: .milliseconds(5))
+        }
+        return condition()
+    }
+
     // MARK: - (2) A reset, then a sibling re-plants the very cursor the stale walker last wrote
 
     /// The folder holds mail at the bottom (UID 150) and the top (UID 2500)
     /// of the walk, with empty ranges between, whatever the chunk size. The
-    /// walker plants its cursor at 2500. Its top batch (fetched first: the
-    /// walk hands out ranges top down and the folder's commands share one
-    /// connection) is held before its insert while the bottom batch is
-    /// loaded, so the cursor the walker saves stays 2500 (the top range is not
-    /// confirmed yet); a precondition checks that order. Then, with the top
+    /// walker plants its cursor at 2500. Its top batch is held before its insert
+    /// while the bottom batch is loaded, so the cursor the walker saves stays
+    /// 2500 (the top range is not confirmed yet). The two batches come in either
+    /// order (their workers run at the same time), so the server holds both
+    /// fetches and lets them go in the order the case needs. Then, with the top
     /// batch still not inserted: the reset (which removes UID 150), and a
     /// sibling walker that starts afresh from UIDNEXT — planting exactly 2500
     /// — and is held before inserting anything. The stale walker's cursor
@@ -259,15 +270,27 @@ struct BackfillUIDWalkRaceTests {
         let replanted = Locked<Int?>(nil)
         let sibling = Locked<Task<Bool, Never>?>(nil)
         let folderId = walk.folderId
-        // The first batch to reach its insert is held; the other one goes
-        // through meanwhile. The schedule wants the top batch held (so the
-        // cursor the walker saves stays 2500) and the bottom one loaded.
-        F.atCheckpoint(1, .beforeInsertingFetchedChunk(folderId: folderId)) {
-            var loaded = false
-            for _ in 0..<500 {
-                if (try? walk.local().contains(150)) == true { loaded = true; break }
-                try? await Task.sleep(for: .milliseconds(10))
+        let bottomFetch = "UID FETCH 150 ", topFetch = "UID FETCH 2500 "
+        for fetch in [bottomFetch, topFetch] { walk.server.holdNextCommand(containing: fetch) }
+        let topMayInsert = Locked(false)
+        // The fetches share the folder's one connection, so the second is sent
+        // only once the first was answered. Top first: it goes on to its insert,
+        // which lets the bottom one go. Bottom first: it is loaded before the top
+        // one is answered.
+        let order = Task {
+            _ = await Self.eventually {
+                walk.server.isHoldingCommand(containing: topFetch) || walk.server.isHoldingCommand(containing: bottomFetch)
             }
+            if !walk.server.isHoldingCommand(containing: topFetch) {
+                walk.server.releaseHeldCommand(containing: bottomFetch)
+                _ = await Self.eventually { (try? walk.local().contains(150)) == true }
+            }
+            topMayInsert.set(true)
+            walk.server.releaseHeldCommand(containing: topFetch)
+        }
+        let topBatchAtItsInsert: @Sendable () async -> Void = {
+            walk.server.releaseHeldCommand(containing: bottomFetch)
+            let loaded = await Self.eventually { (try? walk.local().contains(150)) == true }
             bottomLoadedFirst.set(loaded)
             await reset.run(on: walk, missingLocally: [150])
             // The sibling's inserts all wait until the stale walker's call is over.
@@ -286,8 +309,15 @@ struct BackfillUIDWalkRaceTests {
             // writes anything more.
             replanted.set(try? walk.row().backfillUidCursor)
         }
+        // A checkpoint serves one batch: the bottom one, when it comes first, hands
+        // it on and passes.
+        F.atCheckpoint(1, .beforeInsertingFetchedChunk(folderId: folderId)) {
+            if topMayInsert.get() { return await topBatchAtItsInsert() }
+            F.atCheckpoint(1, .beforeInsertingFetchedChunk(folderId: folderId), topBatchAtItsInsert)
+        }
 
         _ = await walk.call()
+        await order.value
 
         #expect(bottomLoadedFirst.get() == true,
                 "\(reset): precondition: the bottom batch was loaded before the reset")
@@ -402,34 +432,37 @@ struct BackfillUIDWalkRaceTests {
     /// The one message the folder holds, above `resumedCursor`: loaded by an
     /// earlier pass, and gone locally once a reset ran.
     private static let aboveCursor = 5_000
-    /// How long the server holds the SEARCH of the walk's top range while the
-    /// reset lands. Longer than the walk's progress throttle (1 s), so the
-    /// confirm that follows is a progress write whatever the walk confirmed
-    /// before.
-    private static let searchStallSeconds = 1.5
+    /// The shortest time the server holds the SEARCH of the walk's top range.
+    /// Longer than the walk's progress throttle (1 s), so the confirm that
+    /// follows is a progress write whatever the walk confirmed before. The hold
+    /// ends only after the reset, however long that takes.
+    private static let shortestSearchHoldSeconds = 1.5
     /// Bound, in 10 ms polls, on waiting for the walk to send that SEARCH.
     private static let commandWaitPolls = 1_000
 
     /// Walk the folder of `walk` (resumed at `cursor`) once, with `reset`
     /// landing while the server holds the SEARCH of the walk's top range,
     /// before that range's empty answer is confirmed. Returns whether the
-    /// call's walk did work (`Walk.cycle()`) and whether the reset finished
-    /// inside the hold.
+    /// call's walk did work (`Walk.cycle()`) and whether the SEARCH was held
+    /// before and after the reset.
     private static func resetDuringTopRangeSearch(
         _ walk: Walk, _ reset: UserReset, cursor: Int = resumedCursor
     ) async -> (walked: Bool, resetInsideHold: Bool) {
         let topRange = ":\(cursor)"
-        walk.server.stallNextCommand(containing: topRange, seconds: searchStallSeconds)
+        walk.server.holdNextCommand(containing: topRange)
         let call = Task { await walk.cycle().walked }
-        var sent = false
+        var held = false
         for _ in 0..<commandWaitPolls {
-            if walk.server.recordedCommands().contains(where: { $0.contains(topRange) }) { sent = true; break }
+            held = walk.server.isHoldingCommand(containing: topRange)
+            if held { break }
             try? await Task.sleep(for: .milliseconds(10))
         }
         let clock = ContinuousClock()
-        let start = clock.now
+        let shortestEnd = clock.now + .seconds(shortestSearchHoldSeconds)
         await reset.run(on: walk, missingLocally: [aboveCursor])
-        let insideHold = sent && clock.now - start < .milliseconds(Int(searchStallSeconds * 1_000))
+        try? await clock.sleep(until: shortestEnd)
+        let insideHold = held && walk.server.isHoldingCommand(containing: topRange)
+        walk.server.releaseHeldCommand(containing: topRange)
         return (await call.value, insideHold)
     }
 

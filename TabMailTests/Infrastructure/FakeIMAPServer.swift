@@ -614,6 +614,8 @@ final class FakeIMAPServer: @unchecked Sendable {
         /// `holdNextCommand(containing:)`: armed fragments, and whether one is held now.
         var heldGates: [String: Bool] = [:]
         var heldGateReleased: Set<String> = []
+        /// Answers for held commands that are refused instead of carried out.
+        var heldGateRefusals: [String: String] = [:]
         /// Set by `stop()`: a held command is let go so its handler can end.
         var heldGatesAbandoned = false
         /// How many requests a hold has stopped so far (`holdNextCommand`,
@@ -1021,6 +1023,18 @@ final class FakeIMAPServer: @unchecked Sendable {
             case false?: state.heldGates[key] = nil
             case nil: break
             }
+        }
+    }
+
+    /// Lets the held command go on with a refusal (`NO message`) instead of
+    /// carrying it out. An injected failure (`failNextCommand`) answers before a
+    /// hold is reached, so it can't refuse a held command.
+    func refuseHeldCommand(containing fragment: String, message: String) {
+        let key = fragment.uppercased()
+        withState { state in
+            guard state.heldGates[key] == true else { return }
+            state.heldGateRefusals[key] = message
+            state.heldGateReleased.insert(key)
         }
     }
 
@@ -2249,9 +2263,11 @@ final class FakeIMAPServer: @unchecked Sendable {
         source.resume()
     }
 
-    func stop() {
+    /// `keepingHolds`: a held command stays held until the test releases it, for
+    /// a test of the answer that comes after the stop.
+    func stop(keepingHolds: Bool = false) {
         releaseGreetings()
-        withState { $0.heldGatesAbandoned = true }
+        if !keepingHolds { withState { $0.heldGatesAbandoned = true } }
         acceptSource?.cancel()
         acceptSource = nil
         shutdownAllClientFds()
@@ -2609,6 +2625,10 @@ final class FakeIMAPServer: @unchecked Sendable {
                 let upperCommand = recordedCommand.uppercased()
                 if let heldGate = claimHeldGate(where: { upperCommand.contains($0) }) {
                     waitAtHeldGate(heldGate)
+                    if let refusal = withState({ $0.heldGateRefusals.removeValue(forKey: heldGate) }) {
+                        sendLine(fd: fd, "\(tag) NO \(refusal)\r\n")
+                        continue
+                    }
                 }
                 let watchedSeconds: Double? = withState { state in
                     let upper = recordedCommand.uppercased()

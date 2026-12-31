@@ -31,7 +31,7 @@ extension IMAPMissingByUIDTests.World {
 
     /// One catch-up slice under `clock`, with `maxRequests` requests.
     func slice(maxRequests: Int = .max, clock: CatchUpTestClock,
-               requestTimeout: TimeInterval = SyncConfig.catchUpRequestTimeoutSeconds) async {
+               requestTimeout: TimeInterval = IMAPMissingByUIDTests.untimedRequestTimeout) async {
         await AccountManager.shared.clearRecentlyCompletedForTesting()
         let context = CatchUpContext(deadline: .distantFuture, clock: { clock.now }, maxRequests: maxRequests,
                                      listingRangeMessages: rangeMessages, requestTimeoutSeconds: requestTimeout)
@@ -108,7 +108,8 @@ extension IMAPMissingByUIDTests {
         try await Self.withWorld("c1-\(resetCompletes)", server: Array(1...20) + Array(1001...1060), local: Array(1...20) + Array(1011...1060)) { w in
             try await w.dropLocal([12])
             try await w.markOwed()
-            let read = try await w.read(CatchUpContext(deadline: .distantFuture, clock: { Date() }, listingRangeMessages: w.rangeMessages))
+            let read = try await w.read(CatchUpContext(deadline: .distantFuture, clock: { Date() }, listingRangeMessages: w.rangeMessages,
+                                                       requestTimeoutSeconds: Self.untimedRequestTimeout))
             let result = try #require(read.results.first)
             #expect(result.loaded.contains { $0.id == "12" }, "setup: the read loaded the missing message")
             if resetCompletes {
@@ -144,7 +145,8 @@ extension IMAPMissingByUIDTests {
         try await Self.withWorld("c1-pending", server: Array(1...20) + Array(1001...1060), local: Array(1...20) + Array(1011...1060)) { w in
             try await w.dropLocal([12])
             try await w.markOwed()
-            let read = try await w.read(CatchUpContext(deadline: .distantFuture, clock: { Date() }, listingRangeMessages: w.rangeMessages))
+            let read = try await w.read(CatchUpContext(deadline: .distantFuture, clock: { Date() }, listingRangeMessages: w.rangeMessages,
+                                                       requestTimeoutSeconds: Self.untimedRequestTimeout))
             let result = try #require(read.results.first)
             #expect(result.loaded.contains { $0.id == "12" }, "setup: the read loaded the missing message")
             // The purge step ran: rows and state gone, the reset marker set, the
@@ -180,7 +182,8 @@ extension IMAPMissingByUIDTests {
                     try SyncEngine.markCatchUpLapse(folderId: folderId, db: db)
                 }
             }
-            let read = try await w.read(CatchUpContext(deadline: .distantFuture, clock: { Date() }, listingRangeMessages: w.rangeMessages))
+            let read = try await w.read(CatchUpContext(deadline: .distantFuture, clock: { Date() }, listingRangeMessages: w.rangeMessages,
+                                                       requestTimeoutSeconds: Self.untimedRequestTimeout))
             let result = try #require(read.results.first)
             #expect(result.completedListing?.clean == true, "setup: the read completed a clean listing")
             // An unproven move retires now, between the read and the apply.
@@ -204,7 +207,8 @@ extension IMAPMissingByUIDTests {
             try await w.pool.write { db in try SyncEngine.markCatchUpLapse(folderId: folderId, db: db) }
             #expect(try w.catchUpState() != nil, "setup: the folder holds valid catch-up state")
             #expect((try w.changeState()).selfHealOwed == 0, "setup: no owed mark")
-            let read = try await w.read(CatchUpContext(deadline: .distantFuture, clock: { Date() }, listingRangeMessages: w.rangeMessages))
+            let read = try await w.read(CatchUpContext(deadline: .distantFuture, clock: { Date() }, listingRangeMessages: w.rangeMessages,
+                                                       requestTimeoutSeconds: Self.untimedRequestTimeout))
             let result = try #require(read.results.first)
             #expect(result.completedListing?.clean == true, "setup: the read completed a clean listing")
             // An on-demand window listing finds a gap between the read and the
@@ -507,7 +511,8 @@ extension IMAPMissingByUIDTests {
         try await Self.withWorld("i5a", server: server, local: server) { w in
             try await w.dropLocal([moved])
             try await w.markOwed()
-            let read = try await w.read(CatchUpContext(deadline: .distantFuture, clock: { Date() }, listingRangeMessages: w.rangeMessages))
+            let read = try await w.read(CatchUpContext(deadline: .distantFuture, clock: { Date() }, listingRangeMessages: w.rangeMessages,
+                                                       requestTimeoutSeconds: Self.untimedRequestTimeout))
             let result = try #require(read.results.first)
             #expect(result.loaded.contains { $0.id == "\(moved)" }, "setup: the read loaded the message")
 

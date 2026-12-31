@@ -3624,9 +3624,9 @@ struct GmailCatchUpTests {
                 accounts: [account], isLowPowerMode: false, wifiOnly: true,
                 onWiFi: readingLate ? nil : true, budget: budget,
                 awaitOnWiFi: {
-                    // Lands only after the scans have started and run a slice.
-                    _ = await Self.eventually(seconds: 30) { !server.listRequests().isEmpty }
-                    try? await Task.sleep(for: .seconds(slice))
+                    // Lands only after the scans have sent the lists of a whole
+                    // slice (each takes slice / 8).
+                    _ = await Self.eventually(seconds: 30) { server.listRequests().count >= 8 }
                     record.listsAtReading.withLock { $0 = server.listRequests().count }
                     return true
                 }

@@ -80,6 +80,19 @@ struct IMAPMoveIntoTrackedFolderTests {
             }
         }
 
+        /// Two moves of the target, INBOX -> Archive -> C, the second made while the
+        /// server holds the first one's `UID MOVE` (the world holds it), then the
+        /// queue drained. `answer` lets the held command go on.
+        @MainActor
+        func chainedMove(answer: (FakeIMAPServer) -> Void = { $0.releaseHeldCommand(containing: "UID MOVE") }) async throws {
+            await AccountManager.shared.move([try seeded()], to: "Archive")
+            let inFlight = await IMAPMoveIntoTrackedFolderTests.eventually(timeout: 30) { server.isHoldingCommand(containing: "UID MOVE") }
+            #expect(inFlight, "setup: the first move is in flight when the second gesture is made")
+            await AccountManager.shared.move([try seeded()], to: "C")
+            answer(server)
+            try await drain()
+        }
+
         /// The normal path: a foreground sync (its full sync only when due),
         /// then the catch-up run. It runs after the completed move's protection
         /// (`SyncConfig.recentlyCompletedTTLSeconds`) has lapsed, as a later
@@ -439,12 +452,9 @@ struct IMAPMoveIntoTrackedFolderTests {
                                  archive: [50], local: ["Archive": [50]], tracked: ["INBOX", "Archive", "C"],
                                  folders: ["INBOX", "Archive", "C"]) { server in
             server.withholdMoveCOPYUID(forSourceUIDs: [88])
-            // The first move is still in flight when the second gesture is made.
-            server.stallNextCommand(containing: "UID MOVE", seconds: 1)
+            server.holdNextCommand(containing: "UID MOVE")
         } _: { w in
-            await AccountManager.shared.move([try w.seeded()], to: "Archive")
-            await AccountManager.shared.move([try w.seeded()], to: "C")
-            try await w.drain()
+            try await w.chainedMove()
             // Before the change pass too: the pass may itself refuse a bookmark
             // here, which would hide a retirement that left one trusted.
             try w.expectListedAgainNotTracked(["INBOX", "Archive"], "chained (retired)")
@@ -708,12 +718,9 @@ struct IMAPMoveIntoTrackedFolderTests {
         try await Self.withWorld("chained-refused", capabilities: FakeIMAPServer.defaultCapabilities + Self.qresync,
                                  archive: [50], local: ["Archive": [50]], tracked: ["INBOX", "Archive", "C"],
                                  folders: ["INBOX", "Archive", "C"]) { server in
-            server.stallNextCommand(containing: "UID MOVE", seconds: 1)
-            server.failNextCommand(containing: "UID MOVE", message: "[NOPERM] Permission denied")
+            server.holdNextCommand(containing: "UID MOVE")
         } _: { w in
-            await AccountManager.shared.move([try w.seeded()], to: "Archive")
-            await AccountManager.shared.move([try w.seeded()], to: "C")
-            try await w.drain()
+            try await w.chainedMove { $0.refuseHeldCommand(containing: "UID MOVE", message: "[NOPERM] Permission denied") }
             try await w.normalSync()
             try w.expectHeldOnceWhereTheServerHoldsIt("chained-refused")
         }
@@ -774,11 +781,9 @@ struct IMAPMoveIntoTrackedFolderTests {
                                  folders: ["INBOX", "Archive", "C"]) { server in
             // The first hop lands at Archive/51 with proof; the hop out of it has none.
             server.withholdMoveCOPYUID(forSourceUIDs: Set(51...500))
-            server.stallNextCommand(containing: "UID MOVE", seconds: 1)
+            server.holdNextCommand(containing: "UID MOVE")
         } _: { w in
-            await AccountManager.shared.move([try w.seeded()], to: "Archive")
-            await AccountManager.shared.move([try w.seeded()], to: "C")
-            try await w.drain()
+            try await w.chainedMove()
             try w.expectListedAgainNotTracked(["Archive"], "chained-second (retired)")
             try await w.changePass()
             try await w.normalSync()
@@ -794,11 +799,9 @@ struct IMAPMoveIntoTrackedFolderTests {
                                  folders: ["INBOX", "Archive", "C"]) { server in
             // The first hop is proven; every hop out of Archive has no COPYUID.
             server.withholdMoveCOPYUID(forSourceUIDs: Set(51...500))
-            server.stallNextCommand(containing: "UID MOVE", seconds: 1)
+            server.holdNextCommand(containing: "UID MOVE")
         } _: { w in
-            await AccountManager.shared.move([try w.seeded()], to: "Archive")
-            await AccountManager.shared.move([try w.seeded()], to: "C")
-            try await w.drain()
+            try await w.chainedMove()
             try await w.normalSync()
             try w.expectHeldOnceWhereTheServerHoldsIt("chained-into-c")
             let cRows = Set(try w.heldTarget().filter { $0.folderPath == "C" }.map(\.messageId))

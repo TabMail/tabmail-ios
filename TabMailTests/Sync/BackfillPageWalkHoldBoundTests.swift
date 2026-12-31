@@ -610,6 +610,23 @@ struct BackfillPageWalkHoldBoundTests {
         return condition()
     }
 
+    /// The requests `server` received until nine tenths of `idleDelay` after its
+    /// second GET of m1 (the walk call that held the page again), read from the
+    /// times the server noted, so a test that looks late counts the same; and
+    /// how many of them were GETs of m1.
+    private static func insideIdleDelay(
+        _ server: StatefulGmailActionServer, _ idleDelay: TimeInterval
+    ) -> (urls: [String], walkCalls: Int, from: Date, to: Date)? {
+        let received = server.http.receivedURLs()
+        func isHeldGet(_ url: String) -> Bool { URL(string: url)?.path.hasSuffix("/messages/m1") == true }
+        let heldGets = received.filter { isHeldGet($0.url) }
+        guard heldGets.count >= 2 else { return nil }
+        let from = heldGets[1].at
+        let to = from.addingTimeInterval(idleDelay * 0.9)
+        let urls = received.filter { $0.at <= to }.map(\.url)
+        return (urls, urls.filter(isHeldGet).count, from, to)
+    }
+
     /// The real backfill worker (`startBackfill`) on the fast-sync profile,
     /// whose delay between productive calls is zero. Page 1 is held on m1: the
     /// first call loads m2 and holds, the second only holds again and did no
@@ -647,7 +664,6 @@ struct BackfillPageWalkHoldBoundTests {
         let profile = await engine.getBackfillProfile()
         let idleDelay = profile.interCycleIdleDelay
         let walkCalls = { server.getFailuresServedCount(providerMessageId: "m1") }
-        let requests = { server.http.recordedCalls().count }
         let progressReads = 1
         let walkCallBudget = 1 + F.pageSize
         let callBudget = walkCallBudget + SyncConfig.catchUpSliceMaxRequests
@@ -656,20 +672,20 @@ struct BackfillPageWalkHoldBoundTests {
         let heldTwice = await Self.eventually(within: F.safetySeconds) { walkCalls() >= 2 }
         // The third walk call may come no sooner than one idle delay after the
         // second call ended, so nothing may start inside nine tenths of it.
-        try? await Task.sleep(for: .seconds(idleDelay * 0.9))
-        let walkCallsInsideTheIdleDelay = walkCalls()
-        let requestsInsideTheIdleDelay = requests()
         let listedAgainAfterIt = await Self.eventually(within: idleDelay + F.safetySeconds) { walkCalls() >= 3 }
+        let inside = Self.insideIdleDelay(server, idleDelay)
         await engine.remove(accountId: accountId)
         await MainActor.run { AccountManagerState.shared.fastSyncModeActive = wasFastSync }
 
         #expect(profile == .turbo, "precondition: the worker ran on the fast-sync profile")
         #expect(profile.interCycleActiveDelay == 0, "precondition: the fast-sync profile does not wait between productive calls")
         #expect(heldTwice, "precondition: the worker listed the held page twice; walk calls: \(walkCalls())")
-        #expect(walkCallsInsideTheIdleDelay <= 2,
+        let walkCallsInsideTheIdleDelay = try #require(inside?.walkCalls)
+        let requestsInsideTheIdleDelay = try #require(inside?.urls.count)
+        #expect(walkCallsInsideTheIdleDelay == 2,
                 "the worker listed a held page again without waiting the idle delay: \(walkCallsInsideTheIdleDelay) walk calls")
         #expect(requestsInsideTheIdleDelay <= progressReads + 2 * callBudget,
-                "two backfill calls sent \(requestsInsideTheIdleDelay) requests; the budget is \(progressReads) + 2 × \(callBudget): \(server.http.recordedCalls().map(\.url))")
+                "two backfill calls sent \(requestsInsideTheIdleDelay) requests; the budget is \(progressReads) + 2 × \(callBudget): \(inside?.urls ?? [])")
         #expect(listedAgainAfterIt, "the worker stopped instead of listing the held page again after the idle delay")
         #expect(try !Self.isComplete(accountId, "INBOX", pool: pool), "a held page was passed over")
         #expect(try F.messageIds(accountId, "INBOX", pool: pool) == ["m2"])
@@ -773,13 +789,13 @@ struct BackfillPageWalkHoldBoundTests {
         for account in [accountA, accountB, accountC] { await engine.startBackfill(account: account) }
         let heldTwice = await Self.eventually(within: F.safetySeconds) { walkCallsA() >= 2 && walkCallsC() >= 2 }
         let catchUpListsAAtStart = catchUpLists(serverA)
-        let catchUpListsBAtStart = catchUpLists(serverB)
         // The next walk call of A or C may come no sooner than one idle delay
         // after its second call ended, so none may start inside nine tenths of it.
+        // The servers' own times tell, however late this test wakes up.
         try? await Task.sleep(for: .seconds(idleDelay * 0.9))
-        let walkCallsAInside = walkCallsA()
-        let walkCallsCInside = walkCallsC()
-        let catchUpListsBInside = catchUpLists(serverB) - catchUpListsBAtStart
+        let insideA = Self.insideIdleDelay(serverA, idleDelay)
+        let insideC = Self.insideIdleDelay(serverC, idleDelay)
+        let listsB = serverB.http.receivedURLs().filter { $0.url.contains("after") }.map(\.at)
         let listingA = GmailCatchUpState.decode(try F.folder(accountA.id, "INBOX", pool: pool)?.catchUpState)?.listing
         let listingB = GmailCatchUpState.decode(try F.folder(accountB.id, "INBOX", pool: pool)?.catchUpState)?.listing
         for account in [accountA, accountB, accountC] { await engine.remove(accountId: account.id) }
@@ -788,13 +804,17 @@ struct BackfillPageWalkHoldBoundTests {
         #expect(profile == .turbo, "precondition: the workers ran on the fast-sync profile")
         #expect(profile.interCycleActiveDelay == 0, "precondition: the fast-sync profile does not wait between productive calls")
         #expect(heldTwice, "precondition: both workers listed their held page twice (A \(walkCallsA()), C \(walkCallsC()))")
+        let waitA = try #require(insideA), waitC = try #require(insideC)
+        let walkCallsAInside = waitA.walkCalls
+        let walkCallsCInside = waitC.walkCalls
+        let catchUpListsBInside = listsB.filter { $0 > waitC.from && $0 <= waitC.to }.count
         #expect(catchUpListsAAtStart >= 1, "precondition: A's own catch-up made progress before the wait")
         #expect(listingA != nil, "precondition: A's catch-up listing still had progress to make")
         #expect(catchUpListsBInside >= 1, "precondition: B's catch-up kept making progress during the wait")
         #expect(listingB != nil, "precondition: B's catch-up listing still had progress to make")
-        #expect(walkCallsAInside <= 2,
+        #expect(walkCallsAInside == 2,
                 "A listed its held page again inside the idle delay while its own catch-up progressed: \(walkCallsAInside) walk calls")
-        #expect(walkCallsCInside <= 2,
+        #expect(walkCallsCInside == 2,
                 "C listed its held page again inside the idle delay while B's catch-up progressed: \(walkCallsCInside) walk calls")
     }
 }
