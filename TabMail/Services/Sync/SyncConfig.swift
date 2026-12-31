@@ -492,9 +492,9 @@ enum SyncConfig {
     /// Safety-net timeout for the first-paint launch gate
     /// (`AppStartup.awaitLaunchReady(background: false)`). The deferrable FOREGROUND
     /// boot herd (NSE merge / sync / queue repopulation / CoreML load) waits for the
-    /// REAL first paint (`isReady`), not a fixed settle. A foreground launch always
-    /// paints, so this bound is only reached on a background launch (no paint) or a
-    /// pathological stall — it just stops the herd hanging forever.
+    /// REAL first paint (`isReady`), not a fixed settle. A background launch reaches
+    /// `isReady` too, without drawing (see `AppStartup`), so this bound is only
+    /// reached in a pathological stall — it just stops the herd hanging forever.
     static let firstPaintGateTimeoutSeconds: Double = 8
 
     /// Settle delay after a FOREGROUND NSE merge before the downstream reply-
@@ -530,13 +530,12 @@ enum SyncConfig {
     /// check stays a single `IN (...)` query.
     static let backfillInsertChunkSize = 100
 
-    /// First-paint-gate timeout for the CoreML embedding load specifically (the one
-    /// boot task that runs on BOTH launch kinds). On a FOREGROUND launch it resumes
-    /// at first paint and this value is irrelevant; on a cold BACKGROUND launch
-    /// (which never paints) it waits this long so the privileged NSE merge wins the
-    /// CPU first, THEN loads the 45MB model. Sized comfortably above the unburdened
-    /// merge's worst case (a few hundred ms incl. a cold first FTS open) — far below
-    /// the earlier arbitrary 3s.
+    /// First-paint-gate timeout for the CoreML embedding load specifically. The load
+    /// resumes at `isReady`, which both launch kinds reach (a background launch
+    /// without drawing, see `AppStartup`). This value only counts when `isReady`
+    /// comes later than this after the database is ready: the 45MB model then loads
+    /// before the first paint, on a foreground launch too. Sized above the unburdened
+    /// NSE merge's worst case (a few hundred ms incl. a cold first FTS open).
     static let embeddingLoadGateTimeoutSeconds: Double = 1
 
     /// Coalesce window (ms) for the read-through NSE-staging probe

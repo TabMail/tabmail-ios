@@ -1493,7 +1493,7 @@ final class SyncScheduler {
             DatabaseSuspension.shared.beginBackgroundWork("bg-app-refresh")
             defer { DatabaseSuspension.shared.endBackgroundWork("bg-app-refresh") }
             // A BGTask can cold-launch a terminated app into the BACKGROUND,
-            // where the SwiftUI scene `.task` never runs — so the DB may not be
+            // which does not wait for the scene's `.task` — so the DB may not be
             // built yet. Build/await it before any `AppDatabase.dbPool` access
             // (which force-unwraps `AppDatabase.shared`) → otherwise crash.
             guard await self.backgroundDatabaseReady() else {
@@ -1666,7 +1666,7 @@ final class SyncScheduler {
             DatabaseSuspension.shared.beginBackgroundWork("bg-processing")
             defer { DatabaseSuspension.shared.endBackgroundWork("bg-processing") }
             // A BGTask can cold-launch a terminated app into the BACKGROUND,
-            // where the SwiftUI scene `.task` never runs — so the DB may not be
+            // which does not wait for the scene's `.task` — so the DB may not be
             // built yet. Build/await it before any `AppDatabase.dbPool` access
             // (which force-unwraps `AppDatabase.shared`) → otherwise crash.
             guard await self.backgroundDatabaseReady() else {

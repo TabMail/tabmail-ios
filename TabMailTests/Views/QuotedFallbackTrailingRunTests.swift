@@ -7,7 +7,7 @@
 //  substantial non-quoted content (a digest that embeds an excerpt, a
 //  bottom-posted reply) is embedded content and is never a collapse boundary.
 //
-//  Regression: a Reddit daily digest whose second post quoted a notice with
+//  Regression: a forum's daily digest whose second post quoted a notice with
 //  three ">" lines collapsed every following post and the footer behind
 //  "Show quoted text" on both iOS and the Thunderbird addon. Mirrors the TB
 //  tests in test/quoteAndSignature.test.js ("quoted fallback requires a

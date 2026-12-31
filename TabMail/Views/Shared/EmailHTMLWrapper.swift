@@ -290,7 +290,7 @@ enum EmailHTMLWrapper {
 
         // Defer REMOTE <img> loading so it doesn't block the first paint. WebKit
         // holds the first compositor frame until readyState=complete, which waits
-        // on EVERY pending subresource — the Vancouver Sun newsletter had 28 remote
+        // on EVERY pending subresource — one newspaper's newsletter had 28 remote
         // images (incl. tracking pixels) that took ~2.7s, leaving the email a
         // correctly-SIZED but EMPTY box (logmain.log 2026-06-17: IMAGE AUDIT
         // total=28 pending=28; `first rAF` == readyState=complete == +2732ms).
@@ -510,7 +510,7 @@ enum EmailHTMLWrapper {
                level full-document emails (for CSS body-selector redirect via
                neutralizeCSSRules), but those MUST NOT be aggressively normalized
                — forcing 16px font / 1.4 line-height / table→block on a normal
-               newsletter (e.g. RBC statements) collapses its intentional layout. */
+               newsletter (e.g. a bank's statements) collapses its intentional layout. */
 
             /* Size everything to our body font, overriding inline font-size. */
             .tm-eml-section .tm-email-body, .tm-eml-section .tm-email-body * {

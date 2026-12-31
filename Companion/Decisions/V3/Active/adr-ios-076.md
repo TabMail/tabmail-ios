@@ -571,7 +571,7 @@ reasonable edit goes wrong:
 > ⚠️ **COPY CORRECTION, 2026-08-13 DEVICE SMOKE.** The earlier copy rationale was right that
 > WebKit does not distinguish a 404, DNS failure, invalid bytes, an authenticated/expired URL,
 > offline state, or ATS/TLS refusal, but wrong to retain even a hedged server/TLS diagnosis. A
-> connected-device trace loaded the message's public Genspark images while its quoted Outlook
+> connected-device trace loaded the message's own public images while its quoted Outlook
 > `/mail/id/…` images errored, with no local MIME/CID bytes available. The banner now says exactly
 > *“Some images couldn't be loaded. They may be unavailable or require sign-in.”* The census,
 > settle rules, one-shot, and no-retry constraint are unchanged. Do not turn an Outlook web-session
