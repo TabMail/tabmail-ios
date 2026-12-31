@@ -1484,8 +1484,8 @@ actor AccountManager {
 
     /// A round was asked for while another one, or `reconcileOutbox`, held the Outbox. Cleared before each look for the
     /// next message, since that look serves the asks before it; what is asked later gets a round of its own when the
-    /// Outbox is let go (#2438). A look passes over a message its round has already tried: that one waits for the next
-    /// round, and Retry gets it one (`sendInARoundOfTheirOwn`).
+    /// Outbox is let go (#2438). A look passes over a message its round has already tried, unless the network came back
+    /// since (`OutboxTry`): that one waits for the next round, and Retry gets it one (`sendInARoundOfTheirOwn`).
     var outboxRoundIsDue = false
 
     /// How long a round waits for one send before it goes on (`SyncConfig.outboxSendWaitSeconds`).

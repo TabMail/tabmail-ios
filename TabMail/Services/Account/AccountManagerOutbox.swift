@@ -432,9 +432,10 @@ extension AccountManager {
     /// sleeps `outboxMinSendGapSeconds` (global rate limit), then re-fetches. Per-
     /// iteration re-fetch catches messages whose hold expires during our sleep.
     /// An `attempted` set prevents transient-failure rows from being retried
-    /// within this drain pass (they'd spin the loop forever). It keeps the time each row
-    /// waited for: only one its server postponed again (`.waits` with a new time) gets
-    /// another try, since the timer below no longer sees a time that ends during the pass.
+    /// within this drain pass (they'd spin the loop forever). Two get another try in it: one
+    /// its server postponed again (`.waits` with a new time), since the timer below no longer
+    /// sees a time that ends during the pass, and one whose send was cut off while the network
+    /// came back (`OutboxTry.allowsAnother`), once per reconnect.
     /// After the loop, if any waiting rows remain with future `holdUntil`, schedule a fire-and-
     /// forget wake-up Task for the earliest one.
     ///
@@ -496,7 +497,7 @@ extension AccountManager {
         await drainPendingSentAppends(reachable: reachable)
 
         // Phase 2: Serial drain of ready (past-hold) queued messages.
-        var attempted: [String: Date] = [:]
+        var attempted: [String: OutboxTry] = [:]
         var drainedCount = 0
 
         while !Task.isCancelled {
@@ -511,12 +512,13 @@ extension AccountManager {
                     .fetchAll(db)
             }) ?? []
             guard let msg = queuedAll.first(where: {
-                (attempted[$0.id] == nil || $0.outboxStatus == .waits && $0.holdUntil != attempted[$0.id]) &&
+                (attempted[$0.id]?.allowsAnother($0) ?? true) &&
                 reachable($0.accountId) &&
                 Self.isDue($0, at: Date()) &&
                 workQueues[$0.accountId] != nil
             }) else { break }
-            attempted[msg.id] = msg.holdUntil ?? .distantPast
+            let thisTry = OutboxTry(msg)
+            attempted[msg.id] = thisTry
 
             guard let (current, messageId) = await atomicClaim(msg) else { continue }
 
@@ -526,7 +528,7 @@ extension AccountManager {
             // retry or edit.
 
             NotificationCenter.default.post(name: .backgroundDataDidChange, object: nil)
-            await sendWithinRound(current, messageId: messageId)
+            await sendWithinRound(current, messageId: messageId, reconnects: thisTry.reconnects)
             drainedCount += 1
 
             // Rate limit: sleep between sends. Global serial — all accounts
@@ -724,11 +726,12 @@ extension AccountManager {
 
     /// Starts one claimed message's send and waits for it at most `outboxSendWaitSeconds`; a longer send continues
     /// by itself while the round goes on. A cancelled round stops waiting and leaves the send alone.
-    private func sendWithinRound(_ message: OutboxMessage, messageId: String) async {
+    /// `reconnects`: `NetworkMonitor.reconnects` when this try began.
+    private func sendWithinRound(_ message: OutboxMessage, messageId: String, reconnects: Int) async {
         liveOutboxSends.insert(message.id)
         let (waiting, goOn) = AsyncStream<Void>.makeStream()
         Task {
-            await sendSingleOutboxMessage(message, messageId: messageId)
+            await sendSingleOutboxMessage(message, messageId: messageId, reconnects: reconnects)
             liveOutboxSends.remove(message.id)
             goOn.finish()
         }
@@ -744,7 +747,7 @@ extension AccountManager {
     /// Errors are self-contained: transient failures leave the row as .queued
     /// (retry on next drain), permanent failures increment retryCount and
     /// eventually flip to .failed (user-visible, manual retry).
-    private func sendSingleOutboxMessage(_ current: OutboxMessage, messageId: String) async {
+    private func sendSingleOutboxMessage(_ current: OutboxMessage, messageId: String, reconnects: Int) async {
         guard let queue = workQueues[current.accountId] else {
             let requeued = await requeueClaimedOutboxMessage(current.id)
             if !requeued {
@@ -815,7 +818,7 @@ extension AccountManager {
 
             await fileSentMessage(current, messageId: messageId, draft: draftWithId, sentIdentity: sentIdentity, queue: queue)
         } catch {
-            await recordFailedSend(current, error)
+            await recordFailedSend(current, error, reconnects: reconnects)
         }
     }
 
@@ -866,7 +869,7 @@ extension AccountManager {
     }
 
     /// Writes what a send that threw leaves on its row.
-    private func recordFailedSend(_ current: OutboxMessage, _ error: any Error) async {
+    private func recordFailedSend(_ current: OutboxMessage, _ error: any Error, reconnects: Int) async {
         // The whole email went out and the server's answer was lost: it may be out, so it is looked for in Sent
         // before it goes out again. The same goes for a web server's own error (`HTTPAnswerLost`).
         if (error as? SMTPSendError)?.acceptance == .ambiguous || error is HTTPAnswerLost {
@@ -915,6 +918,12 @@ extension AccountManager {
                 )
             }
             NotificationCenter.default.post(name: .backgroundDataDidChange, object: nil)
+            // The network came back during this send, so the round of that reconnect found it still under way. Only
+            // once the row is written: a send that iOS ended to freeze the app can't write, and the return sends it.
+            // Its own task, because the row counts as being sent (`liveOutboxSends`) until this returns.
+            if isTransient, NetworkMonitor.reconnects > reconnects {
+                Task { await drainOutbox(forLostAnswer: true) }
+            }
         } catch {
             BackgroundSyncLogger.logDebug("[Outbox] CRITICAL: Could not update \(current.id) status — stays as 'sending'; the next reconcile looks for it in Sent")
         }
@@ -2927,7 +2936,7 @@ extension AccountManager {
         _ message: OutboxMessage,
         messageId: String
     ) async {
-        await sendSingleOutboxMessage(message, messageId: messageId)
+        await sendSingleOutboxMessage(message, messageId: messageId, reconnects: NetworkMonitor.reconnects)
     }
 
     /// Exercises the rollback ownership fence independently of provider state.

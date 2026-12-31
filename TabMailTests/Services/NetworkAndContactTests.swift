@@ -30,6 +30,35 @@ struct NetworkMonitorTests {
     func initialIsExpensive() {
         #expect(NetworkMonitor.shared.isExpensive == false)
     }
+
+    @Test("A network that comes back or changes between wifi and cellular counts as one reconnect, nothing else does",
+          .processGlobalState)
+    func countsReconnects() {
+        func added(connected: Bool, wasConnected: Bool, interfaceChanged: Bool) -> Int {
+            let before = NetworkMonitor.reconnects
+            NetworkMonitor.noteUpdate(connected: connected, wasConnected: wasConnected, interfaceChanged: interfaceChanged)
+            return NetworkMonitor.reconnects - before
+        }
+        #expect(added(connected: true, wasConnected: false, interfaceChanged: false) == 1)
+        #expect(added(connected: true, wasConnected: false, interfaceChanged: true) == 1)
+        #expect(added(connected: true, wasConnected: true, interfaceChanged: true) == 1)
+        #expect(added(connected: true, wasConnected: true, interfaceChanged: false) == 0)
+        #expect(added(connected: false, wasConnected: true, interfaceChanged: true) == 0)
+        #expect(added(connected: false, wasConnected: false, interfaceChanged: false) == 0)
+    }
+
+    /// iOS alone makes a path update, so the source is what a test can read.
+    @Test("Every path update is counted before it waits for anything, the app in front or not")
+    func pathUpdatesAreCounted() throws {
+        let root = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let source = try String(contentsOf: root.appendingPathComponent("TabMail/Services/NetworkMonitor.swift"), encoding: .utf8)
+        let start = try #require(source.range(of: "monitor.pathUpdateHandler = "))
+        let count = try #require(source.range(of: "NetworkMonitor.noteUpdate(", range: start.upperBound..<source.endIndex))
+        let handler = source[start.upperBound..<count.lowerBound]
+        #expect(!handler.contains("await "))
+        #expect(!handler.contains("if "))
+    }
 }
 
 // MARK: - ContactSearchService

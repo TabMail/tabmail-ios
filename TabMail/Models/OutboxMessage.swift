@@ -40,6 +40,30 @@ struct OutboxTries: Equatable, Sendable {
     }
 }
 
+/// One round's try at an email, as the email was when the try began.
+struct OutboxTry: Equatable, Sendable {
+    let holdUntil: Date?
+    let retryCount: Int
+    let reconnects: Int
+
+    init(_ message: OutboxMessage, reconnects: Int = NetworkMonitor.reconnects) {
+        (holdUntil, retryCount, self.reconnects) = (message.holdUntil, message.retryCount, reconnects)
+    }
+
+    /// Whether the same round may try the email again: a new wait is over, or the network came back since this try
+    /// began and the try ended without being counted (`OutboxTries`), so the server refused nothing (#2439).
+    func allowsAnother(
+        _ message: OutboxMessage, reconnects: Int = NetworkMonitor.reconnects,
+        isConnected: Bool = NetworkMonitor.checkConnected()
+    ) -> Bool {
+        switch message.outboxStatus {
+        case .waits: message.holdUntil != holdUntil
+        case .queued: message.retryCount == retryCount && reconnects > self.reconnects && isConnected
+        case .sending, .failed, .lookThenSend: false
+        }
+    }
+}
+
 /// Why an email that only has to wait (`OutboxStatus.waits`) isn't sent yet.
 struct OutboxWait: Equatable, Sendable {
     let accountId: String
