@@ -450,8 +450,11 @@ extension AccountManager {
         if !forLostAnswer { outboxAskedAt = Date() }
         guard !isDrainingOutbox else {
             BackgroundSyncLogger.logDebug("[Outbox] Skipped drain — already draining")
+            outboxRoundIsDue = true
             return
         }
+        // This round serves it; offline, the reconnect does.
+        outboxRoundIsDue = false
         // The demo account's provider is local (`DemoProvider`, no server), so
         // its sends drain offline: the tutorial's practice reply must reach
         // Sent with no network (ADR-IOS-038). Every other account waits for it.
@@ -464,7 +467,14 @@ extension AccountManager {
         isDrainingOutbox = true
         defer {
             isDrainingOutbox = false
-            if outboxReconcileIsDue { Task { await reconcileOutbox() } }
+            if outboxReconcileIsDue {
+                // Ends in a round, which serves `outboxRoundIsDue` too.
+                Task { await reconcileOutbox() }
+            } else if outboxRoundIsDue {
+                // A message queued after this round's last look has no timer either. As the Outbox's own round: whoever
+                // asked has set `outboxAskedAt` already.
+                Task { await drainOutbox(forLostAnswer: true) }
+            }
         }
 
         // Log non-queued messages for debugging (stuck/failed). Only fires when
@@ -490,6 +500,8 @@ extension AccountManager {
         var drainedCount = 0
 
         while !Task.isCancelled {
+            // Before the read: what is asked during it may have come too late for it.
+            outboxRoundIsDue = false
             // Fetch all queued, filter in Swift — `try?` on a closure returning
             // Optional would produce a double-Optional that doesn't auto-flatten.
             let queuedAll: [OutboxMessage] = (try? await dbPool.read { db in
@@ -949,7 +961,12 @@ extension AccountManager {
     /// by then: a calendar permission the user left out raises one while the mail works.
     func sendWhatWaitedForSignIn(_ accountId: String) async {
         guard await queueWhatWaitedForSignIn(accountId) else { return }
-        // A round that runs may have had its try at them, so another one follows it.
+        await sendInARoundOfTheirOwn()
+    }
+
+    /// For emails the person has just asked to send again. A round that runs may have had its try at them and won't take
+    /// them again, so another one follows it.
+    private func sendInARoundOfTheirOwn() async {
         if isDrainingOutbox { outboxReconcileIsDue = true } else { await drainOutbox() }
     }
 
@@ -2587,7 +2604,7 @@ extension AccountManager {
                 return false
             }
             NotificationCenter.default.post(name: .backgroundDataDidChange, object: nil)
-            Task { await self.drainOutbox() }
+            Task { await self.sendInARoundOfTheirOwn() }
             return true
         } catch {
             BackgroundSyncLogger.logDebug("[Outbox] ERROR: Failed to retry \(messageId): \(error)")
