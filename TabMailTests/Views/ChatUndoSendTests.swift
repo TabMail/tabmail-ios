@@ -1055,22 +1055,22 @@ struct ChatUndoSendTests {
             service.dismiss()
             service.resetUndoOwnersForTesting()
         }
+        let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(x: 0, y: 0, width: 393, height: 300)
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+        }
+        try await Self.waitUntilHostedViewReads(reduceMotion: true, in: window)
         // Undo ends 1.5 s from now.
         let hold = Date().addingTimeInterval(SyncConfig.outboxClaimBufferSeconds + 1.5)
         func reply(_ id: String, _ status: OutboxStatus, sentAt: Date? = nil) -> ChatUnsentReply {
             ChatUnsentReply(outboxId: id, status: status, sentAt: sentAt, holdUntil: hold,
                             draftId: "d", instanceEpoch: "E1", textMessage: "ok, Tuesday works.")
         }
-        let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
-        let window = UIWindow(windowScene: scene)
-        window.frame = CGRect(x: 0, y: 0, width: 393, height: 300)
         let controller = UIHostingController(rootView: ChatUnsentReplyBubble(reply: reply("o-life", .queued), retry: {}, delete: {}, undo: {}))
         window.rootViewController = controller
-        window.makeKeyAndVisible()
-        defer {
-            window.isHidden = true
-            window.rootViewController = nil
-        }
         func show(_ row: ChatUnsentReply) async throws {
             controller.rootView = ChatUnsentReplyBubble(reply: row, retry: {}, delete: {}, undo: {})
             try await Task.sleep(for: .milliseconds(300))
@@ -1126,6 +1126,19 @@ struct ChatUndoSendTests {
     /// How many reads (`readInterval` apart) a hosted view gets to pick up a changed Reduce Motion.
     nonisolated private static let settleReads = 60
 
+    /// Shows `window`, and waits until a view hosted in it reads the Reduce Motion setting the test
+    /// set: one hosted right after the switch changes can still read the previous one for a moment.
+    private static func waitUntilHostedViewReads(reduceMotion: Bool, in window: UIWindow) async throws {
+        let probe = UIHostingController(rootView: ReduceMotionProbe())
+        window.rootViewController = probe
+        window.makeKeyAndVisible()
+        let wanted = ReduceMotionProbe.label(reduceMotion)
+        func probeReads() -> Bool { HostedAccessibility.labels(in: probe.view).contains(wanted) }
+        for _ in 0..<settleReads where !probeReads() { try await Task.sleep(for: readInterval) }
+        let settled = probeReads()
+        #expect(settled, "control: a hosted view reads the Reduce Motion setting this case set")
+    }
+
     @Test("A mounted bubble offers Undo until its deadline and not after it, with motion and under Reduce Motion; past the deadline a queued reply is solid to the top with motion and still pending under Reduce Motion",
           arguments: [false, true])
     func mountedBubbleCrossesItsDeadline(reduceMotion: Bool) async throws {
@@ -1148,16 +1161,7 @@ struct ChatUndoSendTests {
             window.isHidden = true
             window.rootViewController = nil
         }
-        // A view hosted right after the switch changes can still read the previous setting for a
-        // moment: wait until a view hosted in this window reads the one this case set.
-        let probe = UIHostingController(rootView: ReduceMotionProbe())
-        window.rootViewController = probe
-        window.makeKeyAndVisible()
-        let wanted = ReduceMotionProbe.label(reduceMotion)
-        func probeReads() -> Bool { HostedAccessibility.labels(in: probe.view).contains(wanted) }
-        for _ in 0..<Self.settleReads where !probeReads() { try await Task.sleep(for: Self.readInterval) }
-        let settled = probeReads()
-        #expect(settled, "control: a hosted view reads the Reduce Motion setting this case set")
+        try await Self.waitUntilHostedViewReads(reduceMotion: reduceMotion, in: window)
 
         // Undo ends 2.5 s from now; the reply stays queued past it (a claim buffer, or offline).
         let hold = Date().addingTimeInterval(SyncConfig.outboxClaimBufferSeconds + 2.5)
