@@ -261,6 +261,15 @@ struct GmailParseTests {
         #expect(GmailParse.parseMessage(json)?.hasAttachments == true)
     }
 
+    @Test("Files belong to the attached email they are inside if it can be downloaded, else to the one around it (#2416)",
+          arguments: [("message/rfc822", "att-1", "att-1"), ("Message/RFC822; name=\"a.eml\"", "att-1", "att-1"), ("message/rfc822", nil, "around"),
+                      ("message/rfc822", "", "around"), ("message/global", "att-1", "around"), ("multipart/mixed", "att-1", "around"),
+                      (nil, "att-1", "around")] as [(String?, String?, String)])
+    func attachedEmailOfFiles(mimeType: String?, attachmentId: String?, expected: String) {
+        #expect(GmailParse.parentOfFiles(mimeType: mimeType, attachmentId: attachmentId, under: "around") == expected)
+        #expect(GmailParse.parentOfFiles(mimeType: mimeType, attachmentId: attachmentId, under: nil) == (expected == "around" ? nil : expected))
+    }
+
     @Test("hasAttachments walks nested parts")
     func hasAttachmentsNested() {
         let json: [String: Any] = [

@@ -2347,14 +2347,6 @@ actor GmailProvider: EmailProvider {
                 id ?? "gmail-rfc822-\(part.partId ?? "")", id != nil)
     }
 
-    /// The attached email that the children of `part` are listed in: `part` itself when it can be downloaded. The files
-    /// of one that can't stay in the main list, so a forward still carries them.
-    private static func parentOfFiles(in part: GmailPart, under parent: String?) -> String? {
-        guard part.mimeType?.lowercased().hasPrefix("message/rfc822") == true else { return parent }
-        let email = attachedEmail(part)
-        return email.isDownloadable ? email.section : parent
-    }
-
     /// Walk Gmail MIME parts fetching and parsing each file-uploaded `.eml`
     /// (filename-based detection, non-`message/rfc822` content-type). Returns
     /// `AttachmentInfo` for every nested attachment found inside, tagged with
@@ -2397,7 +2389,7 @@ actor GmailProvider: EmailProvider {
     /// Recursively extract attachment metadata from Gmail MIME parts.
     ///
     /// `parentEmlSection` tracks whether the current walk is inside a
-    /// `message/rfc822` subtree (`parentOfFiles`), so nested attachments are
+    /// `message/rfc822` subtree (`GmailParse.parentOfFiles`), so nested attachments are
     /// marked as "inside the .eml" — `AttachmentListView` filters them out of
     /// the top-level list and `EmlAttachmentPreview` surfaces them inside the
     /// .eml's preview, matching the IMAP path.
@@ -2432,7 +2424,9 @@ actor GmailProvider: EmailProvider {
             }
             if let nested = part.parts {
                 attachments.append(contentsOf: extractAttachments(
-                    from: nested, parentEmlSection: Self.parentOfFiles(in: part, under: parentEmlSection),
+                    from: nested,
+                    parentEmlSection: GmailParse.parentOfFiles(
+                        mimeType: part.mimeType, attachmentId: part.body?.attachmentId, under: parentEmlSection),
                     inSignedBody: GmailParse.isSignedBody(part.mimeType), inAttachedEmail: inAttachedEmail || GmailParse.isMessagePart(part.mimeType)))
             }
         }
@@ -2480,7 +2474,9 @@ actor GmailProvider: EmailProvider {
             }
             if let nested = part.parts {
                 results.append(contentsOf: inlineImageParts(
-                    from: nested, parentEmlSection: Self.parentOfFiles(in: part, under: parentEmlSection),
+                    from: nested,
+                    parentEmlSection: GmailParse.parentOfFiles(
+                        mimeType: part.mimeType, attachmentId: part.body?.attachmentId, under: parentEmlSection),
                     inSignedBody: GmailParse.isSignedBody(part.mimeType)))
             }
         }
