@@ -194,6 +194,29 @@ struct IMAPProviderPoolInvariantTests {
         return true
     }
 
+    /// The events a test's own IDLE handler has received.
+    private final class IdleEvents: Sendable {
+        let count = Mutex(0)
+        var handler: @Sendable (IMAPServerEvent) async -> Void {
+            { [self] _ in count.withLock { $0 += 1 } }
+        }
+    }
+
+    /// Waits until the client LISTENS on its one IDLE session: a line the
+    /// server sends there reaches the test's handler.
+    ///
+    /// The IDLE command in the server's log, and the server's `+ idling`, only
+    /// show that the server has the command. On a busy Mac the client's
+    /// `idle()` can still be starting then, and a teardown that cancels it
+    /// there closes the connection with neither DONE nor LOGOUT (#954), so a
+    /// test about ending an ACTIVE session waits for this first (#1029).
+    private func idleIsListening(on server: FakeIMAPServer, _ events: IdleEvents) async -> Bool {
+        guard await waitUntil({ server.idlingSessionCount() == 1 }) else { return false }
+        let before = events.count.withLock { $0 }
+        server.notifyIdleSessions("* 1 EXISTS")
+        return await waitUntil { events.count.withLock { $0 } > before }
+    }
+
     /// Bounded join for a task this file spawned. **Records a test issue if the
     /// task does not finish** — a missed deadline is never silent.
     ///
@@ -2034,9 +2057,10 @@ struct IMAPProviderPoolInvariantTests {
         let provider = Self.provider(for: server)
         defer { awaitDisconnect(provider) }
 
-        await provider.startIdle { _ in }
-        let idling = await waitUntil { server.recordedCommands().contains { $0.hasPrefix("IDLE") } }
-        #expect(idling, "setup: the IDLE command never reached the wire")
+        let events = IdleEvents()
+        await provider.startIdle(handler: events.handler)
+        let idling = await idleIsListening(on: server, events)
+        #expect(idling, "setup: the client never listened on an IDLE session")
         guard idling else {
             await provider.stopIdle()
             return
@@ -2085,9 +2109,10 @@ struct IMAPProviderPoolInvariantTests {
         let provider = Self.provider(for: server)
         defer { awaitDisconnect(provider) }
 
-        await provider.startIdle { _ in }
-        let idling = await waitUntil { server.recordedCommands().contains { $0.hasPrefix("IDLE") } }
-        #expect(idling, "setup: the IDLE command never reached the wire")
+        let events = IdleEvents()
+        await provider.startIdle(handler: events.handler)
+        let idling = await idleIsListening(on: server, events)
+        #expect(idling, "setup: the client never listened on an IDLE session")
         guard idling, let idleConnection = await provider.currentIdleServerForTesting() else {
             await provider.stopIdle()
             return
@@ -2313,6 +2338,7 @@ struct IMAPProviderPoolInvariantTests {
         let provider = Self.provider(for: server)
         defer { awaitDisconnect(provider) }
 
+        let events = IdleEvents()
         let logoutAttempts = Mutex<[ObjectIdentifier: Int]>([:])
         provider.setLogoutAttemptTestHookForTesting { instance in
             logoutAttempts.withLock { $0[ObjectIdentifier(instance), default: 0] += 1 }
@@ -2323,7 +2349,7 @@ struct IMAPProviderPoolInvariantTests {
             // Hold the first SELECT (the launch's INBOX SELECT, right after its
             // claim) long enough to stop and restart IDLE inside the window.
             server.stallNextCommand(containing: "SELECT", seconds: 2)
-            await provider.startIdle { _ in }
+            await provider.startIdle(handler: events.handler)
             let claimedAndSelecting = await waitUntilAsync {
                 await provider.currentIdleServerForTesting() != nil
                     && server.recordedCommands().contains { $0.hasPrefix("SELECT") }
@@ -2332,7 +2358,7 @@ struct IMAPProviderPoolInvariantTests {
             cancelled = await provider.currentIdleServerForTesting()
             // THE EVENT.
             await provider.stopIdle()
-            await provider.startIdle { _ in }
+            await provider.startIdle(handler: events.handler)
         } else {
             let entries = Mutex(0)
             await provider.setIdleLaunchPlantRaceTestHookForTesting { [provider] in
@@ -2354,9 +2380,9 @@ struct IMAPProviderPoolInvariantTests {
                 }
                 // THE EVENT, inside the first launch's pre-claim window.
                 await provider.stopIdle()
-                await provider.startIdle { _ in }
+                await provider.startIdle(handler: events.handler)
             }
-            await provider.startIdle { _ in }
+            await provider.startIdle(handler: events.handler)
         }
 
         // Let the cancelled launch run to its end, then require one tracked,
@@ -2383,6 +2409,9 @@ struct IMAPProviderPoolInvariantTests {
                 && server.recordedCommands().filter { $0.hasPrefix("IDLE") }.count > idleCountBefore
         }
         #expect(resumed, "the tracked IDLE connection had no listener: monitoring never came back in this foreground session (cancelAfterClaim=\(cancelAfterClaim))")
+        // The stop below ends this session: it must have started.
+        let listening = await idleIsListening(on: server, events)
+        #expect(listening, "the client never listened on the resumed IDLE session")
 
         let counts = logoutAttempts.withLock { $0 }
         #expect(counts.values.allSatisfy { $0 == 1 }, "a connection was logged out more than once: \(counts.values.sorted())")
@@ -2438,9 +2467,10 @@ struct IMAPProviderPoolInvariantTests {
         let provider = Self.provider(for: server)
         defer { awaitDisconnect(provider) }
 
-        await provider.startIdle { _ in }
-        let idling = await waitUntil { server.recordedCommands().contains { $0.hasPrefix("IDLE") } }
-        #expect(idling, "setup: the IDLE command never reached the wire")
+        let events = IdleEvents()
+        await provider.startIdle(handler: events.handler)
+        let idling = await idleIsListening(on: server, events)
+        #expect(idling, "setup: the client never listened on an IDLE session")
         guard idling, let evicted = await provider.currentIdleServerForTesting() else {
             await provider.stopIdle()
             return
