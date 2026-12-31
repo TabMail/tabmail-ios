@@ -6,7 +6,8 @@ import SwiftUI
 
 /// Where an email the assistant names (`.emailPillTapped`) shows when the app's navigation doesn't push
 /// it: over the screen in front, when that is Search, an email's card or an email opened this way
-/// (ios#2406), and in the open conversation that lists it already (ios#2409).
+/// (ios#2406), and in the open conversation that lists it already (ios#2409). A template the assistant
+/// names (`.templatePillOpenTapped`) opens over that screen too (ios#2434).
 ///
 /// `MailNavigationView` asks it before it pushes, and the open panels ask it whether to stay open. All
 /// of them hear the same signal in no fixed order, so opening changes no answer within that turn: the
@@ -22,11 +23,17 @@ final class NamedEmailInFront {
         case email(String)
         /// A saved draft, by its row in Drafts: it opens in its compose.
         case draft(MessageHeader)
+        /// A template: its sheet, as over the inbox.
+        case template(String)
 
-        var id: String {
+        fileprivate var isTemplate: Bool { if case .template = self { true } else { false } }
+
+        /// Says it again, as the tap did.
+        fileprivate func post() {
             switch self {
-            case .email(let id): id
-            case .draft(let header): header.id
+            case .email(let id): NotificationCenter.default.post(name: .emailPillTapped, object: nil, userInfo: ["realId": id])
+            case .draft(let header): NotificationCenter.default.post(name: .emailPillTapped, object: nil, userInfo: ["realId": header.id])
+            case .template(let id): NotificationCenter.default.post(name: .templatePillOpenTapped, object: nil, userInfo: ["templateId": id])
             }
         }
     }
@@ -36,8 +43,8 @@ final class NamedEmailInFront {
     /// Oldest first.
     private var conversations: [OpenConversation.Listed] = []
 
-    /// Whether a named email opens over the screen in front. Not while a compose or a new email is up or
-    /// on its way up: the email then opens behind it, as before.
+    /// Whether a named email or template opens over the screen in front. Not while a compose or a new email
+    /// is up or on its way up: it then opens behind it, as before.
     var takesEmail: Bool {
         !screens.isEmpty && !ChatNewEmailCover.composeOrPreviewIsUp && !AgentToolRouter.shared.composeAwaitingAppear
     }
@@ -97,14 +104,14 @@ private final class OpenConversation {
 }
 
 extension EnvironmentValues {
-    /// A named email is up over this screen (`NamedEmailHost`). Each email screen counts it with the
+    /// A named email or template is up over this screen (`NamedEmailHost`). Each email screen counts it with the
     /// sheets and covers it presents itself.
     @Entry var namedEmailIsUp = false
 }
 
 extension View {
-    /// Shows an email the assistant names over this screen while it is in front (`NamedEmailInFront`).
-    /// A cover, never a page of the screen's own: the screen under it neither closes nor saves.
+    /// Shows an email or a template the assistant names over this screen while it is in front (`NamedEmailInFront`).
+    /// A cover, for a template a sheet, never a page of the screen's own: the screen under it neither closes nor saves.
     func showsNamedEmails() -> some View {
         modifier(NamedEmailHost())
     }
@@ -155,7 +162,7 @@ private struct NamedEmailHost: ViewModifier {
     @State private var shown: Shown?
     @State private var presentedOver = PresentedOverScreen()
     /// Named while something else was up over this screen (a question, a picker): named again once that has gone.
-    @State private var waitingId: String?
+    @State private var waiting: NamedEmailInFront.Named?
     @State private var accountLineTaps = 0
     @Environment(\.accountLineTaps) private var accountLineTapsBelow
 
@@ -164,14 +171,18 @@ private struct NamedEmailHost: ViewModifier {
             .background(PresentedOverScreenAnchor(presentedOver: presentedOver))
             // Before the cover: the named email itself is told by its own host.
             .environment(\.namedEmailIsUp, shown != nil)
-            .fullScreenCover(item: $shown) { shown in
+            .fullScreenCover(item: shown(asSheet: false)) { shown in
                 Group {
                     switch shown.named {
                     case .email(let id): NamedEmailScreen(messageId: id)
                     case .draft(let header): DraftComposePresenter(source: .header(header))
+                    case .template: EmptyView()
                     }
                 }
                 .environment(\.accountLineTaps, $accountLineTaps)
+            }
+            .sheet(item: shown(asSheet: true)) { shown in
+                if case .template(let id) = shown.named { TemplateSheet(templateId: id) { self.shown = nil } }
             }
             // TabMail Account would open behind the cover. A draft has closed itself by then.
             .onChange(of: accountLineTaps) {
@@ -179,22 +190,28 @@ private struct NamedEmailHost: ViewModifier {
                 AccountLine.tapped(in: accountLineTapsBelow)
             }
             .onChange(of: presentedOver.goneCount) { _, _ in
-                guard let named = waitingId else { return }
-                waitingId = nil
+                guard let named = waiting else { return }
+                waiting = nil
                 // A compose card may have waited for the same screen: it is taken in this turn, and UIKit
                 // refuses a second one beside it.
-                Task { @MainActor in
-                    NotificationCenter.default.post(name: .emailPillTapped, object: nil, userInfo: ["realId": named])
-                }
+                Task { @MainActor in named.post() }
             }
             .onAppear { NamedEmailInFront.shared.appeared(id) { open($0) } }
             .onDisappear { NamedEmailInFront.shared.disappeared(id) }
     }
 
     private func open(_ named: NamedEmailInFront.Named) {
-        guard presentedOver.isClearOrTells() else { return waitingId = named.id }
-        waitingId = nil
+        guard presentedOver.isClearOrTells() else { return waiting = named }
+        waiting = nil
         shown = Shown(named: named)
+    }
+
+    /// `shown` where it is of this kind. One state for both, so an email and a template named together never
+    /// come up side by side.
+    private func shown(asSheet: Bool) -> Binding<Shown?> {
+        Binding(
+            get: { shown?.named.isTemplate == asSheet ? shown : nil },
+            set: { if $0 == nil, shown?.named.isTemplate == asSheet { shown = nil } })
     }
 }
 
@@ -221,5 +238,22 @@ private struct NamedEmailScreen: View {
         .environment(\.chatNavigationSlot, nil)
         .undoOutcomesPresented(by: modalId)
         .showsNamedEmails()
+    }
+}
+
+/// A template the assistant named, as its own sheet. Done leads back to the screen under it.
+struct TemplateSheet: View {
+    let templateId: String
+    let done: () -> Void
+
+    var body: some View {
+        NavigationStack {
+            TemplateDetailView(templateId: templateId)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        TutorialSheetDoneButton(action: done)
+                    }
+                }
+        }
     }
 }
