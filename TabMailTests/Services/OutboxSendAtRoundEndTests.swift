@@ -370,7 +370,7 @@ struct OutboxSendAtRoundEndTests {
         }
     }
 
-    /// Its round is over, so nothing else would notice a round that starts for every failure.
+    /// Its round is over, so a round that starts for every failure would show here as a second send.
     @Test("A send that outlasts its round and fails with no reconnect since waits for the next round")
     func noReconnectNoTry() async throws {
         try await Self.withFixture { fixture in
@@ -488,6 +488,35 @@ struct OutboxSendAtRoundEndTests {
             #expect(await mail.sentDrafts.map(\.subject) == ["Cut off", "Refused", "Cut off"])
             #expect(try await fixture.row(cutOff) == nil)
             #expect(try await fixture.row(refused)?.outboxStatus == .queued)
+        }
+    }
+
+    @Test("An email refused once and then cut off goes out when the network is back")
+    func refusedBeforeAndThenCutOff() async throws {
+        try await Self.withFixture { fixture in
+            let mail = fixture.mail, refusal = Ending.refused.error
+            await mail.setSendHook {
+                switch await mail.sentDrafts.count {
+                case 1: await mail.setSendThrows(refusal)
+                case 2:
+                    Self.networkGoes()
+                    await Self.networkComesBack()
+                    await mail.setSendThrows(URLError(.networkConnectionLost))
+                default: await mail.setSendThrows(nil)
+                }
+            }
+            let id = try await fixture.send("Hello").outboxId
+            let wasRefused = try await fixture.eventually(within: 10) {
+                try await fixture.row(id).map { OutboxTries(retryCount: $0.retryCount).refused == 1 } ?? false
+            }
+            try #require(wasRefused, "control: the server refused it")
+            try await fixture.expectRest(rounds: nil)
+            #expect(await mail.sentDrafts.count == 1, "control: it waits for the next round")
+
+            await AccountManager.shared.drainOutbox()
+            try await fixture.expectRest(rounds: nil)
+            #expect(await mail.sentDrafts.count == 3, "the refused send, the one cut off and one more")
+            #expect(try await fixture.row(id) == nil)
         }
     }
 
