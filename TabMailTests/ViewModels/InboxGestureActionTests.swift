@@ -214,6 +214,16 @@ struct InboxGestureActionTests {
         let id = MessageIdentity.headerId(accountId: "acc1", folderPath: "INBOX", messageId: "m-staged-toggle")
         #expect(vm.loadedMessages.first?.isRead == false)
 
+        // The gesture's own queued write waits until the staged row has been looked up below. It
+        // merges the staging file, and on a simulator the app has made that file in its App Group:
+        // it holds no such row, so the merge replaces `latestStagedRows` with an empty list.
+        let (queueMayRun, runQueue) = AsyncStream<Void>.makeStream()
+        await AccountManager.shared.enqueueWrite {
+            var turns = queueMayRun.makeAsyncIterator()
+            _ = await turns.next()
+        }
+        defer { runQueue.finish() }
+
         // Gesture: the snapshot flips INSTANTLY — the row is not durable
         // anywhere at gesture time, so a gesture-path DB read would have
         // found nothing durable either; the fix never attempts one.
@@ -230,13 +240,14 @@ struct InboxGestureActionTests {
 
         // End-to-end: drain the real queued closure. `AccountManager.markRead`
         // -> `ensureDurable` sees the id missing from GRDB and calls
-        // `NSEMergeCoordinator.shared.merge()`, which safely no-ops in the
-        // test host (no app-group container — see NSEDataBridge.performMerge's
-        // early-return branch), then the UPDATE touches zero durable rows.
+        // `NSEMergeCoordinator.shared.merge()`, which finds no such row to store
+        // (the staging file lacks it, or there is no file), then the UPDATE
+        // touches zero durable rows.
         // Achievable contract: the gesture never strands, crashes, or hangs
         // on a not-yet-durable id — it just can't durably persist a row that
         // was never written to GRDB (a real device's `ensureDurable` merges
         // the row durable first via the production app-group path).
+        runQueue.finish()
         await drainWriteQueue()
         let dbCount = try await pool.read { db in try MessageHeader.filter(Column("accountId") == "acc1").fetchCount(db) }
         #expect(dbCount == 0, "no durable row ever existed for this id — the write is a graceful no-op, not a crash/hang")
