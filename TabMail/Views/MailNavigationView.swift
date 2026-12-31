@@ -639,6 +639,8 @@ struct MailNavigationView: View {
                     PushedMessageDestination(messageId: id)
                         .environment(\.listPresentationBesideDetail, listPresentation)
                         .environment(\.chatNavigationSlot, navigationSlot(.pushed))
+                        // A linked email opens over it: pushed, it would take this email's place.
+                        .showsNamedEmails(inNavigation: true)
                 }
                 .navigationDestination(isPresented: $pushedShowsAccount) { AccountPage() }
         } detail: {

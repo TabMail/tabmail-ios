@@ -734,7 +734,7 @@ struct LinkedEmailBackTests {
         return stacks(root).last { $0.viewIfLoaded?.window != nil }?.topViewController ?? root
     }
 
-    private static func fieldWords(_ view: UIView) -> String {
+    static func fieldWords(_ view: UIView) -> String {
         if let text = view as? UITextView, text.isEditable { return text.text }
         if let text = view as? UITextField { return text.text ?? "" }
         return view.subviews.map(fieldWords).joined()

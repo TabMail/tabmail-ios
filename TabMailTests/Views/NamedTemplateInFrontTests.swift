@@ -30,6 +30,16 @@ struct NamedTemplateInFrontTests {
                 try await Self.done(screen, to: below)
 
                 switch front {
+                case .answer, .answerBesideTheList:
+                    // A page of the navigation: it is still open, and Back leads on to the inbox.
+                    #expect(LinkedEmailBackTests.openEmail(screen)?.contains("Cy") == true, "the email it was named in: \(screen.labels)")
+                    if front == .answer {
+                        try await LinkedEmailBackTests.back(screen)
+                        #expect(LinkedEmailBackTests.openEmail(screen) == nil && screen.showsRow, "Back leads to the inbox: \(screen.labels)")
+                    }
+                    let quiet = try await screen.keeps { NamedEmailInFrontTests.top(screen) === below }
+                    #expect(quiet, "nothing opens then: \(Self.labels(screen))")
+                    return
                 case .search:
                     #expect(HostedAccessibility.activate(labelled: "Done", in: below.view), "control: Search's Done took the tap: \(Self.labels(screen))")
                 case .card:
@@ -75,7 +85,7 @@ struct NamedTemplateInFrontTests {
     func tappedInAnAnswer(front: Front) async throws {
         try await NamedEmailInFrontTests.withPanelOpen(front) { screen, _, below in
             try await Self.withTemplate { id in
-                let popover = try await Self.openPill(id, in: below.view, screen)
+                let popover = try await Self.openPill(id, in: below.view, of: front, screen)
                 try Self.tapOpenTemplate(in: popover)
                 try await screen.wait { Self.showsTemplate(screen) }
                 try await ThreadChatTests.settle()
@@ -106,7 +116,7 @@ struct NamedTemplateInFrontTests {
     func deletedMeanwhile(front: Front) async throws {
         try await NamedEmailInFrontTests.withPanelOpen(front) { screen, _, below in
             try await Self.withTemplate { id in
-                let popover = try await Self.openPill(id, in: below.view, screen)
+                let popover = try await Self.openPill(id, in: below.view, of: front, screen)
                 #expect(PromptStore.shared.deleteTemplate(id: id), "control: the template is deleted")
                 try Self.tapOpenTemplate(in: popover)
                 try await screen.wait { NamedEmailInFrontTests.top(screen) !== below && NamedEmailInFrontTests.top(screen) !== popover.controller }
@@ -217,9 +227,10 @@ struct NamedTemplateInFrontTests {
     }
 
     /// The assistant's answer names the template, and its pill is tapped: the small card it shows.
-    private static func openPill(_ id: String, in view: UIView, _ screen: Screen) async throws -> Popover {
+    private static func openPill(_ id: String, in view: UIView, of front: Front, _ screen: Screen) async throws -> Popover {
         let number = await ChatIdTranslator.shared.toNumericId(id)
-        let session = ChatPillState.shared.session(for: ChatThreadKey.key(for: screen.email))
+        let email = Front.answers.contains(front) ? NamedEmailInFrontTests.answersEmail() : screen.email
+        let session = ChatPillState.shared.session(for: ChatThreadKey.key(for: email))
         session.chatMessages = [
             ChatMessage(role: .agent, content: "It is [\u{1F4DD} The named one](tabmail://template/\(number)).", timestamp: Date()),
         ]

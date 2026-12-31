@@ -101,6 +101,9 @@ The full records are split into [`Companion/Process/Current/KnownIssues/`](Compa
 
 ## Post-freeze amendments
 
+> **Current tracker census (2026-12-31, #2432): unchanged at 6 `open` records.** Adds one `accepted` record,
+> `IOS-UI-013`: Back from the TabMail Account page does not lead to the email it was opened over when an answer opened that email.
+
 > **Current tracker census (2026-12-30, #2394): unchanged at 6 `open` records.** Adds one `accepted` record,
 > `IOS-UI-011`: on iOS 26.0 an email can stay too large for its card when it is fitted again after a pinch.
 
@@ -435,6 +438,7 @@ above, whose bytes cannot change. For example `IOS-OUTBOX-007` still reads `acce
 | [IOS-UI-010](Companion/Process/Current/KnownIssues/Amendments/ios-ui-010.md) | `accepted` | 📋 **ACCEPTED LIMITATION (2026-12-29, #2355)** — in some newsletters a picture beside text in a table is shown much too small, or not at all, because the squeezed table gives the text the room; four rules that gave the picture more room each broke another layout |
 | [IOS-UI-011](Companion/Process/Current/KnownIssues/Amendments/ios-ui-011.md) | `accepted` | 📋 **ACCEPTED LIMITATION (2026-12-29, #2394)** — on iOS 26.0 an email can stay too large for its card, its right side cut off, when it is fitted again after a pinch; later versions of iOS do it right |
 | [IOS-UI-012](Companion/Process/Current/KnownIssues/Amendments/ios-ui-012.md) | `accepted` | 📋 **ACCEPTED LIMITATION (2026-12-29, #2395)** — an account's new inbox folder that is stored with an email in the few milliseconds of a reload's read is shown, but its email leaves the open list until the next reload |
+| [IOS-UI-013](Companion/Process/Current/KnownIssues/Amendments/ios-ui-013.md) | `accepted` | 📋 **ACCEPTED LIMITATION (2026-12-31, #2432)** — the TabMail Account page opened from an email that the assistant's answer opened does not lead back to it: upright Back leads to the inbox, in landscape on a large iPhone it has no Back button; an email in the list leads out, and typed words are kept |
 
 ### CAL (2)
 

@@ -5,9 +5,9 @@
 import SwiftUI
 
 /// Where an email the assistant names (`.emailPillTapped`) shows when the app's navigation doesn't push
-/// it: over the screen in front, when that is Search, an email's card or an email opened this way
-/// (ios#2406), and in the open conversation that lists it already (ios#2409). A template the assistant
-/// names (`.templatePillOpenTapped`) opens over that screen too (ios#2434).
+/// it: over the screen in front, when that is Search, an email's card, an email the inbox's own chat
+/// opened (ios#2432) or an email opened this way (ios#2406), and in the open conversation that lists it
+/// already (ios#2409). A template the assistant names (`.templatePillOpenTapped`) opens over that screen too (ios#2434).
 ///
 /// `MailNavigationView` asks it before it pushes, and the open panels ask it whether to stay open. All
 /// of them hear the same signal in no fixed order, so opening changes no answer within that turn: the
@@ -38,7 +38,7 @@ final class NamedEmailInFront {
         }
     }
 
-    /// Oldest first: the last one is in front.
+    /// The last one is in front: a page of the navigation first, then the sheets and covers, oldest first.
     private var screens: [(id: UUID, open: (Named) -> Void)] = []
     /// Oldest first.
     private var conversations: [OpenConversation.Listed] = []
@@ -72,14 +72,22 @@ final class NamedEmailInFront {
         conversations.append(.init(conversation: conversation))
     }
 
-    fileprivate func appeared(_ id: UUID, open: @escaping (Named) -> Void) {
+    /// `inNavigation`: a page of the navigation. It is under every sheet and cover, also when it appears after them.
+    fileprivate func appeared(_ id: UUID, inNavigation: Bool, open: @escaping (Named) -> Void) {
         guard !screens.contains(where: { $0.id == id }) else { return }
-        screens.append((id, open))
+        screens.insert((id, open), at: inNavigation ? 0 : screens.endIndex)
     }
 
     fileprivate func disappeared(_ id: UUID) {
         screens.removeAll { $0.id == id }
     }
+
+    #if DEBUG
+    /// Test-only: the screen in front is told that it disappeared, while it stays (ADR-IOS-054).
+    func frontScreenDisappearedForTesting() {
+        if let front = screens.last { disappeared(front.id) }
+    }
+    #endif
 }
 
 /// An open conversation, for as long as its screen lives.
@@ -112,8 +120,9 @@ extension EnvironmentValues {
 extension View {
     /// Shows an email or a template the assistant names over this screen while it is in front (`NamedEmailInFront`).
     /// A cover, for a template a sheet, never a page of the screen's own: the screen under it neither closes nor saves.
-    func showsNamedEmails() -> some View {
-        modifier(NamedEmailHost())
+    /// `inNavigation`: the screen is a page of the navigation, not a sheet or a cover.
+    func showsNamedEmails(inNavigation: Bool = false) -> some View {
+        modifier(NamedEmailHost(inNavigation: inNavigation))
     }
 
     /// This screen shows the conversation of `viewModel`: `show` leads to one of its emails when the
@@ -153,6 +162,8 @@ private struct NamedEmailConversation: ViewModifier {
 }
 
 private struct NamedEmailHost: ViewModifier {
+    let inNavigation: Bool
+
     private struct Shown: Identifiable {
         let id = UUID()
         let named: NamedEmailInFront.Named
@@ -196,7 +207,7 @@ private struct NamedEmailHost: ViewModifier {
                 // refuses a second one beside it.
                 Task { @MainActor in named.post() }
             }
-            .onAppear { NamedEmailInFront.shared.appeared(id) { open($0) } }
+            .onAppear { NamedEmailInFront.shared.appeared(id, inNavigation: inNavigation) { open($0) } }
             .onDisappear { NamedEmailInFront.shared.disappeared(id) }
     }
 
