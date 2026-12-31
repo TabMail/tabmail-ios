@@ -506,12 +506,25 @@ struct NamedEmailInFrontTests {
                 try await LinkedEmailBackTests.back(screen)
                 try await LinkedEmailBackTests.everyRowOpens(["Ann Example", "Ben Example"], screen)
             } else {
-                for name in ["Ann Example", "Ben Example"] {
+                for name in ["Ben Example", "Ann Example"] {
                     try await LinkedEmailBackTests.openRow(name, screen)
                     #expect(LinkedEmailBackTests.openEmail(screen)?.contains(name.prefix(3)) == true, "\(name)'s row opens it: \(screen.labels)")
                 }
+                try await Self.theNavigationOpens(other, over: "Ann", screen, below)
             }
         }
+    }
+
+    /// The answer's email is gone, a row's or a notification's (`name`'s) shows: the next email named there opens on
+    /// top of it, by the navigation, and Back leads to it.
+    private static func theNavigationOpens(_ other: MessageHeader, over name: String, _ screen: Screen, _ below: UIViewController) async throws {
+        NotificationCenter.default.post(name: .emailPillTapped, object: nil, userInfo: ["realId": other.id])
+        try await screen.wait { LinkedEmailBackTests.openEmail(screen)?.contains("Ben") == true }
+        try await ThreadChatTests.settle()
+        #expect(top(screen) === below, "nothing is over the app: \(labelsOnTop(screen))")
+        try #require(LinkedEmailBackTests.openEmail(screen)?.contains("Ben") == true, "the named email opens: \(screen.labels)")
+        try await LinkedEmailBackTests.back(screen)
+        #expect(LinkedEmailBackTests.openEmail(screen)?.contains(name) == true, "Back leads to \(name)'s email: \(screen.labels)")
     }
 
     @Test("A notification tapped over an email linked in an answer's email shows its own email, with nothing over it", arguments: Front.answers)
@@ -523,6 +536,7 @@ struct NamedEmailInFrontTests {
             try await screen.wait { Self.top(screen) === below && LinkedEmailBackTests.openEmail(screen)?.contains("Ann") == true }
             try await ThreadChatTests.settle()
             #expect(Self.top(screen) === below && LinkedEmailBackTests.openEmail(screen)?.contains("Ann") == true, "the notification's email shows: \(Self.labelsOnTop(screen))")
+            try await Self.theNavigationOpens(other, over: "Ann", screen, below)
         }
     }
 
