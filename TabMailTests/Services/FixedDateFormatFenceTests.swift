@@ -428,6 +428,7 @@ struct FixedDateFormatFenceTests {
         static let kf = CalendarTimeZoneContext(locations: [:])
         static var kh: DateFormatter = FixedDateFormat.formatter("HH", timeZone: .current)
         static var kg: CalendarTimeZoneContext { CalendarTimeZoneContext(locations: [:]) }
+        static var ki: CalendarTimeZoneContext = CalendarTimeZoneContext(locations: [:])
         """##
         let found = Self.findings(in: source)
         #expect(found[.fixedFormat] == [2, 8, 10, 12, 18, 19, 20, 21, 22])
@@ -436,7 +437,7 @@ struct FixedDateFormatFenceTests {
         #expect(found[.phoneCalendar] == [30, 30, 31, 31])
         #expect(found[.handBuiltYear] == [32, 33])
         #expect(found[.gregorianDayCall] == [35])
-        #expect(found[.keptCurrentZone] == [43, 44, 49, 50])
+        #expect(found[.keptCurrentZone] == [43, 44, 49, 50, 52])
     }
 
     @Test("project.yml parsing: app and extension source roots, test targets skipped")
@@ -566,7 +567,7 @@ struct FixedDateFormatFenceTests {
         #expect(scan.files.count > 100, "scanned only \(scan.files.count) Swift files")
         let kept = scan.files.compactMapValues { found in found[.keptCurrentZone].flatMap { $0.isEmpty ? nil : $0 } }
         #expect(kept.mapValues(\.count) == Self.keptCurrentZoneSites,
-                "a kept formatter with the zone .current shows the old zone after travelling; use .autoupdatingCurrent: \(kept)")
+                "a kept zone .current stays the old one after travelling; a kept formatter takes .autoupdatingCurrent, a CalendarTimeZoneContext is built at each use: \(kept)")
     }
 
     @Test("stored reminder due dates are read in the Gregorian calendar, never the phone's")
