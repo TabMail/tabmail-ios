@@ -1257,7 +1257,7 @@ nothing is ever decided about a UID whose numbering is unproven (ADR-IOS-107). C
   and is due again, so the folder behind is listed on the next pass (`failingFolderGoesToTheBack`,
   `completedFolderGoesToTheBack`).
 - **A request that stalls or fails.** A stalled listing or removal proof is abandoned at the request
-  timeout and applies nothing (`FakeIMAPServer.stallNextCommand`). A failed listing keeps what earlier
+  timeout and applies nothing (`FakeIMAPServer.holdNextCommand`). A failed listing keeps what earlier
   ranges proved and resumes at the failed range; a failed proof removes nothing and is retried; one
   folder's failure does not cost the next folder its pass.
 - **Epoch.**
