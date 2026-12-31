@@ -39,7 +39,13 @@ Added after the line beginning "9. **Auto-retry then escalate** ":
    asked for while another holds the Outbox, that round's next look for a message serves it, and what is asked after its
    last look gets one more round when it ends (`outboxRoundIsDue`, #2438). A round tries each message once, so a failed
    one waits for the next round whatever was asked meanwhile, except after the person's own Retry or a new sign-in:
-   those get a round after the open one (`sendInARoundOfTheirOwn`). A send that ends while connecting or signing in has sent nothing of the message: it stays
+   those get a round after the open one (`sendInARoundOfTheirOwn`). One more exception is the network (#2439):
+   `NetworkMonitor.reconnects` counts each time it came back or changed between wifi and cellular. When it has risen since
+   a try began and the try failed without a strike, the message goes out again, in the open round or in one of its own:
+   one more try, however often the network came back meanwhile. A failure that costs a strike waits for the next round as
+   before, also when the lost network was the cause: a mail server that stays silent until a time limit ends the send
+   (`OutboxServerReplyTests`). A send that ends because iOS freezes the app starts no round; the return sends it.
+   A send that ends while connecting or signing in has sent nothing of the message: it stays
    `queued` and never goes through the look below.
    Since #2167 a message that may already be out is `lookThenSend`: its whole text went out and the answer was lost
    (`SMTPSendError.acceptance == .ambiguous`), or the app ended while sending it (reconcile). Rule 4 holds, with a look

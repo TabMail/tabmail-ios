@@ -2001,7 +2001,9 @@ message that waits for one. `OutboxSendAtRoundEndTests` holds a round at its las
 message goes out by itself, once; several sends start one more round, a failed send isn't tried again at once, and a cancelled round, a lost network and a repair
 that also waits for the round's end leave no round behind that starts others. Retry on an email the open round has just failed sends it once, and never when it is then
 discarded or moved to Drafts; two failed emails retried together get two tries each while the server refuses them; an email that may already be out
-keeps its look in Sent and its wait. A server that offers
+keeps its look in Sent and its wait. An email whose send lost the network goes out once when the network is back: during the send, while its
+round ends, or during a send that has outlasted its round. Several reconnects during one send give one more try; a refused email, one that may
+already be out, one the server asked to try later, one taken back and one that fails without a network get none, and a freeze of the app starts no round. A server that offers
 `starttls` in lower case is asked for STARTTLS. The stored error text is checked word for word, and
 `FakeSMTPServer.bytesAfterSTARTTLS` shows that after every accepted STARTTLS the client sent only a TLS
 handshake record, never a plain-text AUTH or MAIL FROM. A server that says more in plain text behind its 220 gets nothing at all

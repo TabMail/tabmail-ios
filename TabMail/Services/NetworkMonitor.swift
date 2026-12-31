@@ -75,6 +75,15 @@ final class NetworkMonitor {
         connectedMutex.withLock { $0 }
     }
 
+    /// How often this app run has got a network back, or changed between wifi and cellular. A connection opened under a
+    /// lower number may be dead (#2439).
+    nonisolated static var reconnects: Int { reconnectsMutex.withLock { $0 } }
+    private nonisolated static let reconnectsMutex = Mutex(0)
+    nonisolated static func noteUpdate(connected: Bool, wasConnected: Bool, interfaceChanged: Bool) {
+        guard connected, !wasConnected || interfaceChanged else { return }
+        reconnectsMutex.withLock { $0 += 1 }
+    }
+
     #if DEBUG
     /// Scoped native fixtures restore the prior cached value after their drain joins.
     nonisolated static func setConnectedForTesting(_ connected: Bool) {
@@ -139,6 +148,8 @@ final class NetworkMonitor {
                 let isOnWiFi = path.usesInterfaceType(.wifi)
                 let interfaceChanged = self?.wasOnWiFi != nil && self?.wasOnWiFi != isOnWiFi
                 self?.wasOnWiFi = isOnWiFi
+                // Before anything below waits, and in the background too: the Outbox compares it (`OutboxTry`).
+                NetworkMonitor.noteUpdate(connected: connected, wasConnected: wasConnected, interfaceChanged: interfaceChanged)
 
                 // Only do heavy work (reconnect, drain) if the app is in foreground.
                 // In background, iOS gives very limited execution time for path updates.
