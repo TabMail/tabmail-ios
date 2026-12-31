@@ -271,6 +271,33 @@ struct KBRefineTurnFromTests {
         #expect(snap.text == "the answer is 42")
     }
 
+    @Test("A link to an item goes as the item's name, without the number that opens it", arguments: ["user", "assistant"], [
+        ("Your newest is [\u{1F4E7} Budget plan](tabmail://email/1).", "Your newest is \u{1F4E7} Budget plan."),
+        ("[\u{1F4E7} [Shop] Your order](tabmail://email/12) came", "\u{1F4E7} [Shop] Your order came"),
+        ("[\u{1F4C5} Standup](tabmail://event/2) with [\u{1F464} Kim](tabmail://contact/3)", "\u{1F4C5} Standup with \u{1F464} Kim"),
+        ("- [\u{1F4DD} Weekly](tabmail://template/4)\n- done", "- \u{1F4DD} Weekly\n- done"),
+        ("gone: [Email](7), `[Event](8)`, [Contact](9), [Template](10)", "gone: Email, `Event`, Contact, Template"),
+        ("moved [Event](1:2) again", "moved Event again"),
+        ("see [Email](https://example.com/1) and [the plan](https://example.com/2)", "see [Email](https://example.com/1) and [the plan](https://example.com/2)"),
+        ("ticket #42 [1] (2)", "ticket #42 [1] (2)"),
+    ])
+    func linksGoAsNames(role: String, text: (rendered: String, sent: String)) {
+        let turn = makeTurn(role: role, content: "stored", userMessage: "typed", renderedContent: text.rendered)
+        #expect(KBRefineSnapshot.Turn.from(turn).text == text.sent)
+        let unrendered = makeTurn(role: role, content: role == "user" ? "chat_converse" : text.rendered, userMessage: text.rendered, renderedContent: nil)
+        #expect(KBRefineSnapshot.Turn.from(unrendered).text == text.sent)
+    }
+
+    @Test("A hidden value in an item's name stays hidden, with its entry")
+    func hiddenValueInAName() {
+        var turn = makeTurn(role: "assistant", content: "stored", userMessage: nil,
+                            renderedContent: "See [\u{1F4E7} Code [CODE_k3m9q2x7wd]](tabmail://email/1).")
+        turn.privacyValues = "[{}]"
+        let sent = KBRefineSnapshot.Turn.from(turn)
+        #expect(sent.text == "See \u{1F4E7} Code [CODE_k3m9q2x7wd].")
+        #expect(sent.values == "[{}]")
+    }
+
     @Test("Type field is preserved")
     func typePreserved() {
         let t = makeTurn(role: "assistant", content: "greet", userMessage: nil, renderedContent: nil)

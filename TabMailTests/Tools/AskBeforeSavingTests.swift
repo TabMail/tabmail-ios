@@ -101,6 +101,93 @@ struct AskBeforeSavingTests {
         }
     }
 
+    // MARK: - A saved text names nothing by the chat's number
+
+    @Test("A text that points to an item by the chat's number is refused before anything is asked or saved, with what to write instead",
+          arguments: Adding.allCases, [
+            ("answer [Email](1)", "an email", "the email's subject"),
+            ("answer `[email](12)` today", "an email", "the email's subject"),
+            ("answer [Email](abc-def)", "an email", "the email's subject"),
+            ("answer [\u{1F4E7} [Shop] Your order](tabmail://email/3)", "an email", "the email's subject"),
+            ("answer (email 4)", "an email", "the email's subject"),
+            ("prepare [Event](5)", "an event", "the event's title and day"),
+            ("prepare [\u{1F4C5} Standup](tabmail://event/5)", "an event", "the event's title and day"),
+            ("call [Contact](6)", "a contact", "the person's name"),
+            ("call [\u{1F464} Kim](tabmail://contact/6)", "a contact", "the person's name"),
+            ("use [Template](7)", "a template", "the template's name"),
+            ("use [\u{1F4DD} Weekly](tabmail://template/7)", "a template", "the template's name"),
+            ("answer unique_id 8", "item IDs", "the email's subject"),
+            ("answer unique_id:8", "item IDs", "the email's subject"),
+            ("answer unique_id8", "item IDs", "the email's subject"),
+            ("answer message_ids = 8, 9", "item IDs", "the email's subject"),
+            ("see event_id: a1b2", "item IDs", "the email's subject"),
+            ("answer Unique_ID 8", "item IDs", "the email's subject"),
+            ("call contact_id 6", "item IDs", "the email's subject"),
+            ("use template_id: 7", "item IDs", "the email's subject"),
+            ("look in calendar_id 2", "item IDs", "the email's subject"),
+            ("look in addressbook_id 3", "item IDs", "the email's subject"),
+            ("\u{56DE}\u{590D}unique_id 5\u{7684}\u{90AE}\u{4EF6}", "item IDs", "the email's subject"),
+            ("answer \u{3010}Email\u{3011}(1)", "an email", "the email's subject"),
+            ("answer [Email]\u{202C}(1)", "an email", "the email's subject"),
+          ])
+    func numbersOfTheChatAreRefused(adding: Adding, text: (saved: String, names: String, instead: String)) async throws {
+        try await withTag { tag in
+            let sink = CardAnswerSink(accept: true)
+            let result = try await adding.run("\(tag) \(text.saved)", through: sink)
+            #expect(result.contains("\"error\""))
+            #expect(result.contains(text.names))
+            #expect(result.contains("Call the tool again with \(text.instead)"))
+            #expect(sink.cards.isEmpty, "nothing is asked")
+            #expect(sink.notices.isEmpty, "the chat doesn't say it was saved")
+            #expect(lines(tag).isEmpty, "nothing is saved")
+        }
+    }
+
+    @Test("A refusal repeats nothing of the text", arguments: Adding.allCases,
+          ["[Email](1)", "[Email](GATE)", "[GATE](tabmail://email/3)", "unique_id: GATE", "unique_id8", "(email 731904)"])
+    func aRefusalRepeatsNothing(adding: Adding, pointer: String) async throws {
+        try await withTag { tag in
+            let sink = CardAnswerSink(accept: true)
+            let written = "\(tag) gate GATE \(pointer)"
+            let stored = PrivacyEncodedText(text: written.replacingOccurrences(of: "GATE", with: "[CODE_k3m9q2x7wd]"), values: PrivacyValues([Self.gate]))
+            let result = try await adding.run(written.replacingOccurrences(of: "GATE", with: Self.gate.value), stored: stored, through: sink)
+            #expect(result.contains("A saved text must not"))
+            for part in [Self.gate.value, Self.gate.id, tag] {
+                #expect(!result.contains(part))
+            }
+            #expect(sink.cards.isEmpty && sink.notices.isEmpty)
+            #expect(lines(tag).isEmpty, "nothing is saved")
+        }
+    }
+
+    @Test("A text of the same kind without a number is saved as written", arguments: Adding.allCases, [
+        "answer the email Budget plan for spring from Alice",
+        "read [Email](https://example.com/mail/1) and [Event](http://example.com/e?event_id=5)",
+        "read https://example.com/e?a=1&event_id=5 and https://example.com/e?my_event_id=5",
+        "read https://example.com/e?myevent_id=5 and https://example.com/e?a2event_id=5",
+        "order number 42, ticket #42, room 7",
+        "email me at 5, or email 2 people",
+        "the unique_id column of the sheet",
+        "ask Kim (contact 1) about [the plan](https://example.com/plan)",
+    ])
+    func ordinaryTextsAreSaved(adding: Adding, text: String) async throws {
+        try await withTag { tag in
+            _ = try await adding.run("\(tag) \(text)", through: CardAnswerSink(accept: true))
+            #expect(lines(tag) == ["- \(adding.start)\(tag) \(text)."])
+        }
+    }
+
+    @Test("A refused text is saved when it comes again with the subject", arguments: Adding.allCases)
+    func theSecondTryIsSaved(adding: Adding) async throws {
+        try await withTag { tag in
+            let sink = CardAnswerSink(accept: true)
+            _ = try await adding.run("\(tag) answer [Email](1)", through: sink)
+            #expect(lines(tag).isEmpty)
+            _ = try await adding.run("\(tag) answer the email Budget plan for spring", through: sink)
+            #expect(lines(tag) == ["- \(adding.start)\(tag) answer the email Budget plan for spring."])
+        }
+    }
+
     // MARK: - An entry is one line
 
     /// The two tools that add an entry, each with how its entry starts and what it showed the user.
@@ -111,14 +198,18 @@ struct AskBeforeSavingTests {
 
         @MainActor func run(_ text: String, stored: PrivacyEncodedText? = nil) async throws -> (result: String, shown: String?) {
             let sink = CardAnswerSink(accept: true)
-            let argument = self == .knowledge ? "statement" : "text"
-            let invocation = stored.map { sink.invocation.with(forwardedArguments: nil, stored: [argument: $0]) } ?? sink.invocation
-            let tool: any AgentTool = self == .knowledge ? KBAddTool() : ReminderAddTool()
-            let result = try await tool.execute(arguments: [argument: .string(text)], invocation: invocation)
+            let result = try await run(text, stored: stored, through: sink)
             // The card shows a knowledge base entry whole; the chat's line names a reminder without its tag.
             let shown = self == .knowledge ? sink.cards.first?.text?.text
                 : sink.notices.first.map { $0.replacingOccurrences(of: "Reminder saved: ", with: "[Reminder] ") }
             return (result, shown)
+        }
+
+        @MainActor func run(_ text: String, stored: PrivacyEncodedText? = nil, through sink: CardAnswerSink) async throws -> String {
+            let argument = self == .knowledge ? "statement" : "text"
+            let invocation = stored.map { sink.invocation.with(forwardedArguments: nil, stored: [argument: $0]) } ?? sink.invocation
+            let tool: any AgentTool = self == .knowledge ? KBAddTool() : ReminderAddTool()
+            return try await tool.execute(arguments: [argument: .string(text)], invocation: invocation)
         }
     }
 

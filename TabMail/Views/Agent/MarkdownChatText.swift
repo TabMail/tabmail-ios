@@ -423,6 +423,15 @@ struct MarkdownChatText: View {
         return (result, pills)
     }
 
+    /// `text` with each link to an item as the item's name alone, for a text that outlives the chat's numbers. A link
+    /// whose number stood for nothing, still as the assistant wrote it, leaves its word ("Email").
+    nonisolated static func itemLinksAsNames(_ text: String) -> String {
+        let (marked, pills) = extractPills(text)
+        return marked
+            .replacing(sentinelPattern) { match in Int(match.1).flatMap { pills.indices.contains($0) ? pills[$0].label : nil } ?? String(match.0) }
+            .replacing(unresolvedLinkPattern) { $0.1 }
+    }
+
     /// Walk backward from `closeIdx` (a `]`) tracking bracket depth, returning
     /// the index of the matching `[`. Nested `[...]` pairs in the label are
     /// skipped. `lowerBound` is the earliest position to consider — typically
@@ -509,6 +518,9 @@ struct MarkdownChatText: View {
     /// `extractPills` matches on this suffix and walks backward to find the
     /// opening `[`, so labels can contain nested `[...]` pairs.
     nonisolated(unsafe) private static let pillUrlSuffixPattern = /\]\(tabmail:\/\/(\w+)\/(\d+)\)/
+
+    /// An item link as the assistant writes it, `[Email](2)` or `[Event](1:2)`.
+    nonisolated(unsafe) private static let unresolvedLinkPattern = /\[(Email|Contact|Event|Template)\]\(\d+(?::\d+)?\)/
 
     /// Regex matching reminder card markers: `[reminder:HASH] CONTENT`
     nonisolated(unsafe) private static let reminderPattern = /^\[reminder:([^\]]+)\]\s+(.+)/

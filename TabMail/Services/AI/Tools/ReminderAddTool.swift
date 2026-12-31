@@ -31,6 +31,11 @@ struct ReminderAddTool: AgentTool, Sendable {
             return #"{"error": "missing text"}"#
         }
 
+        if let refusal = KBPatchApplier.itemReferenceError(text) {
+            BackgroundSyncLogger.logDebug("[ReminderAddTool] Refused: the text names an item by its number")
+            return ToolJSON.string(from: ["error": refusal])
+        }
+
         // Extract optional due_date (YYYY/MM/DD)
         let dueDate: String?
         if case .string(let d) = arguments["due_date"], !d.trimmingCharacters(in: .whitespaces).isEmpty {

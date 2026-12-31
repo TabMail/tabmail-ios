@@ -1,4 +1,12 @@
 <!-- COMPANION-CURRENT-NOTE-BEGIN -->
+> **Amendment, 2026-12-31: a saved text names no item by its number (#2452).** `kb_add` and `reminder_add` refuse a
+> text that points to an email, event, contact or template by the chat's number or an ID
+> (`KBPatchApplier.itemReferenceError`), before the card and before anything is saved. The number belongs to the chat;
+> later it can stand for another item. The refusal says what to write instead and repeats nothing of the text; its words
+> are Thunderbird's (`chat/modules/kbEntry.js`). The notes the app writes itself from a finished chat get each link as
+> the item's name alone (`MarkdownChatText.itemLinksAsNames`, in `KBRefineSnapshot.Turn.from`). Texts saved before stay
+> as they are.
+>
 > **Amendment, 2026-12-23: the assistant asks before it saves a fact.** `contacts_add`, `kb_add`, `kb_del` and
 > `change_setting` turning web search on now confirm on this card too, on every account; seventeen tools call the gate.
 > What goes into the user's contacts or knowledge base is what the user has seen.
