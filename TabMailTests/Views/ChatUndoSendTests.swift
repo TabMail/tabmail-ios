@@ -1481,6 +1481,12 @@ struct ChatUndoSendTests {
         service.undoAndReopen()
         try await Self.waitFor { shows("Words of a later email") }
         #expect(shows("Words of a later email"), "the later reopen opens")
+
+        // Close it here too: the clear comes a moment after the cover goes, and one that came after this
+        // test would remove the next test's first reopen from the shared service (as in #1574).
+        window.rootViewController?.presentedViewController?.dismiss(animated: false)
+        try await Self.waitFor { service.reopenSnapshot == nil }
+        #expect(service.reopenSnapshot == nil, "closing the later compose ends its reopen")
     }
 
     /// The frame of the bubble's text element, in `view`'s coordinates.
