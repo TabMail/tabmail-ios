@@ -73,6 +73,9 @@ struct IMAPChangeReaderTests {
         let server: FakeIMAPServer
         let provider: IMAPProvider
         let local: LocalRows
+        /// When the IMAP library itself would give up on the request left unanswered
+        /// (`leaveUnanswered`); nil when there is none.
+        fileprivate let libraryLimit = Locked<TimeInterval?>(nil)
         let accountId = "acct-751"
         var inboxId: String { "\(accountId):\(IMAPChangeReaderTests.inboxPath)" }
         var archiveId: String { "\(accountId):\(IMAPChangeReaderTests.archivePath)" }
@@ -162,7 +165,23 @@ struct IMAPChangeReaderTests {
         let request = ChangeRequest(
             folders: folders(w, cursors: cursors, archiveSynced: archiveSynced, olderMail: olderMail),
             scope: scope, recheck: recheck, context: context, localRows: w.local)
-        return try #require(try await w.provider.fetchChanges(since: ChangeCursor(account: nil), request: request))
+        return try await fetchChanges(w, request)
+    }
+
+    /// One pass. When a request was left unanswered, the pass must end before the
+    /// IMAP library's own limit on it, which gives the same failure later: only the
+    /// app's timeout ends it that early.
+    private static func fetchChanges(_ w: World, _ request: ChangeRequest) async throws -> ChangeSet {
+        let libraryLimit = w.libraryLimit.get()
+        w.libraryLimit.set(nil)
+        let clock = ContinuousClock()
+        let start = clock.now
+        let set = try #require(try await w.provider.fetchChanges(since: ChangeCursor(account: nil), request: request))
+        if let libraryLimit {
+            let taken = clock.now - start
+            #expect(taken < .seconds(libraryLimit), "the app's own timeout did not end the unanswered request")
+        }
+        return set
     }
 
     static func inbox(_ w: World, _ set: ChangeSet) throws -> FolderChanges {
@@ -188,6 +207,96 @@ struct IMAPChangeReaderTests {
     static func endedByTeardown(_ status: FolderChangeStatus) -> Bool {
         guard case .failed(let error) = status, case .notConnected? = error as? ProviderError else { return false }
         return true
+    }
+
+    // MARK: - Held answers
+
+    /// The bound on a wait for the server to go on after a release: it always does,
+    /// so only a broken server reaches it.
+    static let settleSeconds: TimeInterval = 30
+
+    /// The IMAP library's own limits: on a NOOP, and the shortest one on a STATUS,
+    /// a SELECT or a SEARCH.
+    static let libraryNoopLimitSeconds: TimeInterval = 5
+    static let libraryReadLimitSeconds: TimeInterval = 30
+
+    /// Leaves the next command containing `fragment` unanswered: a request that
+    /// must reach its timeout, however late a busy Mac fires it. One held under
+    /// the same fragment before (its client gave up on it) is let go first; the
+    /// last one is let go when the world ends.
+    static func leaveUnanswered(_ w: World, _ fragment: String) async {
+        w.server.releaseHeldCommand(containing: fragment)
+        let free = await eventually(timeout: settleSeconds) { !w.server.isHoldingCommand(containing: fragment) }
+        #expect(free, "setup: the command held before under \(fragment) was let go")
+        w.server.holdNextCommand(containing: fragment)
+        w.libraryLimit.set(fragment == "NOOP" ? libraryNoopLimitSeconds : libraryReadLimitSeconds)
+    }
+
+    /// Waits until `condition` holds or `work` has ended without it: an event
+    /// either way, so no time limit decides it.
+    static func reached<T: Sendable>(during work: Task<T, any Error>, _ condition: () -> Bool) async -> Bool {
+        let ended = Locked(false)
+        Task {
+            _ = await work.result
+            ended.set(true)
+        }
+        while !condition() {
+            if ended.get() { return condition() }
+            try? await Task.sleep(for: .milliseconds(2))
+        }
+        return true
+    }
+
+    /// A held answer no test waits for: far above every timeout here. The server
+    /// ends the hold when the client closes the connection or the world ends.
+    static let neverSeconds: TimeInterval = 600
+
+    /// How long a request that must NOT go out while an answer is held gets to go
+    /// out before the answer is given. Only an app that sends it needs the time:
+    /// the longer a busy Mac takes, the later the answer, which is still within
+    /// the app's own wait (`imapEvictionLogoutWaitSeconds`).
+    static let wrongTurnSeconds: TimeInterval = 0.5
+
+    /// Answers the held LOGOUT once `wrongTurn` had its chance to happen; returns
+    /// whether it did.
+    static func answerLogout(_ w: World, held fragment: String = "LOGOUT", unless wrongTurn: () -> Bool) async -> Bool {
+        let happened = await eventually(timeout: wrongTurnSeconds, wrongTurn)
+        w.server.releaseHeldCommand(containing: fragment)
+        return happened
+    }
+
+    /// After a teardown: answers the held `fragment` once the pass has ended, as
+    /// it does when the teardown closed the session. One still waiting (nothing
+    /// closed it) gets its answer before its own timeout, and what it then sends
+    /// is seen.
+    static func answerOnceEnded(_ w: World, _ fragment: String, _ pass: Task<ChangeSet, any Error>) async {
+        let giveUp = Date().addingTimeInterval(SyncConfig.changeReadRequestTimeoutSeconds / 2)
+        _ = await reached(during: pass) { Date() >= giveUp }
+        w.server.releaseHeldCommand(containing: fragment)
+    }
+
+    /// A pass over the inbox stopped in the middle of its read, at the lookup of
+    /// the row whose flag changed: it holds the change connection until
+    /// `goOn`, with no request waiting for an answer.
+    struct StoppedPass {
+        let pass: Task<FolderChanges, any Error>
+        let isStopped: Bool
+        private let released: Locked<Bool>
+
+        init(_ w: World, cursor: String) async {
+            let stopped = Locked(false), released = Locked(false)
+            w.server.setFlags(["\\Seen"], in: IMAPChangeReaderTests.inboxPath, uid: 1)
+            w.local.runOnceAtNextHeldLookup {
+                stopped.set(true)
+                while !released.get() { try? await Task.sleep(for: .milliseconds(2)) }
+            }
+            let pass = Task { try await IMAPChangeReaderTests.inbox(w, IMAPChangeReaderTests.read(w, cursors: [w.inboxId: cursor])) }
+            self.pass = pass
+            self.released = released
+            isStopped = await IMAPChangeReaderTests.reached(during: pass) { stopped.get() }
+        }
+
+        func goOn() { released.set(true) }
     }
 
     // MARK: - Baseline and bookmark
@@ -764,7 +873,7 @@ struct IMAPChangeReaderTests {
         try await Self.withWorld(inbox: [1, 2, 3]) { w in
             let cursor = try await Self.baseline(w)
             w.server.suppressFetchRecord(in: Self.inboxPath, uids: [3])
-            w.server.stallNextCommand(containing: "UID SEARCH", seconds: SyncConfig.changeReadRequestTimeoutSeconds + 1)
+            await Self.leaveUnanswered(w, "UID SEARCH")
             let start = Date()
             let changes = try await Self.inbox(w, Self.read(
                 w, cursors: [w.inboxId: cursor], scope: .rereads, recheck: [w.inboxId: ["3"]],
@@ -818,7 +927,7 @@ struct IMAPChangeReaderTests {
     func rereadsKeepTheReadOrder() async throws {
         try await Self.withWorld(inbox: [1, 2, 3], archive: [1]) { w in
             w.server.suppressFetchRecord(in: Self.inboxPath, uids: [3])
-            w.server.stallNextCommand(containing: "UID SEARCH", seconds: SyncConfig.changeReadRequestTimeoutSeconds + 1)
+            await Self.leaveUnanswered(w, "UID SEARCH")
             _ = try await Self.read(w, scope: .rereads, recheck: [w.inboxId: ["3"], w.archiveId: ["1"]])
             #expect(await w.provider.changeReadLast == nil)
             #expect(await w.provider.changeReadFirst.isEmpty)
@@ -879,7 +988,7 @@ struct IMAPChangeReaderTests {
             w.server.setMessages([1, 2].map(Self.message), in: Self.archivePath)
             // The inbox's QRESYNC SELECT outlives its timeout: the server still
             // counts that session after the reader has closed its side.
-            w.server.stallNextCommand(containing: "QRESYNC (", seconds: SyncConfig.changeReadRequestTimeoutSeconds + 1)
+            await Self.leaveUnanswered(w, "QRESYNC (")
             w.server.resetPeakSessionCount()
             let sessionsBefore = w.server.peakSessionCount()
             let loginsBefore = Self.logins(w)
@@ -909,7 +1018,7 @@ struct IMAPChangeReaderTests {
             // outlives its timeout and ends the pass before the archive is read.
             w.server.setFlags(["\\Seen"], in: Self.inboxPath, uid: 1)
             w.server.setMessages([1, 2].map(Self.message), in: Self.archivePath)
-            w.server.stallNextCommand(containing: "QRESYNC (", seconds: SyncConfig.changeReadRequestTimeoutSeconds + 1)
+            await Self.leaveUnanswered(w, "QRESYNC (")
             let start = Date()
             let timedOut = try await Self.read(
                 w, cursors: [w.inboxId: inboxCursor, w.archiveId: archiveCursor], archiveSynced: true,
@@ -937,7 +1046,7 @@ struct IMAPChangeReaderTests {
             // The session looks idle long enough to be checked; its NOOP outlives
             // its timeout.
             await w.provider.setChangeServerLastUsedForTesting(.distantPast)
-            w.server.stallNextCommand(containing: "NOOP", seconds: SyncConfig.changeReadRequestTimeoutSeconds + 1)
+            await Self.leaveUnanswered(w, "NOOP")
             let loginsBefore = Self.logins(w)
             let changes = try await Self.inbox(w, Self.read(w, cursors: [w.inboxId: cursor]))
             #expect(Self.logins(w) - loginsBefore == 1, "sessions opened: \(Self.logins(w) - loginsBefore)")
@@ -950,16 +1059,20 @@ struct IMAPChangeReaderTests {
         try await Self.withWorld(inbox: [1, 2]) { w in
             let cursor = try await Self.baseline(w)
             // The liveness NOOP is answered with an error, so the session is
-            // dropped on a connection that still answers; the server is slow to
-            // answer its LOGOUT, within the wait.
+            // dropped on a connection that still answers; the server holds the
+            // answer to its LOGOUT.
             await w.provider.setChangeServerLastUsedForTesting(.distantPast)
             w.server.failNextCommand(containing: "NOOP")
-            w.server.stallNextCommand(containing: "LOGOUT", seconds: SyncConfig.imapEvictionLogoutWaitSeconds / 2)
+            w.server.holdNextCommand(containing: "LOGOUT")
             w.server.resetPeakSessionCount()
             let sessionsBefore = w.server.peakSessionCount()
             let loginsBefore = Self.logins(w)
-            let changes = try await Self.inbox(w, Self.read(w, cursors: [w.inboxId: cursor]))
-            #expect(w.server.recordedCommands().contains { $0.uppercased().hasPrefix("LOGOUT") }, "setup: the dropped session logged out")
+            let pass = Task { try await Self.inbox(w, Self.read(w, cursors: [w.inboxId: cursor])) }
+            #expect(await Self.reached(during: pass) { w.server.isHoldingCommand(containing: "LOGOUT") },
+                    "setup: the dropped session logs out")
+            let loggedInEarly = await Self.answerLogout(w, unless: { Self.logins(w) > loginsBefore })
+            #expect(!loggedInEarly, "a session logged in before the dropped one's LOGOUT was answered")
+            let changes = try await pass.value
             #expect(Self.logins(w) - loginsBefore == 1, "setup: the session was reopened")
             #expect(w.server.peakSessionCount() <= sessionsBefore,
                     "sessions counted by the server: \(w.server.peakSessionCount()), before: \(sessionsBefore)")
@@ -973,7 +1086,7 @@ struct IMAPChangeReaderTests {
             let cursor = try await Self.baseline(w)
             await w.provider.setChangeServerLastUsedForTesting(.distantPast)
             w.server.failNextCommand(containing: "NOOP")
-            w.server.stallNextCommand(containing: "LOGOUT", seconds: SyncConfig.imapEvictionLogoutWaitSeconds + 1)
+            w.server.holdNextCommand(containing: "LOGOUT")
             w.server.resetPeakSessionCount()
             let sessionsBefore = w.server.peakSessionCount()
             let loginsBefore = Self.logins(w)
@@ -999,27 +1112,34 @@ struct IMAPChangeReaderTests {
             let cursor = try await Self.baseline(w)
             await w.provider.setChangeServerLastUsedForTesting(.distantPast)
             w.server.failNextCommand(containing: "NOOP")
-            w.server.stallNextCommand(containing: "LOGOUT", seconds: SyncConfig.imapEvictionLogoutWaitSeconds + 2)
-            // The LOGOUT goes out late, so the pass's wait ends before the IMAP
-            // library's own command timeout does, and the LOGOUT is still running.
+            // The LOGOUT does not go out before the next pass has read: the pass's
+            // wait ends first, and the LOGOUT is still running when the next pass
+            // starts (once sent, it would end at the IMAP library's own timeout).
             let provider = w.provider
-            let delayed = Locked(false)
+            let delayed = Locked(false), nextPassHasRead = Locked(false)
+            defer { nextPassHasRead.set(true) }
             await provider.setBeforeLogoutTestHookForTesting { _, _ in
                 guard !delayed.get() else { return }
                 delayed.set(true)
-                usleep(useconds_t(SyncConfig.imapEvictionLogoutWaitSeconds / 5 * 1_000_000))
+                while !nextPassHasRead.get() { usleep(2_000) }
             }
             let first = try await Self.inbox(w, Self.read(w, cursors: [w.inboxId: cursor], context: Self.fixedClock(Date())))
             guard case .failed = first.status else { Issue.record("setup: the pass ends, got \(first.status)"); return }
             let loginsBefore = Self.logins(w)
+            // Taken when the next pass starts to connect: nothing before that asks
+            // the server, so only a wait can make it late.
+            let connecting = Locked<Date?>(nil)
+            await provider.setBeforeChangeConnectTestHookForTesting { _, _ in connecting.set(Date()) }
             let began = Date()
             let next = try await Self.inbox(w, Self.read(w, cursors: [w.inboxId: first.cursor]))
+            nextPassHasRead.set(true)
+            await provider.setBeforeChangeConnectTestHookForTesting(nil)
             await provider.setBeforeLogoutTestHookForTesting(nil)
             #expect(delayed.get(), "setup: the dropped session logged out")
             #expect(Self.logins(w) - loginsBefore == 1, "the next pass logs in once, got \(Self.logins(w) - loginsBefore)")
             #expect(Self.isTracked(next.status), "the next pass reads, got \(next.status)")
-            #expect(Date().timeIntervalSince(began) < SyncConfig.imapEvictionLogoutWaitSeconds,
-                    "the next pass waited for the old LOGOUT again")
+            let waited = try #require(connecting.get(), "the next pass opened a session").timeIntervalSince(began)
+            #expect(waited < SyncConfig.imapEvictionLogoutWaitSeconds, "the next pass waited for the old LOGOUT again: \(waited) s")
         }
     }
 
@@ -1029,20 +1149,16 @@ struct IMAPChangeReaderTests {
             let cursor = try await Self.baseline(w)
             await w.provider.setChangeServerLastUsedForTesting(.distantPast)
             w.server.failNextCommand(containing: "NOOP")
-            w.server.stallNextCommand(containing: "LOGOUT", seconds: SyncConfig.imapEvictionLogoutWaitSeconds / 2)
-            let provider = w.provider
-            let fired = Locked(false)
-            // The dropped session's LOGOUT is the first one: a teardown starts
-            // while the pass waits for it.
-            await provider.setBeforeLogoutTestHookForTesting { _, _ in
-                guard !fired.get() else { return }
-                fired.set(true)
-                Task { await provider.markDirty() }
-            }
+            // The dropped session's LOGOUT is the first one: the teardown comes
+            // while the pass waits for its answer.
+            w.server.holdNextCommand(containing: "LOGOUT")
             let loginsBefore = Self.logins(w)
-            let changes = try await Self.inbox(w, Self.read(w, cursors: [w.inboxId: cursor]))
-            await provider.setBeforeLogoutTestHookForTesting(nil)
-            #expect(fired.get(), "setup: the dropped session logged out")
+            let pass = Task { try await Self.inbox(w, Self.read(w, cursors: [w.inboxId: cursor])) }
+            #expect(await Self.reached(during: pass) { w.server.isHoldingCommand(containing: "LOGOUT") },
+                    "setup: the dropped session logs out")
+            await w.provider.markDirty()
+            w.server.releaseHeldCommand(containing: "LOGOUT")
+            let changes = try await pass.value
             #expect(Self.logins(w) == loginsBefore, "a session logged in after the teardown: \(Self.logins(w) - loginsBefore)")
             guard case .failed = changes.status else { Issue.record("expected failed, got \(changes.status)"); return }
             #expect(changes.cursor == nil, "a teardown leaves no failure time")
@@ -1083,11 +1199,11 @@ struct IMAPChangeReaderTests {
         }
     }
 
-    /// Stall the inbox's next STATUS past its timeout (the mailbox name is sent
-    /// as an atom or a quoted string; the form not sent stays unused).
-    static func stallInboxStatus(_ w: World) {
+    /// Leave the inbox's next STATUS unanswered (the mailbox name is sent as an
+    /// atom or a quoted string; the form not sent stays unused).
+    static func leaveInboxStatusUnanswered(_ w: World) async {
         for fragment in ["STATUS INBOX ", "STATUS \"INBOX\""] {
-            w.server.stallNextCommand(containing: fragment, seconds: SyncConfig.changeReadRequestTimeoutSeconds + 1)
+            await leaveUnanswered(w, fragment)
         }
     }
 
@@ -1099,7 +1215,7 @@ struct IMAPChangeReaderTests {
         _ w: World, inboxCursor: String, archiveCursor: String, newest: Int, start: Date
     ) async throws -> ChangeSet {
         w.server.setMessages((1...newest).map(Self.message), in: Self.archivePath)
-        Self.stallInboxStatus(w)
+        await Self.leaveInboxStatusUnanswered(w)
         return try await Self.read(
             w, cursors: [w.inboxId: inboxCursor, w.archiveId: archiveCursor], archiveSynced: true,
             context: Self.fixedClock(start))
@@ -1114,7 +1230,7 @@ struct IMAPChangeReaderTests {
         let inboxCursor = try #require(try Self.inbox(w, first).cursor)
         w.server.setFlags(["\\Seen"], in: Self.inboxPath, uid: 1)
         w.server.setMessages([1, 2].map(Self.message), in: Self.archivePath)
-        w.server.stallNextCommand(containing: "QRESYNC (", seconds: SyncConfig.changeReadRequestTimeoutSeconds + 1)
+        await leaveUnanswered(w, "QRESYNC (")
         let pass = try await Self.read(
             w, cursors: [w.inboxId: inboxCursor, w.archiveId: archiveCursor], archiveSynced: true,
             context: Self.fixedClock(start))
@@ -1224,15 +1340,14 @@ struct IMAPChangeReaderTests {
     }
 
     static func readWithExtras(_ w: World, _ cursors: [String: String?], context: ChangeContext) async throws -> ChangeSet {
-        try #require(try await w.provider.fetchChanges(since: ChangeCursor(account: nil),
-                                                       request: requestWithExtras(w, cursors: cursors, context: context)))
+        try await fetchChanges(w, requestWithExtras(w, cursors: cursors, context: context))
     }
 
-    /// Stall the next QRESYNC SELECT of `path` past its timeout (the name is
-    /// sent as an atom or a quoted string; the form not sent stays unused).
-    static func stallSelect(_ w: World, _ path: String) {
+    /// Leave the next QRESYNC SELECT of `path` unanswered (the name is sent as
+    /// an atom or a quoted string; the form not sent stays unused).
+    static func leaveSelectUnanswered(_ w: World, _ path: String) async {
         for fragment in ["SELECT \(path) (QRESYNC", "SELECT \"\(path)\" (QRESYNC"] {
-            w.server.stallNextCommand(containing: fragment, seconds: SyncConfig.changeReadRequestTimeoutSeconds + 1)
+            await leaveUnanswered(w, fragment)
         }
     }
 
@@ -1269,7 +1384,7 @@ struct IMAPChangeReaderTests {
         guard peek.count == 4 else { Issue.record("setup: four folders besides the inbox, got \(peek.map(\.id))"); return nil }
         let order = Array(peek.dropFirst()) + [peek[0]]
         for folder in order { w.server.setMessages([1, 2].map(Self.message), in: folder.path) }
-        Self.stallSelect(w, order[2].path)
+        await Self.leaveSelectUnanswered(w, order[2].path)
         let start = Date()
         let pass = try await readWithExtras(w, cursors, context: Self.fixedClock(start))
         let statuses = try order.map { try Self.status(pass, $0.id) }
@@ -1292,7 +1407,7 @@ struct IMAPChangeReaderTests {
             let ahead = setup.nextRotation[0]
             #expect(ahead.id == setup.read[1].id, "setup: the rotation puts the second folder read in pass 1 first")
             w.server.setMessages([1, 2, 3].map(Self.message), in: ahead.path)
-            Self.stallSelect(w, ahead.path)
+            await Self.leaveSelectUnanswered(w, ahead.path)
             let pass = try await Self.readWithExtras(w, setup.cursors, context: Self.fixedClock(setup.start))
             let aheadStatus = try Self.status(pass, ahead.id)
             guard IMAPChangeCursor.decode(aheadStatus.cursor)?.failingSince != nil else {
@@ -1311,7 +1426,7 @@ struct IMAPChangeReaderTests {
             // Pass 2: every folder has new mail 3, and the one that timed out times out again.
             for folder in setup.nextRotation { w.server.setMessages([1, 2, 3].map(Self.message), in: folder.path) }
             #expect(setup.nextRotation.last?.id != setup.timedOut.id, "setup: the rotation alone would read a folder after it")
-            Self.stallSelect(w, setup.timedOut.path)
+            await Self.leaveSelectUnanswered(w, setup.timedOut.path)
             let pass = try await Self.readWithExtras(w, setup.cursors, context: Self.fixedClock(setup.start))
             let again = try Self.status(pass, setup.timedOut.id)
             guard IMAPChangeCursor.decode(again.cursor)?.failingSince != nil else {
@@ -1492,14 +1607,13 @@ struct IMAPChangeReaderTests {
             let cursor = try await Self.baseline(w)
             w.server.setFlags(["\\Seen"], in: Self.inboxPath, uid: 1)
             let start = Date()
-            let stall = SyncConfig.changeReadRequestTimeoutSeconds + 1
-            w.server.stallNextCommand(containing: "QRESYNC (", seconds: stall)
+            await Self.leaveUnanswered(w, "QRESYNC (")
             let first = try await Self.inbox(w, Self.read(w, cursors: [w.inboxId: cursor], context: Self.fixedClock(start)))
             guard case .failed = first.status else { Issue.record("pass 1: expected failed, got \(first.status)"); return }
             #expect(try #require(IMAPChangeCursor.decode(first.cursor)).failingSince == start,
                     "the timed-out folder keeps the time its reads started failing")
 
-            w.server.stallNextCommand(containing: "QRESYNC (", seconds: stall)
+            await Self.leaveUnanswered(w, "QRESYNC (")
             let later = start.addingTimeInterval(SyncConfig.changeReadFailureLapseSeconds)
             let second = try await Self.inbox(w, Self.read(w, cursors: [w.inboxId: first.cursor], context: Self.fixedClock(later)))
             guard case .refused(.failingTooLong) = second.status else {
@@ -1707,22 +1821,25 @@ struct IMAPChangeReaderTests {
                 // Before the pass: the action session. A teardown logs it out too.
                 let sessionsBefore = w.server.liveSessionCount()
                 let start = w.server.recordedCommands().count
-                let held = SyncConfig.changeReadRequestTimeoutSeconds + 1
-                // The CAPABILITY the IMAP library asks for right after LOGIN is held.
-                w.server.stallNextCommandWatchingClient(containing: "CAPABILITY", seconds: held)
-                let began = Date()
+                // The CAPABILITY the IMAP library asks for right after LOGIN is not
+                // answered within the test. The library itself gives up on it after
+                // its command timeout, which equals `imapEvictionLogoutWaitSeconds`:
+                // a session gone before that was closed by the teardown.
+                w.server.stallNextCommandWatchingClient(containing: "CAPABILITY", seconds: Self.neverSeconds)
+                let libraryTimeout = SyncConfig.imapEvictionLogoutWaitSeconds
                 let pass = Task { try await Self.read(w) }
-                #expect(await Self.eventually {
+                #expect(await Self.reached(during: pass) {
                     w.server.recordedCommands().dropFirst(start).contains { $0.uppercased().hasPrefix("CAPABILITY") }
                 }, "\(teardown) setup: the session being opened has logged in and waits for its CAPABILITY")
                 #expect(w.server.liveSessionCount() == sessionsBefore + 1, "\(teardown) setup: the server counts the session being opened")
                 let outcomes = Locked<[SignInOutcome]>([])
                 w.provider.attachSignInOutcomeReporter { outcome in outcomes.set(outcomes.get() + [outcome]) }
+                let tornDownAt = Date()
                 if teardown == "markDirty" { await w.provider.markDirty() } else { try await w.provider.disconnect() }
-                #expect(await Self.eventually(timeout: held / 4) { w.server.liveSessionCount() < sessionsBefore },
+                #expect(await Self.eventually(timeout: libraryTimeout * 0.8) { w.server.liveSessionCount() < sessionsBefore },
                         "\(teardown): the session being opened is still counted after the teardown: \(w.server.liveSessionCount())")
                 let inbox = try Self.inbox(w, try await pass.value)
-                #expect(Date().timeIntervalSince(began) < held, "\(teardown): the pass waited for the held answer")
+                #expect(Date().timeIntervalSince(tornDownAt) < libraryTimeout, "\(teardown): the pass waited for the held answer")
                 #expect(Self.endedByTeardown(inbox.status), "\(teardown): expected the teardown's error, got \(inbox.status)")
                 #expect(inbox.cursor == nil, "\(teardown): a teardown leaves no failure time")
                 #expect(outcomes.get().isEmpty, "\(teardown): the torn-down opening reported a sign-in outcome: \(outcomes.get())")
@@ -1799,11 +1916,12 @@ struct IMAPChangeReaderTests {
     func teardownDuringLoginSendsNoOpeningCommand() async throws {
         try await Self.withWorld(inbox: [1]) { w in
             let start = w.server.recordedCommands().count
-            w.server.stallNextCommand(containing: "LOGIN", seconds: SyncConfig.changeReadRequestTimeoutSeconds / 2)
-            let loginsBefore = Self.logins(w)
+            w.server.holdNextCommand(containing: "LOGIN")
             let pass = Task { try await Self.read(w) }
-            #expect(await Self.eventually { Self.logins(w) > loginsBefore }, "setup: the change session is logging in")
+            #expect(await Self.reached(during: pass) { w.server.isHoldingCommand(containing: "LOGIN") },
+                    "setup: the change session is logging in")
             await w.provider.markDirty()
+            await Self.answerOnceEnded(w, "LOGIN", pass)
             let inbox = try Self.inbox(w, try await pass.value)
             let sent = w.server.recordedCommands().dropFirst(start).map { $0.uppercased() }
             // The teardown closed the session while its LOGIN was answered: not
@@ -1819,17 +1937,19 @@ struct IMAPChangeReaderTests {
     func teardownDuringCapabilitySendsNoEnable() async throws {
         try await Self.withWorld(inbox: [1]) { w in
             let start = w.server.recordedCommands().count
-            // Both CAPABILITY commands answer late: the library's after LOGIN and the reader's own.
-            for _ in 0..<2 {
-                w.server.stallNextCommand(containing: "CAPABILITY", seconds: SyncConfig.changeReadRequestTimeoutSeconds / 2)
-            }
-            func capabilities() -> Int {
-                w.server.recordedCommands().dropFirst(start).filter { $0.uppercased().hasPrefix("CAPABILITY") }.count
-            }
+            // Two CAPABILITY commands come: the library's after LOGIN, answered at
+            // once, and the reader's own, held. Each is held under a fragment of its
+            // own (the server takes the shorter one first).
+            let librarys = "CAPABILIT", readers = "CAPABILITY"
+            for fragment in [librarys, readers] { w.server.holdNextCommand(containing: fragment) }
             let pass = Task { try await Self.read(w) }
-            #expect(await Self.eventually(timeout: SyncConfig.changeReadRequestTimeoutSeconds * 2) { capabilities() >= 2 },
+            #expect(await Self.reached(during: pass) { w.server.isHoldingCommand(containing: librarys) },
+                    "setup: the library's CAPABILITY is sent")
+            w.server.releaseHeldCommand(containing: librarys)
+            #expect(await Self.reached(during: pass) { w.server.isHoldingCommand(containing: readers) },
                     "setup: the reader's own CAPABILITY is sent")
             await w.provider.markDirty()
+            await Self.answerOnceEnded(w, readers, pass)
             let inbox = try Self.inbox(w, try await pass.value)
             let sent = w.server.recordedCommands().dropFirst(start).map { $0.uppercased() }
             #expect(!sent.contains { $0.hasPrefix("ENABLE") }, "sent: \(sent)")
@@ -1844,12 +1964,13 @@ struct IMAPChangeReaderTests {
             // Action and an idle inbox connection fill the limit; the change
             // connection's LOGIN is refused, the inbox connection is evicted.
             _ = try await w.provider.fetchMessages(folder: Self.inboxPath, limit: 10, offset: 0)
-            w.server.stallNextCommand(containing: "LOGOUT", seconds: SyncConfig.imapEvictionLogoutWaitSeconds / 2)
+            w.server.holdNextCommand(containing: "LOGOUT")
             let loginsBefore = Self.logins(w)
-            let logoutsBefore = Self.logouts(w)
             let pass = Task { try await Self.read(w) }
-            #expect(await Self.eventually { Self.logouts(w) > logoutsBefore }, "setup: the evicted connection is logging out")
+            #expect(await Self.reached(during: pass) { w.server.isHoldingCommand(containing: "LOGOUT") },
+                    "setup: the evicted connection is logging out")
             await w.provider.markDirty()
+            w.server.releaseHeldCommand(containing: "LOGOUT")
             let inbox = try Self.inbox(w, try await pass.value)
             #expect(Self.logins(w) - loginsBefore == 1,
                     "only the refused first LOGIN: the retry after the teardown never logs in, got \(Self.logins(w) - loginsBefore)")
@@ -2208,17 +2329,15 @@ struct IMAPChangeReaderTests {
 
             // During a pass the change connection is never evicted: a folder
             // fetch that needs a slot then takes IDLE's, and the pass completes.
-            let start = w.server.recordedCommands().count
-            w.server.stallNextCommand(containing: "NOOP", seconds: 1)
-            let pass = Task { try await Self.inbox(w, Self.read(w, cursors: [w.inboxId: cursor])) }
-            #expect(await Self.eventually {
-                w.server.recordedCommands().dropFirst(start).contains { $0.uppercased().hasPrefix("NOOP") }
-            }, "setup: the pass holds the change connection")
+            let stopped = await StoppedPass(w, cursor: cursor)
+            defer { stopped.goOn() }
+            #expect(stopped.isStopped, "setup: the pass holds the change connection")
             #expect(await w.provider.currentIdleServerForTesting() != nil,
                     "opening the change connection evicted the folder connection, not IDLE")
             let archive = try await w.provider.fetchMessages(folder: Self.archivePath, limit: 10, offset: 0)
             #expect(archive.isEmpty, "the folder fetch completes")
-            let changes = try await pass.value
+            stopped.goOn()
+            let changes = try await stopped.pass.value
             #expect(Self.isTracked(changes.status), "the pass completes on its connection: \(changes.status)")
             #expect(await w.provider.changeServer != nil, "the change connection was kept through the pass")
             #expect(await w.provider.currentIdleServerForTesting() == nil, "IDLE made room instead")
@@ -2239,12 +2358,9 @@ struct IMAPChangeReaderTests {
             let doneHeldBack: Duration = .milliseconds(300)
             await w.provider.setIdleEvictionBeforeDoneTestHookForTesting { try? await Task.sleep(for: doneHeldBack) }
             // A pass holds the change connection: a folder fetch needing a slot takes IDLE's.
-            let start = w.server.recordedCommands().count
-            w.server.stallNextCommand(containing: "NOOP", seconds: 1)
-            let pass = Task { try await Self.inbox(w, Self.read(w, cursors: [w.inboxId: cursor])) }
-            #expect(await Self.eventually {
-                w.server.recordedCommands().dropFirst(start).contains { $0.uppercased().hasPrefix("NOOP") }
-            }, "setup: the pass holds the change connection")
+            let stopped = await StoppedPass(w, cursor: cursor)
+            defer { stopped.goOn() }
+            #expect(stopped.isStopped, "setup: the pass holds the change connection")
             #expect(await w.provider.currentIdleServerForTesting() != nil, "setup: IDLE holds the third slot")
             let refusedBefore = w.server.refusedLoginCount()
             let archive = try? await w.provider.fetchMessages(folder: Self.archivePath, limit: 10, offset: 0)
@@ -2252,7 +2368,8 @@ struct IMAPChangeReaderTests {
             #expect(w.server.refusedLoginCount() - refusedBefore <= 1,
                     "at most the one refusal that makes IDLE give up its slot; the login after it is never refused")
             #expect(await w.provider.currentIdleServerForTesting() == nil, "IDLE made room")
-            let changes = try await pass.value
+            stopped.goOn()
+            let changes = try await stopped.pass.value
             #expect(Self.isTracked(changes.status), "the pass completes: \(changes.status)")
             await w.provider.setIdleEvictionBeforeDoneTestHookForTesting(nil)
             await w.provider.stopIdle()
@@ -2266,23 +2383,19 @@ struct IMAPChangeReaderTests {
             #expect(await Self.eventuallyAsync { await w.provider.currentIdleServerForTesting() != nil }, "setup: IDLE is open")
             let cursor = try await Self.baseline(w)
             _ = try await w.provider.fetchMessages(folder: Self.inboxPath, limit: 10, offset: 0)
-            // The server answers DONE only after the login's whole wait for the logout.
-            let doneAnswered = SyncConfig.imapEvictionLogoutWaitSeconds + 2
-            w.server.delayNextIdleDoneReply(seconds: doneAnswered)
-            let start = w.server.recordedCommands().count
-            w.server.stallNextCommand(containing: "NOOP", seconds: 1)
-            let pass = Task { try await Self.inbox(w, Self.read(w, cursors: [w.inboxId: cursor])) }
-            #expect(await Self.eventually {
-                w.server.recordedCommands().dropFirst(start).contains { $0.uppercased().hasPrefix("NOOP") }
-            }, "setup: the pass holds the change connection")
+            // The server never answers DONE, so a fetch that completes did not wait
+            // for that answer.
+            w.server.delayNextIdleDoneReply(seconds: Self.neverSeconds)
+            let stopped = await StoppedPass(w, cursor: cursor)
+            defer { stopped.goOn() }
+            #expect(stopped.isStopped, "setup: the pass holds the change connection")
             let refusedBefore = w.server.refusedLoginCount()
-            let began = Date()
             let archive = try? await w.provider.fetchMessages(folder: Self.archivePath, limit: 10, offset: 0)
             #expect(archive != nil, "the folder fetch that took IDLE's slot completes")
-            #expect(Date().timeIntervalSince(began) < doneAnswered, "it did not wait for the DONE answer")
             #expect(w.server.refusedLoginCount() - refusedBefore <= 1,
                     "at most the one refusal that makes IDLE give up its slot; the login after it is never refused")
-            _ = try await pass.value
+            stopped.goOn()
+            _ = try await stopped.pass.value
             await w.provider.stopIdle()
         }
     }
@@ -2300,10 +2413,16 @@ struct IMAPChangeReaderTests {
             #expect(w.server.liveSessionCount() == 3, "setup: three sessions")
 
             // The archive fetch evicts the idle change connection before its login
-            // (the pool is full); that connection's LOGOUT answers late.
-            w.server.stallNextCommand(containing: "LOGOUT", seconds: 0.5)
+            // (the pool is full); the answer to that connection's LOGOUT is held. A
+            // login that did not wait for it is refused: the server still counts
+            // three sessions.
+            w.server.holdNextCommand(containing: "LOGOUT")
             let refusedBefore = w.server.refusedLoginCount()
-            let archive = try await w.provider.fetchMessages(folder: Self.archivePath, limit: 10, offset: 0)
+            let fetch = Task { try await w.provider.fetchMessages(folder: Self.archivePath, limit: 10, offset: 0) }
+            #expect(await Self.reached(during: fetch) { w.server.isHoldingCommand(containing: "LOGOUT") },
+                    "setup: the evicted connection is logging out")
+            _ = await Self.answerLogout(w, unless: { w.server.refusedLoginCount() > refusedBefore })
+            let archive = try await fetch.value
             #expect(archive.isEmpty, "the folder fetch completes")
             #expect(await w.provider.changeServer == nil, "the idle change connection made room")
             #expect(w.server.refusedLoginCount() == refusedBefore,
@@ -2311,8 +2430,9 @@ struct IMAPChangeReaderTests {
         }
     }
 
-    @Test("Capacity eviction of several connections: the login waits for every evicted session's logout, answered at different times")
-    func capacityEvictionWaitsForEveryLogout() async throws {
+    @Test("Capacity eviction of several connections: the login waits for every evicted session's logout, whichever is answered last",
+          arguments: [archivePath, "Drafts"])
+    func capacityEvictionWaitsForEveryLogout(answeredFirst: String) async throws {
         try await Self.withLimitedWorld(maxSessions: 10, extraMailboxes: ["Drafts", "Sent"]) { w in
             for path in [Self.inboxPath, Self.archivePath, "Drafts"] {
                 _ = try await w.provider.fetchMessages(folder: path, limit: 10, offset: 0)
@@ -2326,11 +2446,23 @@ struct IMAPChangeReaderTests {
                 Issue.record("setup: the retry should be refused with three sessions still open")
             } catch {}
             // Two folder connections are left over the learned limit: the next
-            // fetch evicts both before its login, and their LOGOUTs answer late.
-            w.server.stallNextCommand(containing: "LOGOUT", seconds: 0.3)
-            w.server.stallNextCommand(containing: "LOGOUT", seconds: 0.6)
+            // fetch evicts both before its login. Their LOGOUTs are held, each under
+            // a fragment of its own (the first to arrive under "LOGOU"), and answered
+            // one after the other, in both orders: a login that waits for only one of
+            // them goes out too early in one of the two.
+            let held = ["LOGOU", "LOGOUT"]
+            for fragment in held { w.server.holdNextCommand(containing: fragment) }
             let refusedBefore = w.server.refusedLoginCount()
-            let sent = try await w.provider.fetchMessages(folder: "Sent", limit: 10, offset: 0)
+            let start = w.server.recordedCommands().count
+            let fetch = Task { try await w.provider.fetchMessages(folder: "Sent", limit: 10, offset: 0) }
+            #expect(await Self.reached(during: fetch) { held.allSatisfy { w.server.isHoldingCommand(containing: $0) } },
+                    "setup: both evicted connections are logging out")
+            let evicted = w.server.recordedCommandsWithMailbox().dropFirst(start).filter { $0.command == "LOGOUT" }.map(\.mailbox)
+            #expect(Set(evicted) == [Self.archivePath, "Drafts"], "setup: the two connections left over are evicted")
+            for fragment in evicted.first == answeredFirst ? held : held.reversed() {
+                _ = await Self.answerLogout(w, held: fragment, unless: { w.server.refusedLoginCount() > refusedBefore })
+            }
+            let sent = try await fetch.value
             #expect(sent.isEmpty, "the folder fetch completes")
             #expect(w.server.refusedLoginCount() == refusedBefore, "the login waited for both logouts and was not refused")
         }
@@ -2341,18 +2473,17 @@ struct IMAPChangeReaderTests {
         try await Self.withLimitedWorld(maxSessions: 2) { w in
             _ = try await Self.baseline(w)
             // Action and change connection fill the limit; the inbox login is refused
-            // and the idle change connection is evicted, its LOGOUT stalled past the bound.
-            let stall = SyncConfig.imapEvictionLogoutWaitSeconds + 2
-            w.server.stallNextCommand(containing: "LOGOUT", seconds: stall)
-            let start = Date()
+            // and the idle change connection is evicted, its LOGOUT left unanswered.
+            w.server.holdNextCommand(containing: "LOGOUT")
             do {
                 _ = try await w.provider.fetchMessages(folder: Self.inboxPath, limit: 10, offset: 0)
                 Issue.record("the retry logged in while the evicted session still counted")
             } catch {
                 #expect("\(error)".contains("max_userip_connections"), "the server's refusal decides: \(error)")
             }
-            #expect(Date().timeIntervalSince(start) < stall, "the retry went ahead before the stalled logout answered")
-            #expect(await Self.eventually(timeout: stall) { w.server.liveSessionCount() == 1 }, "setup: the stalled logout answered")
+            #expect(w.server.isHoldingCommand(containing: "LOGOUT"), "the retry went ahead before the logout was answered")
+            w.server.releaseHeldCommand(containing: "LOGOUT")
+            #expect(await Self.eventually(timeout: Self.settleSeconds) { w.server.liveSessionCount() == 1 }, "setup: the logout was answered")
             let fetched = try await w.provider.fetchMessages(folder: Self.inboxPath, limit: 10, offset: 0)
             #expect(fetched.count == 3, "the next fetch works")
         }
@@ -2363,13 +2494,12 @@ struct IMAPChangeReaderTests {
         try await Self.withLimitedWorld(maxSessions: 2) { w in
             // Action and an idle inbox connection fill the limit.
             _ = try await w.provider.fetchMessages(folder: Self.inboxPath, limit: 10, offset: 0)
-            let stall = SyncConfig.imapEvictionLogoutWaitSeconds + 2
-            w.server.stallNextCommand(containing: "LOGOUT", seconds: stall)
-            let start = Date()
+            w.server.holdNextCommand(containing: "LOGOUT")
             let first = try await Self.inbox(w, Self.read(w))
             guard case .failed = first.status else { Issue.record("expected failed, got \(first.status)"); return }
-            #expect(Date().timeIntervalSince(start) < stall, "the retry went ahead before the stalled logout answered")
-            #expect(await Self.eventually(timeout: stall) { w.server.liveSessionCount() == 1 }, "setup: the stalled logout answered")
+            #expect(w.server.isHoldingCommand(containing: "LOGOUT"), "the retry went ahead before the logout was answered")
+            w.server.releaseHeldCommand(containing: "LOGOUT")
+            #expect(await Self.eventually(timeout: Self.settleSeconds) { w.server.liveSessionCount() == 1 }, "setup: the logout was answered")
             let next = try await Self.inbox(w, Self.read(w))
             guard case .baselineReady = next.status else { Issue.record("the next pass: expected baselineReady, got \(next.status)"); return }
         }

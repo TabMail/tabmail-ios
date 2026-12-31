@@ -111,9 +111,34 @@ struct IMAPCatchUpTests {
     /// layout these fixtures place their messages across (#1062).
     static let rangeMessages = 1
 
+    /// The timeout of a request the case expects to be answered: far above any
+    /// real answer, so a busy Mac never times one out.
+    private static let answeredRequestTimeout: TimeInterval = 60
+
     /// A budget that never runs out.
     private static func unlimited() -> CatchUpContext {
+        CatchUpContext(deadline: .distantFuture, clock: { Date() }, listingRangeMessages: rangeMessages,
+                       requestTimeoutSeconds: answeredRequestTimeout)
+    }
+
+    /// The same budget with the app's own request timeout, for a request that is
+    /// never answered.
+    private static func unlimitedWithAppTimeout() -> CatchUpContext {
         CatchUpContext(deadline: .distantFuture, clock: { Date() }, listingRangeMessages: rangeMessages)
+    }
+
+    /// Runs a pass whose request containing `fragment` the server never answers,
+    /// and checks that the app's request timeout ended it. The IMAP library gives
+    /// up on these requests too, after 10 s at the earliest, so the pass must be
+    /// over before that; how late a busy Mac fires the timeout doesn't matter below.
+    private static func passWithUnanswered(_ fragment: String, _ world: World) async {
+        world.server.holdNextCommand(containing: fragment)
+        let started = Date()
+        await pass(world, context: unlimitedWithAppTimeout())
+        let elapsed = Date().timeIntervalSince(started)
+        #expect(world.server.isHoldingCommand(containing: fragment), "precondition: the server holds the request unanswered")
+        let timeout = SyncConfig.catchUpRequestTimeoutSeconds
+        #expect(elapsed < timeout * 3, "the pass waited \(elapsed) s for a request whose timeout is \(timeout) s")
     }
 
     /// A budget of exactly ONE listing request per pass: the clock advances one
@@ -124,7 +149,7 @@ struct IMAPCatchUpTests {
         return CatchUpContext(
             deadline: start.addingTimeInterval(1),
             clock: { start.addingTimeInterval(Double(fetchCount(server) - fetchesBefore)) },
-            listingRangeMessages: rangeMessages)
+            listingRangeMessages: rangeMessages, requestTimeoutSeconds: answeredRequestTimeout)
     }
 
     /// Runs `body` with NetworkMonitor's cached expensive flag set to `expensive`
@@ -396,14 +421,8 @@ struct IMAPCatchUpTests {
     func stalledListingIsAbandoned() async throws {
         try await Self.withWorld("cu-stall-fetch", serverUIDs: [1, 2], localUIDs: [1, 2]) { world async throws in
             world.server.setFlags(["\\Seen"], in: Self.path, uid: 1)
-            let timeout = SyncConfig.catchUpRequestTimeoutSeconds
-            world.server.stallNextCommand(containing: "UID FETCH", seconds: timeout * 2)
+            await Self.passWithUnanswered("UID FETCH", world)
 
-            let started = Date()
-            await Self.pass(world)
-            let elapsed = Date().timeIntervalSince(started)
-
-            #expect(elapsed < timeout * 1.5, "the pass waited \(elapsed) s for a request whose timeout is \(timeout) s")
             #expect(try Self.rows(world)["1"]?.isRead == false, "an unanswered listing applies nothing")
             #expect(try Self.state(world)?.lastCompletedAt == nil, "and completes nothing")
         }
@@ -412,14 +431,8 @@ struct IMAPCatchUpTests {
     @Test("A stalled removal proof is abandoned at the request timeout and removes nothing")
     func stalledRemovalProofIsAbandoned() async throws {
         try await Self.withWorld("cu-stall-search", serverUIDs: [1], localUIDs: [1, 2]) { world async throws in
-            let timeout = SyncConfig.catchUpRequestTimeoutSeconds
-            world.server.stallNextCommand(containing: "UID SEARCH", seconds: timeout * 2)
+            await Self.passWithUnanswered("UID SEARCH", world)
 
-            let started = Date()
-            await Self.pass(world)
-            let elapsed = Date().timeIntervalSince(started)
-
-            #expect(elapsed < timeout * 1.5, "the pass waited \(elapsed) s for a request whose timeout is \(timeout) s")
             #expect(try Self.rows(world)["2"] != nil, "an unanswered proof removes nothing")
             #expect(try Self.state(world)?.lastCompletedAt == nil)
         }
@@ -881,6 +894,7 @@ struct IMAPCatchUpTests {
                 deadline: base.addingTimeInterval(1_000), sliceSeconds: 1, intervalSeconds: interval,
                 clock: { base.addingTimeInterval(Double(Self.fetchCount(server) - fetchesBefore)) })
             run.listingRangeMessages = Self.rangeMessages
+            run.requestTimeoutSeconds = Self.answeredRequestTimeout
             let engine = world.engine
             let catchUp = Task { await engine.runCatchUpRun(account: account, run: run) }
 
