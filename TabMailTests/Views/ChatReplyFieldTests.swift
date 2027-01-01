@@ -1855,7 +1855,7 @@ struct ChatReplyFieldTests {
         let start = try #require(bubble.range(of: "struct ChatFieldMessageBubble: View {"))
         let end = try #require(bubble[start.upperBound...].range(of: "struct ChatSuggestionWorkingBubble: View {"))
         let messageBubble = String(bubble[start.upperBound..<end.lowerBound])
-        #expect(Self.count("var body: some View { VStack(alignment: .trailing, spacing: 4) { TimelineView(", in: messageBubble) == 1)
+        #expect(Self.count("var body: some View { let words = ChatBubbleLinks(text) VStack(alignment: .trailing, spacing: 4) { TimelineView(", in: messageBubble) == 1)
         #expect(Self.count("if let status { Text(status) .font(.caption2) .foregroundStyle(Theme.textSecondary) } }", in: messageBubble) == 1)
         #expect(Self.count("Text(\"Sent\") .font(.caption2) .foregroundStyle(Theme.textSecondary)", in: bubble) == 1, "control: the look of \"Sent\"")
         for path in ["TabMail/Views/Chat/ChatThreadView.swift", "TabMail/Views/Chat/ChatNewThreadView.swift"] {

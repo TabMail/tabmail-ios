@@ -83,6 +83,7 @@ struct HTMLCachePairFenceTests {
         "TabMail/ViewModels/MessageDetailViewModel.swift\tMessageDetailViewModel.loadBody": Allowed(count: 2, reason: readsHTML),
         "TabMail/ViewModels/MessageDetailViewModel.swift\tMessageDetailViewModel.refetchBody": Allowed(count: 2, reason: readsHTML),
         "TabMail/ViewModels/MessageDetailViewModel.swift\tMessageDetailViewModel.startBodyPoll": Allowed(count: 1, reason: readsHTML),
+        "TabMail/Views/Chat/ChatBubbleLinks.swift\tChatBubbleLinks.url": Allowed(count: 1, reason: readsHTML),
         "TabMail/Views/Chat/ChatThreadContext.swift\tChatInvite.cachedCalendarText":
             Allowed(count: 2, reason: "reads one body's calendar file for Add to Calendar, never its HTML or whether it is cached"),
         "TabMail/Views/Chat/ChatThreadContext.swift\tChatThreadContext.load":

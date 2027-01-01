@@ -195,6 +195,15 @@ again after starts that gave none, nor after a folder reset. The rest goes with 
 a reset whose delete fails stays due with the old link closed, and a link made while the delete runs is closed too. `ChatLinkOpensItsOwnEmailTests` sends right after a start in a
 full chat, and `ClearAllTests` checks that Clear All gives no old number to a new link.
 
+## Links in a chat bubble
+
+`ChatBubbleLinksTests` pins what a bubble shows for an address (the whole site, in lower case and left to right in any
+language, also after an "@", with a port, behind a link's own words, and in parentheses where other words touch it),
+which addresses stay plain text (any character outside ASCII, as in words written right behind an address; other
+schemes; a text that turns its reading direction), and which address a tap opens: the email's own, whole, never a near one. `ChatBubbleLinkOpenTests` does it
+in a hosted chat: the address opens, one the email does not have opens the email, a mail address opens a new email,
+and nothing opens after a later tap, under another screen, or once the chat is left.
+
 ## Repeating events — copies keep the series' properties
 
 A this-and-following edit splits a series into the capped series and a new part, and a CalDAV

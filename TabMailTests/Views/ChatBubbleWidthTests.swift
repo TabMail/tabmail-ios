@@ -26,6 +26,8 @@ struct ChatBubbleWidthTests {
     nonisolated private static let longWords = "Lunch on Friday works for me, and I can bring the slides for the planning meeting afterwards if that helps."
     /// Narrower than the Details pin.
     nonisolated private static let pinWiderWords = "Ok"
+    /// As long as an address is; each bubble shows its site only (`ChatBubbleLinks`).
+    nonisolated private static let linkWords = "Here's the plan: https://trips.example.com/share/8f14e45fceea167a5a36dedd4bea2543?invite=c9f0f895fb98ab91"
 
     @Test("A sent email's bubble is as wide as the user's own bubble of the same words: hugging short words, wrapping long ones at the column",
           arguments: [shortWords, longWords])
@@ -67,7 +69,7 @@ struct ChatBubbleWidthTests {
     }
 
     @Test("The same words keep one bubble from the user's message through its Sending bubble to the sent email's: one width and one height, as each carries the Details pin; only the sent email's is a button",
-          arguments: [pinWiderWords, shortWords, longWords])
+          arguments: [pinWiderWords, shortWords, longWords, linkWords])
     func sameBubbleThroughTheSend(words: String) async throws {
         #expect(HostedAccessibility.isAvailable, "control: accessibility automation is available")
         let reply = ChatUnsentReply(outboxId: "o-pin", status: .queued, sentAt: nil, holdUntil: nil,
@@ -92,10 +94,40 @@ struct ChatBubbleWidthTests {
             // button is the sent email's bubble. The pin adds no tap of its own to any bubble.
             let labels = HostedAccessibility.labels(in: root)
             #expect(!labels.contains { $0.contains("Details") }, "no pin is read: \(labels)")
+            let said = labels.filter { $0.hasPrefix("You said: ") }
+            let expected = "You said: \(words == Self.linkWords ? "Here's the plan: trips.example.com" : words)"
+            #expect(said.count >= 3 && said.allSatisfy { $0 == expected }, "each bubble reads the same words: \(labels)")
             let buttons = Set(HostedAccessibility.elements(under: root)
                 .filter { $0.accessibilityTraits.contains(.button) }
                 .map { HostedAccessibility.identifier(of: $0) ?? "<no identifier>" })
             #expect(buttons == [ChatBubbleView.bubbleId], "only the sent email's bubble is a button: \(buttons)")
+        }
+    }
+
+    @Test("The user's message reads the site of an address while its email is written, too")
+    func writingBubbleReadsTheSite() async throws {
+        #expect(HostedAccessibility.isAvailable, "control: accessibility automation is available")
+        try await Self.withHosted(ChatFieldMessageBubble(text: Self.linkWords, pulses: true)) { root in
+            let said = HostedAccessibility.labels(in: root).filter { $0.hasPrefix("You said: ") }
+            #expect(!said.isEmpty && said.allSatisfy { $0 == "You said: Here's the plan: trips.example.com, writing your email" }, "\(said)")
+        }
+    }
+
+    @Test("An AI suggestion shows and reads the site of an address, not the whole of it")
+    func suggestionShowsTheSite() async throws {
+        #expect(HostedAccessibility.isAvailable, "control: accessibility automation is available")
+        // The long address, its short name, and the address as plain words: one under the other.
+        let texts = [Self.linkWords, "Here's the plan: trips.example.com/\u{2026}", Self.linkWords.replacingOccurrences(of: "https://", with: "")]
+        let view = VStack(spacing: 20) { ForEach(texts, id: \.self) { ChatSuggestionBubble(text: $0, onTap: {}) } }
+        try await Self.withHosted(view) { root in
+            let shown = HostedAccessibility.elements(under: root)
+                .filter { HostedAccessibility.identifier(of: $0) == ChatSuggestionBubble.bubbleId }
+                .sorted { $0.accessibilityFrame.minY < $1.accessibilityFrame.minY }
+            try #require(shown.count == 3, "control: the three show")
+            #expect(shown[0].accessibilityLabel == "\(ChatSuggestionConfig.label): Here's the plan: trips.example.com")
+            let sizes = shown.map(\.accessibilityFrame.size)
+            #expect(abs(sizes[0].width - sizes[1].width) <= 1 && abs(sizes[0].height - sizes[1].height) <= 1, "as large as its short name: \(sizes)")
+            #expect(sizes[2].height > sizes[0].height + 1, "control: the whole address is taller: \(sizes)")
         }
     }
 
