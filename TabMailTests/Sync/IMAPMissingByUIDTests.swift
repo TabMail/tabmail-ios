@@ -722,15 +722,22 @@ struct IMAPMissingByUIDTests {
 
     // MARK: - I11: the gap trigger
 
-    @Test("An untracked folder on a server without CONDSTORE: a window listing that leaves a gap below it has the gap loaded by the next worker run")
+    /// With no stored next number the newest held message decides: the one from before this listing (#1261).
+    @Test("An untracked folder on a server without CONDSTORE: a window listing that leaves a gap below it has the gap loaded by the next worker run",
+          arguments: [true, false])
     @MainActor
-    func windowGapIsLoadedByTheNextWorkerRun() async throws {
+    func windowGapIsLoadedByTheNextWorkerRun(nextNumberStored: Bool) async throws {
         let all = Array(1...100)
         try await Self.withWorld("i11", capabilities: FakeIMAPServer.defaultCapabilities, server: Array(1...20), local: Array(1...20)) { w in
+            if !nextNumberStored {
+                let folderId = w.folderId
+                try await w.pool.write { db in try db.execute(sql: "UPDATE folder SET lastKnownUidNext = NULL WHERE id = ?", arguments: [folderId]) }
+            }
+            #expect(try (w.folder().lastKnownUidNext != nil) == nextNumberStored, "setup: the stored next number")
             w.server.setMessages(all.map(Self.message), in: Self.path)
             try await w.makeFullSyncDue()
             try await w.normalSync()
-            try w.expectHeldExactly(all, "I11")
+            try w.expectHeldExactly(all, "I11 stored=\(nextNumberStored)")
         }
     }
 }

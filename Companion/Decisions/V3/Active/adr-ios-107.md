@@ -1726,15 +1726,22 @@ the newest held UID. The rule is a pure function: no request, no log. Gmail and 
 A UIDVALIDITY change clears the stored UIDNEXT, so an old numbering never answers. A listing that proved
 nothing stores none, so the next one still sees the gap.
 
-**Cost.** One whole-folder check (two requests per 1,000 messages), only where there is a gap. No new query,
-column, timer or trigger. The window floor beside it still reads `staleWindowMode`; that was left as it is.
+**Limit, accepted.** When the server stops giving change numbers, the app does not know it yet for one listing,
+so a notification can still hide a gap from that one; the daily check, opening the folder or a pull then brings
+the mail (ADR-IOS-111, #1264).
+
+**Cost.** One whole-folder check (two requests per 1,000 messages), only where there may be a gap; if the next
+UID belonged to a message that has left again, one can run with nothing missing. No new query, column, timer or
+trigger. The window floor beside it still reads `staleWindowMode`; that was left as it is.
 
 **Order.** #1276 (skip the check when counters show only arrivals) must not ship before this: it would skip
 the very check that loads these messages.
 
 **Tests:** `GapBehindNotificationTests` (on the wire: with and without the notification, an empty Inbox, mail
-the window reaches, a failed listing, a renumbered folder), `IMAPListingGapRuleTests` (each case of the rule),
-`ChangeSeamFenceTests.theGapQuestionIsTheProviders` (the shared code compares no numbers itself).
+the window reaches, a failed listing, a renumbered folder),
+`IMAPMissingByUIDTests.windowGapIsLoadedByTheNextWorkerRun` (with and without a stored UIDNEXT),
+`IMAPListingGapRuleTests` (each case of the rule), `ChangeSeamFenceTests.theGapQuestionIsTheProviders` (the
+shared code compares no numbers itself).
 
 (listingMayLeaveGap, gap trigger, lastKnownUidNext, newest held UID, notification stored the newest, missing
 messages, more than one window of new mail, isTracked, markCatchUpLapse, staging merge, #1261, #1062, #1276)
