@@ -5,7 +5,8 @@
 import SwiftUI
 
 /// One email of the chat: a gray bubble on the left from someone else, a blue one on the right
-/// from the user. Text only; tapping it opens the email card. In a group chat the sender's avatar
+/// from the user. Text only; tapping it opens the email card, and tapping a link in it that link
+/// (`ChatBubbleLinks`). In a group chat the sender's avatar
 /// starts the name line above the bubble (`ChatSenderLine`), so the bubble keeps a two-person chat's
 /// leading edge (owner smoke 2026-12-04, ios#1726).
 struct ChatBubbleView: View {
@@ -17,6 +18,8 @@ struct ChatBubbleView: View {
     var isSummarizing = true
     /// VoiceOver's actions for this email's swipe and the chat's, on the bubble itself.
     var actions: [ChatSwipeButton] = []
+    /// A tap on a link in the text, or VoiceOver's action for it.
+    var onLink: (ChatBubbleLinks.Link) -> Void = { _ in }
     let onOpen: () -> Void
 
     var body: some View {
@@ -74,13 +77,14 @@ struct ChatBubbleView: View {
     }
 
     private var bubble: some View {
-        Button(action: onOpen) {
+        let words = item.textMessage.map(ChatBubbleLinks.init)
+        return Button(action: onOpen) {
             // As wide as the wider of the words and the Details pin (`ChatBubbleStack`); the pin is
             // active, as the bubble opens the email.
             ChatBubbleStack(spacing: ChatViewLayout.detailsPinGap) {
                 VStack(alignment: .leading, spacing: 6) {
-                    if let text = item.textMessage {
-                        Text(text)
+                    if let words {
+                        Text(words.shown(linkColor: item.isOwn ? .white : Theme.accent))
                             .font(.body)
                             .foregroundStyle(item.isOwn ? Color.white : Theme.textPrimary)
                             .multilineTextAlignment(.leading)
@@ -119,8 +123,12 @@ struct ChatBubbleView: View {
             .animation(.easeInOut(duration: 0.3), value: isHighlighted)
         }
         .buttonStyle(.plain)
+        .environment(\.openURL, OpenURLAction { tapped in
+            if let link = words?.link(for: tapped) { onLink(link) }
+            return .handled
+        })
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(accessibilityText)
+        .accessibilityLabel(accessibilityText(words))
         .accessibilityHint("Opens the email")
         // As the suggestion's bubble (`ChatSuggestionBubble`): the element ignores the Button inside it.
         .accessibilityAction { onOpen() }
@@ -134,6 +142,9 @@ struct ChatBubbleView: View {
             if showsSender, let copy = AddressCopy.accessibilityAction(AddressCopy.person(item.sender)) {
                 Button(copy.title) { AddressCopy.copy(copy.item) }
             }
+            ForEach(Array((words?.links ?? []).enumerated()), id: \.offset) { _, link in
+                Button(link.target.actionTitle) { onLink(link) }
+            }
         }
     }
 
@@ -143,8 +154,8 @@ struct ChatBubbleView: View {
     static let highlightedBubbleId = "chat.bubble.highlighted"
 
     /// VoiceOver: what is on screen, in order.
-    private var accessibilityText: String {
-        Self.accessibilityText(item: item, words: item.textMessage ?? (isSummarizing ? "\(item.header.subject), summarizing" : item.header.subject))
+    private func accessibilityText(_ words: ChatBubbleLinks?) -> String {
+        Self.accessibilityText(item: item, words: words?.spoken ?? (isSummarizing ? "\(item.header.subject), summarizing" : item.header.subject))
     }
 
     /// "Priya Vasanth replied only to you, said: …"; "You replied only to Priya Vasanth, saying: …";
@@ -214,12 +225,12 @@ struct ChatSuggestionBubble: View {
         }
     }
 
-    private var accessibilityText: String { "\(ChatSuggestionConfig.label): \(text)" }
+    private var accessibilityText: String { "\(ChatSuggestionConfig.label): \(ChatBubbleLinks(text).spoken)" }
 
     /// The bubble and its caption.
     private var look: some View {
         VStack(alignment: .trailing, spacing: 4) {
-            Text(text)
+            Text(ChatBubbleLinks(text).shown())
                 .font(.body)
                 .foregroundStyle(Palette.chatSuggestionText)
                 .multilineTextAlignment(.leading)
@@ -308,11 +319,12 @@ struct ChatFieldMessageBubble: View {
     @State private var shownAt = Date.now
 
     var body: some View {
+        let words = ChatBubbleLinks(text)
         VStack(alignment: .trailing, spacing: 4) {
             // Paused, the timeline draws once and the bubble is at full opacity.
             TimelineView(.animation(minimumInterval: ChatSuggestionConfig.dotFrameInterval, paused: !pulses)) { context in
                 ChatBubbleStack(spacing: ChatViewLayout.detailsPinGap) {
-                    Text(text)
+                    Text(words.shown())
                         .font(.body)
                         .foregroundStyle(Color.white)
                         .multilineTextAlignment(.leading)
@@ -333,7 +345,7 @@ struct ChatFieldMessageBubble: View {
             }
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(pulses ? "You said: \(text), writing your email" : "You said: \(text)")
+        .accessibilityLabel(pulses ? "You said: \(words.spoken), writing your email" : "You said: \(words.spoken)")
         .accessibilityIdentifier(pulses ? Self.writingId : Self.bubbleId)
         .containerRelativeFrame(.horizontal, alignment: .trailing) { width, _ in
             width * ChatViewLayout.bubbleMaxWidthFraction
@@ -456,7 +468,8 @@ struct ChatUnsentReplyBubble: View {
     }
 
     private var bubble: some View {
-        ChatUndoSendTimeline(reply: reply) { look, secondsLeft in
+        let words = reply.textMessage.map(ChatBubbleLinks.init)
+        return ChatUndoSendTimeline(reply: reply) { look, secondsLeft in
             VStack(alignment: .trailing, spacing: 4) {
                 ChatUndoSendFill(look: look) { textColor in
                     // The words, then the Details pin, inactive while the email is sending, as the
@@ -465,12 +478,12 @@ struct ChatUnsentReplyBubble: View {
                     ChatBubbleStack(spacing: ChatViewLayout.detailsPinGap) {
                         Group {
                             // Each branch says what it shows, so VoiceOver reads what is on screen.
-                            if let text = reply.textMessage {
-                                Text(text)
+                            if let words {
+                                Text(words.shown())
                                     .font(.body)
                                     .foregroundStyle(textColor)
                                     .multilineTextAlignment(.leading)
-                                    .accessibilityLabel("You said: \(text)")
+                                    .accessibilityLabel("You said: \(words.spoken)")
                             } else {
                                 HStack(spacing: 6) {
                                     ProgressView().controlSize(.mini).tint(textColor)

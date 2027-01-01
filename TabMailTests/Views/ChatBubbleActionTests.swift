@@ -244,8 +244,12 @@ struct ChatBubbleActionTests {
         // The bubble opens through the same `onOpen` its chips open the card by, and the chat's
         // `onOpen` opens that row's own email, by its address and Message-ID (ChatCardIdentityTests).
         let bubble = try Self.source("TabMail/Views/Chat/ChatBubbleView.swift")
-        #expect(bubble.components(separatedBy: "private var bubble: some View { Button(action: onOpen) {").count == 2)
+        #expect(bubble.components(separatedBy: "let words = item.textMessage.map(ChatBubbleLinks.init) return Button(action: onOpen) {").count == 2)
         #expect(bubble.components(separatedBy: "Button(action: onOpen)").count == 2, "the bubble alone")
+        // A finger's tap on a link goes the way VoiceOver's action does; only the stored email's links take one.
+        #expect(bubble.components(separatedBy: ".environment(\\.openURL, OpenURLAction { tapped in if let link = words?.link(for: tapped) { onLink(link) } return .handled })").count == 2)
+        #expect(bubble.components(separatedBy: "Text(words.shown(linkColor: item.isOwn ? .white : Theme.accent))").count == 2)
+        #expect(bubble.components(separatedBy: "linkColor:").count == 2, "no other bubble has a live link")
         #expect(bubble.components(separatedBy: "openCard: onOpen").count == 2, "+N and an attached email's chip")
         // A chip opens its file by the row's own tap: the row and the chip both call `open(_:)`, and
         // every kind of opening (the calendar import, the downloaded file, the download) is reached
@@ -268,7 +272,7 @@ struct ChatBubbleActionTests {
                 "the row opens the sheet for an attached email by the rule")
         #expect(list.components(separatedBy: "Self.opensRenderedEmail(attachment)").count == 4, "the rule at those two taps only, the row's for a stored and a downloaded email")
         let thread = try Self.source("TabMail/Views/Chat/ChatThreadView.swift")
-        #expect(thread.components(separatedBy: "onOpen: { cardMessage = item.header })").count == 2)
+        #expect(thread.components(separatedBy: "onOpen: { bubbleTaps += 1 cardMessage = item.header })").count == 2)
         #expect(thread.components(separatedBy: "MessageDetailView(messageId: msg.id, expectedRfc822MessageId: msg.rfc822MessageId, asChatCard: true, onChatReplyTag: { cardReplyTagTapped() })").count == 2)
     }
 

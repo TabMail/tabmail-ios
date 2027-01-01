@@ -119,6 +119,11 @@ struct ChatThreadView: View {
     @State private var highlightedId: String?
     @State private var showsJumpButton = false
     @State private var cardMessage: MessageHeader?
+    /// Counts the taps on bubbles and their links: a link whose email is still being read opens only while its tap
+    /// is the newest (`openLink`).
+    @State private var bubbleTaps = 0
+    /// The system's opener for a web link; a test puts its own here.
+    @Environment(\.openURL) private var openURL
     /// Taps on the line that names TabMail Account in the email card's chat: the card closes, then the page opens.
     @State private var cardAccountLineTaps = 0
     @Environment(\.accountLineTaps) private var accountLineTapsBelow
@@ -878,7 +883,11 @@ struct ChatThreadView: View {
             actions: bubbleSwipeButtons(item, thread: thread) + chatSwipeButtons(offersArchive: offersArchive).map { button in
                 ChatSwipeButton(title: "\(button.title) chat", systemImage: button.systemImage, tint: button.tint, action: button.action)
             },
-            onOpen: { cardMessage = item.header })
+            onLink: { openLink($0, in: item.header) },
+            onOpen: {
+                bubbleTaps += 1
+                cardMessage = item.header
+            })
         // A full right swipe runs the read action at the edge (Unread from here, Read up to here), as
         // a full left swipe archives.
         .modifier(ChatSwipeReveal(
@@ -893,6 +902,30 @@ struct ChatThreadView: View {
             guard shown else { return }
             shownIds.insert(item.id)
             askAsShown(item, in: thread)
+        }
+    }
+
+    /// A tapped link: the address of the email itself that it stands for opens, a mail address in our compose. With
+    /// none, the tap opens the email, as a tap beside the link does. The email is read only now, and nothing opens once
+    /// the user has left the chat or tapped another bubble meanwhile.
+    private func openLink(_ link: ChatBubbleLinks.Link, in email: MessageHeader) {
+        bubbleTaps += 1
+        let tap = bubbleTaps
+        Task {
+            let url = await ChatBubbleLinks.url(for: link, emailId: email.id)
+            // Off its window: another screen has taken the chat's place, which `canBeSeen` alone doesn't tell.
+            guard tap == bubbleTaps, canBeSeen, presentedOver.anchor?.window != nil, !isAnyPresentation else { return }
+            guard let url else {
+                BackgroundSyncLogger.logDebug("[ChatThread] Link not in its email, opening the email")
+                cardMessage = email
+                return
+            }
+            BackgroundSyncLogger.logDebug("[ChatThread] Link opened: \(LoggableURL.origin(url))")
+            if let mail = MailtoRequest.parse(url) {
+                NotificationCenter.default.post(name: .contactPillComposeTapped, object: nil, userInfo: mail.toUserInfo())
+            } else {
+                openURL(url)
+            }
         }
     }
 

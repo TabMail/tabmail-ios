@@ -300,6 +300,18 @@ same AI result, kept as long as the email itself is shown.
    `controlsOpenTheirOwnEmail`. Since ios#1822 (2026-12-08), an attached email listed out of a parsed
    file (an `|eml-nested|` section, such as one inside a signed Outlook email's `smime.p7m`) has no
    rendered sheet, so its chip opens it as a file, as a row does (`AttachmentListView.opensRenderedEmail`).
+   *Amended 2026-12-31 (ios#2433):* a web address in a bubble's text shows as its whole site and "/…",
+   underlined (`ChatBubbleLinks`), a mail link as its recipient; a link's own words keep the site behind
+   them. The site is shown in lower case and reads left to right in any language. Where other words touch
+   it, it stands in parentheses. The text is what the AI or the user wrote, so its address is only looked
+   up: a tap reads the email's stored text, once, by its id, and opens the address when exactly it stands
+   there, under the email view's own rules (`RenderLinkPolicy`; `mailto:` in our compose). Otherwise the
+   tap opens the email, as beside the link. Nothing opens once the user left the chat or tapped something
+   else during the read. An address with a character outside ASCII, or with another scheme, stays plain
+   text, whole; no preview is fetched. The AI Suggestion, a field message and a Sending bubble show the
+   short name with nothing to tap. The stored text is unchanged. Rejected: reading the email while the
+   bubble shows (a read per bubble), and opening the text's own address (the email may not hold it).
+   Tests: `ChatBubbleLinksTests`, `ChatBubbleLinkOpenTests`.
    *Amended 2026-12-05 (ios#1742, owner: "the opened up card should be the sole message, and then any
    swipes left or right should just close it"):* the card is that email alone, not the thread's list.
    It is today's `MessageDetailView` in chat-card mode (`asChatCard`, passed only by the chat's
