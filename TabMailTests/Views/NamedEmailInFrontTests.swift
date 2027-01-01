@@ -451,13 +451,7 @@ struct NamedEmailInFrontTests {
           arguments: Front.allCases, [false, true])
     func aSavedDraftOpensInFront(front: Front, afterAQuestion: Bool) async throws {
         try await Self.withFront(front) { screen, _, below in
-            let account = ThreadChatTests.accountA
-            try FolderEpochTestFixture.insertFolder(accountId: account, path: "Drafts", role: .drafts, pool: screen.pool)
-            let draft = MessageHeader(
-                messageId: "77", subject: "Lunch on Friday", from: "Me", fromAddress: "me@example.com", to: "ann@example.com",
-                date: Date(), snippet: "", folderId: MessageIdentity.folderId(accountId: account, folderPath: "Drafts"),
-                accountId: account, folderPath: "Drafts", isInInbox: false)
-            try await screen.pool.write { db in try draft.insert(db) }
+            let draft = try await Self.addDraft(screen)
             let question = UIAlertController(title: "A question", message: nil, preferredStyle: .alert)
             if afterAQuestion {
                 below.present(question, animated: true)
@@ -695,6 +689,18 @@ struct NamedEmailInFrontTests {
         try await ThreadChatTests.settle()
     }
 
+    /// A saved draft this phone holds no copy of.
+    static func addDraft(_ screen: Screen) async throws -> MessageHeader {
+        let account = ThreadChatTests.accountA
+        try FolderEpochTestFixture.insertFolder(accountId: account, path: "Drafts", role: .drafts, pool: screen.pool)
+        let draft = MessageHeader(
+            messageId: "77", subject: "Lunch on Friday", from: "Me", fromAddress: "me@example.com", to: "ann@example.com",
+            date: Date(), snippet: "", folderId: MessageIdentity.folderId(accountId: account, folderPath: "Drafts"),
+            accountId: account, folderPath: "Drafts", isInInbox: false)
+        try await screen.pool.write { db in try draft.insert(db) }
+        return draft
+    }
+
     static func answersEmail() -> MessageHeader {
         var made = ThreadChatTests.header("904", from: "Cy Example", rfc: "answer-4@example.com", thread: "answer-thread", minutesAgo: 9)
         made.headerComplete = true
@@ -744,7 +750,7 @@ struct NamedEmailInFrontTests {
 
     /// As a tap on "Open Email" in the assistant's answer.
     /// `tapped`: with what a tap on Open Email adds, without its popover (`tappedInAnAnswerInSearch` taps).
-    private static func name(_ email: MessageHeader, _ screen: Screen, tapped: Bool = false) async throws {
+    static func name(_ email: MessageHeader, _ screen: Screen, tapped: Bool = false) async throws {
         let before = top(screen)
         var info: [String: Any] = ["realId": email.id]
         if tapped { info[NamedEmailInFront.inPopoverKey] = true }
