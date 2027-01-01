@@ -13,6 +13,9 @@ struct TemplateReadTool: AgentTool, Sendable {
     /// The sign-in for the marketplace; a test puts its own here.
     var validToken: @Sendable () async -> TabMailTokenCoordinator.RefreshResult = { await TabMailTokenCoordinator.shared.validToken() }
 
+    /// The marketplace request; a test answers it here.
+    var send: @Sendable (URLRequest) async throws -> (Data, URLResponse) = { try await sharedEphemeralSession.data(for: $0) }
+
     init(context: ToolContext? = nil) {
         self.ctx = context ?? ToolContext()
     }
@@ -27,7 +30,7 @@ struct TemplateReadTool: AgentTool, Sendable {
             return ToolJSON.string(from: [
                 "ok": true,
                 "source": "local",
-                "template_id": templateId,
+                "template_id": await ctx.translator.toNumericId(templateId),
                 "name": template.name,
                 "enabled": template.enabled,
                 "instructions": template.instructions,
@@ -54,7 +57,7 @@ struct TemplateReadTool: AgentTool, Sendable {
         let data: Data
         let response: URLResponse
         do {
-            (data, response) = try await sharedEphemeralSession.data(for: request)
+            (data, response) = try await send(request)
         } catch {
             return ToolJSON.string(from: ["error": "Failed to connect to template marketplace."])
         }
@@ -69,7 +72,7 @@ struct TemplateReadTool: AgentTool, Sendable {
         return ToolJSON.string(from: [
             "ok": true,
             "source": "marketplace",
-            "template_id": templateId,
+            "template_id": await ctx.translator.toNumericId(templateId),
             "name": name,
             "instructions": t["instructions"] as? [String] ?? [],
             "example_reply": t["example_reply"] as? String ?? "",

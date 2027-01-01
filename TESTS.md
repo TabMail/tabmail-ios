@@ -2177,4 +2177,6 @@ tools that takes an item's number is called with the number of one that is gone.
 (`ChatIdTranslator.processToolOutputForLLM`), holds nothing of the item's own ID; where it names the item, it is by that
 number. The tools come from `ToolRegistry.makeDefaultTools`, so a new one in these families is called too. A date that names no one
 occurrence of a repeating event (two that day, a start that can't be read, an unknown time zone) is refused by the Google
-and the Outlook calendar without their own ID of the series or the occurrence.
+and the Outlook calendar without their own ID of the series or the occurrence. A template that was read (on the device
+or in the marketplace), changed, turned on or shared is named by its number, and the next call with that `template_id`
+works (#2457).

@@ -107,7 +107,7 @@ struct TemplateEditTool: AgentTool, Sendable {
         return ToolJSON.string(from: [
             "success": true,
             "message": "Template '\(displayName)' updated successfully.",
-            "template_id": templateId,
+            "template_id": await ctx.translator.toNumericId(templateId),
             "template_name": displayName,
         ] as [String: Any])
     }

@@ -4,6 +4,7 @@
 
 import Contacts
 import Foundation
+import Synchronization
 import Testing
 @testable import TabMail
 
@@ -69,6 +70,76 @@ struct ToolAnswerIdTests {
         if ["email_reply", "email_forward", "calendar_event_edit", "calendar_event_delete"].contains(name) {
             let named = answer.contains("id \(number) ") || answer.contains("id '\(number)'")
             #expect(named, "\(answer)")
+        }
+        await ChatIdTranslator.shared.reloadFromDBForTesting()
+    }
+
+    /// A template tool whose answer names the template, and where the template is.
+    enum NamesATemplate: String, CaseIterable, Sendable {
+        case read, readInMarketplace, edit, toggle, share
+
+        @MainActor
+        func run(_ number: JSONValue) async throws -> String {
+            let found = HTTPURLResponse(url: URL(string: "https://example.com")!, statusCode: 200, httpVersion: nil, headerFields: nil)!
+            switch self {
+            case .read, .readInMarketplace:
+                var tool = TemplateReadTool()
+                tool.validToken = { .success("test-token") }
+                tool.send = { _ in (Data(#"{"template":{"name":"Thanks","instructions":["Be brief"],"example_reply":"Thank you."}}"#.utf8), found) }
+                return try await tool.execute(arguments: ["template_id": number])
+            case .edit:
+                return try await TemplateEditTool().execute(
+                    arguments: ["template_id": number, "name": .string("Many thanks")], invocation: CardAnswerSink(accept: true).invocation)
+            case .toggle:
+                return try await TemplateToggleTool().execute(arguments: ["template_id": number, "enabled": .bool(true)])
+            case .share:
+                var tool = TemplateShareTool()
+                tool.validToken = { .success("test-token") }
+                tool.send = { _ in (Data(#"{"status":"pending_review"}"#.utf8), found) }
+                return try await tool.execute(arguments: ["template_id": number], invocation: CardAnswerSink(accept: true).invocation)
+            }
+        }
+    }
+
+    @Test("The template_id of a template tool's answer works in the next call", arguments: NamesATemplate.allCases)
+    @MainActor
+    func nextCallOnATemplate(_ first: NamesATemplate) async throws {
+        let store = PromptStore.shared
+        UserDefaults.standard.set(false, forKey: "device_sync_auto_enabled")
+        DeviceSyncService.shared.disconnect()
+        DemoModeStore.shared._resetForTests()
+        let saved = store.templates
+        let (pool, directory, previous) = try FolderEpochTestFixture.makeAppDB()
+        defer {
+            store.applySyncedTemplates(saved)
+            AppDatabase.shared.withLock { $0 = previous }
+            TestDatabaseTeardown.retire(pool: pool, directory: directory)
+        }
+        await ChatIdTranslator.shared.reloadFromDBForTesting()
+        let own = UUID().uuidString
+        let isLocal = first != .readInMarketplace
+        store.applySyncedTemplates(isLocal ? [ReplyTemplate(id: own, name: "Thanks", exampleReply: "Thank you.")] : [])
+        // Another item has the first number, so a fixed 1 fails.
+        _ = await ChatIdTranslator.shared.toNumericId(UUID().uuidString)
+        let number = await ChatIdTranslator.shared.toNumericId(own)
+
+        let answer = await ChatIdTranslator.shared.processToolOutputForLLM(try await first.run(.int(number)))
+        let given = try JSONDecoder().decode([String: JSONValue].self, from: Data(answer.utf8))["template_id"]
+        #expect(given?.wholeNumber == number, "\(answer)")
+        #expect(!answer.contains(own), "\(answer)")
+
+        let next = try #require(given)
+        if isLocal {
+            _ = try await TemplateToggleTool().execute(arguments: ["template_id": next, "enabled": .bool(false)])
+            let isOn = store.templates.first { $0.id == own }?.enabled
+            #expect(isOn == false, "the next call turned the template off")
+        } else {
+            let asked = Mutex("")
+            _ = try await TemplateDownloadTool(fetch: { id in
+                asked.withLock { $0 = id }
+                return .failure("not downloaded here")
+            }).execute(arguments: ["template_id": next])
+            #expect(asked.withLock { $0 } == own, "the next call asked the marketplace for this template")
         }
         await ChatIdTranslator.shared.reloadFromDBForTesting()
     }

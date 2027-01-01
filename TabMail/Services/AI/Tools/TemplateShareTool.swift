@@ -141,7 +141,7 @@ struct TemplateShareTool: AgentTool, Sendable {
         return ToolJSON.string(from: [
             "success": true,
             "message": message,
-            "template_id": templateId,
+            "template_id": await ctx.translator.toNumericId(templateId),
             "status": responseData["status"] as? String ?? "pending_review",
         ] as [String: Any])
     }
