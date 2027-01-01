@@ -191,6 +191,8 @@ app's own tools and a fake assistant: in a long chat the first answer's number s
 numbers each email of a list has a number of its own. `ChatIdTranslatorRelaunchTests` checks what a start keeps: the numbers
 saved turns name, in all three forms, a stand-in a move writes meanwhile, and the highest number, so that no number is given
 again after starts that gave none, nor after a folder reset. The rest goes with its event calendars.
+`ItemNumbersInStoredAnswersTests` checks the same for a link whose target the stored answer holds as an id, before and after its
+session ended, that nothing else keeps a number or moves the count, and that a code stays out of the log and the saved history.
 `UidValidityResetPurgeCompanionTests` runs the real reset: the highest number is still stored when the folder's emails go, and
 a reset whose delete fails stays due with the old link closed, and a link made while the delete runs is closed too. `ChatLinkOpensItsOwnEmailTests` sends right after a start in a
 full chat, and `ClearAllTests` checks that Clear All gives no old number to a new link.
@@ -380,7 +382,8 @@ removed; each card's question and result name what it does.
 The suite also pins that `kb_add` and `reminder_add` refuse a text that names an item by the chat's number or an ID, as a
 link, as "(email 2)" or as the ID's name with its value, with nothing asked, shown or saved and nothing of the text in the answer; the same
 wish with the subject is saved, and so are web links, order numbers and ordinary words. `KBRefineTurnFromTests` pins that
-the notes update gets an item's name without its link, a hidden value in the name still hidden.
+the notes update gets an item's name without its link, also when the target is stored as an id;
+an id that holds anything else stays, and a name with a stray bracket loses the address only. A hidden value in the name stays hidden.
 `FailedActionOnCardTests` pins the card's heading and reason for `contacts_delete` and the five template tools, done and not
 done, and for `template_share` also the answers that don't tell which; it is never sent twice.
 `CoordinatedToolActionTests.cardSaysWhatWasMoved` pins the same for `email_archive` and `email_delete` through the mail queue: moved, there

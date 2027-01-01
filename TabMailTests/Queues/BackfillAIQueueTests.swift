@@ -298,6 +298,50 @@ struct KBRefineTurnFromTests {
         #expect(sent.values == "[{}]")
     }
 
+    /// Made-up entries: two numbers, a shown link's address, and what an item link must not lose.
+    static let entries = PrivacyValues([
+        PrivacyValue(kind: "CODE", id: "k3m9q2x7wd", value: "4823"), PrivacyValue(kind: "ID", id: "K3M9Q2X7WD", value: "1207"),
+        PrivacyValue(kind: "LINK", id: "k3m9q2x7wd", value: "tabmail://email/4823"),
+        PrivacyValue(kind: "LINK", id: "a3m9q2x7wd", value: "https://192.0.2.7/plan?token=1"),
+        PrivacyValue(kind: "PHONE", id: "b3m9q2x7wd", value: "+1 555 0100"), PrivacyValue(kind: "CODE", id: "c3m9q2x7wd", value: "0482"),
+        PrivacyValue(kind: "CODE", id: "d3m9q2x7wd", value: "482a"),
+    ]).json
+
+    @Test("A link to an item whose target is stored as an id goes as the item's name too", arguments: [
+        ("gone: [Email]([CODE_k3m9q2x7wd]), `[Event]([CODE_k3m9q2x7wd])`, [Contact]([ID_K3M9Q2X7WD]), [Template]([CODE_k3m9q2x7wd])",
+         "gone: Email, `Event`, Contact, Template"),
+        ("moved [Event](1:[CODE_k3m9q2x7wd]) and [Event]([CODE_k3m9q2x7wd]:2) again", "moved Event and Event again"),
+        ("See [\u{1F4E7} [Shop] Your order]([LINK_k3m9q2x7wd]) and [Email]([LINK_k3m9q2x7wd]).", "See \u{1F4E7} [Shop] Your order and Email."),
+    ])
+    func storedIdLinksGoAsNames(text: (stored: String, sent: String)) {
+        var turn = makeTurn(role: "assistant", content: text.stored, userMessage: nil, renderedContent: nil)
+        turn.privacyValues = Self.entries
+        #expect(KBRefineSnapshot.Turn.from(turn).text == text.sent)
+        #expect(KBRefineSnapshot.Turn.from(turn).values == Self.entries)
+    }
+
+    @Test("An id that holds no item's number stays where it is", arguments: [
+        "[\u{1F4E7} the plan]([LINK_a3m9q2x7wd]), [Email]([LINK_a3m9q2x7wd]) and [Event]([LINK_k3m9q2x7wd example.com])",
+        "Call [Contact]([PHONE_b3m9q2x7wd]), the codes are [Email]([CODE_c3m9q2x7wd]) and [Email]([CODE_d3m9q2x7wd])",
+        "[CODE_k3m9q2x7wd], [the plan]([CODE_k3m9q2x7wd]), [Email]([DRAFT]) and [Email]([CODE_0123456789])",
+    ])
+    func otherIdsStay(text: String) {
+        var turn = makeTurn(role: "assistant", content: text, userMessage: nil, renderedContent: nil)
+        turn.privacyValues = Self.entries
+        #expect(KBRefineSnapshot.Turn.from(turn).text == text)
+    }
+
+    @Test("A link whose name has a stray bracket loses its address, stored as an id or not", arguments: [
+        "see [\u{1F4E7} Your order] 12]([LINK_k3m9q2x7wd]) now", "see [\u{1F4E7} Your order] 12](tabmail://email/4823) now",
+    ])
+    func strayBracketInAName(text: String) {
+        var turn = makeTurn(role: "assistant", content: text, userMessage: nil, renderedContent: nil)
+        turn.privacyValues = Self.entries
+        let sent = KBRefineSnapshot.Turn.from(turn).text
+        #expect(sent == "see [\u{1F4E7} Your order] 12 now")
+        #expect(!sent.contains("tabmail://") && !sent.contains("4823"))
+    }
+
     @Test("Type field is preserved")
     func typePreserved() {
         let t = makeTurn(role: "assistant", content: "greet", userMessage: nil, renderedContent: nil)
