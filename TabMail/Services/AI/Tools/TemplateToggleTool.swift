@@ -41,7 +41,7 @@ struct TemplateToggleTool: AgentTool, Sendable {
         return ToolJSON.string(from: [
             "ok": true,
             "result": "Template \"\(template.name)\" \(verb).",
-            "template_id": templateId,
+            "template_id": await ctx.translator.toNumericId(templateId),
             "template_name": template.name,
             "enabled": enabled,
         ] as [String: Any])
