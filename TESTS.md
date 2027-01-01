@@ -1766,6 +1766,14 @@ two changes over that Forward, in the chat the sent card leaves: it keeps its te
 `ChatNewThreadScreenTests` (`sentCopyTurnsIntoTheThreadWithNoBlink`, `realSendKeepsTheWordsOnScreen`) watches each frame as the new
 email becomes the sent email's thread: as a page with no gap, in a cover with at most the header missing for a few frames (IOS-UI-015), and its Back closes the cover.
 
+## Compose: the page after the phone is turned
+
+`ComposeScrollContentTests`: with the keyboard up, the scene is turned to landscape and back, with a short and a long email, in
+a window of its own and in a cover; the page fills the width each time, ends where it was, and the cursor is above the keyboard
+(`standsRightAfterTurning`). Below it, the cursor is scrolled to twice while the page's size changes, as iOS does during a turn;
+the size ends as set and the second place shows (`twoScrollsDuringATurn`). By touch in the simulator: a mail link, a reply, a
+long email, a photo and a file, and the largest text size.
+
 ## Chat view: a new email another draft took the place of
 
 `ChatNewThreadScreenTests`, on the real screens with the new email in the mail root's cover: a saved draft
