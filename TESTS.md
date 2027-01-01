@@ -1307,6 +1307,9 @@ nothing is ever decided about a UID whose numbering is unproven (ADR-IOS-107). C
   starts after the budget is spent, the removal proof included.
 - **Not the backfill.** With a partial backfill, no command names a UID below the lowest local UID or
   above the highest, and no row is inserted.
+- **New mail behind a notification (#1261).** More than one window of new mail is all there after the
+  return, whether or not a notification stored the newest message (`GapBehindNotificationTests`; the
+  rule row by row: `IMAPListingGapRuleTests`).
 - **Scans under every download gate (#1063).** A due scan runs on an expensive network, below 20%
   battery and in Low Power Mode, in the worker and in the background job, and the walk stays held
   (`scanRunsUnderEveryDownloadGate` per provider); a folder never listed lists at once on an
