@@ -30,6 +30,16 @@ struct NamedTemplateInFrontTests {
                 try await Self.done(screen, to: below)
 
                 switch front {
+                case .answer, .answerBesideTheList:
+                    // A page of the navigation: it is still open, and Back leads on to the inbox.
+                    #expect(LinkedEmailBackTests.openEmail(screen)?.contains("Cy") == true, "the email it was named in: \(screen.labels)")
+                    if front == .answer {
+                        try await LinkedEmailBackTests.back(screen)
+                        #expect(LinkedEmailBackTests.openEmail(screen) == nil && screen.showsRow, "Back leads to the inbox: \(screen.labels)")
+                    }
+                    let quiet = try await screen.keeps { NamedEmailInFrontTests.top(screen) === below }
+                    #expect(quiet, "nothing opens then: \(Self.labels(screen))")
+                    return
                 case .search:
                     #expect(HostedAccessibility.activate(labelled: "Done", in: below.view), "control: Search's Done took the tap: \(Self.labels(screen))")
                 case .card:
@@ -75,7 +85,7 @@ struct NamedTemplateInFrontTests {
     func tappedInAnAnswer(front: Front) async throws {
         try await NamedEmailInFrontTests.withPanelOpen(front) { screen, _, below in
             try await Self.withTemplate { id in
-                let popover = try await Self.openPill(id, in: below.view, screen)
+                let popover = try await Self.openPill(id, in: below.view, of: front, screen)
                 try Self.tapOpenTemplate(in: popover)
                 try await screen.wait { Self.showsTemplate(screen) }
                 try await ThreadChatTests.settle()
@@ -106,7 +116,7 @@ struct NamedTemplateInFrontTests {
     func deletedMeanwhile(front: Front) async throws {
         try await NamedEmailInFrontTests.withPanelOpen(front) { screen, _, below in
             try await Self.withTemplate { id in
-                let popover = try await Self.openPill(id, in: below.view, screen)
+                let popover = try await Self.openPill(id, in: below.view, of: front, screen)
                 #expect(PromptStore.shared.deleteTemplate(id: id), "control: the template is deleted")
                 try Self.tapOpenTemplate(in: popover)
                 try await screen.wait { NamedEmailInFrontTests.top(screen) !== below && NamedEmailInFrontTests.top(screen) !== popover.controller }
@@ -170,6 +180,95 @@ struct NamedTemplateInFrontTests {
         }
     }
 
+    @Test("In an answer's email, an email, a template, a draft and the email again each open over it, and each leads back to it", arguments: Front.answers)
+    func oneAfterTheOther(front: Front) async throws {
+        try await NamedEmailInFrontTests.withFront(front) { screen, other, below in
+            let draft = try await NamedEmailInFrontTests.addDraft(screen)
+            @MainActor func emailAndBack() async throws {
+                try await NamedEmailInFrontTests.name(other, screen)
+                try #require(NamedEmailInFrontTests.top(screen).presentingViewController === below && NamedEmailInFrontTests.namesOnTop(screen).contains("Ben"),
+                             "the email is over the one it was named in: \(Self.labels(screen))")
+                NamedEmailInFrontTests.back(screen)
+                try await Self.leadsBack(screen, to: below, "Cy")
+            }
+            try await Self.withTemplate { id in
+                try await emailAndBack()
+
+                Self.name(id)
+                try await screen.wait { Self.showsTemplate(screen) }
+                try await ThreadChatTests.settle()
+                try #require(Self.showsTemplate(screen) && NamedEmailInFrontTests.top(screen).presentingViewController === below,
+                             "the template is over it: \(Self.labels(screen))")
+                try await Self.done(screen, to: below)
+                try await Self.leadsBack(screen, to: below, "Cy")
+
+                try await Self.openDraft(draft, over: below, screen)
+                try await Self.closeDraft(screen, to: below)
+                try await Self.leadsBack(screen, to: below, "Cy")
+
+                try await emailAndBack()
+            }
+        }
+    }
+
+    enum Up: CaseIterable { case draft, replyCard }
+
+    /// It opens behind them, by the navigation: an email in the place of the answer's, a template once nothing is over the app.
+    @Test("Named while a draft is up over an answer's email, or a reply card over the email linked there, those stay up, and it shows once they have closed",
+          arguments: Front.answers.flatMap { front in Up.allCases.map { (front, $0) } }, [true, false])
+    func namedUnderADraftOrACard(case shown: (front: Front, up: Up), isEmail: Bool) async throws {
+        try await NamedEmailInFrontTests.withFront(shown.front) { screen, other, below in
+            try await Self.withTemplate { id in
+                let router = AgentToolRouter.shared
+                var linked: UIViewController?
+                var request: Task<Void, Never>?
+                defer { request?.cancel() }
+                switch shown.up {
+                case .draft:
+                    let draft = try await NamedEmailInFrontTests.addDraft(screen)
+                    try await Self.openDraft(draft, over: below, screen)
+                case .replyCard:
+                    try await NamedEmailInFrontTests.name(screen.email, screen)
+                    let opened = NamedEmailInFrontTests.top(screen)
+                    try #require(opened !== below && NamedEmailInFrontTests.namesOnTop(screen).contains("Ann"), "control: the linked email is in front: \(Self.labels(screen))")
+                    linked = opened
+                    request = try await LinkedEmailBackTests.askForACard(screen)
+                    try await screen.wait { router.composePresentationCount == 1 && NamedEmailInFrontTests.top(screen) !== opened }
+                    try await ThreadChatTests.settle()
+                }
+                let up = NamedEmailInFrontTests.top(screen)
+                try #require(router.composePresentationCount == 1 && up !== below && up !== linked, "control: the draft or the card is up: \(Self.labels(screen))")
+
+                if isEmail {
+                    NotificationCenter.default.post(name: .emailPillTapped, object: nil, userInfo: ["realId": other.id])
+                } else {
+                    Self.name(id)
+                }
+                let stays = try await screen.keeps { NamedEmailInFrontTests.top(screen) === up && NamedEmailInFrontTests.isUp(up) }
+                try #require(stays, "what is up stays in front: \(Self.labels(screen))")
+                #expect(linked.map { NamedEmailInFrontTests.isUp($0) && up.presentingViewController === $0 } != false, "the linked email stays under the card")
+
+                switch shown.up {
+                case .draft:
+                    #expect(HostedAccessibility.activate(labelled: "Close", in: up.view), "control: Close took the tap: \(Self.labels(screen))")
+                case .replyCard:
+                    try await NamedEmailInFrontTests.discard(screen)
+                    try await screen.wait { router.composePresentationCount == 0 && NamedEmailInFrontTests.top(screen) === linked }
+                    let isLinked = try await screen.keeps { NamedEmailInFrontTests.top(screen) === linked }
+                    try #require(isLinked && NamedEmailInFrontTests.namesOnTop(screen).contains("Ann"), "the linked email is in front again: \(Self.labels(screen))")
+                    NamedEmailInFrontTests.back(screen)
+                }
+                if !isEmail {
+                    try await screen.wait { Self.showsTemplate(screen) }
+                    try await ThreadChatTests.settle()
+                    try #require(Self.showsTemplate(screen), "the template shows then: \(Self.labels(screen))")
+                    try await Self.done(screen, to: below)
+                }
+                try await Self.leadsBack(screen, to: below, isEmail ? "Ben" : "Cy")
+            }
+        }
+    }
+
     @Test("Named in a reply card's own chat it opens nothing over that card, as before")
     func namedOverAReplyCard() async throws {
         try await NamedEmailInFrontTests.withFront(.card) { screen, _, below in
@@ -217,9 +316,10 @@ struct NamedTemplateInFrontTests {
     }
 
     /// The assistant's answer names the template, and its pill is tapped: the small card it shows.
-    private static func openPill(_ id: String, in view: UIView, _ screen: Screen) async throws -> Popover {
+    private static func openPill(_ id: String, in view: UIView, of front: Front, _ screen: Screen) async throws -> Popover {
         let number = await ChatIdTranslator.shared.toNumericId(id)
-        let session = ChatPillState.shared.session(for: ChatThreadKey.key(for: screen.email))
+        let email = Front.answers.contains(front) ? NamedEmailInFrontTests.answersEmail() : screen.email
+        let session = ChatPillState.shared.session(for: ChatThreadKey.key(for: email))
         session.chatMessages = [
             ChatMessage(role: .agent, content: "It is [\u{1F4DD} The named one](tabmail://template/\(number)).", timestamp: Date()),
         ]
@@ -233,6 +333,27 @@ struct NamedTemplateInFrontTests {
         try await ThreadChatTests.settle()
         let shown = try #require(LinkedEmailBackTests.popover(screen), "control: the pill's small card is open: \(labels(screen))")
         return Popover(controller: NamedEmailInFrontTests.top(screen), view: shown)
+    }
+
+    private static func openDraft(_ draft: MessageHeader, over below: UIViewController, _ screen: Screen) async throws {
+        NotificationCenter.default.post(name: .emailPillTapped, object: nil, userInfo: ["realId": draft.id])
+        try await screen.wait { NamedEmailInFrontTests.top(screen) !== below && HostedAccessibility.element(labelled: "Close", in: NamedEmailInFrontTests.top(screen).view) != nil }
+        try await ThreadChatTests.settle()
+        try #require(NamedEmailInFrontTests.top(screen).presentingViewController === below && labels(screen).localizedCaseInsensitiveContains("draft"),
+                     "the draft is over it: \(labels(screen))")
+    }
+
+    private static func closeDraft(_ screen: Screen, to below: UIViewController) async throws {
+        #expect(HostedAccessibility.activate(labelled: "Close", in: NamedEmailInFrontTests.top(screen).view), "control: Close took the tap: \(labels(screen))")
+        try await screen.wait { NamedEmailInFrontTests.top(screen) === below }
+    }
+
+    /// Nothing is over the app, for good, and the navigation shows `name`'s email.
+    private static func leadsBack(_ screen: Screen, to below: UIViewController, _ name: String) async throws {
+        try await screen.wait { NamedEmailInFrontTests.top(screen) === below && LinkedEmailBackTests.openEmail(screen)?.contains(name) == true }
+        let stays = try await screen.keeps { NamedEmailInFrontTests.top(screen) === below && LinkedEmailBackTests.openEmail(screen)?.contains(name) == true }
+        try #require(stays, "\(name)'s email shows, and nothing is over it: \(labels(screen))")
+        try await ThreadChatTests.settle()
     }
 
     private static func tapOpenTemplate(in popover: Popover) throws {

@@ -16,7 +16,12 @@ struct NamedEmailInFrontTests {
 
     typealias Screen = SignalNotLostTests.Screen
 
-    enum Front: CaseIterable { case search, card }
+    /// `answer`: an email the inbox's own chat opened, as from an answer; `answerBesideTheList`: the same in landscape
+    /// on a large iPhone (ios#2432).
+    enum Front: CaseIterable {
+        case search, card, answer, answerBesideTheList
+        static let answers: [Front] = [.answer, .answerBesideTheList]
+    }
 
     @Test("It opens over the screen in front, and Back shows that same screen again", arguments: Front.allCases)
     func opensInFront(front: Front) async throws {
@@ -446,13 +451,7 @@ struct NamedEmailInFrontTests {
           arguments: Front.allCases, [false, true])
     func aSavedDraftOpensInFront(front: Front, afterAQuestion: Bool) async throws {
         try await Self.withFront(front) { screen, _, below in
-            let account = ThreadChatTests.accountA
-            try FolderEpochTestFixture.insertFolder(accountId: account, path: "Drafts", role: .drafts, pool: screen.pool)
-            let draft = MessageHeader(
-                messageId: "77", subject: "Lunch on Friday", from: "Me", fromAddress: "me@example.com", to: "ann@example.com",
-                date: Date(), snippet: "", folderId: MessageIdentity.folderId(accountId: account, folderPath: "Drafts"),
-                accountId: account, folderPath: "Drafts", isInInbox: false)
-            try await screen.pool.write { db in try draft.insert(db) }
+            let draft = try await Self.addDraft(screen)
             let question = UIAlertController(title: "A question", message: nil, preferredStyle: .alert)
             if afterAQuestion {
                 below.present(question, animated: true)
@@ -477,14 +476,127 @@ struct NamedEmailInFrontTests {
         }
     }
 
+    // MARK: - An email linked in an answer's email (ios#2432)
+
+    @Test("Back from an email linked in an answer's email leads to that email, its typed words in the field, and rows open after it",
+          arguments: Front.answers)
+    func backToTheAnswersEmail(front: Front) async throws {
+        try await Self.withFront(front) { screen, other, below in
+            #expect(ThreadChatTests.type("Half a sentence", in: LinkedEmailBackTests.page(screen)), "control: the reply field takes words")
+            try await Self.name(other, screen)
+            try #require(Self.top(screen) !== below && Self.namesOnTop(screen).contains("Ben"), "control: the linked email is in front: \(Self.labelsOnTop(screen))")
+            Self.back(screen)
+            try await screen.wait { Self.top(screen) === below }
+            try await ThreadChatTests.settle()
+            #expect(LinkedEmailBackTests.openEmail(screen)?.contains("Cy") == true, "Back shows the email it was linked in: \(screen.labels)")
+            #expect(LinkedEmailBackTests.fieldWords(LinkedEmailBackTests.page(screen)).contains("Half a sentence"), "the typed words are in the field")
+            if front == .answer {
+                try await LinkedEmailBackTests.back(screen)
+                #expect(LinkedEmailBackTests.openEmail(screen) == nil && screen.showsRow, "the next Back leads to the inbox: \(screen.labels)")
+                NotificationCenter.default.post(name: .emailPillTapped, object: nil, userInfo: ["realId": other.id])
+                try await screen.wait { LinkedEmailBackTests.openEmail(screen)?.contains("Ben") == true }
+                try await ThreadChatTests.settle()
+                #expect(LinkedEmailBackTests.openEmail(screen)?.contains("Ben") == true && Self.top(screen) === below, "the navigation opens the next one named there: \(Self.labelsOnTop(screen))")
+                try await LinkedEmailBackTests.back(screen)
+                try await LinkedEmailBackTests.everyRowOpens(["Ann Example", "Ben Example"], screen)
+            } else {
+                for name in ["Ben Example", "Ann Example"] {
+                    try await LinkedEmailBackTests.openRow(name, screen)
+                    #expect(LinkedEmailBackTests.openEmail(screen)?.contains(name.prefix(3)) == true, "\(name)'s row opens it: \(screen.labels)")
+                }
+                try await Self.theNavigationOpens(other, over: "Ann", screen, below)
+            }
+        }
+    }
+
+    /// The answer's email is gone, a row's or a notification's (`name`'s) shows: the next email named there opens on
+    /// top of it, by the navigation, and Back leads to it.
+    private static func theNavigationOpens(_ other: MessageHeader, over name: String, _ screen: Screen, _ below: UIViewController) async throws {
+        NotificationCenter.default.post(name: .emailPillTapped, object: nil, userInfo: ["realId": other.id])
+        try await screen.wait { LinkedEmailBackTests.openEmail(screen)?.contains("Ben") == true }
+        try await ThreadChatTests.settle()
+        #expect(top(screen) === below, "nothing is over the app: \(labelsOnTop(screen))")
+        try #require(LinkedEmailBackTests.openEmail(screen)?.contains("Ben") == true, "the named email opens: \(screen.labels)")
+        try await LinkedEmailBackTests.back(screen)
+        #expect(LinkedEmailBackTests.openEmail(screen)?.contains(name) == true, "Back leads to \(name)'s email: \(screen.labels)")
+    }
+
+    @Test("A notification tapped over an email linked in an answer's email shows its own email, with nothing over it", arguments: Front.answers)
+    func aNotificationOverTheLinkedEmail(front: Front) async throws {
+        try await Self.withFront(front) { screen, other, below in
+            try await Self.name(other, screen)
+            try #require(Self.top(screen) !== below, "control: the linked email is in front: \(Self.labelsOnTop(screen))")
+            NotificationCenter.default.post(name: .proactiveNotificationTapped, object: nil, userInfo: screen.tap)
+            try await screen.wait { Self.top(screen) === below && LinkedEmailBackTests.openEmail(screen)?.contains("Ann") == true }
+            try await ThreadChatTests.settle()
+            #expect(Self.top(screen) === below && LinkedEmailBackTests.openEmail(screen)?.contains("Ann") == true, "the notification's email shows: \(Self.labelsOnTop(screen))")
+            try await Self.theNavigationOpens(other, over: "Ann", screen, below)
+        }
+    }
+
+    /// Named while a reply card is up, an email opens in the navigation, behind Search. It is under Search, though it
+    /// appeared after it. `replaced`: another email was opened there before it.
+    @Test("With an email opened behind Search, the next one named in Search opens over Search, and none opens by itself afterwards", arguments: [false, true])
+    func namedInSearchWithOneBehindIt(replaced: Bool) async throws {
+        try await Self.withEmailBehindSearch(replacing: replaced) { screen, other, app, search in
+            try await Self.name(other, screen)
+            let opened = Self.top(screen)
+            #expect(opened !== search && Self.namesOnTop(screen).contains("Ben"), "the named email is in front of Search: \(Self.labelsOnTop(screen))")
+            if opened !== search {
+                Self.back(screen)
+                try await screen.wait { Self.top(screen) === search }
+                #expect(Self.top(screen) === search, "Back shows Search: \(Self.labelsOnTop(screen))")
+            }
+            try await Self.closeSearch(search, screen)
+            let quiet = try await screen.keeps { Self.top(screen) === app && LinkedEmailBackTests.openEmail(screen)?.contains("Cy") == true }
+            #expect(quiet, "nothing opens by itself once Search is closed: \(Self.labelsOnTop(screen))")
+        }
+    }
+
+    @Test("Once Search is closed, an email linked in the one opened behind it opens over that one, and Back leads there", arguments: [false, true])
+    func linkedInTheOneBehindSearch(replaced: Bool) async throws {
+        try await Self.withEmailBehindSearch(replacing: replaced) { screen, other, app, search in
+            try await Self.closeSearch(search, screen)
+            try await Self.name(other, screen)
+            #expect(Self.top(screen) !== app && Self.namesOnTop(screen).contains("Ben"), "the linked email is in front: \(Self.labelsOnTop(screen))")
+            try #require(Self.top(screen) !== app, "the linked email is in front")
+            Self.back(screen)
+            try await screen.wait { Self.top(screen) === app }
+            #expect(LinkedEmailBackTests.openEmail(screen)?.contains("Cy") == true, "Back shows the email it was linked in: \(screen.labels)")
+        }
+    }
+
+    /// The collapsed split view can tell a screen that it disappeared while it stays (ADR-IOS-054). Not seen for a
+    /// pushed email; if it comes, the linked email opens as it did before: in that email's place.
+    @Test("An answer's email told falsely that it disappeared still opens a linked email, by the navigation")
+    func aFalseDisappear() async throws {
+        try await Self.withFront(.answer) { screen, other, below in
+            try #require(NamedEmailInFront.shared.takesEmail, "control: the answer's email takes a linked one: \(screen.labels)")
+            NamedEmailInFront.shared.frontScreenDisappearedForTesting()
+            try #require(!NamedEmailInFront.shared.takesEmail, "control: no screen takes it any more")
+            try #require(LinkedEmailBackTests.openEmail(screen)?.contains("Cy") == true, "control: the email is still on screen: \(screen.labels)")
+            NotificationCenter.default.post(name: .emailPillTapped, object: nil, userInfo: ["realId": other.id])
+            try await screen.wait { LinkedEmailBackTests.openEmail(screen)?.contains("Ben") == true }
+            try await ThreadChatTests.settle()
+            #expect(Self.top(screen) === below && LinkedEmailBackTests.openEmail(screen)?.contains("Ben") == true, "the linked email is open in the navigation: \(Self.labelsOnTop(screen))")
+            try await LinkedEmailBackTests.back(screen)
+            #expect(LinkedEmailBackTests.openEmail(screen) == nil && screen.showsRow, "Back leads to the inbox: \(screen.labels)")
+            try await LinkedEmailBackTests.everyRowOpens(["Ann Example", "Ben Example"], screen)
+        }
+    }
+
     // MARK: - The finger's part
 
-    /// The inbox with two emails, and Search or the card of Ann's email open over it.
+    /// The inbox with two emails, and Search, the card of Ann's email or an answer's email (Cy's) open over it.
     static func withFront(_ front: Front, _ body: @MainActor (Screen, MessageHeader, UIViewController) async throws -> Void) async throws {
-        try await SignalNotLostTests().shown { _ in MailNavigationView().environment(StoreKitManager()) } body: { screen in
+        try await SignalNotLostTests().shown(sideBySide: front == .answerBesideTheList) { _ in MailNavigationView().environment(StoreKitManager()) } body: { screen in
+            if front == .answerBesideTheList { try await LinkedEmailBackTests.putBeside(screen) }
             let other = try await LinkedEmailBackTests.twoRows(screen)
             let app = top(screen)
             switch front {
+            case .answer, .answerBesideTheList:
+                try await openAnswersEmail(screen)
+                return try await body(screen, other, app)
             case .search:
                 let search = try #require(screen.button("Search"), "control: the inbox's Search: \(screen.labels)")
                 #expect(search.accessibilityActivate(), "control: Search took the tap")
@@ -503,10 +615,15 @@ struct NamedEmailInFrontTests {
         // The card's assistant asks about dictation the first time it opens.
         let used = UsedAppForTesting()
         defer { used.restore() }
-        try await SignalNotLostTests().shown { _ in MailNavigationView().environment(StoreKitManager()) } body: { screen in
+        try await SignalNotLostTests().shown(sideBySide: front == .answerBesideTheList) { _ in MailNavigationView().environment(StoreKitManager()) } body: { screen in
+            if front == .answerBesideTheList { try await LinkedEmailBackTests.putBeside(screen) }
             let other = try await LinkedEmailBackTests.twoRows(screen)
             let below: UIViewController
             switch front {
+            case .answer, .answerBesideTheList:
+                below = top(screen)
+                try await openAnswersEmail(screen)
+                try await ThreadChatTests.openPanel(in: below.view)
             case .search:
                 below = try await AccountLineClosesItsScreenTests.emailInSearch(screen)
                 try await ThreadChatTests.openPanel(in: below.view)
@@ -522,6 +639,82 @@ struct NamedEmailInFrontTests {
             }
             try await closeAll(over: below, screen)
         }
+    }
+
+    /// Ann's email open in Search, and Cy's opened behind Search: named while a reply card was up.
+    private static func withEmailBehindSearch(
+        replacing: Bool, _ body: @MainActor (Screen, _ other: MessageHeader, _ app: UIViewController, _ search: UIViewController) async throws -> Void
+    ) async throws {
+        try await SignalNotLostTests().shown { _ in MailNavigationView().environment(StoreKitManager()) } body: { screen in
+            let other = try await LinkedEmailBackTests.twoRows(screen)
+            let third = try await addAnswersEmail(screen)
+            let app = top(screen)
+            let router = AgentToolRouter.shared
+            let search = try await AccountLineClosesItsScreenTests.emailInSearch(screen)
+            let request = try await LinkedEmailBackTests.askForACard(screen)
+            defer { request.cancel() }
+            try await screen.wait { router.composePresentationCount == 1 && top(screen) !== search }
+            try await ThreadChatTests.settle()
+            let card = top(screen)
+            try #require(router.composePresentationCount == 1 && card !== search, "control: the reply card is up: \(labelsOnTop(screen))")
+            for (email, sender) in replacing ? [(other, "Ben"), (third, "Cy")] : [(third, "Cy")] {
+                NotificationCenter.default.post(name: .emailPillTapped, object: nil, userInfo: ["realId": email.id])
+                try await screen.wait { LinkedEmailBackTests.openEmail(screen)?.contains(sender) == true }
+                try await ThreadChatTests.settle()
+                try #require(LinkedEmailBackTests.openEmail(screen)?.contains(sender) == true && top(screen) === card,
+                             "control: \(sender)'s email opened behind Search, and the card stays: \(labelsOnTop(screen))")
+            }
+            try await discard(screen)
+            try await screen.wait { router.composePresentationCount == 0 && top(screen) === search }
+            try await ThreadChatTests.settle()
+            try #require(top(screen) === search, "control: Search is in front again: \(labelsOnTop(screen))")
+            try await body(screen, other, app, search)
+        }
+    }
+
+    private static func closeSearch(_ search: UIViewController, _ screen: Screen) async throws {
+        search.dismiss(animated: true)
+        try await screen.wait { search.viewIfLoaded?.window == nil }
+        try #require(search.viewIfLoaded?.window == nil, "control: Search has left the screen: \(labelsOnTop(screen))")
+        try await ThreadChatTests.settle()
+    }
+
+    /// Cy's email, opened by the navigation with no email selected, as from an answer in the inbox's own chat.
+    private static func openAnswersEmail(_ screen: Screen) async throws {
+        let email = try await addAnswersEmail(screen)
+        NotificationCenter.default.post(name: .emailPillTapped, object: nil, userInfo: ["realId": email.id])
+        try await screen.wait { LinkedEmailBackTests.openEmail(screen)?.contains("Cy") == true }
+        try #require(LinkedEmailBackTests.openEmail(screen)?.contains("Cy") == true && screen.window.rootViewController?.presentedViewController == nil,
+                     "control: the answer's email is open in the navigation: \(screen.labels)")
+        try await ThreadChatTests.settle()
+    }
+
+    /// A saved draft this phone holds no copy of.
+    static func addDraft(_ screen: Screen) async throws -> MessageHeader {
+        let account = ThreadChatTests.accountA
+        try FolderEpochTestFixture.insertFolder(accountId: account, path: "Drafts", role: .drafts, pool: screen.pool)
+        let draft = MessageHeader(
+            messageId: "77", subject: "Lunch on Friday", from: "Me", fromAddress: "me@example.com", to: "ann@example.com",
+            date: Date(), snippet: "", folderId: MessageIdentity.folderId(accountId: account, folderPath: "Drafts"),
+            accountId: account, folderPath: "Drafts", isInInbox: false)
+        try await screen.pool.write { db in try draft.insert(db) }
+        return draft
+    }
+
+    static func answersEmail() -> MessageHeader {
+        var made = ThreadChatTests.header("904", from: "Cy Example", rfc: "answer-4@example.com", thread: "answer-thread", minutesAgo: 9)
+        made.headerComplete = true
+        made.bodyComplete = true
+        made.observedUidValidity = 7
+        return made
+    }
+
+    private static func addAnswersEmail(_ screen: Screen) async throws -> MessageHeader {
+        let email = answersEmail()
+        try await screen.pool.write { db in try email.insert(db) }
+        NotificationCenter.default.post(name: .inboxDataDidChange, object: nil)
+        try await ThreadChatTests.settle()
+        return email
     }
 
     /// A failed case leaves screens open, and the next one would name its email there.
@@ -557,7 +750,7 @@ struct NamedEmailInFrontTests {
 
     /// As a tap on "Open Email" in the assistant's answer.
     /// `tapped`: with what a tap on Open Email adds, without its popover (`tappedInAnAnswerInSearch` taps).
-    private static func name(_ email: MessageHeader, _ screen: Screen, tapped: Bool = false) async throws {
+    static func name(_ email: MessageHeader, _ screen: Screen, tapped: Bool = false) async throws {
         let before = top(screen)
         var info: [String: Any] = ["realId": email.id]
         if tapped { info[NamedEmailInFront.inPopoverKey] = true }

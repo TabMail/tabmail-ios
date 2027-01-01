@@ -639,6 +639,8 @@ struct MailNavigationView: View {
                     PushedMessageDestination(messageId: id)
                         .environment(\.listPresentationBesideDetail, listPresentation)
                         .environment(\.chatNavigationSlot, navigationSlot(.pushed))
+                        // A linked email opens over it: pushed, it would take this email's place.
+                        .showsNamedEmails(inNavigation: true)
                 }
                 .navigationDestination(isPresented: $pushedShowsAccount) { AccountPage() }
         } detail: {
@@ -741,7 +743,7 @@ struct MailNavigationView: View {
             // `selectedMessageId` — see doc comment on `pushedMessageId` above.
             guard let realId = notification.userInfo?["realId"] as? String else { return }
             // #309: a saved draft opens in its compose cover, not as a pushed message.
-            // Search and an email's card show it over themselves (ios#2406).
+            // Search, an email's card and an email opened by `pushedMessageId` show it over themselves (ios#2406, ios#2432).
             if let header = DraftOpenPreparation.draftsHeader(messageId: realId) {
                 guard !NamedEmailInFront.shared.open(.draft(header)) else { return }
                 pillDraftOpen = DraftOpenRequest(source: .header(header))
@@ -758,7 +760,7 @@ struct MailNavigationView: View {
         }
         .onSignal(.templatePillOpenTapped) { notification in
             // InboxView's matching listener collapses the chat surface; this one presents the
-            // detail sheet. Search and an email's card show it over themselves (ios#2434).
+            // detail sheet. Search, an email's card and an email opened by `pushedMessageId` show it over themselves (ios#2434).
             guard let templateId = notification.userInfo?["templateId"] as? String,
                   !NamedEmailInFront.shared.open(.template(templateId)) else { return }
             templateSheetItem = TemplateSheetItem(id: templateId)
