@@ -367,18 +367,19 @@ enum OutboxDrainLatch {
     /// The scope-boundary form: waits for the latch and records an issue if it
     /// never clears, so a leaked drain is reported where it was left running.
     /// Then ends the timer that waits for a held message, whose round would run
-    /// on a later test's database (#1221).
+    /// on a later test's database (#1221), and takes the demo account away.
     static func settleOrRecord() async {
         if await waitForClear() {
             await AccountManager.shared.endOutboxTimerForTesting()
-            return
+        } else {
+            Issue.record(
+                """
+                An outbox drain still held isDrainingOutbox \(Config.waitSeconds)s after \
+                the test scope ended. The next test's reconcileOutbox() would skip. \
+                Diagnose what keeps the drain running; do not widen this limit.
+                """)
         }
-        Issue.record(
-            """
-            An outbox drain still held isDrainingOutbox \(Config.waitSeconds)s after \
-            the test scope ended. The next test's reconcileOutbox() would skip. \
-            Diagnose what keeps the drain running; do not widen this limit.
-            """)
+        await AccountManager.shared.endDemoAccountForTesting()
     }
 }
 
@@ -390,5 +391,13 @@ extension AccountManager {
             timer.cancel()
             await timer.value
         }
+    }
+
+    /// Removes the demo account's providers and work queue. While that queue is there, the Outbox starts its rounds
+    /// without a network too. A test can leave it without starting the demo: a compose that loads its original email
+    /// connects the email's account.
+    func endDemoAccountForTesting() {
+        guard workQueues[DemoSeed.demoAccountId] != nil else { return }
+        unregisterDemoProviders(accountId: DemoSeed.demoAccountId)
     }
 }
