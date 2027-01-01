@@ -17,9 +17,9 @@ import Observation
 /// thread then starts with both (`ChatThreadView(opened:)`).
 ///
 /// Its header (`ChatThreadHeader`) is shown by the hosting screen's own toolbar item, the one item
-/// it keeps for its whole life, first with the new email's header, then with the thread's: an item
+/// a page keeps for its whole life, first with the new email's header, then with the thread's: an item
 /// the thread brought itself would come into the navigation bar some commits after the thread's
-/// content, and for those commits the bar had no header at all.
+/// content, and for those commits the bar had no header at all (in a cover it still has none: IOS-UI-015).
 @MainActor
 struct ChatThreadOpened {
     let viewModel: MessageDetailViewModel

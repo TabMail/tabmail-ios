@@ -3170,7 +3170,9 @@ by `ChatSwipeTests.bubbleSwipeWiring` and `ChatReplyFieldTests.recipientsWiring`
        is not part of `newEmailCovered`, which also decides whether a compose card may present (the
        panel's own cards present over it). The new email and the thread share one container (a `ZStack`, never a `Group`: a Group gives its
        modifiers to each child, so the change would run the screen's close and open and take down
-       what it presents, a reopened compose included).
+       what it presents, a reopened compose included). In a cover the container is the chat's own `NavigationStack`
+       (`inOwnStack`), with no `ZStack` in it: under one, a card over the chat was made anew (memory 181).
+       There the thread's header comes up to a few frames after the thread (IOS-UI-015).
      - *The thread is read before it shows (amended 2026-11-26).* The chat reads the thread first
        (`ChatThreadOpened.read`) and becomes it only then, if nothing came over the new email
        meanwhile (else the next close reads it again), so the thread's first frame is the whole
@@ -3179,7 +3181,8 @@ by `ChatSwipeTests.bubbleSwipeWiring` and `ChatReplyFieldTests.recipientsWiring`
        (`MessageDetailViewModel.loadBody`, waited for only until `message` or `messageNotFound` is
        set, never for the body; since #1764 a chat's load reads no body at all),
        then its context (`ChatThreadContext.load`) tells the user's own emails apart. No new query.
-       The header is the chat's own principal toolbar item, one for the screen's whole life: the
+       The header is the chat's own principal toolbar item, one for a page's whole life (in a cover made
+       with each branch, IOS-UI-015): the
        new email's header, then the thread's (`ChatThreadHeader`, its people from the read, then
        kept by the thread, whose names' tap opens the thread's Reply to). A hosted thread
        (`ChatThreadView(opened:)`) brings no header item of its own. *Superseded (2026-11-26):*

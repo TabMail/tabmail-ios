@@ -1753,6 +1753,16 @@ recording its own answer, and the wiring by source: RootView reads the choice on
 answered; screenshot mode settles it; the debug menu shows and resets it. Every key a test reads is
 seeded in its own suite (memory 006).
 
+## Chat view: a card over a new email stays the same card
+
+`CardOverNewEmailStaysTests`, on the real screens: a new email from a tapped address over the inbox and over an open email,
+with the assistant's card over it. A change between light and dark and a photo picker over the card leave it as it is; the
+assistant is told that it was closed once, when it is. By touch in the simulator: the same from a mail link, from an email
+in Search, from the Drafts list and for Forward in the sent email's thread, with a file and a photo picked. The same
+two changes over that Forward, in the chat the sent card leaves: it keeps its text view and its words (`forwardStaysAsItIs`).
+`ChatNewThreadScreenTests` (`sentCopyTurnsIntoTheThreadWithNoBlink`, `realSendKeepsTheWordsOnScreen`) watches each frame as the new
+email becomes the sent email's thread: as a page with no gap, in a cover with at most the header missing for a few frames (IOS-UI-015), and its Back closes the cover.
+
 ## Chat view: a new email another draft took the place of
 
 `ChatNewThreadScreenTests`, on the real screens with the new email in the mail root's cover: a saved draft

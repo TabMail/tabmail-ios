@@ -199,7 +199,7 @@ struct ChatNewEmailCoverView: View {
                 prefillBody: request?.body
             )
         case .chat(let model):
-            NavigationStack { ChatNewThreadView(model: model) }
+            ChatNewThreadView(model: model, inOwnStack: true)
                 // ADR-IOS-030: held as compose holds it (`DraftComposePresenter` does the same for
                 // a draft's chat), so another screen's agent compose waits until this cover closes;
                 // the chat inside opens its own card (amendment 2026-12-09, ios#1861).
