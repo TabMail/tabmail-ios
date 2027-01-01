@@ -140,6 +140,72 @@ struct ComposeScrollContentTests {
         }
     }
 
+    /// By the page's place in the window: an email cut off after the turn has its page beside the screen (ios#2475).
+    @Test("Turned to landscape and back with the keyboard up, the email stands as it did before", arguments: [12, 40], [false, true])
+    func standsRightAfterTurning(lines: Int, inCover: Bool) async throws {
+        let keyboard = KeyboardFrame()
+        let body = (1...lines).map { "Line \($0) typed by hand." }.joined(separator: "\n")
+        try await withCompose(prefillBody: body, inCover: inCover) { window in
+            let scene = try #require(window.windowScene)
+            @MainActor func turn(_ way: UIInterfaceOrientationMask, wide: Bool) async throws {
+                scene.requestGeometryUpdate(.iOS(interfaceOrientations: way))
+                let turned = await Self.waitUntil { (window.bounds.width > window.bounds.height) == wide }
+                try #require(turned, "control: the screen turned: \(window.bounds)")
+                // The keyboard and the scroll to the cursor follow the turn.
+                try await Task.sleep(for: .seconds(2))
+            }
+            let editor = try await Self.settledBody(in: window, containing: "Line \(lines) typed")
+            let scroll = try #require(editor.enclosingUIScrollView(), "control: the body sits in compose's scroll view")
+            let focused = editor.becomeFirstResponder()
+            #expect(focused, "control: the body takes the keyboard")
+            _ = await Self.waitUntil { keyboard.frame.height > 100 }
+            #expect(keyboard.frame.height > 100, "control: the keyboard is on screen: \(keyboard.frame)")
+            editor.selectedRange = NSRange(location: (editor.text as NSString).length, length: 0)
+            editor.insertText("x")
+            try await Task.sleep(for: .seconds(1))
+            let before = scroll.convert(scroll.bounds, to: nil)
+
+            do {
+                try await turn(.landscapeRight, wide: true)
+                let aside = scroll.convert(scroll.bounds, to: nil)
+                #expect(aside.minX == 0 && aside.width == window.bounds.width, "in landscape the page fills the width: \(aside)")
+                try await turn(.portrait, wide: false)
+            } catch {
+                scene.requestGeometryUpdate(.iOS(interfaceOrientations: .portrait))
+                throw error
+            }
+            let after = scroll.convert(scroll.bounds, to: nil)
+            #expect(after == before, "the page is \(after), before \(before)")
+            let position = try #require(editor.selectedTextRange?.start, "control: the body has its cursor")
+            let caret = editor.convert(editor.caretRect(for: position), to: nil)
+            #expect(caret.minY >= before.minY && caret.maxY <= keyboard.frame.minY, "the cursor is above the keyboard: \(caret), \(keyboard.frame)")
+            editor.resignFirstResponder()
+        }
+    }
+
+    /// What a turn of the phone does to the page: its size changes in an animation, and the cursor is scrolled to twice meanwhile.
+    @Test("Scrolled to twice while its size changes, the page ends with its new size and place", arguments: [50, 100, 150])
+    func twoScrollsDuringATurn(gap: Int) async throws {
+        let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.rootViewController = UIViewController()
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true; window.rootViewController = nil }
+        let scroll = UIScrollView(frame: CGRect(x: 0, y: 0, width: 600, height: 300))
+        scroll.contentSize = CGSize(width: 300, height: 3000)
+        window.rootViewController?.view.addSubview(scroll)
+        CaretAwareScroll.install(on: scroll)
+        let upright = CGRect(x: 0, y: 0, width: 300, height: 500)
+        UIView.animate(withDuration: 0.4) { scroll.frame = upright }
+        scroll.scrollRectToVisible(CGRect(x: 0, y: 900, width: 2, height: 20), animated: true)
+        try await Task.sleep(for: .milliseconds(gap))
+        let last = CGRect(x: 0, y: 1200, width: 2, height: 20)
+        scroll.scrollRectToVisible(last, animated: true)
+        try await Task.sleep(for: .seconds(1))
+        #expect(scroll.frame == upright, "the page is \(scroll.frame)")
+        #expect(scroll.bounds.contains(last), "the second scroll's place shows: \(scroll.bounds)")
+    }
+
     // MARK: - Harness
 
     /// The keyboard's frame as the system announces it, apart from anything the app computes.
@@ -161,7 +227,7 @@ struct ComposeScrollContentTests {
     }
 
     private func withCompose(
-        suggestedBody: String? = nil, prefillBody: String? = nil, _ check: (UIWindow) async throws -> Void
+        suggestedBody: String? = nil, prefillBody: String? = nil, inCover: Bool = false, _ check: (UIWindow) async throws -> Void
     ) async throws {
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("compose-scroll-content-\(UUID().uuidString)")
@@ -188,8 +254,12 @@ struct ComposeScrollContentTests {
         let window = UIWindow(windowScene: scene)
         let compose = UIHostingController(rootView: ComposeView(
             suggestedBody: suggestedBody, offersStoredSuggestion: false, account: account, prefillBody: prefillBody).environment(navigationStore))
-        window.rootViewController = compose
+        window.rootViewController = inCover ? UIViewController() : compose
         window.makeKeyAndVisible()
+        if inCover {
+            compose.modalPresentationStyle = .fullScreen
+            window.rootViewController?.present(compose, animated: false)
+        }
         defer {
             window.isHidden = true
             window.rootViewController = nil

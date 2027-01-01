@@ -5042,7 +5042,6 @@ enum CaretAwareScroll {
     /// posting real UIKit notifications.
     static var currentKeyboardFrame: CGRect = .zero
     private static var keyboardObservers: [NSObjectProtocol] = []
-    private static var scrollAnimator: UIViewPropertyAnimator?
 
     private static let selector = #selector(UIScrollView.scrollRectToVisible(_:animated:))
     private static let implementation: IMP = {
@@ -5152,12 +5151,12 @@ enum CaretAwareScroll {
             insets: insets
         )
 
-        scrollAnimator?.stopAnimation(true)
+        // A scroll still running is left to end: stopped during a turn of the phone, it also stopped
+        // the page's change to its new size half way, and it stayed beside the screen (ios#2475).
         let animator = UIViewPropertyAnimator(duration: 0.28, dampingRatio: 0.9) { [weak scrollView] in
             scrollView?.contentOffset = targetOffset
         }
         animator.startAnimation()
-        scrollAnimator = animator
     }
 
     /// Computes the scroll view's visible content area, subtracting any intersecting
