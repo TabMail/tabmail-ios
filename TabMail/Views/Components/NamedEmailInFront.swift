@@ -7,7 +7,8 @@ import SwiftUI
 /// Where an email the assistant names (`.emailPillTapped`) shows when the app's navigation doesn't push
 /// it: over the screen in front, when that is Search, an email's card, an email the inbox's own chat
 /// opened (ios#2432) or an email opened this way (ios#2406), and in the open conversation that lists it
-/// already (ios#2409). A template the assistant names (`.templatePillOpenTapped`) opens over that screen too (ios#2434).
+/// already (ios#2409). A template the assistant names (`.templatePillOpenTapped`) opens over that screen too
+/// (ios#2434), and, while Search is open, a tapped notification's email (ios#2458).
 ///
 /// `MailNavigationView` asks it before it pushes, and the open panels ask it whether to stay open. All
 /// of them hear the same signal in no fixed order, so opening changes no answer within that turn: the
@@ -25,6 +26,10 @@ final class NamedEmailInFront {
         case draft(MessageHeader)
         /// A template: its sheet, as over the inbox.
         case template(String)
+        /// A tapped notification's email: the id the navigation would open, its Message-ID and what the tap said.
+        case tapped(id: String, rfc822MessageId: String?, tap: [AnyHashable: Any])
+        /// A tapped reminder without an email, and what the tap said: it leads to the inbox's chat, so Search closes for it.
+        case reminder(tap: [AnyHashable: Any])
 
         fileprivate var isTemplate: Bool { if case .template = self { true } else { false } }
 
@@ -34,12 +39,15 @@ final class NamedEmailInFront {
             case .email(let id): NotificationCenter.default.post(name: .emailPillTapped, object: nil, userInfo: ["realId": id])
             case .draft(let header): NotificationCenter.default.post(name: .emailPillTapped, object: nil, userInfo: ["realId": header.id])
             case .template(let id): NotificationCenter.default.post(name: .templatePillOpenTapped, object: nil, userInfo: ["templateId": id])
+            case .tapped(_, _, let tap), .reminder(let tap): NotificationCenter.default.post(name: .proactiveNotificationTapped, object: nil, userInfo: tap)
             }
         }
     }
 
     /// The last one is in front: a page of the navigation first, then the sheets and covers, oldest first.
-    private var screens: [(id: UUID, open: (Named) -> Void)] = []
+    private var screens: [(id: UUID, leaveSearch: (() -> Void)?, open: (Named) -> Bool)] = []
+    /// The tapped notification's email shown last over Search.
+    private var tappedId: String?
     /// Oldest first.
     private var conversations: [OpenConversation.Listed] = []
 
@@ -49,11 +57,23 @@ final class NamedEmailInFront {
         !screens.isEmpty && !ChatNewEmailCover.composeOrPreviewIsUp && !AgentToolRouter.shared.composeAwaitingAppear
     }
 
-    /// Opens it over the screen in front. False: the navigation opens it.
+    /// Opens it over the screen in front, or once what is over that screen has gone. False: the navigation opens it.
     func open(_ named: Named) -> Bool {
-        guard takesEmail, let front = screens.last else { return false }
-        front.open(named)
-        return true
+        let searchIsOpen = screens.contains { $0.leaveSearch != nil }
+        guard takesEmail, let front = screens.last else {
+            // The navigation would put another list in the place of Search's own: Search would go, and what is being
+            // written over it.
+            if case .reminder = named { return searchIsOpen }
+            return false
+        }
+        // Only Search stays over what the navigation opens; an email's card closes with its conversation.
+        switch named {
+        case .tapped, .reminder:
+            guard searchIsOpen else { return false }
+            if case .tapped(let id, _, _) = named { tappedId = id }
+        case .email, .draft, .template: break
+        }
+        return front.open(named)
     }
 
     /// Shows the email in an open conversation that lists it: the one in front, else one further down
@@ -72,10 +92,25 @@ final class NamedEmailInFront {
         conversations.append(.init(conversation: conversation))
     }
 
+    /// Closes an open Search with all that is open over it, so that the inbox is in front. Only with nothing over the
+    /// screen in front: words typed in a sheet or a compose there would go with it. False: no Search is open.
+    @discardableResult
+    fileprivate func leaveSearch() -> Bool {
+        guard let leave = screens.lazy.compactMap(\.leaveSearch).first else { return false }
+        leave()
+        return true
+    }
+
+    /// The tapped email `postedId` isn't on this phone yet: if it was shown over Search, Search closes. Its screen says
+    /// so only with nothing over it (`MessageDetailViewModel.hasActivePresentation`).
+    func leaveSearch(forUnresolved postedId: String?) -> Bool {
+        postedId != nil && postedId == tappedId && leaveSearch()
+    }
+
     /// `inNavigation`: a page of the navigation. It is under every sheet and cover, also when it appears after them.
-    fileprivate func appeared(_ id: UUID, inNavigation: Bool, open: @escaping (Named) -> Void) {
+    fileprivate func appeared(_ id: UUID, inNavigation: Bool, leaveSearch: (() -> Void)?, open: @escaping (Named) -> Bool) {
         guard !screens.contains(where: { $0.id == id }) else { return }
-        screens.insert((id, open), at: inNavigation ? 0 : screens.endIndex)
+        screens.insert((id, leaveSearch, open), at: inNavigation ? 0 : screens.endIndex)
     }
 
     fileprivate func disappeared(_ id: UUID) {
@@ -121,8 +156,9 @@ extension View {
     /// Shows an email or a template the assistant names over this screen while it is in front (`NamedEmailInFront`).
     /// A cover, for a template a sheet, never a page of the screen's own: the screen under it neither closes nor saves.
     /// `inNavigation`: the screen is a page of the navigation, not a sheet or a cover.
-    func showsNamedEmails(inNavigation: Bool = false) -> some View {
-        modifier(NamedEmailHost(inNavigation: inNavigation))
+    /// Search gives `leavingSearch`, which closes it: a tapped notification's email shows over it too.
+    func showsNamedEmails(inNavigation: Bool = false, leavingSearch: (() -> Void)? = nil) -> some View {
+        modifier(NamedEmailHost(inNavigation: inNavigation, leaveSearch: leavingSearch))
     }
 
     /// This screen shows the conversation of `viewModel`: `show` leads to one of its emails when the
@@ -169,10 +205,11 @@ private struct NamedEmailHost: ViewModifier {
         let named: NamedEmailInFront.Named
     }
 
+    let leaveSearch: (() -> Void)?
     @State private var id = UUID()
     @State private var shown: Shown?
     @State private var presentedOver = PresentedOverScreen()
-    /// Named while something else was up over this screen (a question, a picker): named again once that has gone.
+    /// Named while something else was up over this screen (a question, a picker, a sheet being filled in): named again once that has gone.
     @State private var waiting: NamedEmailInFront.Named?
     @State private var accountLineTaps = 0
     @Environment(\.accountLineTaps) private var accountLineTapsBelow
@@ -187,7 +224,8 @@ private struct NamedEmailHost: ViewModifier {
                     switch shown.named {
                     case .email(let id): NamedEmailScreen(messageId: id)
                     case .draft(let header): DraftComposePresenter(source: .header(header))
-                    case .template: EmptyView()
+                    case .tapped(let id, let rfc822MessageId, _): NamedEmailScreen(messageId: id, expectedRfc822MessageId: rfc822MessageId)
+                    case .template, .reminder: EmptyView()
                     }
                 }
                 .environment(\.accountLineTaps, $accountLineTaps)
@@ -207,14 +245,23 @@ private struct NamedEmailHost: ViewModifier {
                 // refuses a second one beside it.
                 Task { @MainActor in named.post() }
             }
-            .onAppear { NamedEmailInFront.shared.appeared(id, inNavigation: inNavigation) { open($0) } }
+            .onAppear { NamedEmailInFront.shared.appeared(id, inNavigation: inNavigation, leaveSearch: leaveSearch) { open($0) } }
             .onDisappear { NamedEmailInFront.shared.disappeared(id) }
     }
 
-    private func open(_ named: NamedEmailInFront.Named) {
-        guard presentedOver.isClearOrTells() else { return waiting = named }
+    private func open(_ named: NamedEmailInFront.Named) -> Bool {
+        guard presentedOver.isClearOrTells() else {
+            waiting = named
+            return true
+        }
         waiting = nil
+        if case .reminder = named {
+            // The navigation leads to the inbox.
+            NamedEmailInFront.shared.leaveSearch()
+            return false
+        }
         shown = Shown(named: named)
+        return true
     }
 
     /// `shown` where it is of this kind. One state for both, so an email and a template named together never
@@ -226,16 +273,17 @@ private struct NamedEmailHost: ViewModifier {
     }
 }
 
-/// An email the assistant named, over the screen it was named on. Back leads there.
+/// An email the assistant named, over the screen it was named on, or a tapped notification's. Back leads there.
 private struct NamedEmailScreen: View {
     let messageId: String
+    var expectedRfc822MessageId: String? = nil
     /// This screen's own id among the chat modals: its chat can hold a bubble's Undo.
     @State private var modalId = UUID()
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         NavigationStack {
-            PushedMessageDestination(messageId: messageId)
+            PushedMessageDestination(messageId: messageId, expectedRfc822MessageId: expectedRfc822MessageId)
                 .toolbar {
                     ToolbarItem(placement: .topBarLeading) {
                         // As a new email's own Back (`ChatNewThreadView`).
