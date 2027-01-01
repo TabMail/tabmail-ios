@@ -1721,22 +1721,22 @@ extension SyncEngine {
             }
             try Self.bootstrapFolderUidValidity(
                 db, folderId: folderId, observed: observedEpochAtFetch.map { Int($0) })
-            // The gap trigger (#1062): a listing by UID whose lowest UID lies above
-            // the newest UID the folder held before it, plus one, leaves messages
-            // between the two that no window reaches. The folder's older-mail
-            // check is armed at once (a lapse), so the next worker run loads
-            // them, with no wait for its periodic check, and whether or not the
-            // older-mail walk has started (the load floor is then the lowest
-            // UID a window listing reached, `CatchUpWindowFloor`). Read before this pass
-            // inserts anything.
+            // The gap trigger (#1062): a window listing can leave messages below it
+            // that no window reaches. Whether this one may is the provider's to say
+            // (#1261). The folder's older-mail check is then armed at once (a
+            // lapse), so the next worker run loads them, with no wait for its
+            // periodic check, and whether or not the older-mail walk has started
+            // (the load floor is then the lowest UID a window listing reached,
+            // `CatchUpWindowFloor`). Asked before this pass inserts anything or
+            // stores the listing's counters.
+            if let folderInTxn, try provider.listingMayLeaveGap(messages, before: folderInTxn, newestHeldId: {
+                try Int.fetchOne(db, sql: """
+                    SELECT MAX(CAST(messageId AS INTEGER)) FROM messageHeader WHERE folderId = ?
+                    """, arguments: [folderId])
+            }) {
+                try Self.markCatchUpLapse(folderId: folderId, db: db)
+            }
             if provider.staleWindowMode == .uid {
-                if let lowestListed = messages.compactMap({ Int($0.messageId) }).min(),
-                   let newestHeld = try Int.fetchOne(db, sql: """
-                       SELECT MAX(CAST(messageId AS INTEGER)) FROM messageHeader WHERE folderId = ?
-                       """, arguments: [folderId]),
-                   lowestListed > newestHeld + 1 {
-                    try Self.markCatchUpLapse(folderId: folderId, db: db)
-                }
                 // Where window listings reach down to: the catch-up's load floor
                 // before the walk starts (`CatchUpWindowFloor`). After the lapse
                 // mark, which leaves a NULL state NULL. The lowest UID the server

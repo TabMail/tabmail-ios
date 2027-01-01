@@ -256,6 +256,32 @@ extension IMAPProvider {
         return .none
     }
 
+    /// Tracked: a bookmark held AND not owed a check. An owed folder can
+    /// regain a bookmark from a change pass, and a tracked folder gets no
+    /// daily check, so an owed folder whose listing completed unclean would
+    /// never be listed again (#1062). Not `FolderChangeState.tracking`: that
+    /// flag is off for a bookmarked folder before its baseline commits and
+    /// can be left on with no bookmark (ADR-IOS-111 decision 4).
+    nonisolated static func isTracked(_ folder: Folder) -> Bool {
+        IMAPChangeCursor.decode(folder.changeCursor) != nil && !FolderChangeState(raw: folder.changeState).selfHealDue
+    }
+
+    /// A window listing whose lowest UID lies above the one it should reach down
+    /// to leaves messages between the two (#1062, #1261). For an untracked folder
+    /// that is the UIDNEXT its last listing stored: everything from there on is new.
+    /// The newest held UID would hide a gap: a notification can have stored the
+    /// newest message alone. With none stored, and for a tracked folder (its
+    /// changes arrive without a listing, so its stored UIDNEXT can be old), it is
+    /// the UID after the newest held one.
+    nonisolated func listingMayLeaveGap(
+        _ messages: [MessageHeaderInfo], before folder: Folder, newestHeldId: () throws -> Int?
+    ) rethrows -> Bool {
+        guard let lowestListed = messages.compactMap({ Int($0.messageId) }).min() else { return false }
+        if !Self.isTracked(folder), let lastUidNext = folder.lastKnownUidNext { return lowestListed > lastUidNext }
+        guard let newestHeld = try newestHeldId() else { return false }
+        return lowestListed > newestHeld + 1
+    }
+
     /// `EmailProvider.catchUp` for IMAP (ADR-IOS-107). For each folder whose epoch is
     /// known: the cheap check (an untracked folder's stored HIGHESTMODSEQ,
     /// `Folder.lastKnownHighestModSeq`, against the stored completion stamp, no
@@ -298,13 +324,7 @@ extension IMAPProvider {
         // A state from another epoch describes UIDs that no longer exist: drop it.
         let state = IMAPCatchUpState.decode(folder.catchUpState).flatMap { $0.epoch == epoch ? $0 : nil }
         let bookmark = IMAPChangeCursor.decode(folder.changeCursor)
-        // Tracked: a bookmark held AND not owed a check. An owed folder can
-        // regain a bookmark from a change pass, and a tracked folder gets no
-        // daily check, so an owed folder whose listing completed unclean would
-        // never be listed again (#1062). Not `FolderChangeState.tracking`: that
-        // flag is off for a bookmarked folder before its baseline commits and
-        // can be left on with no bookmark (ADR-IOS-111 decision 4).
-        let isTracked = bookmark != nil && !FolderChangeState(raw: folder.changeState).selfHealDue
+        let isTracked = Self.isTracked(folder)
         // The folder's freshness: for a tracked folder with a bookmark of this
         // epoch, the bookmark's MODSEQ alone (#755); for every other folder, an
         // owed one holding a bookmark included, the listing's, so a moved listing

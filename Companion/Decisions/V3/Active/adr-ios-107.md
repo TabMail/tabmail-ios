@@ -1707,3 +1707,41 @@ three plan tests.
 
 (requestFailed, failedListings, repeatDue, repeat, failed request, hold bound, passedOver, late result, over-age,
 after the walk, markCatchUpLapse, olderMailRepeatOwed, repeatOwed, isFullyComplete, may be incomplete)
+
+### Amendment (2026-12-31, #1261): the provider says whether a window listing leaves a gap
+
+**Why.** The gap trigger of #1062 compared the lowest listed UID with the newest UID the folder held. A
+notification stores the newest message alone, so after more than one window of new mail the newest held UID
+lay inside the window: no gap was seen, and the messages between stayed missing until the daily check, a pull
+or an opened email started the whole-folder check. An Inbox that was empty before had nothing to compare with.
+
+**Decision.** The full sync asks the provider: `EmailProvider.listingMayLeaveGap(_:before:newestHeldId:)`,
+default no. It asks once, inside the listing's own write, before anything is inserted and before the listing
+stores its counters. Yes marks the same lapse as before, so the check starts in the next worker run. For IMAP
+an untracked folder is compared with the UIDNEXT its last listing stored (`Folder.lastKnownUidNext`): all
+mail from there on is new, whatever a notification stored since. A folder with none stored, and a tracked
+folder, whose stored UIDNEXT can be old because changes reach it without a listing, keep the comparison with
+the newest held UID. The rule is a pure function: no request, no log. Gmail and Outlook take the default.
+
+A UIDVALIDITY change clears the stored UIDNEXT, so an old numbering never answers. A listing that proved
+nothing stores none, so the next one still sees the gap.
+
+**Limit, accepted.** When the server stops giving change numbers, the app does not know it yet for one listing,
+so a notification can still hide a gap from that one; the daily check, opening the folder or a pull then brings
+the mail (ADR-IOS-111, #1264).
+
+**Cost.** One whole-folder check (two requests per 1,000 messages), only where there may be a gap; if the next
+UID belonged to a message that has left again, one can run with nothing missing. No new query, column, timer or
+trigger. The window floor beside it still reads `staleWindowMode`; that was left as it is.
+
+**Order.** #1276 (skip the check when counters show only arrivals) must not ship before this: it would skip
+the very check that loads these messages.
+
+**Tests:** `GapBehindNotificationTests` (on the wire: with and without the notification, an empty Inbox, mail
+the window reaches, a failed listing, a renumbered folder),
+`IMAPMissingByUIDTests.windowGapIsLoadedByTheNextWorkerRun` (with and without a stored UIDNEXT),
+`IMAPListingGapRuleTests` (each case of the rule), `ChangeSeamFenceTests.theGapQuestionIsTheProviders` (the
+shared code compares no numbers itself).
+
+(listingMayLeaveGap, gap trigger, lastKnownUidNext, newest held UID, notification stored the newest, missing
+messages, more than one window of new mail, isTracked, markCatchUpLapse, staging merge, #1261, #1062, #1276)

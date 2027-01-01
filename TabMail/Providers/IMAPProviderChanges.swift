@@ -474,8 +474,12 @@ extension IMAPProvider {
 
         let observation = try await observe(folder, server: server)
 
+        // A session without change tracking (the server stopped offering it, or did
+        // not confirm it): a folder with a bookmark lost what the bookmark counts
+        // on, as one folder does on NOMODSEQ below (#1264). A failed request never
+        // gets here: it throws before a session is kept.
         guard let mode else {
-            return try untracked(folder, observation: observation)
+            return try untracked(folder, observation: observation, modSeqsLost: true)
         }
 
         // A CONDSTORE read counts removals from the bookmark's MESSAGES: a
@@ -727,7 +731,7 @@ extension IMAPProvider {
         var untracked = UntrackedObservation(
             messageCount: messageCount, uidNext: uidNext,
             highestModSeq: observation.highestModSeq, uidValidity: observation.uidValidity)
-        untracked.modSeqsLost = modSeqsLost
+        untracked.olderMailUncovered = modSeqsLost
         return FolderChanges(folderId: folder.id, status: .untracked(untracked))
     }
 

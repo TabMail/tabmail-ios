@@ -455,6 +455,16 @@ protocol EmailProvider: Sendable {
     /// (HTTP providers); IMAP overrides to `.uid`. See `StaleWindowMode`.
     var staleWindowMode: StaleWindowMode { get }
 
+    /// Whether the window listing `messages` may leave messages between itself and
+    /// what the folder was last known to hold, which no window reaches: the engine
+    /// then starts the folder's older-mail check at once. `folder` is the row
+    /// before this listing stored anything, `newestHeldId` the highest number
+    /// among the ids it held then, read only when asked. Pure: no request, no log.
+    /// Default no: a provider whose older-mail check does not depend on it.
+    func listingMayLeaveGap(
+        _ messages: [MessageHeaderInfo], before folder: Folder, newestHeldId: () throws -> Int?
+    ) rethrows -> Bool
+
     /// Whether `saveDraft` may go on after the action queue stopped waiting for it (`DraftUploadBesideQueue`). Gmail
     /// and Outlook: web requests of their own. Not IMAP, whose upload holds the one connection of the account's actions.
     var draftUploadOutlivesQueueWait: Bool { get }
@@ -919,6 +929,10 @@ extension EmailProvider {
     /// HTTP providers (Gmail, Exchange) return most-recent-by-date → date window.
     /// IMAP overrides to `.uid`.
     var staleWindowMode: StaleWindowMode { .date }
+
+    func listingMayLeaveGap(
+        _ messages: [MessageHeaderInfo], before folder: Folder, newestHeldId: () throws -> Int?
+    ) rethrows -> Bool { false }
 
     var draftUploadOutlivesQueueWait: Bool { false }
 

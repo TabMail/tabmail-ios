@@ -132,6 +132,25 @@ struct ChangeSeamFenceTests {
         }
     }
 
+    @Test("whether a listing may leave a gap is the provider's to say: the full sync asks once, after its epoch check, and compares no numbers itself (#1261)")
+    func theGapQuestionIsTheProviders() throws {
+        let files = try Self.sources()
+        let engine = try Self.file(files, "TabMail/Services/Sync/SyncEngineFullSync.swift")
+        let asked = engine.components(separatedBy: "provider.listingMayLeaveGap(")
+        try #require(asked.count == 2, "asked at one place")
+        #expect(asked[0].contains("observed != stored {"), "the epoch check comes first")
+        #expect(asked[1].contains("writeListingCounters(counters"), "the listing's own counters are stored after")
+        // The question's condition and what it starts, up to the older-mail floor's own block.
+        let question = try #require(asked[1].components(separatedBy: "if provider.staleWindowMode == .uid {").first)
+        #expect(question.contains("markCatchUpLapse"))
+        for line in asked[0].components(separatedBy: "\n").suffix(3) {
+            #expect(!line.contains("staleWindowMode"), "the question depends on no provider kind: \(line)")
+        }
+        for term in ["lowestListed", "newestHeld + 1"] {
+            #expect(!engine.contains(term), "the full sync compares numbers itself: \(term)")
+        }
+    }
+
     @Test("the change readers only read: no database in a reader file")
     func readersOnlyRead() throws {
         let files = try Self.sources().filter {
