@@ -1659,6 +1659,15 @@ at every shake, also with an email open beside it; under Search, a screen presen
 asks nothing, then or on the way back, and the next shake asks. One case shakes the window itself, with a stand-in that
 puts up iOS's own "Undo Typing": that question comes alone.
 
+## A template the assistant names opens in front
+
+`NamedTemplateInFrontTests` (ios#2434) mounts the app's own navigation with Search or an email's card open over the
+inbox. Open Template, posted or tapped in the assistant's answer, shows the template once over that screen, and Done
+leads back to it with the panel and its answer still there. With only the inbox there the navigation's own sheet shows
+it, as before. A template deleted while its small card was open opens once. Of an email and a template named one right
+after the other the later one opens, alone, also when both waited for a question to close. Named in a reply card's own
+chat it opens nothing over that card. The touch itself, on a phone or a simulator, is not driven from a unit test.
+
 ## Demo data — addresses on reserved example domains
 
 `DemoDataDomainTests` reads the demo and screenshot-mode sources (`ScreenshotMode`, the screenshot

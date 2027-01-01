@@ -757,9 +757,10 @@ struct MailNavigationView: View {
             DraftComposePresenter(source: open.source)
         }
         .onSignal(.templatePillOpenTapped) { notification in
-            // Sole sheet host for template-detail. InboxView's matching listener
-            // collapses the chat surface; this one presents the detail sheet.
-            guard let templateId = notification.userInfo?["templateId"] as? String else { return }
+            // InboxView's matching listener collapses the chat surface; this one presents the
+            // detail sheet. Search and an email's card show it over themselves (ios#2434).
+            guard let templateId = notification.userInfo?["templateId"] as? String,
+                  !NamedEmailInFront.shared.open(.template(templateId)) else { return }
             templateSheetItem = TemplateSheetItem(id: templateId)
             BackgroundSyncLogger.logDebug("[MailNavigationView] Template pill Open Template: \(templateId.prefix(30))")
         }
@@ -784,14 +785,7 @@ struct MailNavigationView: View {
             TutorialChatViewSwitchSheet()
         }
         .sheet(item: $templateSheetItem) { item in
-            NavigationStack {
-                TemplateDetailView(templateId: item.id)
-                    .toolbar {
-                        ToolbarItem(placement: .cancellationAction) {
-                            TutorialSheetDoneButton { templateSheetItem = nil }
-                        }
-                    }
-            }
+            TemplateSheet(templateId: item.id) { templateSheetItem = nil }
         }
         .onSignal(.proactiveNotificationTapped) { notification in
             handleNotificationDeepLink(notification.userInfo)

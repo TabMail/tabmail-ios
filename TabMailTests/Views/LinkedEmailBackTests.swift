@@ -498,7 +498,7 @@ struct LinkedEmailBackTests {
         session.lastChatActivity = Date()
     }
 
-    private static func popover(_ screen: Screen) -> UIView? {
+    static func popover(_ screen: Screen) -> UIView? {
         var top = screen.window.rootViewController
         while let next = top?.presentedViewController { top = next }
         return top?.modalPresentationStyle == .popover ? top?.view : nil

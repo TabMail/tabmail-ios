@@ -442,8 +442,9 @@ struct NamedEmailInFrontTests {
         }
     }
 
-    @Test("A saved draft named there opens over it too, and closing it shows that same screen again", arguments: Front.allCases)
-    func aSavedDraftOpensInFront(front: Front) async throws {
+    @Test("A saved draft named there opens over it too, also once a question has closed, and closing it shows that same screen again",
+          arguments: Front.allCases, [false, true])
+    func aSavedDraftOpensInFront(front: Front, afterAQuestion: Bool) async throws {
         try await Self.withFront(front) { screen, _, below in
             let account = ThreadChatTests.accountA
             try FolderEpochTestFixture.insertFolder(accountId: account, path: "Drafts", role: .drafts, pool: screen.pool)
@@ -452,7 +453,18 @@ struct NamedEmailInFrontTests {
                 date: Date(), snippet: "", folderId: MessageIdentity.folderId(accountId: account, folderPath: "Drafts"),
                 accountId: account, folderPath: "Drafts", isInInbox: false)
             try await screen.pool.write { db in try draft.insert(db) }
+            let question = UIAlertController(title: "A question", message: nil, preferredStyle: .alert)
+            if afterAQuestion {
+                below.present(question, animated: true)
+                try await screen.wait { Self.isUp(question) }
+                try await ThreadChatTests.settle()
+            }
             NotificationCenter.default.post(name: .emailPillTapped, object: nil, userInfo: ["realId": draft.id])
+            if afterAQuestion {
+                try await ThreadChatTests.settle()
+                try #require(Self.top(screen) === question, "the question stays: \(Self.labelsOnTop(screen))")
+                question.dismiss(animated: true)
+            }
             try await screen.wait { Self.top(screen) !== below && HostedAccessibility.element(labelled: "Close", in: Self.top(screen).view) != nil }
             try await ThreadChatTests.settle()
             // This phone holds no copy of it: its screen says so.
@@ -468,7 +480,7 @@ struct NamedEmailInFrontTests {
     // MARK: - The finger's part
 
     /// The inbox with two emails, and Search or the card of Ann's email open over it.
-    private static func withFront(_ front: Front, _ body: @MainActor (Screen, MessageHeader, UIViewController) async throws -> Void) async throws {
+    static func withFront(_ front: Front, _ body: @MainActor (Screen, MessageHeader, UIViewController) async throws -> Void) async throws {
         try await SignalNotLostTests().shown { _ in MailNavigationView().environment(StoreKitManager()) } body: { screen in
             let other = try await LinkedEmailBackTests.twoRows(screen)
             let app = top(screen)
@@ -487,7 +499,7 @@ struct NamedEmailInFrontTests {
     }
 
     /// An email open in Search, or the card of Ann's email, with the assistant's panel open in it.
-    private static func withPanelOpen(_ front: Front, _ body: @MainActor (Screen, MessageHeader, UIViewController) async throws -> Void) async throws {
+    static func withPanelOpen(_ front: Front, _ body: @MainActor (Screen, MessageHeader, UIViewController) async throws -> Void) async throws {
         // The card's assistant asks about dictation the first time it opens.
         let used = UsedAppForTesting()
         defer { used.restore() }
@@ -516,7 +528,8 @@ struct NamedEmailInFrontTests {
     private static func closeAll(over below: UIViewController, _ screen: Screen) async throws {
         for _ in 0..<6 where top(screen) !== below {
             let front = top(screen)
-            guard HostedAccessibility.activate(ChatNewThreadView.backId, in: front.view) || HostedAccessibility.activate(NamedEmailInFront.backId, in: front.view) else { return }
+            guard HostedAccessibility.activate(ChatNewThreadView.backId, in: front.view) || HostedAccessibility.activate(NamedEmailInFront.backId, in: front.view)
+                || HostedAccessibility.activate(labelled: "Done", in: front.view) else { return }
             try await screen.wait { top(screen) !== front }
             try await ThreadChatTests.settle()
         }
@@ -535,7 +548,7 @@ struct NamedEmailInFrontTests {
     }
 
     /// Closes the reply card in front. The assistant's words aren't saved yet: the card asks.
-    private static func discard(_ screen: Screen) async throws {
+    static func discard(_ screen: Screen) async throws {
         #expect(HostedAccessibility.activate(labelled: "Close", in: top(screen).view), "control: Close took the tap: \(labelsOnTop(screen))")
         try await screen.wait { top(screen) is UIAlertController }
         let question = try #require(top(screen) as? UIAlertController, "control: Close asks: \(labelsOnTop(screen))")
@@ -553,24 +566,24 @@ struct NamedEmailInFrontTests {
         try await ThreadChatTests.settle()
     }
 
-    private static func back(_ screen: Screen) {
+    static func back(_ screen: Screen) {
         #expect(HostedAccessibility.activate(NamedEmailInFront.backId, in: top(screen).view), "control: Back took the tap: \(labelsOnTop(screen))")
     }
 
-    private static func top(_ screen: Screen) -> UIViewController {
+    static func top(_ screen: Screen) -> UIViewController {
         var top = screen.window.rootViewController!
         while let next = top.presentedViewController, !next.isBeingDismissed { top = next }
         return top
     }
 
-    private static func isUp(_ controller: UIViewController) -> Bool { controller.viewIfLoaded?.window != nil && !controller.isBeingDismissed }
+    static func isUp(_ controller: UIViewController) -> Bool { controller.viewIfLoaded?.window != nil && !controller.isBeingDismissed }
 
-    private static func labelsOnTop(_ screen: Screen) -> String {
+    static func labelsOnTop(_ screen: Screen) -> String {
         HostedAccessibility.labels(in: top(screen).view).prefix(24).joined(separator: " | ")
     }
 
     /// Whom the header of the email in front names; empty while none is.
-    private static func namesOnTop(_ screen: Screen) -> String {
+    static func namesOnTop(_ screen: Screen) -> String {
         HostedAccessibility.elements(under: top(screen).view)
             .first { HostedAccessibility.identifier(of: $0) == ChatHeaderView.namesId }
             .map { ($0.accessibilityLabel ?? "") + ($0.accessibilityValue ?? "") } ?? ""
