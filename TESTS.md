@@ -2120,3 +2120,12 @@ first did; no tool answers that the email was already sent. A person may reply o
 something they forgot. Between runs the original is marked replied or forwarded, as a sent reply marks it, so a refusal
 on that mark fails too. A second forward closed without sending opens its compose and the tool reports it closed. Each
 run replays the compose window's open and close calls, and every wait has a deadline.
+
+## A tool's answer names an item by its number
+
+`TabMailTests/Tools/ToolAnswerIdTests.swift`: each of the app's email, attachment, calendar event, contact and template
+tools that takes an item's number is called with the number of one that is gone. Its answer, as the assistant gets it
+(`ChatIdTranslator.processToolOutputForLLM`), holds nothing of the item's own ID; where it names the item, it is by that
+number. The tools come from `ToolRegistry.makeDefaultTools`, so a new one in these families is called too. A date that names no one
+occurrence of a repeating event (two that day, a start that can't be read, an unknown time zone) is refused by the Google
+and the Outlook calendar without their own ID of the series or the occurrence.

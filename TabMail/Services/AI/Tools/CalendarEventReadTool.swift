@@ -37,14 +37,9 @@ struct CalendarEventReadTool: AgentTool, Sendable {
         // instead, which is exactly what it does with a stale `unique_id` today.
         //
         // ⚠️ **The non-numeric branch is deliberately KEPT, and that is not an
-        // oversight.** These tools' own failure strings interpolate the raw
-        // `compoundId` into prose (`CalendarEventEditTool` / `CalendarEventDeleteTool`
-        // "could not find event with id '…'"), and `processToolOutputForLLM` only
-        // rewrites ids on a `event_id: <value>` LINE or in a changed event's answer — so a real compound id does
-        // reach the model untranslated, and echoing it back is a *working recovery
-        // path*, not an attack. Refusing it would be the mirror image of the defect:
-        // it removes a legitimate path while the hazard it is aimed at lives
-        // somewhere else entirely. The hazard — an agent-authored string becoming a
+        // oversight.** An event's own ID that is given here still names that event. Refusing
+        // it would be the mirror image of the defect: it removes a legitimate path while
+        // the hazard it is aimed at lives somewhere else entirely. The hazard — an agent-authored string becoming a
         // URL **authority** or extra path segments, with the account credential
         // attached — is closed at the boundary where it actually happens and where
         // the string's provenance no longer matters: `CalDAVProvider.resolveURL`
