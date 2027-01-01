@@ -122,6 +122,8 @@ struct MissingSignInTests {
         #expect(await !Self.isAsked(removed.id))
 
         let demo = try FolderEpochTestFixture.makeAccount(id: DemoSeed.demoAccountId, provider: .imap, pool: pool)
+        // Other suites send from an account under this fixed id and may have left its mark.
+        await AccountManager.shared.clearAuthFailed(demo.id)
         await #expect(throws: (any Error).self) { try await AccountManager.shared.connectAccount(demo) }
         #expect(await !Self.isAsked(demo.id))
     }
