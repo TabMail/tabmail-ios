@@ -44,11 +44,17 @@ final class ChatPillState {
     /// The chats stay, but what they held is not learned from any more: it belongs to the account that left.
     func noteSignedOut(at date: Date = Date()) { signedOutAt = date }
 
-    /// The part of a chat the AI may still learn from: from the first question asked after the last sign-out.
-    func turnsToLearnFrom(_ turns: [ChatTurn]) -> [ChatTurn] {
-        guard let signedOutAt else { return turns }
-        let cut = signedOutAt.timeIntervalSince1970 * 1000
-        return Array(turns.drop { $0.role != "user" || $0.timestamp < cut })
+    /// The part of an ended chat the AI may still learn from: each question asked after the last sign-out with its answer;
+    /// one without an answer (stopped, failed) is left out. Nothing, once a card for a knowledge base entry ended without a
+    /// yes: the entry can stand in any of the chat's questions. `messages`: the chat as shown, which holds the cards.
+    func turnsToLearnFrom(_ turns: [ChatTurn], shown messages: [ChatMessage]) -> [ChatTurn] {
+        let cards = messages.compactMap(\.actionConfirmation)
+        guard !cards.contains(where: { $0.action == .knowledgeAdd && !$0.responseState.accepted }) else { return [] }
+        let signOut = signedOutAt.map { $0.timeIntervalSince1970 * 1000 } ?? 0
+        let asked = turns.drop { $0.role != "user" || $0.timestamp < signOut }
+        return zip(asked, asked.dropFirst()).flatMap { question, answer in
+            question.role == "user" && answer.role == "assistant" && answer.type == "normal" ? [question, answer] : []
+        }
     }
 
     func session(for key: String) -> Session {
