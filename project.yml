@@ -37,8 +37,9 @@ settings:
     # and precache reply as JSON with their text messages; 2.0.1 serves the calendar
     # edit text that names the exact UTC until form (backend #192); 2.0.2 serves the
     # calendar edit and delete tools that take which_ones (ADR-IOS-128); 2.0.3 serves the
-    # same as 2.0.2 and only lets the backend tell this version of the app from earlier ones.
-    TABMAIL_PROTOCOL_VERSION: "2.0.3"
+    # same as 2.0.2, and so does 2.0.4: each only lets the backend tell a version of the app from
+    # earlier ones.
+    TABMAIL_PROTOCOL_VERSION: "2.0.4"
 
 packages:
   SwiftMail:
@@ -91,8 +92,8 @@ targets:
         CODE_SIGN_ENTITLEMENTS: TabMail/TabMail.entitlements
         PRODUCT_BUNDLE_IDENTIFIER: ai.tabmail.ios
         TARGETED_DEVICE_FAMILY: "1"
-        MARKETING_VERSION: "2.0.6"
-        CURRENT_PROJECT_VERSION: 416
+        MARKETING_VERSION: "2.0.7"
+        CURRENT_PROJECT_VERSION: 417
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         SWIFT_STRICT_CONCURRENCY: complete
         SWIFT_OBJC_BRIDGING_HEADER: TabMail/TabMail-Bridging-Header.h
@@ -120,8 +121,8 @@ targets:
         CODE_SIGN_ENTITLEMENTS: TabMailNotificationService/TabMailNotificationService.entitlements
         PRODUCT_BUNDLE_IDENTIFIER: ai.tabmail.ios.NotificationService
         TARGETED_DEVICE_FAMILY: "1"
-        MARKETING_VERSION: "2.0.6"
-        CURRENT_PROJECT_VERSION: 416
+        MARKETING_VERSION: "2.0.7"
+        CURRENT_PROJECT_VERSION: 417
         SWIFT_STRICT_CONCURRENCY: complete
         GENERATE_INFOPLIST_FILE: NO
         # Build the extension as a normal Mach-O in Debug instead of Xcode 16's
