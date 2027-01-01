@@ -43,6 +43,7 @@ struct StoredAITextWriteFenceTests {
         // The fixed local no-content summary: no token.
         "TabMail/Services/Account/AccountManagerAI.swift": ["processOpenedMessage": 2],
         "TabMail/Services/Sync/BodyFetchProcessor.swift": ["process": 1, "persistDisplayableBody": 1],
+        "TabMail/Services/Sync/SyncEngineBackfill.swift": ["resetCrawlState": 1],
         // Device Sync: the cache answer, never a stored row, carries its texts' entries in its own `values`: the
         // answer this app builds for a peer's probe, and the answer's wire field read back by its decoder.
         "TabMail/Services/DeviceSyncService.swift": ["init": 1, "result": 1],

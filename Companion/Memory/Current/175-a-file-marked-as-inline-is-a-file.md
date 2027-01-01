@@ -25,8 +25,8 @@ paperclip and, through the stored list, a forward and the assistant's tools. #83
 - **The paperclip of a stored email** (`MessageHeader.hasAttachments`) is written when its row is created and by no
   ordinary later sync. The file list comes anew with the body.
 - **An email of files only** that was once taken for empty ("This message has no content.", Delete) is cured by a pull
-  on the open email: `persistDisplayableBody` clears both while `bodyEmptyConfirmed` is set. Smart Reindex doesn't cure
-  it: it clears that mark, but the stored empty body stays, and a later pull then leaves the summary and the tag.
+  on the open email: `persistDisplayableBody` clears both while `bodyEmptyConfirmed` is set. Smart Reindex cures it too
+  (#2332): `resetCrawlState` deletes the stored empty body and takes back both, under the same conditions, before the email is read again.
 - **Inside an uploaded `.eml`** (ios#2331) `EmlParsing.files(of:)` decides: SwiftMail's `Message.attachments`, then the
   files that list leaves out of those not marked as an attachment: a named one with a Content-ID, and a picture that is
   inline, has a Content-ID or has no name. A part without a name that is neither a picture, a calendar
