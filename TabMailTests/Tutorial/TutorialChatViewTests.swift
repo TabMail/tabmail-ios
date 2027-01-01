@@ -1443,7 +1443,7 @@ struct TutorialChatViewWiringTests {
         let navigation = try Self.source("TabMail/Views/MailNavigationView.swift")
         #expect(Self.count(".sheet(isPresented: Binding( get: { TutorialCoordinator.shared.highlightsChatViewSwitch }, set: { _ in })) {", in: navigation) == 1)
         #expect(Self.count("TutorialChatViewSwitchSheet()", in: navigation) == 1)
-        #expect(Self.count("MessageDetailResolvedContent(messageId: messageId, opensWithSkeletonDwell: true, highlightsMessage: true)", in: navigation) == 1,
+        #expect(Self.count("MessageDetailResolvedContent( messageId: messageId, opensWithSkeletonDwell: true, expectedRfc822MessageId: expectedRfc822MessageId, highlightsMessage: true)", in: navigation) == 1,
                 "an email opened from a reference highlights its text")
         let hosts = try Self.source("TabMail/Views/Tutorial/TutorialHostModifiers.swift")
         #expect(Self.count("ChatViewToggleRow() .overlay {", in: hosts) == 1, "the sheet's switch is Settings' own")

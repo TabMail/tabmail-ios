@@ -801,8 +801,10 @@ struct MailNavigationView: View {
             // fires late). Decision extracted to the testable
             // `shouldPopForUnresolvedTap` helper. Land on the inbox; the
             // message appears at the top once sync catches up.
-            guard MessageDetailViewModel.shouldPopForUnresolvedTap(
-                postedId: notification.userInfo?["messageId"] as? String,
+            // Over an open Search the email is in Search's cover: Search closes, and the inbox shows here too.
+            let postedId = notification.userInfo?["messageId"] as? String
+            guard NamedEmailInFront.shared.leaveSearch(forUnresolved: postedId) || MessageDetailViewModel.shouldPopForUnresolvedTap(
+                postedId: postedId,
                 selectedId: selectedMessageId
             ) else { return }
             BootProfiler.mark("notifTap: unresolved → falling back to inbox")
@@ -962,7 +964,9 @@ struct MailNavigationView: View {
         _ = PendingDeepLinkStore.consume()
 
         guard let messageId = userInfo?["messageId"] as? String, !messageId.isEmpty else {
-            // No messageId → just land in inbox (no detail to open).
+            // No messageId → just land in inbox (no detail to open). An open Search closes for it, or stays with what is
+            // over it (ios#2458).
+            guard !NamedEmailInFront.shared.open(.reminder(tap: userInfo ?? [:])) else { return }
             selection = .unified(.inbox)
             BackgroundSyncLogger.logDebug("[MailNav] Notification deep link: navigating to inbox")
             return
@@ -1005,6 +1009,8 @@ struct MailNavigationView: View {
             rfc822MessageId: rfc822MessageId,
             stagedRows: NSEDataBridge.latestStagedRows.withLock { $0 }
         )
+        // An open Search stays over whatever the navigation opens: the email opens over Search (ios#2458).
+        guard !NamedEmailInFront.shared.open(.tapped(id: openId, rfc822MessageId: rfc822MessageId, tap: userInfo ?? [:])) else { return }
         let isSentinel = openId.hasPrefix(MessageDetailViewModel.notificationTapIdPrefix)
         // Commit both state changes in the same tick. Raise the flag first so
         // `.onChange(of: selection)` skips its `selectedMessageId = nil` wipe —
@@ -1491,11 +1497,14 @@ struct OpenedMessage: Equatable {
 /// `MailNavigationView` for the full rationale.
 struct PushedMessageDestination: View {
     let messageId: String
+    /// A tapped notification's email, over Search (`NamedEmailInFront`): the Message-ID it is looking for.
+    var expectedRfc822MessageId: String? = nil
 
     var body: some View {
         // An email reference opens the chat at that email, which glows briefly (as from
         // search); today's detail ignores it.
-        MessageDetailResolvedContent(messageId: messageId, opensWithSkeletonDwell: true, highlightsMessage: true)
+        MessageDetailResolvedContent(
+            messageId: messageId, opensWithSkeletonDwell: true, expectedRfc822MessageId: expectedRfc822MessageId, highlightsMessage: true)
     }
 }
 

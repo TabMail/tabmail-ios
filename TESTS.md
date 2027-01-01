@@ -1697,6 +1697,21 @@ it, as before. A template deleted while its small card was open opens once. Of a
 after the other the later one opens, alone, also when both waited for a question to close. Named in a reply card's own
 chat it opens nothing over that card. The touch itself, on a phone or a simulator, is not driven from a unit test.
 
+## A tapped notification while Search is open
+
+`NotificationOverSearchTests` (ios#2458) mounts the app's own navigation with Search open over the inbox and taps
+through the app's own notification handler. The email of a new-mail notification or a reminder opens in front of Search
+and of an email opened there, Back leads to the same screen, and nothing has opened behind. Tapped while a question is
+up it opens once the question is answered. An email that isn't on the phone, or whose number another email has, ends at
+the inbox with Search closed. A reminder without an email closes Search and shows the inbox's chat, and words typed to
+an email opened there stay in its field. While an email is being written over Search it closes
+nothing, and a tapped email neither closes anything nor opens over Search later. With a sheet open
+over Search it waits: words typed in a template's sheet stay, and once that is closed, Search closes and the chat is in
+front. Those three also start from an account's own inbox: All Inboxes then takes that list's place, and it must not
+while Search stays. So do the emails that open in front or aren't on the phone. A second email tapped opens over the
+first. Over an email's card, or an email linked from an answer's, without Search the tapped email is in front, as before. The touch itself is not driven
+from a unit test.
+
 ## Demo data — addresses on reserved example domains
 
 `DemoDataDomainTests` reads the demo and screenshot-mode sources (`ScreenshotMode`, the screenshot
