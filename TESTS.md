@@ -386,6 +386,9 @@ the notes update gets an item's name without its link, also when the target is s
 an id that holds anything else stays, and a name with a stray bracket loses the address only. A hidden value in the name stays hidden.
 `StopOnOpenCardTests` pins what is read again after a chat: no question without an answer, and nothing of a chat in which a
 card for an entry ended without a yes, whichever question holds the entry; the next chat is read as usual.
+`ForkedChatResendTests` pins that a chat takes back only its own turns (chat, history, memory search, after a restart), in a fork,
+a fork of a fork, an email's or draft's chat also when read back, and that a new chat and its page offer no retry but their own; `OpenChatFollowsItsEmailTests` pins the
+same after the chat's id changed.
 `FailedActionOnCardTests` pins the card's heading and reason for `contacts_delete` and the five template tools, done and not
 done, and for `template_share` also the answers that don't tell which; it is never sent twice.
 `CoordinatedToolActionTests.cardSaysWhatWasMoved` pins the same for `email_archive` and `email_delete` through the mail queue: moved, there

@@ -347,14 +347,14 @@ struct DynamicIslandChat: View {
         isInboxChat && loadedSessions.count > 1
     }
 
-    /// Whether the active page is the live (current/newest) session or the "new session" page.
-    /// True for __new__ placeholder (will create new session on send).
-    /// False only when user is on a past session page (triggers adoption on send).
+    /// Whether the active page is the live chat's, the one a Retry belongs to. The "new session"
+    /// page is the live chat's only while there are no pages; beside them it is a new chat's
+    /// (#2478). False on a past session page, which a send adopts.
     private var isOnLiveSession: Bool {
         if loadedSessions.isEmpty { return true }
         guard activeSessionIndex < loadedSessions.count else { return true }
         let currentPageId = loadedSessions[activeSessionIndex].id
-        if currentPageId == "__new__" { return true }
+        if currentPageId == "__new__" { return !hasSessionHistory }
         if let sid = currentSessionId, currentPageId == sid { return true }
         return false
     }
@@ -712,6 +712,7 @@ struct DynamicIslandChat: View {
                     }
                     chatMessages = []
                     lastFailedSend = nil
+                    pendingResume = nil
                     sessionTurns = []
                     currentSessionId = nil
                     session.privacy = nil
@@ -3341,18 +3342,16 @@ struct DynamicIslandChat: View {
         if index < chatMessages.count {
             chatMessages.remove(at: index)
         }
-        var turnIdsToDelete: [String] = []
+        var turnsToDelete: [ChatTurn] = []
         if let lastAssistant = sessionTurns.last, lastAssistant.role == "assistant" {
-            turnIdsToDelete.append(lastAssistant.id)
+            turnsToDelete.append(lastAssistant)
             sessionTurns.removeLast()
         }
         if let lastUser = sessionTurns.last, lastUser.role == "user" {
-            turnIdsToDelete.append(lastUser.id)
+            turnsToDelete.append(lastUser)
             sessionTurns.removeLast()
         }
-        if !turnIdsToDelete.isEmpty {
-            Task { await session.deleteTurns(ids: turnIdsToDelete) }
-        }
+        session.deleteTurns(turnsToDelete)
     }
 
     /// Shared trim for "rewind to earlier user message": drop everything from `index` onward,
@@ -3366,11 +3365,7 @@ struct DynamicIslandChat: View {
         // Each exchange = 1 user turn + 1 assistant turn (in order).
         let userMessagesBefore = chatMessages.filter { $0.role == .user }.count
         let turnsCutoff = min(userMessagesBefore * 2, sessionTurns.count)
-        let turnsToDelete = Array(sessionTurns.suffix(from: turnsCutoff))
-        if !turnsToDelete.isEmpty {
-            let idsToDelete = turnsToDelete.map(\.id)
-            Task { await session.deleteTurns(ids: idsToDelete) }
-        }
+        session.deleteTurns(Array(sessionTurns.suffix(from: turnsCutoff)))
         sessionTurns = Array(sessionTurns.prefix(turnsCutoff))
         return userMessagesBefore
     }
@@ -3477,6 +3472,7 @@ struct DynamicIslandChat: View {
         chatMessages = messagesAbove
         currentSessionId = nil
         lastFailedSend = nil
+        pendingResume = nil
         session.privacy = nil
         sessionTurns = contextTurns
 
