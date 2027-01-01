@@ -206,7 +206,7 @@ struct GoogleAssistantCalendarProvider: CalendarProvider {
         let seriesId = named.recurringEventId.flatMap { $0.isEmpty ? nil : $0 } ?? eventId
         let around = try await events(in: calendarId, from: window.from, to: window.to, onlyDefault: false).items.map(\.event)
         return try GoogleCalendarProvider.selectOccurrence(
-            in: around.filter { $0.recurringEventId == seriesId }, masterId: seriesId, recurrenceId: recurrenceId,
+            in: around.filter { $0.recurringEventId == seriesId }, recurrenceId: recurrenceId,
             zone: recurrenceIdZone, naming: seriesId == eventId ? nil : eventId
         ).instance
     }

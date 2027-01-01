@@ -3650,13 +3650,13 @@ actor ExchangeCalendarProvider: CalendarProvider {
             }
             guard let startZone = CalendarTimeZoneResolver.zone(named: start.timeZone ?? "UTC", in: .none) else {
                 throw CalendarProviderError.notSupported(
-                    "Microsoft Graph returned an occurrence of \(masterId) in an unrecognized timezone — refusing to edit an occurrence that may not be the one you named."
+                    "Microsoft Graph returned an occurrence of this repeating event in an unrecognized timezone — refusing to edit an occurrence that may not be the one you named."
                 )
             }
             let fmt = FixedDateFormat.formatter("yyyy-MM-dd'T'HH:mm:ss", timeZone: startZone)
             guard let instant = fmt.date(from: String(dt.prefix(19))) else {
                 throw CalendarProviderError.notSupported(
-                    "Could not interpret the start time of an occurrence of \(masterId) returned by Microsoft Graph ('\(dt)') — refusing to edit an occurrence that may not be the one you named."
+                    "Could not interpret the start time of an occurrence of this repeating event returned by Microsoft Graph ('\(dt)') — refusing to edit an occurrence that may not be the one you named."
                 )
             }
             candidates.append(OccurrenceCandidate(id: id, instant: instant, dateOnly: nil))
@@ -3672,7 +3672,7 @@ actor ExchangeCalendarProvider: CalendarProvider {
             throw ExchangeCalendarError.eventNotFound
         case .ambiguous(let count):
             throw CalendarProviderError.notSupported(
-                "recurrence_id '\(recurrenceId)' (\(zone.identifier)) matched \(count) occurrences of \(masterId) — refusing to guess which one you meant. Re-read the event and use the exact start_iso of the occurrence you want."
+                "recurrence_id '\(recurrenceId)' (\(zone.identifier)) matched \(count) occurrences of this repeating event — refusing to guess which one you meant. Re-read the event and use the exact start_iso of the occurrence you want."
             )
         case .malformed:
             throw CalendarProviderError.notSupported(

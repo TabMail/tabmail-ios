@@ -216,7 +216,7 @@ struct CalendarEventEditTool: AgentTool, Sendable {
             BackgroundSyncLogger.logDebug("[CalendarEventEditTool] Could not dereference event_id='\(eventId.prefix(50))' (compound='\(compoundId.prefix(50))') — refusing edit")
             return ToolJSON.string(from: [
                 "ok": false,
-                "error": CalendarToolHelpers.eventNotRead(tool: name, eventId: compoundId, because: readError),
+                "error": CalendarToolHelpers.eventNotRead(tool: name, eventId: rawEventId, because: readError),
                 "event_id": compoundId,
             ] as [String: Any])
         }

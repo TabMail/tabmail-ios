@@ -346,7 +346,7 @@ enum CalendarToolHelpers {
     }
 
     /// What a tool answers when it can't read the event it was to change. The assistant's own Google calendar often says
-    /// why, and looking the event up once more wouldn't help then.
+    /// why, and looking the event up once more wouldn't help then. `eventId` is the ID as the assistant gave it.
     static func eventNotRead(tool: String, eventId: String, because error: (any Error)?) -> String {
         if let error = error as? GoogleAssistantError, error != .toolFailed, let reason = error.errorDescription {
             return "\(tool) failed: nothing was changed, because \(reason). Tell the user that."

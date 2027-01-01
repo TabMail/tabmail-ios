@@ -64,7 +64,7 @@ struct EmailReplyTool: AgentTool, Sendable {
         guard let header: MessageHeader = try await ctx.db.read({ db in
             try MessageHeader.fetchOne(db, key: realId)
         }) else {
-            return ComposeOutcome.failed("Email with id \(realId) no longer exists").describeForLLM
+            return ComposeOutcome.failed("Email with id \(numericId) no longer exists").describeForLLM
         }
 
         // Demo boundary (ADR-IOS-038): a demo chat must never reply to a real

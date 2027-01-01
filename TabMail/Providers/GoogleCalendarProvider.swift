@@ -1887,7 +1887,7 @@ actor GoogleCalendarProvider: CalendarProvider {
         )
         let resp = try JSONDecoder().decode(GCalEventListResponse.self, from: data)
         return try Self.selectOccurrence(
-            in: resp.items ?? [], masterId: masterId, recurrenceId: recurrenceId, zone: zone, naming: named)
+            in: resp.items ?? [], recurrenceId: recurrenceId, zone: zone, naming: named)
     }
 
     /// The time around the occurrence `recurrenceId` names in which its series is listed.
@@ -1901,10 +1901,10 @@ actor GoogleCalendarProvider: CalendarProvider {
         return (centerDate.addingTimeInterval(-windowSeconds), centerDate.addingTimeInterval(windowSeconds))
     }
 
-    /// The one of `items`, the occurrences of `masterId` that Google lists in `occurrenceWindow`, which
+    /// The one of `items`, the occurrences of one repeating event that Google lists in `occurrenceWindow`, which
     /// `recurrenceId` names (`resolveInstance`).
     static func selectOccurrence(
-        in items: [GCalEvent], masterId: String, recurrenceId: String, zone: TimeZone, naming named: String?
+        in items: [GCalEvent], recurrenceId: String, zone: TimeZone, naming named: String?
     ) throws -> (id: String, instance: GCalEvent) {
         var candidates: [OccurrenceCandidate] = []
         var instances: [String: GCalEvent] = [:]
@@ -1923,7 +1923,7 @@ actor GoogleCalendarProvider: CalendarProvider {
             // different instance that happened to decode (C3).
             guard let instant = Date.fromISO8601(dt) else {
                 throw CalendarProviderError.notSupported(
-                    "Could not interpret the start time of an occurrence of \(masterId) returned by Google ('\(dt)') — refusing to edit an occurrence that may not be the one you named."
+                    "Could not interpret the start time of an occurrence of this repeating event returned by Google ('\(dt)') — refusing to edit an occurrence that may not be the one you named."
                 )
             }
             candidates.append(OccurrenceCandidate(id: id, instant: instant, dateOnly: nil))
@@ -1935,14 +1935,14 @@ actor GoogleCalendarProvider: CalendarProvider {
                 throw CalendarProviderError.notSupported(RecurrenceOccurrenceResolver.namesAnotherOccurrence(recurrenceId))
             }
             guard let instance = instances[id] else {
-                throw CalendarProviderError.notSupported("recurrence_id '\(recurrenceId)' matched an occurrence of \(masterId) that Google did not list, so nothing was changed.")
+                throw CalendarProviderError.notSupported("recurrence_id '\(recurrenceId)' matched an occurrence of this repeating event that Google did not list, so nothing was changed.")
             }
             return (id, instance)
         case .absent:
             throw GoogleCalendarError.eventNotFound
         case .ambiguous(let count):
             throw CalendarProviderError.notSupported(
-                "recurrence_id '\(recurrenceId)' (\(zone.identifier)) matched \(count) occurrences of \(masterId) — refusing to guess which one you meant. Re-read the event and use the exact start_iso of the occurrence you want."
+                "recurrence_id '\(recurrenceId)' (\(zone.identifier)) matched \(count) occurrences of this repeating event — refusing to guess which one you meant. Re-read the event and use the exact start_iso of the occurrence you want."
             )
         case .malformed:
             throw CalendarProviderError.notSupported(
