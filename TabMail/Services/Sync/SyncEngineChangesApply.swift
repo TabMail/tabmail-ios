@@ -126,6 +126,13 @@ extension SyncEngine {
         let snapshot = try PendingOperationSnapshot.load(accountId: accountId, db: db)
         let recentlyCompleted = AccountManager.shared.liveRecentlyCompleted()
 
+        // A page of this folder's older mail that is on its way leaves out what the
+        // server took from the folder (#998). Ids of an address generation are a
+        // mail server's, whose pages have a guard of their own.
+        if changes.addressEpoch == nil {
+            OpenOlderMailPage.note(folderId: folder.id, gone: changes.removals, present: changes.records.map(\.messageId))
+        }
+
         var declined = Set<String>()
         var settled = Set<String>()
 

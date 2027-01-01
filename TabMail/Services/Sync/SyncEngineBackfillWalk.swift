@@ -975,12 +975,13 @@ extension SyncEngine {
     /// its page token, the catch-up writes no state. Only the catch-up sets
     /// `catchUpRead` (its read's start and over-age latch): the insert then skips a
     /// message the user's own newer action stands on, which is not a failure
-    /// (`insertBackfillBatch`).
+    /// (`insertBackfillBatch`). Only the walk sets `page`.
     func insertFetchedBackfillMessages(
         _ headers: [MessageHeaderInfo],
         bodies bodyData: [String: (htmlBody: String?, textBody: String?)],
         folder: Folder,
         catchUpRead: CatchUpReadLatch? = nil,
+        page: OpenOlderMailPage? = nil,
         epochPremise: (premise: SyncEngine.CrawlEpochPremise, observedEpoch: UInt32)? = nil
     ) async -> (inserted: Int, allLanded: Bool) {
         // Step 1: Insert headers to GRDB (batch dedup).
@@ -1010,7 +1011,7 @@ extension SyncEngine {
             (inserted, ftsRecords, chunkFailed) = await insertBackfillBatch(
                 headers, folderId: folder.id, accountId: folder.accountId,
                 folderPath: folder.path, folderRole: folder.role, isInInbox: folder.role == .inbox,
-                observedEpoch: nil, catchUpRead: catchUpRead
+                observedEpoch: nil, catchUpRead: catchUpRead, page: page
             )
         }
         if !ftsRecords.isEmpty { await indexHeadersForFTS(ftsRecords) }
@@ -2267,6 +2268,8 @@ extension SyncEngine {
                     // Each call returns one page of IDs + nextPageToken. No date filter needed;
                     // the token tracks position in the listing (newest→oldest).
                     let savedToken = folder.backfillPageToken
+                    let page = OpenOlderMailPage.begin(folderId: folder.id)
+                    defer { page.close() }
                     let pageResult: (ids: [String], nextPageToken: String?)
                     do {
                         if let gp = provider as? GmailProvider {
@@ -2454,7 +2457,7 @@ extension SyncEngine {
 
                     var insertLanded = true
                     if !headers.isEmpty {
-                        let insert = await insertFetchedBackfillMessages(headers, bodies: bodyData, folder: folder)
+                        let insert = await insertFetchedBackfillMessages(headers, bodies: bodyData, folder: folder, page: page)
                         insertedCount = insert.inserted
                         insertLanded = insert.allLanded
                     }
