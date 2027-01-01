@@ -120,7 +120,11 @@ struct ChatNewThreadView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
 
-    init(model: ChatNewThreadModel) {
+    /// The chat is the whole of a cover and brings the navigation stack for it; else it is a page of the stack it is in.
+    private let inOwnStack: Bool
+
+    init(model: ChatNewThreadModel, inOwnStack: Bool = false) {
+        self.inOwnStack = inOwnStack
         _model = State(initialValue: model.shown)
     }
 
@@ -154,53 +158,7 @@ struct ChatNewThreadView: View {
     }
 
     var body: some View {
-        // One container for both, never a Group: a Group gives its modifiers to each child, so the
-        // swap would run this screen's close and open, and take down a cover presented over it
-        // (a reopened compose included). The ZStack keeps one host for the whole presentation.
-        ZStack {
-            if let thread {
-                // The sent email's thread, with its own header, Forward and reply field.
-                ChatThreadView(opened: thread, reopened: reopened)
-            } else {
-                newEmail
-            }
-        }
-        // Back saves first, so the system's Back is replaced by this chat's own, on the sent email's
-        // thread too: Back closes the chat. The system's back swipes go back too, but only with
-        // nothing to save (after a send, the next email is empty unless words were typed since): a swipe cannot wait for a save
-        // or show a refused one (ios#1891).
-        .navigationBarBackButtonHidden(true)
-        .background(ChatBackSwipeGate { [model] in !model.savesBeforeLeaving })
-        .toolbar {
-            ToolbarItem(placement: .topBarLeading) {
-                Button {
-                    leavingOpensAccount = false
-                    leave()
-                } label: {
-                    Image(systemName: "chevron.backward")
-                }
-                .disabled(isLeaving)
-                .accessibilityLabel("Back")
-                .accessibilityIdentifier(Self.backId)
-            }
-            // Who the email goes to, then, once the chat is the sent email's thread, who its reply
-            // goes to: one item for the screen's whole life, so the bar keeps a header through the
-            // swap. Each branch bringing its own item, the new email's left with it and the
-            // thread's came into the bar some commits after the thread's content.
-            ToolbarItem(placement: .principal) {
-                if let thread {
-                    if thread.viewModel.message != nil {
-                        ChatHeaderView(people: thread.header.people) { thread.header.asksReplyTo = true }
-                    }
-                } else {
-                    ChatHeaderView(people: model.people, emptyTitle: ChatReplyToSheet.addRecipientTitle,
-                                   hint: ChatHeaderView.newEmailHint) { showsAddRecipient = true }
-                        // The email is being written to these people from this account: they change on
-                        // its card, never under it (#1520).
-                        .disabled(fieldMessage != nil)
-                }
-            }
-        }
+        container
         // What Back can answer with, on the container: Back stays when the chat becomes the sent
         // email's thread, and the next email may still have a photo loading or failed then (#1202).
         .alert("This draft couldn't be saved", isPresented: refusalShown) {
@@ -277,6 +235,73 @@ struct ChatNewThreadView: View {
         .onAppear { opened() }
         // The camera's cover hides this screen without closing it.
         .onDisappear { if !showsCamera { closed() } }
+    }
+
+    /// One container for both, never a Group: a Group gives its modifiers to each child, so the
+    /// swap would run this screen's close and open, and take down a cover presented over it
+    /// (a reopened compose included). The container keeps one host for the whole presentation.
+    ///
+    /// In a cover it is the navigation stack itself, with nothing between it and the two: under a stack of views in there,
+    /// iOS made a card over the chat anew at each change of the app's appearance, and closed its photo or file picker.
+    /// Seen, not explained.
+    @ViewBuilder
+    private var container: some View {
+        if inOwnStack {
+            NavigationStack { bar(over: emailOrThread) }
+        } else {
+            bar(over: ZStack { emailOrThread })
+        }
+    }
+
+    @ViewBuilder
+    private var emailOrThread: some View {
+        if let thread {
+            // The sent email's thread, with its own header, Forward and reply field.
+            ChatThreadView(opened: thread, reopened: reopened)
+        } else {
+            newEmail
+        }
+    }
+
+    private func bar(over content: some View) -> some View {
+        content
+        // Back saves first, so the system's Back is replaced by this chat's own, on the sent email's
+        // thread too: Back closes the chat. The system's back swipes go back too, but only with
+        // nothing to save (after a send, the next email is empty unless words were typed since): a swipe cannot wait for a save
+        // or show a refused one (ios#1891).
+        .navigationBarBackButtonHidden(true)
+        .background(ChatBackSwipeGate { [model] in !model.savesBeforeLeaving })
+        .toolbar {
+            ToolbarItem(placement: .topBarLeading) {
+                Button {
+                    leavingOpensAccount = false
+                    leave()
+                } label: {
+                    Image(systemName: "chevron.backward")
+                }
+                .disabled(isLeaving)
+                .accessibilityLabel("Back")
+                .accessibilityIdentifier(Self.backId)
+            }
+            // Who the email goes to, then, once the chat is the sent email's thread, who its reply
+            // goes to: as a page one item for the screen's whole life, so the bar keeps a header
+            // through the swap. Each branch bringing its own item, the new email's left with it and the
+            // thread's came into the bar some commits after the thread's content. In a stack of its own
+            // the bar is made with each branch, so that still happens there (IOS-UI-015).
+            ToolbarItem(placement: .principal) {
+                if let thread {
+                    if thread.viewModel.message != nil {
+                        ChatHeaderView(people: thread.header.people) { thread.header.asksReplyTo = true }
+                    }
+                } else {
+                    ChatHeaderView(people: model.people, emptyTitle: ChatReplyToSheet.addRecipientTitle,
+                                   hint: ChatHeaderView.newEmailHint) { showsAddRecipient = true }
+                        // The email is being written to these people from this account: they change on
+                        // its card, never under it (#1520).
+                        .disabled(fieldMessage != nil)
+                }
+            }
+        }
     }
 
     /// The new email being written: the chat area, its header and the field.

@@ -242,13 +242,8 @@ struct DraftComposePresenter: View {
         .modifier(ChatPresenterComposeHold(id: composeHold))
     }
 
-    @ViewBuilder
     private func newEmailChat(_ model: ChatNewThreadModel) -> some View {
-        if presentedAsCover {
-            NavigationStack { ChatNewThreadView(model: model) }
-        } else {
-            ChatNewThreadView(model: model)
-        }
+        ChatNewThreadView(model: model, inOwnStack: presentedAsCover)
     }
 
     private func prepare() async {

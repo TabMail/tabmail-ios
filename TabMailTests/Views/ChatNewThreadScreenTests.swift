@@ -2726,15 +2726,20 @@ struct ChatNewThreadScreenTests {
         }
     }
 
+    /// The chat as a page or as a cover of its own (each has its own container), its sent copy with its body stored or not yet.
+    enum SentCopySwap: CaseIterable { case pageWithBody, pageWithoutBody, coverWithBody, coverWithoutBody }
+
     @Test("From the Sending bubble to the sent email's thread, every frame shows the email: the new email with its Sending bubble, then the whole thread with its header, its field and the email on the user's side, never a thread still loading or still reading who the user is",
-          arguments: [true, false], 0..<3)
-    func sentCopyTurnsIntoTheThreadWithNoBlink(copyHasItsBody: Bool, attempt: Int) async throws {
+          arguments: SentCopySwap.allCases, 0..<3)
+    func sentCopyTurnsIntoTheThreadWithNoBlink(swap: SentCopySwap, attempt: Int) async throws {
+        let copyHasItsBody = swap == .pageWithBody || swap == .coverWithBody
+        let inCover = swap == .coverWithBody || swap == .coverWithoutBody
         // Each copy swaps three times: where the swap falls between two frames varies from one
         // swap to the next.
         #expect(HostedAccessibility.isAvailable, "control: accessibility automation is available")
         try await HostedAccessibility.withAutomation {
             try await Self.withChatView(true) {
-                try await withCardSend { fixture, _, screen in
+                try await withCardSend(inCover: inCover) { fixture, _, screen in
                     let row = try await Self.sendFromTheCard("Lunch on Friday?", screen: screen, fixture: fixture)
                     try await Self.waitUntil { Self.hasUndo(screen) }
                     let messageId = try #require(row.sentMessageId, "control: the row names its Message-ID")
@@ -2756,28 +2761,39 @@ struct ChatNewThreadScreenTests {
                     try await Self.waitUntil { frames.frames.last?.isThread == true }
                     try await Self.settle()
                     frames.stop()
-                    print("[SwapFrames] body=\(copyHasItsBody) attempt=\(attempt) \(frames.summary)")
+                    print("[SwapFrames] \(swap) attempt=\(attempt) \(frames.summary)")
 
                     let last = frames.frames.last
                     #expect(last?.isThread == true, "control: the chat ends as the whole thread: \(String(describing: last))")
-                    let between = frames.frames.filter { !$0.isNewEmail && !$0.isThread }
+                    // In a cover the bar is made with the thread, so its header may come a moment after it
+                    // (IOS-UI-015): only the header, with all the rest of the thread there.
+                    let between = frames.frames.filter { !$0.isNewEmail && !$0.isThread && !(inCover && $0.isThreadBeforeItsHeader) }
                     #expect(between.isEmpty, "no frame between the new email and the whole thread: \(frames.summary)")
                     let firstThread = frames.frames.firstIndex { $0.isThread } ?? frames.frames.endIndex
                     let newEmailAfter = frames.frames[firstThread...].contains { $0.isNewEmail }
                     #expect(!newEmailAfter, "once the thread shows, the new email never comes back: \(frames.summary)")
+                    guard inCover else { return }
+                    // 1 to 5 frames were measured; a header that stays away is a fault.
+                    let withoutHeader = frames.frames.filter(\.isThreadBeforeItsHeader).count
+                    #expect(withoutHeader <= 12, "the header comes at once: \(frames.summary)")
+                    // The bar is made anew with the thread: its Back must be there and lead out.
+                    #expect(screen.controller.presentedViewController != nil, "control: the chat is a cover")
+                    #expect(HostedAccessibility.activate(ChatNewThreadView.backId, in: screen.view), "the sent email's Back takes a tap")
+                    try await Self.waitUntil { screen.controller.presentedViewController == nil }
+                    #expect(screen.controller.presentedViewController == nil, "and closes the chat")
                 }
             }
         }
     }
 
     @Test("Through the real send, from the Sending bubble to the sent email's thread, every frame shows the user's words: the send's bubble stays, Sent once filed, until the thread shows the sent email, even once the send's cleanup has deleted its row",
-          arguments: 0..<3)
-    func realSendKeepsTheWordsOnScreen(attempt: Int) async throws {
+          arguments: [false, true], 0..<3)
+    func realSendKeepsTheWordsOnScreen(inCover: Bool, attempt: Int) async throws {
         // Each attempt sends once: where the row's delete falls between two frames varies.
         #expect(HostedAccessibility.isAvailable, "control: accessibility automation is available")
         try await HostedAccessibility.withAutomation {
             try await Self.withChatView(true) {
-                try await withCardSend { fixture, _, screen in
+                try await withCardSend(inCover: inCover) { fixture, _, screen in
                     let row = try await Self.sendFromTheCard("Lunch on Friday?", screen: screen, fixture: fixture)
                     try await Self.waitUntil { Self.hasUndo(screen) }
                     #expect(Self.hasUndo(screen), "control: the Sending bubble shows")
@@ -2793,7 +2809,7 @@ struct ChatNewThreadScreenTests {
                     try await Self.waitUntil { Self.isThread(screen) }
                     try await Self.settle()
                     frames.stop()
-                    print("[OwnWordsFrames] real send attempt=\(attempt) \(frames.summary)")
+                    print("[OwnWordsFrames] real send cover=\(inCover) attempt=\(attempt) \(frames.summary)")
 
                     #expect(Self.isThread(screen), "control: the chat ends as the sent email's thread")
                     let none = frames.frames.filter(OwnWordsFrames.showsNone).count
@@ -3051,7 +3067,8 @@ struct ChatNewThreadScreenTests {
         try await settle()
         #expect(HostedAccessibility.activate("chatSend", in: screen.view), "the field's Send takes a tap")
         if removingPhoto { try press("Remove it", on: await photoQuestion(screen)) }
-        return try await sendTheCard(screen: screen, fixture: fixture)
+        // In a cover the chat is itself presented: its card is the next one.
+        return try await sendTheCard(screen: screen, over: screen.stage.inCover ? screen.controller.presentedViewController : nil, fixture: fixture)
     }
 
     /// The card's own Send, as `sendFromTheCard` taps it, once the card is over the chat.
@@ -3192,6 +3209,7 @@ struct ChatNewThreadScreenTests {
                 let listsMaria = listed.contains { $0.contains("Maria") && $0.contains("maria@example.com") }
                 #expect(listsMaria, "the sheet lists who is picked: \(listed.prefix(20))")
                 let sheet = try #require(Self.topPresented(screen)?.view)
+                try await Self.waitForField(in: sheet)
                 try await Self.settle()
                 #expect(ThreadChatTests.type(entry.address, in: sheet), "the sheet takes an address")
                 try await Self.settle()
@@ -4713,6 +4731,11 @@ struct ChatNewThreadScreenTests {
         return nil
     }
 
+    /// The sheet's heading was seen up before the field under it.
+    private static func waitForField(in view: UIView) async throws {
+        try await waitUntil { fieldText(in: view) != nil }
+    }
+
     /// The editable field itself, nil while there is none.
     private static func editableField(in view: UIView) -> UIView? {
         if let text = view as? UITextView, text.isEditable { return text }
@@ -4889,6 +4912,7 @@ private struct SwapFrame: Equatable, CustomStringConvertible {
 
     var isNewEmail: Bool { hint && sending && newField && header }
     var isThread: Bool { !hint && header && bubble && own && replyField }
+    var isThreadBeforeItsHeader: Bool { !hint && !sending && !newField && !header && bubble && own && replyField }
 
     var description: String {
         let parts = [("hint", hint), ("sending", sending), ("newField", newField), ("header", header),

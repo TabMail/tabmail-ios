@@ -447,8 +447,9 @@ struct ChatThreadView: View {
         .toolbar {
             // Who the reply goes to, in the navigation bar as in Messages: the avatars level with
             // Back, the names under them. A hosted thread's header is its host's own item, there
-            // for the host's whole life, so the bar never loses its header when the host becomes
-            // this thread: a new item comes into the bar some commits after the content.
+            // for a page's whole life, so the bar never loses its header when the host becomes
+            // this thread: a new item comes into the bar some commits after the content, as it does
+            // in a cover (IOS-UI-015).
             // One header from the first build, its people updated in place: content the item gains
             // later (after an empty first build) came into the bar only once the push had ended,
             // half a second after the bubbles (ios#1741).

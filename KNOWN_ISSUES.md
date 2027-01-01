@@ -101,6 +101,9 @@ The full records are split into [`Companion/Process/Current/KnownIssues/`](Compa
 
 ## Post-freeze amendments
 
+> **Current tracker census (2027-01-01, #2472): unchanged at 6 `open` records.** Adds one `accepted` record,
+> `IOS-UI-015`: a new email over the app that turns into the sent email's chat can miss its header for a few frames.
+
 > **Current tracker census (2026-12-31): unchanged at 6 `open` records.** Adds one `accepted` record,
 > `IOS-UI-014`: on a large iPhone the list leaves its place beside an open email when the phone is turned to landscape a second time.
 
@@ -443,6 +446,7 @@ above, whose bytes cannot change. For example `IOS-OUTBOX-007` still reads `acce
 | [IOS-UI-012](Companion/Process/Current/KnownIssues/Amendments/ios-ui-012.md) | `accepted` | 📋 **ACCEPTED LIMITATION (2026-12-29, #2395)** — an account's new inbox folder that is stored with an email in the few milliseconds of a reload's read is shown, but its email leaves the open list until the next reload |
 | [IOS-UI-013](Companion/Process/Current/KnownIssues/Amendments/ios-ui-013.md) | `accepted` | 📋 **ACCEPTED LIMITATION (2026-12-31, #2432)** — the TabMail Account page opened from an email that the assistant's answer opened does not lead back to it: upright Back leads to the inbox, in landscape on a large iPhone it has no Back button; an email in the list leads out, and typed words are kept |
 | [IOS-UI-014](Companion/Process/Current/KnownIssues/Amendments/ios-ui-014.md) | `accepted` | 📋 **ACCEPTED LIMITATION (2026-12-31)** — on a large iPhone with an email open, the list no longer sits beside the email after landscape, upright and landscape again; one tap on Show Sidebar brings it back |
+| [IOS-UI-015](Companion/Process/Current/KnownIssues/Amendments/ios-ui-015.md) | `accepted` | 📋 **ACCEPTED LIMITATION (2027-01-01, #2472)** — when a new email opened over the app (a mail link, a tapped address, a draft) is sent and turns into its chat, the names at the top come a few frames after the rest |
 
 ### CAL (2)
 

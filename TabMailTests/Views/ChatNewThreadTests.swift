@@ -668,7 +668,7 @@ struct ChatNewThreadTests {
         #expect(Self.count("private func prepare() async { let signedIn = hasTabMailSession #if DEBUG", in: presenter) == 1,
                 "the session is read as the open starts, before the preparation suspends")
         #expect(Self.count("if let newEmail { newEmailChat(newEmail) } else { ComposeView(", in: presenter) == 1)
-        #expect(Self.count("if presentedAsCover { NavigationStack { ChatNewThreadView(model: model) } } else { ChatNewThreadView(model: model) }", in: presenter) == 1)
+        #expect(Self.count("ChatNewThreadView(model: model, inOwnStack: presentedAsCover)", in: presenter) == 1)
         let open = try Self.source("TabMail/Views/Chat/MessageOpenView.swift")
         #expect(Self.count("DraftComposePresenter(source: .header(header), presentedAsCover: false)", in: open) == 1,
                 "pushed inside a navigation, the chat uses its bar")
@@ -727,8 +727,11 @@ struct ChatNewThreadTests {
         // The new email and the sent email's thread share one host, so the swap from one to the
         // other neither closes the screen nor takes down what it presents (a Group would give each
         // its own open, close and covers).
-        #expect(Self.count("var body: some View { // One container for both, never a Group: a Group gives its modifiers to each child, so the // swap would run this screen's close and open, and take down a cover presented over it // (a reopened compose included). The ZStack keeps one host for the whole presentation. ZStack { if let thread { // The sent email's thread, with its own header, Forward and reply field. ChatThreadView(opened: thread, reopened: reopened) } else { newEmail } } // Back saves first", in: view) == 1,
+        #expect(Self.count("var body: some View { container // What Back can answer with", in: view) == 1,
                 "one host for the new email and its thread")
+        #expect(Self.count("private var container: some View { if inOwnStack { NavigationStack { bar(over: emailOrThread) } } else { bar(over: ZStack { emailOrThread }) } }", in: view) == 1,
+                "as a cover the host is the navigation stack, with no other view between it and the two")
+        #expect(Self.count("private var emailOrThread: some View { if let thread { // The sent email's thread, with its own header, Forward and reply field. ChatThreadView(opened: thread, reopened: reopened) } else { newEmail } }", in: view) == 1)
         #expect(Self.count(".onDisappear { if !showsCamera { closed() } }", in: view) == 1,
                 "the camera's cover hides the screen without closing it")
         #expect(Self.count("DraftSessionRegistry.shared.register(model.draftId)", in: view) == 1)
