@@ -183,6 +183,61 @@ struct GapBehindNotificationTests {
             #expect(left.isEmpty, "missing: \(left)")
         }
     }
+
+    // MARK: - The server stops offering change tracking (#1264)
+
+    /// The Inbox is tracked. Then the server's sessions offer no change tracking any more, and `body` runs.
+    @MainActor
+    private static func withTrackingLost(_ name: String, _ body: (F.World, URL) async throws -> Void) async throws {
+        try await withInbox(name, .qresync) { w, dir in
+            try await comeBack(w, staging: nil)
+            let tracked = try w.folder(w.inboxId)
+            #expect(tracked.changeCursor != nil && FolderChangeState(raw: tracked.changeState).tracking, "setup: the Inbox is tracked")
+            w.server.setCapabilities(FakeIMAPServer.defaultCapabilities)
+            await AccountManager.shared.markAllProvidersDirty(reason: "test: away")
+            try await body(w, dir)
+        }
+    }
+
+    @Test("The server stopped offering change tracking while new mail came: the return still brings all of it", arguments: [true, false])
+    @MainActor
+    func trackingLostWithNewMail(notified: Bool) async throws {
+        try await Self.withTrackingLost("lost-new-\(notified)") { w, dir in
+            w.server.setMessages(Self.after.map { F.message($0) }, in: "INBOX")
+            let staging = notified ? try await Self.notify(w, uid: 120, dir: dir) : nil
+            try await Self.comeBack(w, staging: staging)
+            let left = try Self.missing(w)
+            #expect(left.isEmpty, "missing after the return: \(left)")
+            #expect(try w.folder(w.inboxId).changeCursor != nil, "the bookmark is kept for when tracking is back")
+
+            let settled = w.server.recordedCommandsWithMailbox().count
+            try await Self.comeBack(w, staging: nil)
+            try await Self.comeBack(w, staging: nil)
+            #expect(Self.wholeChecks(w, since: settled) == 0, "the next returns start no check")
+        }
+    }
+
+    @Test("The server stopped offering change tracking: a star set elsewhere on an older email shows with the daily check, one a day")
+    @MainActor
+    func trackingLostDailyCheck() async throws {
+        try await Self.withTrackingLost("lost-star") { w, _ in
+            // Below the newest 50, which every listing reads anyway.
+            w.server.setMessages(Self.after.map { F.message($0) }, in: "INBOX")
+            try await Self.comeBack(w, staging: nil)
+            await AccountManager.shared.clearRecentlyCompletedForTesting()
+            #expect(try !w.row(uid: 5, in: w.inboxId).isFlagged, "setup: no star yet")
+            w.server.setFlags(["\\Flagged"], in: "INBOX", uid: 5)
+            try await Self.comeBack(w, staging: nil)
+            #expect(try !w.row(uid: 5, in: w.inboxId).isFlagged, "control: nothing else brings it")
+
+            let start = w.server.recordedCommandsWithMailbox().count
+            try await Self.moveLastCheckBack(w, by: SyncConfig.catchUpFullCheckIntervalSeconds + 60)
+            try await Self.comeBack(w, staging: nil)
+            #expect(try w.row(uid: 5, in: w.inboxId).isFlagged, "the daily check brings the star")
+            try await Self.comeBack(w, staging: nil)
+            #expect(Self.wholeChecks(w, since: start) == 1, "one check that day")
+        }
+    }
 }
 
 /// The IMAP provider's own rule, row by row (`IMAPProvider.listingMayLeaveGap`).
