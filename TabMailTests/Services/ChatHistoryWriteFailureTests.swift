@@ -102,12 +102,13 @@ struct ChatHistoryWriteFailureTests {
 
         let session = ChatPillState.Session()
         let kept = turn()
+        session.currentSessionId = kept.sessionId
         await session.appendTurn(kept, admission: nil)
         try await pool.write { db in
             try db.execute(sql: "CREATE TRIGGER refuse_delete BEFORE DELETE ON chatTurn BEGIN SELECT RAISE(ABORT, 'refused'); END")
         }
 
-        await session.deleteTurns(ids: [kept.id])
+        await session.deleteTurns([kept]).value
 
         #expect(warnings(session) == [ChatPillState.Session.historyDeleteFailedWarning])
         let stored = try await pool.read { db in try ChatTurn.fetchOne(db, key: kept.id) }
@@ -122,9 +123,10 @@ struct ChatHistoryWriteFailureTests {
 
         let session = ChatPillState.Session()
         let removed = turn()
+        session.currentSessionId = removed.sessionId
         await session.appendTurn(removed, admission: nil)
 
-        await session.deleteTurns(ids: [removed.id])
+        await session.deleteTurns([removed]).value
 
         #expect(warnings(session).isEmpty)
         let stored = try await pool.read { db in try ChatTurn.fetchOne(db, key: removed.id) }

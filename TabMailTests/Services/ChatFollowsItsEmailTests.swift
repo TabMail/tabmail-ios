@@ -228,4 +228,60 @@ struct OpenChatFollowsItsEmailTests {
         #expect(stored.history == key("g-3"))
         #expect(stored.unrelated == unrelated.sessionId)
     }
+
+    enum TakenBack: CaseIterable { case removedFromTheChat, retriedAfterAFailedSend }
+
+    /// A chat deletes the turns it takes back, whatever its id is by then. Another chat's turn stays.
+    @Test("Turns taken back after the chat followed its email are deleted, another chat's are not", arguments: TakenBack.allCases)
+    func takesBackItsOwnTurnsAfterAMove(_ how: TakenBack) async throws {
+        let (pool, dir, previous) = try FolderEpochTestFixture.makeAppDB()
+        defer {
+            AppDatabase.shared.withLock { $0 = previous }
+            TestDatabaseTeardown.retire(pool: pool, directory: dir)
+        }
+        await MemoryIndex.shared._testReset()
+        func turn(_ id: String, in session: String?) -> ChatTurn {
+            ChatTurn(
+                id: id, timestamp: Date().timeIntervalSince1970 * 1000, role: "user", content: "chat_converse",
+                userMessage: "Hello", type: "normal", chars: 5, renderedContent: nil, sessionId: session,
+                remindersSnapshot: nil, emailContextJSON: nil, thinkingContent: nil)
+        }
+        let pills = ChatPillState()
+        let session = pills.session(for: key("g-1"))
+        session.currentSessionId = key("g-1")
+        let before = turn("before-the-move", in: key("g-1")), noChat = turn("no-chat", in: nil), other = turn("other", in: "other-chat")
+        for turn in [before, noChat, other] { await session.appendTurn(turn, admission: nil) }
+        pills.followRekeyedEmails([move("g-1", "g-2")])
+        pills.followRekeyedEmails([move("g-2", "g-3")])
+        let after = turn("after-the-move", in: key("g-3"))
+        await session.appendTurn(after, admission: nil)
+
+        let deleted: [ChatTurn]
+        switch how {
+        case .removedFromTheChat:
+            deleted = [before, after, noChat]
+            let running = session.deleteTurns([before, after, noChat, other])
+            // The send that follows starts another chat before the delete has run.
+            session.currentSessionId = "a-new-chat"
+            await running.value
+        case .retriedAfterAFailedSend:
+            deleted = [before]
+            session.lastFailedSend = .init(text: "Hello", turn: before)
+            let taken = session.takeFailedSendForRetry()
+            #expect(taken?.turn.id == before.id)
+            for _ in 0..<200 {
+                let left = try await pool.read { db in try ChatTurn.fetchOne(db, key: before.id) }
+                if left == nil { break }
+                try await Task.sleep(for: .milliseconds(20))
+            }
+        }
+
+        let (turns, history) = try await pool.read { db in
+            (Set(try ChatTurn.fetchAll(db).map(\.id)), Set(try ChatHistoryTurn.fetchAll(db).map(\.id)))
+        }
+        let kept = Set([before, after, noChat, other].map(\.id)).subtracting(deleted.map(\.id))
+        #expect(turns == kept)
+        #expect(history == kept)
+        #expect(session.chatMessages.isEmpty, "a turn that stays in its own chat is no failure")
+    }
 }

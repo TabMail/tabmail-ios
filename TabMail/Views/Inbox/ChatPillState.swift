@@ -301,7 +301,7 @@ final class ChatPillState {
         var cachedSessionMessages: [String: [ChatMessage]] = [:]
 
         /// The session ids this chat followed its email from, to the id it has
-        /// now (`follow`). Read by `appendTurn` only.
+        /// now (`follow`). Read by `appendTurn` and `deleteTurns`.
         @ObservationIgnored
         private var followedSessionIds: [String: String] = [:]
 
@@ -372,13 +372,25 @@ final class ChatPillState {
 
         /// The pill's one way to delete turns it has already removed from the
         /// screen (resend, rewind, retry). A failure is shown in this chat as a warning.
-        func deleteTurns(ids: [String]) async {
-            do {
-                try await ChatStore.shared.deleteTurns(ids: ids)
-            } catch {
-                BackgroundSyncLogger.logDebug("[ChatPillState] Failed to delete \(ids.count) turns: \(error)")
-                chatMessages.append(ChatMessage(
-                    role: .warning, content: Self.historyDeleteFailedWarning, timestamp: Date()))
+        ///
+        /// Only this chat's own turns are deleted: a forked chat starts with the older chat's
+        /// turns, and those stay in the older chat. A turn without a session id is in no other
+        /// chat, so it goes. Which turns are its own is settled here, before the delete runs:
+        /// the send that follows can already change the session id.
+        @discardableResult
+        func deleteTurns(_ turns: [ChatTurn]) -> Task<Void, Never> {
+            let ids = turns.filter { turn in
+                guard let id = turn.sessionId else { return true }
+                return (followedSessionIds[id] ?? id) == currentSessionId
+            }.map(\.id)
+            return Task {
+                do {
+                    try await ChatStore.shared.deleteTurns(ids: ids)
+                } catch {
+                    BackgroundSyncLogger.logDebug("[ChatPillState] Failed to delete \(ids.count) turns: \(error)")
+                    chatMessages.append(ChatMessage(
+                        role: .warning, content: Self.historyDeleteFailedWarning, timestamp: Date()))
+                }
             }
         }
 
@@ -395,7 +407,7 @@ final class ChatPillState {
             }
             // The re-send reads its history from `sessionTurns`, so it need not wait for the delete.
             sessionTurns.removeAll { $0.id == failed.turn.id }
-            Task { await deleteTurns(ids: [failed.turn.id]) }
+            deleteTurns([failed.turn])
             return failed
         }
 
