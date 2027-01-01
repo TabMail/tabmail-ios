@@ -2182,3 +2182,19 @@ occurrence of a repeating event (two that day, a start that can't be read, an un
 and the Outlook calendar without their own ID of the series or the occurrence. A template that was read (on the device
 or in the marketplace), changed, turned on or shared is named by its number, and the next call with that `template_id`
 works (#2457).
+
+## "Re-send message" on an edit of the draft that did not finish (#2476)
+
+`ComposeResendTests` presses the real menu item in the hosted compose view, the model faked. An edit that was stopped or
+failed changed nothing, so Re-send puts nothing back: the earlier edit and the text typed before or after stay, shown and
+saved, and the model is told the same earlier edits as the first time. Also: the re-sent edit stopped or failed again, an
+answer that comes after Stop, the email's first edit, and the draft closed and opened again. An edit that worked is made
+again on the draft it was asked about, also when Stop came after the draft had changed or an earlier edit had not
+finished; the same words asked twice are told apart.
+
+A draft that Re-send or "Rewind and re-send" puts back is saved at once: its text, its subject and the edits that led to
+it. When the re-sent edit then stops or fails, the draft opened again shows that text, and the next Re-send has its edit
+in the email once. Also: Stop during that save, a save that fails (the chat's warning, and the edit goes on), a re-sent
+edit that fails behind a closed chat (no "Draft updated"), and a shown suggestion, which is saved as no draft. Red on
+the code before: each case with an earlier edit that worked and a later one that did not, and each that reads the saved
+draft after a re-sent edit that did not finish.
