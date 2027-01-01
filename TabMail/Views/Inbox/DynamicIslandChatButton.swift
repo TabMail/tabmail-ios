@@ -2235,6 +2235,14 @@ struct DynamicIslandChat: View {
             // admission, so this request's result lands over the restored draft, never before it.
             if let anchor, let onDraftUpdate {
                 await Self.restoreDraft(anchor, through: onDraftUpdate)
+                // The saved draft goes back with the card, before this request's result can land: a request
+                // that does not finish saves nothing, and the draft opened again would hold the dropped edit
+                // (#2476). In a task of its own, so that Stop does not cancel it halfway.
+                if let did = draftId, !skipSave {
+                    _ = await Task {
+                        await autoSaveDraft(draftKey: did, subject: currentSubject, body: currentBody)
+                    }.value
+                }
             }
             _ = await userTurnPersistence.value
             do {
@@ -3383,12 +3391,18 @@ struct DynamicIslandChat: View {
         sendAgentChat(text, rewound: true)
     }
 
-    /// Re-send the last compose-edit instruction. In addition to the standard trim, this rolls
-    /// the draft back to the pre-edit snapshot (if the prior edit succeeded and mutated the
-    /// draft) and pops the trailing `editHistory` entry so the LLM history matches state.
+    /// Re-send the last compose-edit instruction. In addition to the standard trim, an edit that
+    /// finished rolls the draft back to its pre-edit snapshot and leaves `editHistory`, so the LLM
+    /// history matches state. One that was stopped or failed has no answer after its question: it
+    /// left the draft as it was asked about, and goes out again on the draft as it is now (#2476).
     private func resendLastUserComposeEdit(text: String, afterIndex index: Int) {
         guard acquireComposeEditAdmission() else { return }
+        let finished = sessionTurns.last?.role == "assistant"
         trimForResendLast(atIndex: index)
+        guard finished else {
+            sendComposeEdit(text, agentAdmissionAcquired: true)
+            return
+        }
         let replay = Self.resendAnchor(editHistory)
         let anchor = replay.anchor
         editHistory = replay.history
