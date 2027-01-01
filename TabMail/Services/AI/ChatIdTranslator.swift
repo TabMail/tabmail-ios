@@ -191,7 +191,8 @@ actor ChatIdTranslator {
     /// named or not: older text no scan reads (a turn's reasoning) can name any lower one,
     /// and the next start counts on from the rows. `nextId` starts above every number read,
     /// and above the highest number any saved turn names, even one whose stored row is gone,
-    /// so none is handed to another email (#1886). Once per process,
+    /// so none is handed to another email (#1886); a number named through an id (`encodedRefs`)
+    /// only keeps its row. Once per process,
     /// at the translator's first use (`chatTurn` is capped by `ChatStore.enforceTurnBudgets`);
     /// nothing on app launch. The load itself only reads: the rows go after it, and one whose
     /// delete fails goes at the next start.
@@ -208,12 +209,13 @@ actor ChatIdTranslator {
                  try ChatTurn.fetchAll(db))
             }
             let named = Self.numbersNamed(in: savedTurns)
+            let encoded = Self.encodedRefs(in: savedTurns)
             let stored = rows.map { (numericId: $0["numericId"] as Int, realId: $0["realId"] as String) }
             let highestStored = stored.map(\.numericId).max()
             var unnamed: [Int: String] = [:]
             for (numericId, realId) in stored {
                 nextId = max(nextId, numericId + 1)
-                if dropsUnnamedNumbers, !named.contains(numericId), numericId != highestStored {
+                if dropsUnnamedNumbers, !named.contains(numericId), !encoded.contains(numericId), numericId != highestStored {
                     unnamed[numericId] = realId
                     continue
                 }
@@ -335,6 +337,9 @@ actor ChatIdTranslator {
     /// resolve N, so it names N as much as `[Email](N)` does (#1886).
     nonisolated(unsafe) private static let displayRefPattern = /\]\(tabmail:\/\/(email|contact|event|template)\/(\d+)\)/
 
+    /// An item link as the assistant writes it, with one number of the counter's form (`encodedRefs`).
+    nonisolated(unsafe) private static let singleRefPattern = /\[(?:Email|Contact|Event|Template)\]\(([1-9][0-9]*)\)/
+
     /// Extract all numeric IDs referenced in text content.
     /// Pure function — scans for `[Email](N)`, `[Contact](N)`, and `[Event](N)` patterns,
     /// and their display form `](tabmail://email/N)` (`displayRefPattern`).
@@ -382,6 +387,20 @@ actor ChatIdTranslator {
     /// The numeric IDs `turns` name (`collectRefsFromTurn`).
     static func numbersNamed(in turns: [ChatTurn]) -> Set<Int> {
         turns.reduce(into: []) { $0.formUnion(collectRefsFromTurn($1)) }
+    }
+
+    /// The numbers an answer's item links name through an id the turn has an entry for, `[Email]([CODE_…])` or a shown
+    /// link's address (`MarkdownChatText.withItemTargets`). The chat puts them back for the screen and the assistant's tools,
+    /// so they are needed as much as a plain link's. Not part of `numbersNamed`: the entry can be any digits an email carried,
+    /// and those must not move `nextId`.
+    static func encodedRefs(in turns: [ChatTurn]) -> Set<Int> {
+        turns.reduce(into: []) { refs, turn in
+            guard turn.role == "assistant", turn.type != "session_break", turn.content.contains("](["),
+                  let json = turn.privacyValues else { return }
+            let text = MarkdownChatText.withItemTargets(turn.content, values: PrivacyValues(json: json))
+            refs.formUnion(text.matches(of: singleRefPattern).compactMap { Int($0.1) })
+            refs.formUnion(text.matches(of: displayRefPattern).compactMap { Int($0.2) })
+        }
     }
 
     // MARK: - Remap

@@ -424,12 +424,27 @@ struct MarkdownChatText: View {
     }
 
     /// `text` with each link to an item as the item's name alone, for a text that outlives the chat's numbers. A link
-    /// whose number stood for nothing, still as the assistant wrote it, leaves its word ("Email").
+    /// whose number stood for nothing, still as the assistant wrote it, leaves its word ("Email"). One whose name has a stray `]` loses only its address.
     nonisolated static func itemLinksAsNames(_ text: String) -> String {
         let (marked, pills) = extractPills(text)
         return marked
             .replacing(sentinelPattern) { match in Int(match.1).flatMap { pills.indices.contains($0) ? pills[$0].label : nil } ?? String(match.0) }
+            .replacing(pillUrlSuffixPattern) { _ in "" }
             .replacing(unresolvedLinkPattern) { $0.1 }
+    }
+
+    /// `text` with the target of each link to an item put back where `values` hold it as an id: the number of a link as
+    /// the assistant writes it, `[Email]([CODE_…])`, or the address of one it copied as the chat had shown it,
+    /// `[📧 Subject]([LINK_…])`. An id that holds anything but such a number or address stays.
+    nonisolated static func withItemTargets(_ text: String, values: PrivacyValues) -> String {
+        text.replacing(storedAddressPattern) { match in
+            let address = PrivacyStoredText.decode(String(match.1), values: values)
+            return address.wholeMatch(of: /tabmail:\/\/(?:email|contact|event|template)\/[1-9][0-9]*/) == nil ? String(match.0) : "](\(address))"
+        }
+        .replacing(storedNumberPattern) { match in
+            let number = PrivacyStoredText.decode(String(match.2), values: values)
+            return number.wholeMatch(of: /[1-9][0-9]*(?::[1-9][0-9]*)?/) == nil ? String(match.0) : "[\(match.1)](\(number))"
+        }
     }
 
     /// Walk backward from `closeIdx` (a `]`) tracking bracket depth, returning
@@ -518,6 +533,13 @@ struct MarkdownChatText: View {
     /// `extractPills` matches on this suffix and walks backward to find the
     /// opening `[`, so labels can contain nested `[...]` pairs.
     nonisolated(unsafe) private static let pillUrlSuffixPattern = /\]\(tabmail:\/\/(\w+)\/(\d+)\)/
+
+    /// A link's address stored as an id, `]([LINK_…])`.
+    nonisolated(unsafe) private static let storedAddressPattern = /\]\((\[LINK_[0-9A-Za-z]+\])\)/
+
+    /// A link as the assistant writes it whose number, or a part of it, is stored as an id, `[Email]([CODE_…])`.
+    nonisolated(unsafe) private static let storedNumberPattern =
+        /\[(Email|Contact|Event|Template)\]\(((?:\d+|\[[A-Z]+_[0-9A-Za-z]+\])(?::(?:\d+|\[[A-Z]+_[0-9A-Za-z]+\]))?)\)/
 
     /// An item link as the assistant writes it, `[Email](2)` or `[Event](1:2)`.
     nonisolated(unsafe) private static let unresolvedLinkPattern = /\[(Email|Contact|Event|Template)\]\(\d+(?::\d+)?\)/
