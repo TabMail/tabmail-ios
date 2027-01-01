@@ -487,7 +487,7 @@ struct InboxView: View {
         ZStack(alignment: .bottom) {
             VStack(spacing: 0) {
                 // Per-account "sign in again" banners, read from the one signal
-                // (`authFailedAccounts`) a refused sign-in raises. Inbox only.
+                // (`authFailedAccounts`) a refused or missing sign-in raises. Inbox only.
                 if isInboxView {
                     ForEach(SignInAgainBanner.accounts(
                         failed: AccountManagerState.shared.authFailedAccounts,

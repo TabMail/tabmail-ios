@@ -2219,3 +2219,15 @@ in the email once. Also: Stop during that save, a save that fails (the chat's wa
 edit that fails behind a closed chat (no "Draft updated"), and a shown suggestion, which is saved as no draft. Red on
 the code before: each case with an earlier edit that worked and a later one that did not, and each that reads the saved
 draft after a re-sent edit that did not finish.
+
+## An account without a stored sign-in asks to sign in again (#2481)
+
+`MissingSignInTests` (Gmail, Outlook) and `AccountPasswordUpdateTests` (mail server, iCloud): an account the Keychain holds
+no sign-in for raises "sign in again" when it connects. A Keychain that answers with any other error, a damaged item and a
+sign-in still in the old form raise nothing; an account whose sign-in couldn't be read for a while connects once it can. The warning goes with the new
+sign-in, and by itself when the sign-in turns up; another warning of the account stays. A removed account and the demo
+account raise none, and neither does a new account while its first sign-in is being saved (`SameAccountSignInTests`).
+Signing in again keeps the account, its emails and its draft, and still asks about another address. `OutboxWaitingTests`:
+an email of an account without a connection waits for the sign-in with its line and no counted try, also after a new
+start, and goes out once. A simulator's Keychain never locks, so the locked answers are made up. Red on the code before:
+the cases that expect the warning or the wait.

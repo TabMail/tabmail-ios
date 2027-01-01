@@ -926,12 +926,14 @@ final class MemorySessionKeychainBackend: @unchecked Sendable, TabMailSessionKey
     }
     func failNextUpdate(status: OSStatus) { lock.withLock { nextUpdateFailure = status } }
     private var nextReadFailure: OSStatus?
+    private var readFailure: OSStatus?
     private var nextAddFailure: (account: String?, status: OSStatus)?
     private var nextEnumerationFailure: OSStatus?
     private var failedDeletes: Set<Data> = []
 
     func readShared(account: String) -> TabMailSessionReadResult {
         let result: TabMailSessionReadResult = lock.withLock {
+            if let status = readFailure { return .failed(status) }
             if let status = nextReadFailure {
                 nextReadFailure = nil
                 return .failed(status)
@@ -1023,6 +1025,11 @@ final class MemorySessionKeychainBackend: @unchecked Sendable, TabMailSessionKey
 
     func failNextSharedRead(status: OSStatus) {
         lock.withLock { nextReadFailure = status }
+    }
+
+    /// Every read fails until this is `nil` again, as on a locked iPhone.
+    func failSharedReads(status: OSStatus?) {
+        lock.withLock { readFailure = status }
     }
 
     func failNextAdd(status: OSStatus) {

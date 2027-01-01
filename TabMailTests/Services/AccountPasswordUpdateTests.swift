@@ -363,6 +363,66 @@ struct AccountPasswordUpdateTests {
         }
     }
 
+    /// As after moving to another iPhone (#2481).
+    @Test("An account without a stored password asks to sign in again when it connects, and the new password brings the same account back",
+          arguments: [AccountProvider.imap, .icloud])
+    func missingPassword(kind: AccountProvider) async throws {
+        try await withAccount(kind, calendar: .none) { f in
+            KeychainHelper.delete(key: KeychainHelper.passwordKey(accountId: f.account.id))
+            await AccountManager.shared.unregisterProviderForTesting(accountId: f.account.id)
+            await #expect(throws: ProviderError.self) { try await AccountManager.shared.connectAccount(f.account) }
+            #expect(await Self.isMarked(f))
+            let failed = await Self.update(Self.newPassword, for: f.account)
+            #expect(failed == nil, "\(String(describing: failed))")
+            #expect(await !Self.isMarked(f))
+            #expect(Self.storedMailPassword(f) == Self.newPassword)
+            #expect(await Self.liveMail(f) != nil)
+            let accounts = try await f.pool.read { db in try Account.fetchAll(db).map(\.id) }
+            #expect(accounts == [f.account.id])
+        }
+    }
+
+    @Test("A password the Keychain can't give now is not missing: no warning, and the account connects once it can",
+          arguments: [errSecInteractionNotAllowed, errSecAuthFailed, errSecNotAvailable, errSecMissingEntitlement, errSecDecode])
+    func unreadablePassword(status: OSStatus) async throws {
+        try await withAccount(.imap, calendar: .none) { f in
+            let key = KeychainHelper.passwordKey(accountId: f.account.id)
+            await AccountManager.shared.unregisterProviderForTesting(accountId: f.account.id)
+            KeychainHelper.failReadsForTesting(key: key, status: status)
+            defer { KeychainHelper.failReadsForTesting(key: key, status: nil) }
+            await #expect(throws: ProviderError.self) { try await AccountManager.shared.connectAccount(f.account) }
+            #expect(await !Self.isMarked(f))
+            KeychainHelper.failReadsForTesting(key: key, status: nil)
+            try await AccountManager.shared.connectAccount(f.account)
+            #expect(await !Self.isMarked(f))
+            #expect(await Self.liveMail(f) != nil)
+        }
+    }
+
+    @Test("Stored bytes that are no password are not a missing one")
+    func damagedPassword() async throws {
+        try await withAccount(.imap, calendar: .none) { f in
+            try KeychainHelper.save(Data([0xFF, 0xFE]), for: KeychainHelper.passwordKey(accountId: f.account.id))
+            await AccountManager.shared.unregisterProviderForTesting(accountId: f.account.id)
+            await #expect(throws: ProviderError.self) { try await AccountManager.shared.connectAccount(f.account) }
+            #expect(await !Self.isMarked(f))
+        }
+    }
+
+    @Test("The warning for a missing password goes with the next connection that works")
+    func passwordFoundLater() async throws {
+        try await withAccount(.imap, calendar: .none) { f in
+            let key = KeychainHelper.passwordKey(accountId: f.account.id)
+            KeychainHelper.delete(key: key)
+            await AccountManager.shared.unregisterProviderForTesting(accountId: f.account.id)
+            await #expect(throws: ProviderError.self) { try await AccountManager.shared.connectAccount(f.account) }
+            try #require(await Self.isMarked(f))
+            try KeychainHelper.save(Self.oldPassword, for: key)
+            try await AccountManager.shared.connectAccount(f.account)
+            #expect(await !Self.isMarked(f))
+        }
+    }
+
     @Test("an address edited while the new password is being checked is the sender on the connection the update makes live (#2281)")
     func addressEditedDuringTheCheck() async throws {
         try await withAccount(.imap, calendar: .none) { f in

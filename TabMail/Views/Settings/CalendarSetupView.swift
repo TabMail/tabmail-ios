@@ -258,6 +258,8 @@ struct CalendarSetupView: View {
                 var account = Account(emailAddress: userInfo.email, displayName: userInfo.name, provider: .gmail)
                 account.calendarOnly = true
                 let acct = account
+                manager.setFirstSignInBeingSaved(true, accountId: acct.id)
+                defer { manager.setFirstSignInBeingSaved(false, accountId: acct.id) }
                 try await AppDatabase.dbPool.write { db in try acct.insert(db) }
                 EmailFilter.invalidateUserEmailCache()
                 try await manager.installOAuthCredentials(accountId: account.id, tokens: tokens)
@@ -288,6 +290,8 @@ struct CalendarSetupView: View {
                 var account = Account(emailAddress: userInfo.email, displayName: userInfo.name, provider: .outlook)
                 account.calendarOnly = true
                 let acct = account
+                manager.setFirstSignInBeingSaved(true, accountId: acct.id)
+                defer { manager.setFirstSignInBeingSaved(false, accountId: acct.id) }
                 try await AppDatabase.dbPool.write { db in try acct.insert(db) }
                 EmailFilter.invalidateUserEmailCache()
                 try await manager.installOAuthCredentials(accountId: account.id, tokens: tokens)

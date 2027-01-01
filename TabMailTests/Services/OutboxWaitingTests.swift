@@ -385,6 +385,49 @@ struct OutboxWaitingTests {
         }
     }
 
+    /// A mail server account without a stored password has no connection (#2481).
+    @Test("Without a connection it waits for the sign-in only while the app asks for one, and goes out once however that ends",
+          arguments: [false, true])
+    func withoutAConnection(warned: Bool) async throws {
+        try await Self.withAccount { fixture in
+            let account = fixture.account.id
+            await AccountManager.shared.unregisterProviderForTesting(accountId: account)
+            if warned { await AccountManager.shared.markAuthFailed(account) }
+            let id = try fixture.queue("No connection")
+            try fixture.change(id, "retryCount", 2)
+            for _ in 0..<3 { try await fixture.round() }
+            let row = try #require(try fixture.row(id))
+            #expect(row.outboxStatus == (warned ? .waits : .queued))
+            #expect(row.retryCount == 2)
+            #expect(warned || row.sentMessageId == nil, "no round takes it without a reason to write")
+            #expect(row.wait?.line(account: "sam@example.com", now: Date())
+                    == (warned ? "Waiting until you sign in to sam@example.com again." : nil))
+            await AccountManager.shared.registerProviderForTesting(accountId: account, provider: fixture.mail)
+            if warned { await AccountManager.shared.clearAuthFailed(account) } else { try await fixture.round() }
+            try await fixture.eventually("it never went out") { try fixture.row(id) == nil }
+            #expect(await fixture.sent().count == 1)
+        }
+    }
+
+    @Test("After a new start it waits for the sign-in again as soon as the app asks for it, and goes out after that")
+    func aNewStartWithoutAConnection() async throws {
+        try await Self.withAccount { fixture in
+            let account = fixture.account.id
+            await AccountManager.shared.unregisterProviderForTesting(accountId: account)
+            let id = try fixture.queue("New start", status: .waits, holdUntil: nil)
+            await AccountManager.shared.reconcileOutbox()
+            try await fixture.idle()
+            #expect(try fixture.row(id)?.outboxStatus == .queued, "no warning yet")
+            await AccountManager.shared.markAuthFailed(account)
+            try await fixture.round()
+            #expect(try fixture.row(id)?.outboxStatus == .waits)
+            await AccountManager.shared.registerProviderForTesting(accountId: account, provider: fixture.mail)
+            await AccountManager.shared.clearAuthFailed(account)
+            try await fixture.eventually("it never went out") { try fixture.row(id) == nil }
+            #expect(await fixture.sent().count == 1)
+        }
+    }
+
     @Test("Another warning right after the sign-in doesn't hold it: the mail works")
     func anotherWarningAfterTheSignIn() async throws {
         try await Self.withAccount { fixture in

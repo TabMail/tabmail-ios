@@ -17,6 +17,7 @@ struct TLSOverrideDebugFenceTests {
         "setIMAPUseTLSOverrideForTesting", "imapUseTLSOverrideBox",
         "setCalDAVSessionOverrideForTesting", "calDAVSessionOverrideBox",
         "failNextSaveForTesting", "failNextSaveKeyForTesting",
+        "failReadsForTesting", "readFailuresForTesting",
         // The plain-TCP transport the IMAP override selects: release builds
         // always use an encrypted connection (`MailTransportPolicy`).
         "MailTransportSecurity.plainText",

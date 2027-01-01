@@ -18,6 +18,14 @@ enum KeychainHelper {
     static func failNextSaveForTesting(key: String?) {
         failNextSaveKeyForTesting.withLock { $0 = key }
     }
+
+    /// Keys whose reads fail with a status of the test's choosing (tests only): a simulator's Keychain never locks.
+    private static let readFailuresForTesting = Mutex<[String: OSStatus]>([:])
+
+    /// Every read of `key` fails with `status` until it is cleared with `nil`.
+    static func failReadsForTesting(key: String, status: OSStatus?) {
+        readFailuresForTesting.withLock { $0[key] = status }
+    }
     #endif
 
     static func save(_ data: Data, for key: String) throws {
@@ -70,6 +78,19 @@ enum KeychainHelper {
     }
 
     static func load(key: String) -> Data? {
+        read(key: key).data
+    }
+
+    /// The Keychain holds no item under `key`. Only its "not found" counts: an item it can't give now (a locked iPhone,
+    /// an error) is not missing.
+    static func isMissing(key: String) -> Bool {
+        read(key: key).status == errSecItemNotFound
+    }
+
+    private static func read(key: String) -> (status: OSStatus, data: Data?) {
+        #if DEBUG
+        if let status = readFailuresForTesting.withLock({ $0[key] }) { return (status, nil) }
+        #endif
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
@@ -81,8 +102,7 @@ enum KeychainHelper {
 
         var result: AnyObject?
         let status = SecItemCopyMatching(query as CFDictionary, &result)
-        guard status == errSecSuccess else { return nil }
-        return result as? Data
+        return (status, status == errSecSuccess ? result as? Data : nil)
     }
 
     static func loadString(key: String) -> String? {

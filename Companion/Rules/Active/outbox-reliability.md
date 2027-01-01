@@ -78,6 +78,8 @@ Added after the line beginning "9. **Auto-retry then escalate** ":
    warning (`authFailedAccounts`): `holdUntil` is NULL and nothing is counted. When the warning ends, whatever ended it,
    `AccountManager.sendWhatWaitedForSignIn` queues what waits; at a launch the messages of an account without a warning
    get one try. A refused sign-in without a warning stays a strike. Move to Drafts stays offered, Retry isn't.
+   An account whose sign-in is missing counts the same (#2481); one with a password has no connection then, and the
+   round writes the wait without a send. So rule 11's return to `queued` is for an account without that warning.
 <!-- COMPANION-CURRENT-NOTE-END -->
 ## Outbox Reliability Rules
 
