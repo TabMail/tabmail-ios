@@ -255,6 +255,19 @@ actor AccountManager {
         removedAccountRuntimeFence.withLock { $0.contains(accountId) }
     }
 
+    /// The accounts whose warning stands because the Keychain held no sign-in (`noteSignInMissing`). In memory like the
+    /// warning itself, and behind a lock for the same reason as the fence above.
+    private nonisolated let missingSignIns = Mutex<Set<String>>([])
+    /// New accounts whose row is stored while their first sign-in is still being saved.
+    private nonisolated let firstSignInsBeingSaved = Mutex<Set<String>>([])
+
+    /// Around storing a new account's row and its sign-in: a request in between asks nobody to sign in again.
+    nonisolated func setFirstSignInBeingSaved(_ isBeingSaved: Bool, accountId: String) {
+        firstSignInsBeingSaved.withLock {
+            if isBeingSaved { $0.insert(accountId) } else { $0.remove(accountId) }
+        }
+    }
+
     private func oauthCoordinator(for accountId: String) -> OAuthRefreshCoordinator {
         guard !isRuntimeRemoved(accountId) else {
             return OAuthRefreshCoordinator(invalidated: true)
@@ -274,6 +287,7 @@ actor AccountManager {
             Task { @MainActor in AccountManagerState.shared.authFailedAccounts = copy }
             // The warning's end, whoever took it down: the account's emails that waited for the sign-in go out.
             for accountId in oldValue.subtracting(authFailedAccounts) {
+                _ = missingSignIns.withLock { $0.remove(accountId) }
                 Task { await sendWhatWaitedForSignIn(accountId) }
             }
         }
@@ -1606,6 +1620,25 @@ actor AccountManager {
         authFailedAccounts.insert(accountId)
     }
 
+    /// Raise "sign in again" for an account the Keychain holds no sign-in for, as after moving to another iPhone. The
+    /// caller has just read that in this actor's turn, which is also where a new sign-in is installed.
+    private func noteSignInMissing(_ accountId: String) {
+        guard !isRuntimeRemoved(accountId), !ScreenshotMode.isActive,
+              !firstSignInsBeingSaved.withLock({ $0.contains(accountId) }) else { return }
+        _ = missingSignIns.withLock { $0.insert(accountId) }
+        authFailedAccounts.insert(accountId)
+    }
+
+    private func noteSignInMissing(_ accountId: String, store: ProviderCredentialStore) {
+        if store.hasNoSignIn(accountId: accountId) { noteSignInMissing(accountId) }
+    }
+
+    /// The sign-in is there after all, so nobody has to sign in again for it. Another warning of the account stays.
+    private func noteSignInFound(_ accountId: String) {
+        guard missingSignIns.withLock({ $0.contains(accountId) }) else { return }
+        recordSignInOutcome(.accepted, accountId: accountId)
+    }
+
     func clearAuthFailed(_ accountId: String) {
         authFailedAccounts.remove(accountId)
     }
@@ -2107,8 +2140,10 @@ actor AccountManager {
                 throw ProviderError.authenticationFailed
             }
             guard let generation = store.activation(accountId: accountId)?.generation else {
+                await self.noteSignInMissing(accountId, store: store)
                 throw ProviderError.authenticationFailed
             }
+            if self.missingSignIns.withLock({ $0.contains(accountId) }) { await self.noteSignInFound(accountId) }
             if !forceRefresh, let tokens = store.current(accountId: accountId, generation: generation),
                !tokens.accessToken.isEmpty, tokens.expiresAt.map({ $0 > Date().addingTimeInterval(60) }) ?? true {
                 return tokens.accessToken
@@ -2182,8 +2217,9 @@ actor AccountManager {
         guard let host = account.imapHost else {
             throw ProviderError.authenticationFailed
         }
-        let password = passwordOverride ?? KeychainHelper.loadString(key: KeychainHelper.passwordKey(accountId: account.id))
-        guard let password else {
+        let passwordKey = KeychainHelper.passwordKey(accountId: account.id)
+        guard let password = passwordOverride ?? KeychainHelper.loadString(key: passwordKey) else {
+            if KeychainHelper.isMissing(key: passwordKey) { noteSignInMissing(account.id) }
             throw ProviderError.authenticationFailed
         }
 

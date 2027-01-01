@@ -516,7 +516,7 @@ extension AccountManager {
                 (attempted[$0.id]?.allowsAnother($0) ?? true) &&
                 reachable($0.accountId) &&
                 Self.isDue($0, at: Date()) &&
-                workQueues[$0.accountId] != nil
+                (workQueues[$0.accountId] != nil || authFailedAccounts.contains($0.accountId))
             }) else { break }
             let thisTry = OutboxTry(msg)
             attempted[msg.id] = thisTry
@@ -750,6 +750,13 @@ extension AccountManager {
     /// eventually flip to .failed (user-visible, manual retry).
     private func sendSingleOutboxMessage(_ current: OutboxMessage, messageId: String, reconnects: Int) async {
         guard let queue = workQueues[current.accountId] else {
+            // No connection while the account asks to sign in again, mostly because it has no sign-in
+            // (`createIMAPProvider`): the email waits for it.
+            if authFailedAccounts.contains(current.accountId) {
+                await recordWait(current, ProviderError.authenticationFailed,
+                                 tries: OutboxTries(retryCount: current.retryCount), until: nil, line: nil)
+                return
+            }
             let requeued = await requeueClaimedOutboxMessage(current.id)
             if !requeued {
                 BackgroundSyncLogger.logDebug("[Outbox] CRITICAL: missing-provider rollback did not transition exactly one row for \(current.id) — a newer durable state won or the write failed")

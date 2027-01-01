@@ -92,7 +92,8 @@ struct SameAccountSignInTests {
         outlook: Bool, address: String = own, calendarOnly: Bool = false, others: [Account] = [],
         answer: @escaping @Sendable (Account) async -> Bool = { _ in false },
         prepare: @escaping @Sendable (Database) throws -> Void = { _ in },
-        reconnectFailure: (any Error)? = nil,
+        reconnectFailure: (any Error)? = nil, withoutSignIn: Bool = false,
+        left: @escaping @Sendable (Database) throws -> Void = { _ in },
         server: (Account) -> SignInAgainServer
     ) async throws -> Outcome {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("same-account-" + UUID().uuidString)
@@ -119,6 +120,7 @@ struct SameAccountSignInTests {
         try await AccountManager.shared.installOAuthCredentials(accountId: account.id, tokens: OAuthTokens(
             accessToken: "old-access", refreshToken: "old-refresh", expiresAt: nil, idToken: nil))
         let old = try #require(store.activation(accountId: account.id))
+        if withoutSignIn { try store.remove(accountId: account.id) }
         await AccountManager.shared.markAuthFailed(account.id)
         let server = server(account)
         defer { server.http.close() }
@@ -143,6 +145,7 @@ struct SameAccountSignInTests {
             }
         } catch { thrown = error }
         let stored = try? await pool.read { db in try Account.fetchOne(db, key: account.id)?.emailAddress }
+        try await pool.read { db in try left(db) }
         let warned = await AccountManager.shared.authFailedAccounts.contains(account.id)
         await AccountManager.shared.clearAuthFailed(account.id)
         let addressRequests = server.http.recordedCalls().filter { !$0.url.hasSuffix("token") }
@@ -174,6 +177,91 @@ struct SameAccountSignInTests {
         #expect(result.reconnects == 1)
         #expect(result.asked.isEmpty)
         #expect(result.hints == [Self.own])
+    }
+
+    /// As after moving to another iPhone (#2481).
+    @Test("An account without a stored sign-in gets the new one and keeps its emails and its draft", arguments: [false, true])
+    func withoutAStoredSignIn(outlook: Bool) async throws {
+        let result = try await Self.signInAgain(outlook: outlook, prepare: { db in
+            let id = try #require(try Account.fetchOne(db)?.id)
+            let folder = Folder(name: "INBOX", path: "INBOX", role: .inbox, accountId: id)
+            try folder.insert(db)
+            try MessageHeader(
+                messageId: "100", subject: "Here", from: "a@example.com", fromAddress: "a@example.com", to: Self.own, date: Date(),
+                snippet: "", folderId: folder.id, accountId: id, folderPath: "INBOX", isInInbox: true).insert(db)
+            try Draft(
+                id: "left", accountId: id, toJSON: "[]", ccJSON: "[]", bccJSON: "[]", subject: "Left", body: "Words", replyToId: nil,
+                isForward: false, editHistoryJSON: nil, createdAt: Date().timeIntervalSince1970,
+                updatedAt: Date().timeIntervalSince1970).insert(db)
+        }, withoutSignIn: true, left: { db in
+            let accounts = try Account.fetchCount(db), emails = try MessageHeader.fetchCount(db)
+            let words = try Draft.fetchOne(db, key: "left")?.body
+            #expect(accounts == 1)
+            #expect(emails == 1)
+            #expect(words == "Words")
+        }) { _ in SignInAgainServer(profile: SignInAgainServer.profile(outlook: outlook, Self.own)) }
+        #expect(result.error == nil)
+        #expect(result.access == "new-access")
+        #expect(result.reconnects == 1)
+        #expect(result.asked.isEmpty)
+    }
+
+    @Test("Without a stored sign-in another address is still asked about, and another account's is still refused",
+          arguments: [false, true], [false, true])
+    func anotherAddressWithoutAStoredSignIn(outlook: Bool, inTheApp: Bool) async throws {
+        let second = Account(emailAddress: Self.other, displayName: "Alex", provider: outlook ? .outlook : .gmail)
+        let result = try await Self.signInAgain(outlook: outlook, others: inTheApp ? [second] : [], withoutSignIn: true) { _ in
+            SignInAgainServer(profile: SignInAgainServer.profile(outlook: outlook, Self.other))
+        }
+        #expect(result.error as? ReauthenticationError == (inTheApp ? .differentAccount : .notConfirmed))
+        #expect(result.asked == (inTheApp ? [] : [Self.other]))
+        #expect(result.access == nil, "nothing is stored")
+        #expect(result.warned)
+        #expect(result.reconnects == 0)
+    }
+
+    /// The account is in the database before its first sign-in is saved (#2481).
+    @Test("A request while a new account's first sign-in is being saved asks nobody to sign in again; when the saving failed, the next one does")
+    @MainActor
+    func firstSignInBeingSaved() async throws {
+        let (pool, directory, previous) = try FolderEpochTestFixture.makeAppDB()
+        defer { InstalledTestDatabaseLifetime.finish(previous: previous, pool: pool, directory: directory) }
+        let request: @Sendable (String) async -> Bool = { id in
+            let accessor = await AccountManager.shared.makeOAuthAccessor(accountId: id, email: Self.own) { _ in
+                throw URLError(.notConnectedToInternet)
+            }
+            _ = try? await accessor(false)
+            return await AccountManager.shared.authFailedAccounts.contains(id)
+        }
+        let seen = Mutex<(id: String, asked: Bool)?>(nil)
+        let observer = NotificationCenter.default.addObserver(forName: .backgroundDataDidChange, object: nil, queue: nil) { _ in
+            guard seen.withLock({ $0 == nil }),
+                  let id = try? pool.read({ db in try Account.fetchOne(db)?.id }) else { return }
+            let done = DispatchSemaphore(value: 0)
+            Task.detached {
+                let asked = await request(id)
+                seen.withLock { $0 = (id, asked) }
+                // The sign-in can't be saved over this, so the test never connects to Gmail.
+                try? KeychainHelper.save(Data("damaged".utf8), for: ProviderCredentialStore.pointerPrefix + id)
+                done.signal()
+            }
+            done.wait()
+        }
+        defer { NotificationCenter.default.removeObserver(observer) }
+        let server = SignInAgainServer(profile: SignInAgainServer.profile(outlook: false, Self.own))
+        defer { server.http.close() }
+        var tokens = OAuthTokens(accessToken: "new-access", refreshToken: "new-refresh", expiresAt: nil, idToken: nil)
+        tokens.scope = Self.scopes.first { $0.1 }?.0
+        var thrown: (any Error)?
+        do {
+            _ = try await AccountManager.shared.addGmailAccountWithTokens(tokens, service: server.service(outlook: false))
+        } catch { thrown = error }
+        #expect(thrown != nil, "control: the sign-in was not saved")
+        let (id, asked) = try #require(seen.withLock { $0 })
+        #expect(!asked)
+        KeychainHelper.delete(key: ProviderCredentialStore.pointerPrefix + id)
+        #expect(await request(id), "the account is there without a sign-in")
+        await AccountManager.shared.clearAuthFailed(id)
     }
 
     @Test("An Outlook account is recognised by its mailbox address and by its sign-in name")

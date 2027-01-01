@@ -4,7 +4,7 @@
 
 import SwiftUI
 
-/// Inbox banner for one account whose sign-in the server refused, with a Sign In
+/// Inbox banner for one account whose sign-in is missing or was refused, with a Sign In
 /// action. Same shape as `UsageThrottleBanner`: subtle, no dismiss button (the
 /// condition clears itself on the next accepted login), the tap action injected by
 /// the caller.

@@ -114,6 +114,19 @@
 > untick it on Google's page) is refused before anything is stored (`GmailPermissionMissing`), when signing
 > in again and when adding: it would take the warning down and never get mail.
 <!-- KNOWN-ISSUES-AMENDMENT-END -->
+<!-- KNOWN-ISSUES-AMENDMENT-BEGIN -->
+> **Amendment (2027-01-01, tabmail-ios #2481): a sign-in that is missing warns like a refused one.** Nothing said so
+> before: a mail request without a stored sign-in failed in silence, in every pass. Now the two places that find none
+> raise `authFailedAccounts`: the one token accessor of Gmail and Outlook (`AccountManager.makeOAuthAccessor`) and
+> `createIMAPProvider` for accounts with a password. Only the Keychain's "not found" counts
+> (`ProviderCredentialStore.hasNoSignIn`, which also looks for the old form, and `KeychainHelper.isMissing`): an item it
+> can't give now (an iPhone not unlocked since its start, any other error) or one that can't be read warns nobody. The
+> warning goes with the new sign-in or password, and by itself with the next request that finds the sign-in or the next
+> connection that works. It is not raised for a removed account, nor for a new one whose first sign-in is being saved
+> (`setFirstSignInBeingSaved`). An account with a password has no connection then: its emails in the Outbox wait for the
+> sign-in as `waits`. Not covered: a calendar with its own missing password. Tests: `MissingSignInTests`,
+> `AccountPasswordUpdateTests`, `OutboxWaitingTests`, `SameAccountSignInTests`.
+<!-- KNOWN-ISSUES-AMENDMENT-END -->
 # IOS-QUEUE-009
 
 > Routed from `KNOWN_ISSUES.md` line 1208 during the 2026-08-09 hierarchy split. The exact pre-split source is hash-pinned in [`known-issues-pre-hierarchy-2026-08-09.txt`](../../History/KnownIssues/known-issues-pre-hierarchy-2026-08-09.txt) (`SHA-256 dfa31256dfc43d25d741408ed6e33e2e58ae9984d7cc825a2d59c6c1ae1b6535`).

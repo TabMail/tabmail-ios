@@ -152,6 +152,8 @@ extension AccountManager {
             provider: provider
         )
 
+        setFirstSignInBeingSaved(true, accountId: account.id)
+        defer { setFirstSignInBeingSaved(false, accountId: account.id) }
         let stored = try await Self.persistNewOAuthAccount(account, database: dbPool) { account in
             try await self.installOAuthCredentials(accountId: account.id, tokens: tokens)
         }

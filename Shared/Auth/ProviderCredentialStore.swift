@@ -56,6 +56,14 @@ final class ProviderCredentialStore: @unchecked Sendable {
         return try? JSONDecoder().decode(Activation.self, from: item.data)
     }
 
+    /// The Keychain holds no sign-in for the account, in today's form or the old one. Only its "not found" counts: an
+    /// item it can't give now (a locked iPhone, an error) is not missing.
+    func hasNoSignIn(accountId: String) -> Bool {
+        [Self.pointerPrefix, "accessToken:", "refreshToken:"].allSatisfy {
+            if case .notFound = backend.readShared(account: $0 + accountId) { true } else { false }
+        }
+    }
+
     func current(accountId: String, generation: String? = nil) -> Tokens? {
         guard let active = activation(accountId: accountId),
               generation == nil || active.generation == generation,
