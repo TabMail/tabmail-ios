@@ -384,6 +384,8 @@ link, as "(email 2)" or as the ID's name with its value, with nothing asked, sho
 wish with the subject is saved, and so are web links, order numbers and ordinary words. `KBRefineTurnFromTests` pins that
 the notes update gets an item's name without its link, also when the target is stored as an id;
 an id that holds anything else stays, and a name with a stray bracket loses the address only. A hidden value in the name stays hidden.
+`StopOnOpenCardTests` pins what is read again after a chat: no question without an answer, and nothing of a chat in which a
+card for an entry ended without a yes, whichever question holds the entry; the next chat is read as usual.
 `FailedActionOnCardTests` pins the card's heading and reason for `contacts_delete` and the five template tools, done and not
 done, and for `template_share` also the answers that don't tell which; it is never sent twice.
 `CoordinatedToolActionTests.cardSaysWhatWasMoved` pins the same for `email_archive` and `email_delete` through the mail queue: moved, there

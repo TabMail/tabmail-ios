@@ -41,6 +41,10 @@ new AI feature gets it without doing anything. It reads the request itself: no `
   go out must never hold it.
 - An open chat outlives a sign-out. `ChatPillState.turnsToLearnFrom` leaves out what it held before the last one of this
   process.
+- The same function leaves out a question that has no answer (stopped, failed), and the whole chat once a card for a
+  knowledge base entry ended without a yes. Both are read from the chat itself as it ends, never from a mark kept for it.
+  The whole chat, because an entry can stand in an earlier question than the one that asked ("Remember that ..." / "Shall I
+  save it?" / "Yes"). Price: another fact said there isn't learned; what was confirmed is saved by its card.
 
 ## The user's own key: a limit or a rejection holds the automatic requests
 

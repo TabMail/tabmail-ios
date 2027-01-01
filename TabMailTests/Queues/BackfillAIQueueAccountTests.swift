@@ -240,14 +240,14 @@ struct BackfillAIQueueAccountTests {
         let turns = [turn("q1", "user", 10), turn("a1", "assistant", 11), turn("q2", "user", 20), turn("a2", "assistant", 31),
                      turn("q3", "user", 40), turn("a3", "assistant", 41)]
         let state = ChatPillState()
-        #expect(state.turnsToLearnFrom(turns).map(\.id) == ["q1", "a1", "q2", "a2", "q3", "a3"])
+        #expect(state.turnsToLearnFrom(turns, shown: []).map(\.id) == ["q1", "a1", "q2", "a2", "q3", "a3"])
         state.noteSignedOut(at: Date(timeIntervalSince1970: 30))
-        #expect(state.turnsToLearnFrom(turns).map(\.id) == ["q3", "a3"])
-        #expect(state.turnsToLearnFrom(Array(turns.prefix(4))).isEmpty)
+        #expect(state.turnsToLearnFrom(turns, shown: []).map(\.id) == ["q3", "a3"])
+        #expect(state.turnsToLearnFrom(Array(turns.prefix(4)), shown: []).isEmpty)
 
         let chat = try String(contentsOf: DiagnosticPrintGateTests.repositoryRoot()
             .appendingPathComponent("TabMail/Views/Inbox/DynamicIslandChatButton.swift"), encoding: .utf8)
-        #expect(chat.contains("let expiringTurns = ChatPillState.shared.turnsToLearnFrom(sessionTurns)"))
+        #expect(chat.contains("let expiringTurns = ChatPillState.shared.turnsToLearnFrom(sessionTurns, shown: chatMessages)"))
         #expect(chat.contains("turns: expiringTurns.map(KBRefineSnapshot.Turn.from)"))
     }
 
