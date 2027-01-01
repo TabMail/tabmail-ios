@@ -63,6 +63,8 @@ struct HTMLCachePairFenceTests {
         "TabMail/Services/NSEDataBridge.swift\tNSEDataBridge.persistRenderedBodyFromStaging": Allowed(count: 1, reason: writesHTML),
         "TabMail/Services/StartupMigrations.swift\tStartupMigrations.run":
             Allowed(count: 4, reason: "one-shot startup migrations: " + deletesHTML),
+        "TabMail/Services/Sync/SyncEngineBackfill.swift\tSyncEngine.resetCrawlState":
+            Allowed(count: 2, reason: "Smart Reindex, the emails taken for empty: " + deletesHTML),
         "TabMail/Services/Sync/SyncEngineChangesApply.swift\tSyncEngine.insertChangeRecord": Allowed(count: 1, reason: carries),
         "TabMail/Services/Sync/SyncEngineFullSync.swift\tSyncEngine.canonicalizeLocalRows":
             Allowed(count: 3, reason: carries + "; the read before the insert is the insert's own guard: it needs the body row's absence (its primary key)"),

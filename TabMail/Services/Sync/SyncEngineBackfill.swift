@@ -269,13 +269,34 @@ extension SyncEngine {
         // WHERE as well as the SET: a flagged row has `bodyEmptyConfirmed = 0`, so
         // the original predicate does not select it and adding it to the SET alone
         // would silently skip exactly the rows Smart Reindex is invoked for.
+        //
+        // An email taken for empty also gives back what was stored for it: the empty body, which a
+        // download would otherwise keep, and its summary and Delete tag, as a pull on the open email
+        // does (`BodyFetchProcessor.persistDisplayableBody`, #2332). The body goes first, while the
+        // mark still says whose it is.
         try? await AppDatabase.backgroundPool.write { db in
             try db.execute(sql: """
+                DELETE FROM messageBody
+                WHERE id IN (SELECT id FROM messageHeader WHERE bodyEmptyConfirmed = 1)
+                """)
+            try db.execute(sql: """
                 UPDATE messageHeader
-                SET bodyEmptyConfirmed = 0, emptyFetchCount = 0, bodyComplete = 0,
+                SET summaryBlurb = CASE
+                        WHEN bodyEmptyConfirmed = 1 AND summaryBlurb = ? THEN NULL
+                        ELSE summaryBlurb
+                    END,
+                    actionTag = CASE
+                        WHEN bodyEmptyConfirmed = 1 AND actionTag = ? THEN NULL
+                        ELSE actionTag
+                    END,
+                    tagSortOrder = CASE
+                        WHEN bodyEmptyConfirmed = 1 AND actionTag = ? THEN 99
+                        ELSE tagSortOrder
+                    END,
+                    bodyEmptyConfirmed = 0, emptyFetchCount = 0, bodyComplete = 0,
                     bodyMetadataOversized = 0
                 WHERE bodyEmptyConfirmed = 1 OR bodyMetadataOversized = 1
-                """)
+                """, arguments: [MessageHeader.noContentSummary, ActionTag.delete.rawValue, ActionTag.delete.rawValue])
         }
         BackgroundSyncLogger.logDebug("[SmartReindex] Crawl state reset — backfill will re-walk from top")
         return foldersReset != nil

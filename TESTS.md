@@ -815,6 +815,14 @@ its old folder or counted there, the rest of the page is stored, and the page co
 stands in its folder. A page is forgotten when it ends: done, its list refused, or cancelled. A seeded test moves emails at
 random moments, and the Inbox ends as the server has it.
 
+## Smart Reindex — an email that was taken for empty (#2332)
+
+`ReindexedEmptyEmailTests` lets the app take an email without text for empty by its own three reads, gives it a text on the
+fake mail server and runs `resetCrawlState`. The email shows its text, without the summary and the Delete tag of an empty one; a tag
+the user gave it stays, and so does a summary of its real text. The same with a pull after it, with a download under way when the reset comes, on screen during it and opened
+right after it. An email marked only as too large keeps its stored body, and a raised storage limit changes nothing. The stored
+bodies go by the emails' ids.
+
 ## On-demand folder sync — a folder the provider reports gone
 
 `FolderSyncGoneStatusTests` drives `AccountManager.syncFolders(_:)` over two folders of one account
