@@ -152,6 +152,9 @@ extension SyncEngine {
     /// more and records the drop on the latch (#1062). A skipped message is not a failure and marks
     /// nothing: the folder still lacks it, so the next listing finds it missing
     /// again if the server still lists it there.
+    ///
+    /// `page` is set by the page walk: an email a change read took out of the
+    /// folder since the page was asked for is left out (#998).
     func insertBackfillBatch(
         _ headers: [MessageHeaderInfo],
         folderId: String,
@@ -160,12 +163,13 @@ extension SyncEngine {
         folderRole: FolderRole,
         isInInbox: Bool,
         observedEpoch: UInt32?,
-        catchUpRead: CatchUpReadLatch? = nil
+        catchUpRead: CatchUpReadLatch? = nil,
+        page: OpenOlderMailPage? = nil
     ) async -> (inserted: Int, ftsRecords: [FTSHeaderRecord], failed: Bool) {
         let result = await insertBackfillBatchGuardable(
             headers, folderId: folderId, accountId: accountId, folderPath: folderPath,
             folderRole: folderRole, isInInbox: isInInbox, epochPremise: nil,
-            observedEpoch: observedEpoch, catchUpRead: catchUpRead
+            observedEpoch: observedEpoch, catchUpRead: catchUpRead, page: page
         )
         return (result.inserted, result.ftsRecords, result.failed)
     }
@@ -179,7 +183,8 @@ extension SyncEngine {
         isInInbox: Bool,
         epochPremise: SyncEngine.CrawlEpochPremise?,
         observedEpoch: UInt32?,
-        catchUpRead: CatchUpReadLatch?
+        catchUpRead: CatchUpReadLatch?,
+        page: OpenOlderMailPage? = nil
     ) async -> (inserted: Int, ftsRecords: [FTSHeaderRecord], refused: Bool, failed: Bool) {
         guard !headers.isEmpty else { return (0, [], false, false) }
 
@@ -300,6 +305,7 @@ extension SyncEngine {
                         var chunkReclaimed: [MessageHeader] = []
                         var chunkLeft: [String] = []
 
+                        let gone = page?.emailsGone ?? []
                         for info in chunk {
                             // IOS-IMAP-001 / D3 — a message the server reports with
                             // `\Deleted` is NOT PRESENT for display (RFC 3501 §2.3.2:
@@ -322,6 +328,7 @@ extension SyncEngine {
                             // row is left for the merge's stale channel to remove (a
                             // crawl must never delete as a side effect).
                             if info.isDeletedOnServer { continue }
+                            if gone.contains(info.messageId) { continue }
                             if snapshot.destructive.containsAnyKey(messageId: info.messageId, rfc822MessageId: info.rfc822MessageId) { continue }
                             // A stored row is never read from its FETCH: the
                             // UID walk does not FETCH it at all, and

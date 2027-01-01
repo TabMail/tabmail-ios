@@ -254,6 +254,8 @@ final class StatefulGmailActionServer: @unchecked Sendable {
         /// Called each time a message GET of that provider message id is
         /// served, before it is answered. See `onGet(providerMessageId:_:)`.
         var getHookByProviderId: [String: @Sendable () -> Void] = [:]
+        /// See `holdNextGetAnswer(providerMessageId:)`.
+        var getAnswerHolds: [String: WalkListHold] = [:]
         /// An injected failure of the `/messages` listing (action lookups
         /// excluded). See `failListings(status:label:onlyWithPageToken:times:)`.
         var listingFailure: ListingFailure?
@@ -649,6 +651,14 @@ final class StatefulGmailActionServer: @unchecked Sendable {
     func holdNextWalkList() -> WalkListHold {
         let hold = WalkListHold()
         state.value.withLock { $0.nextWalkListHold = hold }
+        return hold
+    }
+
+    /// Hold the next `GET /messages/{providerMessageId}`: its answer is computed
+    /// when it arrives and sent once `release` is signalled.
+    func holdNextGetAnswer(providerMessageId: String) -> WalkListHold {
+        let hold = WalkListHold()
+        state.value.withLock { $0.getAnswerHolds[providerMessageId] = hold }
         return hold
     }
 
@@ -1300,6 +1310,9 @@ final class StatefulGmailActionServer: @unchecked Sendable {
                 ? Self.minimalResponse(message)
                 : Self.metadataResponse(
                     message, requestedHeaders: Set(requestedHeaders), servesBody: format == "full")
+            if let hold = state.value.withLock({ $0.getAnswerHolds.removeValue(forKey: providerId) }) {
+                return .parked { hold.reached.signal(); hold.release.wait(); return response }
+            }
             let latency = state.value.withLock { $0.getLatencyByProviderId[providerId] ?? 0 }
             guard latency > 0 else { return response }
             return .parked { Thread.sleep(forTimeInterval: latency); return response }

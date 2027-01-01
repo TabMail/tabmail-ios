@@ -1215,6 +1215,8 @@ actor SyncEngine {
             // The change premise, before the page read (#755).
             let changePremise = try await dbPool.read { db in try Self.changeInsertPremise(db, folderId: folder.id) }
             let readStartedAt = CatchUpWallClock.now()
+            let page = OpenOlderMailPage.begin(folderId: folder.id)
+            defer { page.close() }
             let pageLimit = SyncConfig.infiniteScrollFetchLimit
             let fetched: (headers: [MessageHeaderInfo], observedEpoch: UInt32?, coverage: FetchCoverage)
             do {
@@ -1285,6 +1287,7 @@ actor SyncEngine {
                     .fetchAll(db)
                     .filter { $0.folderPath == folder.path }).destructive
                 let recentlyCompleted = AccountManager.shared.liveRecentlyCompleted()
+                let gone = page.emailsGone
                 var inserted: [MessageHeader] = []
                 for info in headers {
                     // IOS-IMAP-001 / D3 — a message the server reports with `\Deleted`
@@ -1299,6 +1302,7 @@ actor SyncEngine {
                     // insert-prevention only, so an existing row is left for the merge's
                     // stale channel rather than deleted as a side effect of paging.
                     if info.isDeletedOnServer { continue }
+                    if gone.contains(info.messageId) { continue }
                     if leaving.containsAnyKey(messageId: info.messageId, rfc822MessageId: info.rfc822MessageId)
                         || Self.catchUpReadPredatesAction(
                             accountId: folder.accountId, messageId: info.messageId, rfc822MessageId: info.rfc822MessageId,

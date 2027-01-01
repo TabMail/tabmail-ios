@@ -36,6 +36,8 @@ struct CatchUpListingModel: Sendable {
     /// the lock, per provider message id: the place a test changes the mail
     /// once the direct load has read a message.
     var afterGet: [String: @Sendable () -> Void] = [:]
+    /// See `holdNextGetAnswer(providerMessageId:)`.
+    var getAnswerHolds: [String: StatefulGmailActionServer.WalkListHold] = [:]
 }
 
 extension StatefulExchangeActionServer {
@@ -65,6 +67,14 @@ extension StatefulExchangeActionServer {
     /// (the answer carries the message as it was before `hook` ran). nil removes it.
     func afterGetAnswered(providerMessageId: String, _ hook: (@Sendable () -> Void)?) {
         state.value.withLock { $0.catchUp.afterGet[providerMessageId] = hook }
+    }
+
+    /// Hold the next `GET /messages/{providerMessageId}`: its answer is computed
+    /// when it arrives and sent once `release` is signalled.
+    func holdNextGetAnswer(providerMessageId: String) -> StatefulGmailActionServer.WalkListHold {
+        let hold = StatefulGmailActionServer.WalkListHold()
+        state.value.withLock { $0.catchUp.getAnswerHolds[providerMessageId] = hold }
+        return hold
     }
 
     /// Run `hook` after every date-filtered page, with the page's serial.

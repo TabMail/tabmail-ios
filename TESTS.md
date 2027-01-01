@@ -806,6 +806,15 @@ nothing more. Through the real caller, `GmailReceivedDateBoundaryTests` pulls ol
 serve still says there may be more, so the next pull loads the message beyond it, the unreadable
 message gets no row, and the stored rows stay.
 
+## Older mail — an email moved elsewhere while its page loads (#998)
+
+`MovedEmailDuringPageTests` runs the real walk and change pass over the stateful Gmail and Outlook servers, and the scroll
+load over Gmail, and lets go of the page's last answer only after the move, the Trash or the delete was read. A move that is
+read while the page already waits to be stored counts too. The email isn't put back in
+its old folder or counted there, the rest of the page is stored, and the page counts as done. An email moved away and back
+stands in its folder. A page is forgotten when it ends: done, its list refused, or cancelled. A seeded test moves emails at
+random moments, and the Inbox ends as the server has it.
+
 ## On-demand folder sync — a folder the provider reports gone
 
 `FolderSyncGoneStatusTests` drives `AccountManager.syncFolders(_:)` over two folders of one account

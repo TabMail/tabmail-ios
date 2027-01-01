@@ -1234,6 +1234,13 @@ unchanged (RFC 7162).
    sync lists the folder and removes a gone message; a live one stays and the folder is tracked again after
    its next baseline. The cost is one listing per such merge; tabmail-ios#1089 (P4) tracks the per-UID
    record of proven removals that would avoid it. No new persisted state.
+   **Gmail and Outlook pages of older mail (2026-12-31, #998).** Their bookmarks move with every change, so a walk that
+   refused such a page would starve on a busy folder. A page of the walk or of a scroll registers itself in memory before
+   its list is asked for (`OpenOlderMailPage`); `applyFolderChanges` tells the folder's open pages which ids left it and
+   which are in it, and the page's insert leaves out the ids that left. Both sides run inside their own database write, and
+   there is one writer, so once the folder is tracking, a move is either noted before the page is stored or finds the stored
+   row after. This refuses nothing and lists nothing twice; the guard above still holds for an Outlook scroll. Test:
+   `MovedEmailDuringPageTests`.
    **Amended 2026-11-20 (review): the newly covered arrival range is proven too.** A staged UID equal to the
    stored UIDNEXT is not claimed by the stored bookmark, so a merge between the read's lookup and its apply
    kept tracking, and the new bookmark then covered a row nothing checked (a permanent ghost when the server

@@ -658,6 +658,13 @@ final class StatefulExchangeActionServer: @unchecked Sendable {
             let body = (try? JSONSerialization.data(withJSONObject: Self.graphRow(
                 message, expanding: Self.expandedPropertyIds(request.url.absoluteString)))) ?? Data()
             if let hook = state.value.withLock({ $0.catchUp.afterGet[providerId] }) { hook() }
+            if let hold = state.value.withLock({ $0.catchUp.getAnswerHolds.removeValue(forKey: providerId) }) {
+                return .parked {
+                    hold.reached.signal()
+                    hold.release.wait()
+                    return .bytes(body, contentType: "application/json")
+                }
+            }
             return .bytes(body, contentType: "application/json")
         }
         let servePatch: @Sendable (FakeHTTP.Request) -> FakeHTTP.CannedResponse = { [state] request in
