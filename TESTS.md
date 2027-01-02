@@ -1756,6 +1756,17 @@ recording its own answer, and the wiring by source: RootView reads the choice on
 answered; screenshot mode settles it; the debug menu shows and resets it. Every key a test reads is
 seeded in its own suite (memory 006).
 
+## A saved email opened from Search
+
+`SavedEmailFromSearchTests` (ios#2491) mounts the app's own navigation, finds a saved email in Search and taps its row: a new
+email with Chat View off, and a forward with it on. Both open in compose, as every saved email does but a new one with Chat
+View on. Compose stays open under its own bar alone.
+Close asks about changes as in any compose: Save and Discard, and Close without a change, lead back to the results; Cancel
+keeps it open. Send leads back to the results too and sends once. While the email is read, the spinner's own bar is the only
+one. Opened from a link in an answer it is a cover with its own navigation; `ComposeLeavingTheAppTests` checks that for a
+compose opened as a cover by itself. By touch in the simulator: a swipe back doesn't leave it, files and photos, Send, turning
+the phone, light and dark, the largest text.
+
 ## Chat view: a card over a new email stays the same card
 
 `CardOverNewEmailStaysTests`, on the real screens: a new email from a tapped address over the inbox and over an open email,

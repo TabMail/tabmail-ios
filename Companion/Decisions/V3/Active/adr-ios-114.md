@@ -268,6 +268,11 @@ same AI result, kept as long as the email itself is shown.
    deleted. A search result whose header no longer carries the Message-ID it found goes to the chat
    or the detail, which refuse a replaced message. The chat screen and the Reply to sheet dismiss
    the keyboard on a tap outside it (`dismissKeyboardOnTap`, the keyboard dismiss rule).
+   *Amended 2027-01-02 (#2491):* the draft editor is a page of that navigation there, not a cover, so it brings no
+   `NavigationStack` of its own: neither a new email's chat nor compose (`inOwnStack`, from
+   `DraftComposePresenter.presentedAsCover`). Compose still had one, and SwiftUI took the page off again within half a second:
+   a draft found by search that opens in compose couldn't be opened. Compose hides the navigation's bar and UIKit then refuses
+   both back swipes, so Close is the way out, and it asks as in a cover.
    *Amended 2026-11-22:* "AI on" also needs the AI choice. The chat view is on only after the AI
    choice is made with AI on: `ChatViewConfig.isAIOn` reads `AIService.isAIOff`, the one device AI
    setting (ADR-IOS-038, amendment 2026-11-19), through `AIConsentPolicy.isDisabled(choiceMade:optedOut:)`,

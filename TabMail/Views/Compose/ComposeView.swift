@@ -1484,6 +1484,9 @@ struct ComposeView: View {
     /// PORT — process-local Undo reopens only the retained exact Draft
     /// owner/generation reconstructed before confirmed Outbox cancellation.
     var retainedDraftAuthority: PendingSendService.RetainedDraftAuthority?
+    /// The compose is the whole of a cover and brings the navigation stack for it; false where it is a page of the stack
+    /// it is in (`DraftComposePresenter.presentedAsCover`): SwiftUI takes a stack pushed inside a stack off again (#2491).
+    private let inOwnStack: Bool
     /// The screen this compose was opened on, given as it opens and kept for its whole presentation
     /// (nil: a screen that names none, or a chat that does not show this compose's send). State, so
     /// a screen that builds the compose again while it is open (a chat whose emails changed, a merge
@@ -1530,8 +1533,10 @@ struct ComposeView: View {
         retainedDraftAuthority: PendingSendService.RetainedDraftAuthority? = nil,
         openedOn: ComposeScreen? = nil,
         writtenEmail: ReplyResult? = nil,
+        inOwnStack: Bool = true,
         onAgentOutcome: (@MainActor (ComposeOutcome) -> Void)? = nil
     ) {
+        self.inOwnStack = inOwnStack
         self.replyTo = replyTo
         self.suggestedBody = suggestedBody
         self.suggestion = suggestion
@@ -1685,7 +1690,7 @@ struct ComposeView: View {
     @State private var pillAppeared = false
 
     var body: some View {
-        NavigationStack {
+        ComposeStack(isOwn: inOwnStack) {
             ZStack(alignment: .top) {
                 // Layer 1: Fields content with header spacer
                 VStack(spacing: 0) {
@@ -5294,5 +5299,15 @@ final class ComposeLifecycleTracker: @unchecked Sendable {
         if shouldFire, let fallback {
             fallback()
         }
+    }
+}
+
+/// The navigation stack a compose brings, or nothing where it is a page of one.
+private struct ComposeStack<Content: View>: View {
+    let isOwn: Bool
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        if isOwn { NavigationStack(root: content) } else { content() }
     }
 }

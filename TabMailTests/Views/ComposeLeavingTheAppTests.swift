@@ -225,6 +225,18 @@ struct ComposeLeavingTheAppTests {
         }
     }
 
+    @Test("Opened as a cover, as a new email, a reply and a forward are, compose brings its own navigation (#2491)")
+    func aCoverHasItsOwnNavigation() async throws {
+        func navigation(_ controller: UIViewController) -> UINavigationController? {
+            (controller as? UINavigationController) ?? controller.children.lazy.compactMap { navigation($0) }.first
+        }
+        try await withCard({ account, _ in ComposeView(account: account) }) { card in
+            let cover = try #require(card.controller.presentedViewController, "control: compose is up")
+            let own = try #require(navigation(cover), "compose has its own navigation")
+            #expect(own.viewControllers.count == 1 && own.isNavigationBarHidden, "one page, under compose's own bar")
+        }
+    }
+
     @Test("After leaving, Save saves what the email holds then")
     func saveAfterLeaving() async throws {
         try await withCard({ account, _ in ComposeView(account: account) }) { card in
