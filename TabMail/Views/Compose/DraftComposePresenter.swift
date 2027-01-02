@@ -183,7 +183,7 @@ struct LocallyAuthoredDraftOpenAuthority: Sendable, Equatable {
 struct DraftComposePresenter: View {
     let source: DraftOpenPreparation.Source
     /// True where it is a cover of its own; false where it is pushed inside a navigation
-    /// (`MessageOpenView`), so a new email's chat takes that navigation's bar and Back.
+    /// (`MessageOpenView`): a new email's chat takes that navigation's bar and Back, and compose brings no stack of its own.
     var presentedAsCover = true
     #if DEBUG
     @Environment(\.draftOpenResolverForTesting) private var resolveOpenAuthorityForTesting
@@ -214,7 +214,8 @@ struct DraftComposePresenter: View {
                         isReplyAll: prepared.draft.isReplyAll,
                         prefillDraftId: prepared.draft.id,
                         openAuthority: prepared.openAuthority,
-                        preparedDraft: prepared.draft
+                        preparedDraft: prepared.draft,
+                        inOwnStack: presentedAsCover
                     )
                 }
             case .nothingToOpen:
@@ -286,6 +287,8 @@ private struct DraftOpeningView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .background(Palette.previewPaneBg)
+        // As a page (`presentedAsCover` false) the navigation's bar would be a second one above this.
+        .toolbar(.hidden, for: .navigationBar)
     }
 }
 
